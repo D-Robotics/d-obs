@@ -1,0 +1,1373 @@
+import { classroomClock, classroomStep, detectionResults, guideCourse, guideSchema, normalizedModelHash, presetModelHash } from '/guide.mjs';
+import { labels, stepEntries, steps } from '/steps.mjs';
+import { storedZip } from '/zip.mjs';
+import { createCalibrationPanel } from '/calibration-panel.mjs';
+import { setupCalibrationExercise } from '/calibration-exercise.mjs';
+import { createCameraPanel } from '/camera-panel.mjs';
+import { createCapturePanel } from '/capture-panel.mjs';
+import { createPreflightPanel } from '/preflight-panel.mjs';
+import { createIspPanel } from '/isp-panel.mjs';
+import { renderIspDemo } from '/isp-demo.mjs';
+import { createBoardPanel } from '/board-panel.mjs';
+
+const $=id=>document.getElementById(id);
+const element=(tag,text='',className='')=>{
+  const node=document.createElement(tag);
+  node.className=className;
+  node.textContent=text;
+  return node;
+};
+function button(text, fn, style='ghost') {
+  const b=element('button',text,'button '+style);
+  b.type='button';
+  b.addEventListener('click',fn);
+  return b;
+}
+function roboGoLink(receipt,style='ghost') {
+  const link=element('a','打开 RoboGO 训练任务','button '+style);
+  link.href='https://robogo.d-robotics.cc/train-job';
+  try {
+    const url=new URL(receipt);
+    if(url.origin==='https://robogo.d-robotics.cc'&&!url.username&&!url.password) link.href=url.href;
+  } catch {}
+  link.target='_blank';link.rel='noopener noreferrer';
+  return link;
+}
+function field(key,title,{value='',type='text',options=[],required=true,max=300,placeholder=''}={}) {
+  const label=element('label',title,'field');
+  const input=element(options.length?'select':type==='textarea'?'textarea':'input');
+  input.name=key;
+  if(options.length) for(const [k,v] of options) {const option=element('option',v);option.value=k;input.append(option);}
+  else if(type!=='textarea') input.type=type;
+  input.value=value??'';
+  input.required=required;
+  input.placeholder=placeholder;
+  if(type==='number') {input.min='0';input.max=String(max);input.step='1';}
+  else if(type!=='time') input.maxLength=max;
+  label.append(input);
+  return label;
+}
+const key=location.hash.slice(1);
+window.addEventListener('hashchange',()=>location.reload());
+const storageKey='rdk-vision-classroom-v2:'+key;
+function startupIssue(title, detail, retry=false) {
+  const card=element('section','','box');
+  card.setAttribute('role','alert');
+  card.append(element('h1',title),element('p',detail,'action-copy'));
+  if(retry) card.append(button('重新读取',()=>location.reload(),'primary'));
+  document.querySelector('main').replaceChildren(card);
+  document.querySelector('.top-actions').remove();
+}
+async function loadCourse() {
+  if(!key) {
+    startupIssue('课堂链接缺少实验会话','回到 RDK Studio，在当前学员对话重新打开课堂工作台。复制到浏览器时，请复制包含 # 后面内容的完整链接。');
+    return;
+  }
+  try {
+    const response=await fetch('/course.json?view='+encodeURIComponent(key),{signal:AbortSignal.timeout(10000)});
+    if(!response.ok) throw new Error('course_unavailable');
+    const course=await response.json();
+    if(!Array.isArray(course.plan?.schedule)||!Array.isArray(course.plan?.parallel)) throw new Error('course_invalid');
+    if(!course.resume) {
+      startupIssue('实验链接已失效','回到 RDK Studio，从当前学员对话重新打开课堂工作台，使用新打开的地址。');
+      return;
+    }
+    return course;
+  } catch {
+    startupIssue('课堂数据暂时无法读取','确认 RDK Studio 仍在运行，再点“重新读取”。如果仍打不开，请从学员对话重新打开课堂工作台。',true);
+  }
+}
+const course=await loadCourse();
+if(course) startClassroom(course);
+
+function startClassroom({plan,resume,revision=0,practiceReturnUrl,stationKind,lastStation,stationActive,developerMachine}) {
+const direct=plan.training.workflow==='devmachine';
+const stages=new Map([...plan.schedule,...plan.parallel].map(stage=>[stage.id,stage]));
+const mainStageIds=new Set(plan.schedule.map(stage=>stage.id));
+const parallelStageIds=new Set(plan.parallel.map(stage=>stage.id));
+const runStatus={not_submitted:'待提交',submitted:'已受理',queued:'排队中',running:'后台训练',completed:'训练完成',artifact_ready:'INT8 已就绪',failed:'训练失败',missed:'提交窗口已结束'};
+let state={resume:resume??{},anchor:null,manual:false,startClock:null};
+let files=[];
+let report, updateDialog, timer, lastMinute;
+let viewedStage;
+const timelineItems=new Map();
+let sessionRevision=revision;
+let updates=0;
+let updateQueue=Promise.resolve();
+let importingProgress=false;
+let photoSlot;
+let photos={};
+let blindOrder;
+let revealed=false;
+let routeExpanded=false;
+let trainingEvidence, boardProof;
+let comparisonReadback;
+let roboGoStatus={}, roboGoBusy=false, roboGoNote='', lastRoboGoCall=0, lastRoboGoStateCall=0;
+let activeToolTab='';
+const attachedCameraEvidence=new Map();
+const toolPanels=Array.from($('tool-panels').children).filter(panel=>!practiceReturnUrl||panel.id!=='isp-demo');
+const activePanels={
+  connect:['camera-preflight','camera'],
+  baseline:['camera-capture'],formats:['camera-capture'],
+  await_route:['training'],
+  deploy:['board'],live:['board'],preset_deploy:['board'],
+};
+
+const timelineDetails=$('timeline').closest('details');
+const wide=matchMedia('(min-width: 1000px)');
+let lastWide=null;
+function syncTimeline() {
+  if(lastWide===wide.matches) return;
+  lastWide=wide.matches;
+  timelineDetails.open=wide.matches;
+}
+wide.addEventListener('change',syncTimeline);
+window.addEventListener('resize',syncTimeline);
+syncTimeline();
+
+function renderToolTabs() {
+  const tabs=$('tool-tabs');
+  const panels=Array.from($('tool-panels').children).filter(panel=>!panel.hidden);
+  tabs.replaceChildren();
+  if(!panels.length) {
+    $('station-tools').hidden=true;
+    return;
+  }
+  $('station-tools').hidden=false;
+  if(!panels.some(panel=>panel.id===activeToolTab)) activeToolTab=panels[0].id;
+  for(const panel of panels) {
+    const selected=panel.id===activeToolTab;
+    panel.dataset.tabHidden=selected?'false':'true';
+    const tab=element('button',panel.dataset.toolLabel||panel.id,'tool-tab');
+    tab.type='button';
+    tab.role='tab';
+    tab.setAttribute('aria-selected',String(selected));
+    tab.setAttribute('aria-controls',panel.id);
+    tab.onclick=()=>{
+      activeToolTab=panel.id;
+      if(panel.tagName==='DETAILS') panel.open=true;
+      renderToolTabs();
+    };
+    tabs.append(tab);
+  }
+}
+
+function showPanel(id, focusId=id) {
+  const panel=$(id);
+  if(!panel||panel.hidden) {notify('此操作还缺本步所需的产物或记录。');return;}
+  if($('tool-panels').contains(panel)) {
+    activeToolTab=panel.id;
+    $('station-tools').open=true;
+    if(panel.tagName==='DETAILS') panel.open=true;
+    renderToolTabs();
+  } else if(panel.tagName==='DETAILS') {
+    panel.open=true;
+  }
+  const target=$(focusId)??panel;
+  const title=target.querySelector('h2,h3,summary')??target;
+  title.tabIndex=-1;
+  title.focus({preventScroll:true});
+  target.scrollIntoView({block:'start'});
+}
+
+function compareFrames(frames) {
+  const controls=['frame-scale','frame-x','frame-y'].map($);
+  [controls[0].value,controls[1].value,controls[2].value]=['1','50','50'];
+  $('frame-dialog-images').replaceChildren(...frames.map(({src,label})=>{
+    const figure=element('figure','','comparison-frame');
+    const view=element('div','','zoom-photo');
+    const image=element('img');image.src=src;image.alt=label;
+    view.append(image);figure.append(view,element('figcaption',label));
+    return figure;
+  }));
+  const zoom=()=>{
+    const [scale,x,y]=controls.map(control=>control.valueAsNumber);
+    $('frame-scale-value').textContent=scale+'×';
+    controls[1].disabled=controls[2].disabled=scale===1;
+    for(const image of $('frame-dialog-images').querySelectorAll('img')) {
+      image.style.transformOrigin=x+'% '+y+'%';
+      image.style.transform='scale('+scale+')';
+    }
+  };
+  for(const control of controls) control.oninput=zoom;
+  zoom();
+  $('frame-dialog').showModal();
+}
+
+const pageParams=new URLSearchParams(location.search);
+const initialPanel=pageParams.get('panel');
+const ispPanel=createIspPanel({key,$,element,button,openDialog,field,notify,getBinding:()=>report?.resume.camera,
+  showCamera:()=>showPanel('camera'),
+  compareFrames,onEvidenceChange:renderDeliveryChecklist,initialRound:initialPanel==='isp'?Number(pageParams.get('round')):null,
+  pick:(pair,readback)=>{
+    for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+    photos=Object.fromEntries(pair.map((file,index)=>[index?'candidate':'original',{file,url:URL.createObjectURL(file)}]));
+    comparisonReadback={label:'候选独立 ISP 回读',hash:readback.hash};
+    resetBlindOrder();render();showPanel('comparison');
+  },
+});
+const preflightPanel=createPreflightPanel({key,$,element,button,notify,showCamera:()=>showPanel('camera'),
+  isCameraVisible:()=>$('step-workspace').contains($('camera')),
+  getBinding:()=>report?.resume.camera});
+const capturePanel=createCapturePanel({key,$,element,button,field,openDialog,notify,
+  getBinding:()=>report?.resume.camera,
+  attach:entries=>{addCameraFiles(entries);render();notify('已附入相机原件与回执。');},
+});
+function openCalibrationPanel(id) {
+  $(id).open=true;
+  showPanel(id);
+}
+const calibrationPanel=createCalibrationPanel({key,$,element,button,getBinding:()=>report?.resume.camera,
+  showCamera:()=>showPanel('camera'),showCapture:()=>showPanel('camera-capture'),
+  showExample:()=>openCalibrationPanel('calibration-demo'),
+  isExampleOpen:()=>$('step-workspace').contains($('calibration-demo'))&&$('calibration-demo').open});
+const cameraPanel=createCameraPanel({key,$,element,button,field,openDialog,notify,
+  getBinding:()=>report?.resume.camera,
+  bind:camera=>save({camera},camera?'已关联本组相机实验。':'已解除关联。'),
+  canRefresh:()=>updates===0,
+  attach:entries=>{addCameraFiles(entries);render();notify('已附入本实验成果包。');},
+  compare:entries=>{
+    addCameraFiles(entries);
+    for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+    photos=Object.fromEntries(entries.map((entry,index)=>[index?'candidate':'original',{
+      file:attachedCameraEvidence.get(entry.frame.id).file,url:URL.createObjectURL(entry.file),
+    }]));
+    const proof=entries[1]?.readback;
+    comparisonReadback=proof&&{label:'同帧 ISP 回读',hash:proof.hash};
+    resetBlindOrder();render();showPanel('comparison');
+  },
+});
+const boardPanel=createBoardPanel({key,$,element,button,notify,getReport:()=>report,save,
+  attach:(assets,receipt)=>{
+    const prior=new Set(boardProof?.fileNames??[]);
+    const retained=files.filter(asset=>!prior.has(asset.name));
+    const added=[...retained,...assets];
+    if(added.length>32||added.reduce((total,file)=>total+file.size,0)>128*1024*1024) throw new Error('成果包最多保存 32 个文件，合计 128 MB。');
+    files=added;
+    boardProof={receipt,path:report.routing.selected,fileNames:assets.map(asset=>asset.name)};
+    render();
+  },
+  compare:(frames,assets,readback)=>{
+    for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+    photos=Object.fromEntries(frames.map((file,index)=>[index?'candidate':'original',{
+      file,sha256:assets[index].sha256,url:URL.createObjectURL(file),
+    }]));
+    comparisonReadback=readback&&{label:'同次 Gamma 曲线回读',hash:readback.actualCurrentCurveSha256};
+    resetBlindOrder();render();showPanel('comparison');
+  },
+});
+
+try {
+  const saved=JSON.parse(localStorage.getItem(storageKey));
+  if(saved) {
+    guideCourse(plan,saved.resume);
+    state={...state,...saved,resume:resume??saved.resume};
+  }
+} catch {}
+
+const minute=()=>state.anchor!==null?Math.min(180,Math.max(0,Math.floor((Date.now()-state.anchor)/60000))):state.resume.elapsedMinutes;
+const formatted=n=>classroomClock(plan,n,state.startClock);
+
+function renderEntryChoice() {
+  const choice=$('entry-choice');
+  const time=minute();
+  const {camera,evidence,run,path}=report.resume;
+  const hasProgress=time!==undefined||camera||run||path||Object.keys(evidence).length>0;
+
+  // Keep header station control updated without cluttering above-the-fold with a giant banner.
+  const topStation=$('top-new-station');
+  topStation.hidden=Boolean(practiceReturnUrl)||!stationKind||stationActive===false||(stationKind==='original'&&!hasProgress);
+  topStation.textContent=stationKind==='fresh'?'返回原实验':'新建实验';
+
+  // Only show the banner when switching context is genuinely needed (practice return, inactive station, or secondary station switcher).
+  const needsBanner=Boolean(practiceReturnUrl)||stationActive===false||stationKind==='fresh'||Boolean(lastStation&&stationKind==='original');
+  choice.hidden=!needsBanner;
+  if(choice.hidden) return;
+  $('entry-title').textContent=practiceReturnUrl?'Gamma 示例图练习':
+    stationActive===false?'当前页面不是活跃实验':
+    stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
+  $('entry-summary').textContent=practiceReturnUrl?'使用同一张合成测试卡自由调整 Gamma，观察记录可单独下载。':
+    stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
+    stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
+    '本机已有另一份新建实验，可直接切换，或继续当前实验。';
+  $('entry-continue').hidden=!practiceReturnUrl&&stationActive!==false;
+  $('entry-continue').textContent=practiceReturnUrl?'返回原实验':'打开当前实验';
+  $('entry-station').hidden=Boolean(practiceReturnUrl)||stationActive===false||stationKind!=='fresh';
+  $('entry-station').textContent='返回原实验';
+  $('entry-last-station').hidden=Boolean(practiceReturnUrl)||!lastStation||stationKind!=='original'||stationActive===false;
+  $('entry-practice').hidden=true;
+}
+
+$('entry-continue').onclick=()=>{
+  if(practiceReturnUrl) {location.assign(practiceReturnUrl);return;}
+  if(stationActive===false) {void changeStation('active',$('entry-continue'));return;}
+};
+async function changeStation(action,control) {
+  control.disabled=true;
+  try {
+    const response=await fetch('/station/'+action,{method:action==='active'?'GET':'POST',headers:{'X-Workshop-Session':key}});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.error);
+    location.assign(data.url);
+  } catch(error) {
+    notify(error.message==='station_busy'?'请等训练提交确认，完成检测或相机恢复后再切换。':
+      '实验暂时无法切换，请刷新后重试。原有记录已保留。');
+    control.disabled=false;
+  }
+}
+function handleStationSwitch(control) {
+  if(stationKind==='fresh') {void changeStation('original',control);return;}
+  openDialog('新建实验',[
+    element('p','课堂计时、实验记录和训练绑定从第一步开始。原实验记录可随时回看。同组已有训练任务时，请在新实验记录原 Run。'),
+  ],()=>{void changeStation('new',control);},'新建实验');
+}
+$('entry-station').onclick=()=>handleStationSwitch($('entry-station'));
+$('top-new-station').onclick=()=>handleStationSwitch($('top-new-station'));
+$('entry-last-station').onclick=()=>void changeStation('latest',$('entry-last-station'));
+const stationLink=$('station-link');
+stationLink.hidden=!key||Boolean(practiceReturnUrl);
+stationLink.onclick=()=>{
+  const link=new URL('/',location.href);
+  link.hash=location.hash;
+  const addressField=element('label','本机浏览器地址','field');
+  const address=element('input');
+  address.type='url';
+  address.value=link.href;
+  address.readOnly=true;
+  addressField.append(address);
+  const tip=element('p','复制完整地址，在这台电脑的浏览器粘贴打开。');
+  openDialog('当前实验链接',[tip,addressField],()=>{},'完成');
+  address.focus();
+  address.select();
+};
+async function openIspPractice(event) {
+  const control=event.currentTarget;
+  control.disabled=true;
+  try {
+    const result=await fetch('/practice',{method:'POST',headers:{'X-Workshop-Session':key}});
+    if(!result.ok) throw new Error('practice_unavailable');
+    const {url}=await result.json();
+    location.assign(url);
+  } catch {
+    notify('独立练习暂时打不开。可重试，或继续原实验。');
+    control.disabled=false;
+  }
+}
+$('top-practice').onclick=openIspPractice;
+$('entry-practice').onclick=openIspPractice;
+
+function notify(message) {
+  $('notice').textContent=message; $('notice').hidden=false;
+  clearTimeout(timer); timer=setTimeout(()=>$('notice').hidden=true,5000);
+}
+function derive() {
+  const time=minute();
+  return guideCourse(plan,{...state.resume,...(time!==undefined?{elapsedMinutes:time}:{})});
+}
+function storeState() {
+  try {localStorage.setItem(storageKey,JSON.stringify(state));} catch {}
+}
+function applySession(result) {
+  if (result.revision<sessionRevision || updates>1) return;
+  sessionRevision=result.revision;
+  state.resume=result.resume;
+  storeState();
+  render();
+}
+async function writeSession(patch,clearBlockers,replace=false,signal) {
+  const reply=await fetch('/session',{method:'POST',headers:{'Content-Type':'application/json','X-Workshop-Session':key},
+    body:JSON.stringify({patch,clearBlockers,replace}),signal});
+  const result=await reply.json();
+  if(!reply.ok) throw new Error(result.error??'session_update_failed');
+  return result;
+}
+function publish(patch, clearBlockers=[]) {
+  if (!resume) return;
+  updates++;
+  updateQueue=updateQueue.then(async()=>{
+    applySession(await writeSession(patch,clearBlockers));
+  }).catch(()=>notify('进度暂存在此窗口。同步失败，可保存进度 JSON 留存。')).finally(()=>{updates--;cameraPanel.syncBinding();});
+}
+function save(patch,message='已保存') {
+  if(importingProgress) {
+    const error=new Error('正在导入进度，请等待操作结果。');
+    notify(error.message);
+    throw error;
+  }
+  try {
+    const previous=state.resume;
+    const time=minute();
+    const update={...(time!==undefined?{elapsedMinutes:time}:{}),...patch};
+    const next=guideCourse(plan,{...state.resume,...update});
+    state.resume=next.resume;
+    storeState();
+    const changes={...update};
+    for (const item of ['evidence','blockers']) {
+      if (changes[item]) changes[item]=Object.fromEntries(Object.entries(changes[item]).filter(([k,v])=>previous[item]?.[k]!==v));
+    }
+    const clearBlockers=patch.blockers?Object.keys(previous.blockers??{}).filter(k=>!Object.hasOwn(patch.blockers,k)):[];
+    publish(changes,clearBlockers);
+    render();
+    if (message) notify(message);
+  } catch(error) {
+    notify(error.message==='run_receipt_mismatch'?'Run ID 与上次记录不一致，请检查原任务。':error.message==='invalid_detection_results'?
+      '推理失败时，请把本次目标检出结果选为「未验证」。':'内容无法保存，请核对必填项和时间。');
+    throw error;
+  }
+}
+function openDialog(title,fields,onSave,verb='保存') {
+  $('dialog-title').textContent=title;$('dialog-fields').replaceChildren(...fields);
+  $('dialog-fields').className='fields';
+  $('dialog-save').textContent=verb;
+  updateDialog=onSave;
+  if(!$('dialog').open) $('dialog').showModal();
+}
+$('dialog-close').onclick=()=>$('dialog').close();
+$('dialog-form').onsubmit=event=>{
+  event.preventDefault();
+  try { updateDialog(Object.fromEntries(new FormData(event.currentTarget)));$('dialog').close(); }
+  catch {}
+};
+function editEvidence(title,keys,required=true) {
+  openDialog(title,keys.map(k=>field(k,labels[k],{value:report.resume.evidence[k],required:required&&k!=='misses_false_positives',
+    placeholder:k==='group_and_target_identified'?'例如：第 3 组，想看清右侧暗部二维码和路锥边缘':'填写实际记录、编号、文件名或哈希',
+    ...(detectionResults[k]?{options:[['','请选择实际结果'],...detectionResults[k].map(value=>[value,value])]}:{})})),data=>{
+    save({evidence:{...report.resume.evidence,...Object.fromEntries(Object.entries(data).filter(([,v])=>v.trim()))}});
+  });
+}
+function editRun() {
+  const old=report.resume.run??{};
+  const source=old.source??(direct?'external':'robogo');
+  openDialog('记录原训练任务',[
+    ...(!direct?[field('source','任务来源',{value:source,options:[['robogo','RoboGO 原 Run'],['external','外部训练']]})]:[]),
+    field('id','原任务 ID',{value:report.training.id??'',placeholder:direct?'从本组任务回执或启动日志复制':'从 RoboGO 的任务详情复制'}),
+    field('state','实际状态',{value:old.state??'submitted',options:[['submitted','已受理'],['queued','排队中'],['running','运行中'],['completed','训练完成'],['artifact_ready','INT8 已就绪'],['failed','失败']]}),
+    field('receipt','状态回执',{value:old.receipt,placeholder:'Run 链接或对应记录'}),
+    field('eta','预计完成于开场后第几分钟（可选）',{type:'number',max:1440,value:old.etaMinute,required:false}),
+  ],data=>save({run:{id:data.id.trim(),source:data.source??source,state:data.state,receipt:data.receipt.trim(),
+    ...(minute()!==undefined?{checkedAtMinute:minute()}:{}),...(data.eta!==''?{etaMinute:Number(data.eta)}:{})}}));
+}
+function roboGoErrorText(code) {
+  const map={
+    robogo_login_required:'RoboGO 授权已失效，请重新连接。原 Run 和已保存状态仍在。',
+    robogo_profile_required:'本组没有配置课程训练镜像和算力。可在 RoboGO 核对已有任务并绑定原 Run。',
+    robogo_other_station_run:'这台电脑的另一实验已有 RoboGO 提交记录。请找回原 Run 并在此绑定。',
+    robogo_profile_invalid:'课程训练配置格式不正确，请助教检查。',
+    robogo_tool_rejected:'RoboGO 拒绝了本次请求，请核对任务 ID、镜像、算力和本组权限。',
+    robogo_run_name_required:'无法用原 Run ID 找到任务名称。请在「更新原任务状态」中保存 RoboGO 任务详情链接。',
+    robogo_run_receipt_invalid:'RoboGO 没有返回可核对的原 Run 状态，保留了上一次记录。',
+    robogo_submit_unconfirmed:'暂时无法确认提交结果，请先到 RoboGO 任务列表核对，避免重复提交。',
+    robogo_submit_window:'本组提交窗口是 '+formatted(plan.deadlines.submitStart)+'–'+formatted(plan.deadlines.submitBy)+'。请核对课堂进度。',
+    robogo_training_step_required:'请先核对并记录课程数据集。',
+    robogo_plan_expired:'本次提交预检已过期，请重新核对课程任务。',
+    robogo_plan_changed:'该确认页对应的计划已更新，请重新核对后提交。',
+    robogo_state_required:'请从 Studio 打开实验，让插件保存提交状态后再提交。',
+  };
+  return map[code]??'暂时无法读取 RoboGO。已保存的状态仍在。';
+}
+async function roboGo(action,method='POST',confirmationId,background=false) {
+  const response=await fetch('/robogo/'+action,{method,headers:{'X-Workshop-Session':key,
+    ...(background?{'X-Workshop-Poll':'1'}:{}),
+    ...(confirmationId?{'X-Workshop-Confirmation':confirmationId}:{})}});
+  const result=await response.json();
+  if(!response.ok) {
+    if(result.error==='robogo_login_required') roboGoStatus.connected=false;
+    throw new Error(roboGoErrorText(result.error));
+  }
+  return result;
+}
+async function connectRoboGo() {
+  const popup=window.open('about:blank','_blank','popup');
+  if(!popup) {notify('请允许这个工作台打开 RoboGO 授权窗口。');return;}
+  popup.opener=null;
+  try {popup.location.replace((await roboGo('connect')).url);}
+  catch(error) {popup.close();notify(error.message);}
+}
+async function pollRoboGo(force=false) {
+  if(!key||roboGoBusy||updates||(!force&&document.hidden)) return;
+  const run=report?.resume.run;
+  const activeRun=run?.source==='robogo'&&run.state!=='failed'&&!run.modelSha256;
+  const minStateGap=activeRun?4000:15000;
+  if(!force&&Date.now()-lastRoboGoStateCall<minStateGap) return;
+  lastRoboGoStateCall=Date.now();
+  roboGoBusy=true;
+  try {
+    const prior=roboGoStatus;
+    roboGoStatus=await roboGo('state','GET',undefined,!force);
+    if(prior.connected!==roboGoStatus.connected||prior.profileConfigured!==roboGoStatus.profileConfigured||
+      prior.uncertainTraining!==roboGoStatus.uncertainTraining||prior.profileIssue!==roboGoStatus.profileIssue) renderRoboGo();
+    const shouldCheck=run?.source==='robogo'&&(force||activeRun);
+    if(!roboGoStatus.connected||!shouldCheck||(!force&&Date.now()-lastRoboGoCall<20000)) return;
+    lastRoboGoCall=Date.now();
+    const result=await roboGo('refresh','POST',undefined,!force);
+    if(!updates&&result.revision>sessionRevision) applySession(result);
+    roboGoNote='已自动核对原 Run · '+new Date().toLocaleTimeString('zh-CN');
+  } catch(error) {roboGoNote=error.message;}
+  finally {roboGoBusy=false;renderRoboGo();renderParallelTraining();}
+}
+async function prepareRoboGo() {
+  try {
+    const {parameters,confirmationId}=await roboGo('prepare');
+    openDialog('核对 RoboGO 提交配置',[
+      element('p','以下是本次实际发给 RoboGO 的配置。请核对课程数据集、镜像、算力和计费，再确认提交。','action-copy'),
+      element('pre',JSON.stringify(parameters,null,2),'robogo-parameters'),
+    ],()=>void submitRoboGo(confirmationId),'确认提交一次');
+  } catch(error) {notify(error.message);}
+}
+async function submitRoboGo(confirmationId) {
+  try {
+    const result=await roboGo('submit','POST',confirmationId);
+    if(!updates) applySession(result);
+    roboGoNote='RoboGO 已返回原 Run 回执，等待时可继续 ISP。';
+  } catch(error) {roboGoNote=error.message;notify(error.message);}
+  finally {void pollRoboGo(true);}
+}
+function renderRoboGo() {
+  const run=report?.resume.run;
+  const ownExternal=run?.source==='external';
+  const actions=$('robogo-actions');
+  actions.replaceChildren();
+  const note=$('robogo-note');
+  const checks=$('training-readiness');
+  $('training-title').textContent=direct?'本组开发机与模型产物':'训练与量化进度';
+  if(direct) {
+    checks.replaceChildren();
+    const ready=developerMachine?.status==='ready';
+    note.textContent=run?'继续核对原任务日志与产物。':
+      ready?'按本组连接卡准备。到 '+formatted(plan.deadlines.submitStart)+' 只启动一次。':
+        '本组开发机连接卡'+(developerMachine?.status==='invalid'?'格式有误':'尚未配置')+'。请向助教报组号，先做相机和 ISP。';
+    if(ready) {
+      for(const [label,prop] of [['连接方式','connection'],['课程数据','dataset'],['启动命令','startCommand'],
+        ['训练日志','logPath'],['ONNX／INT8 位置','artifactPath']]) {
+        const card=element('div','','preflight-check');
+        card.append(element('h3',label),element('code',developerMachine[prop],'station-command'));
+        checks.append(card);
+      }
+    }
+    if(run?.source==='robogo') {
+      actions.append(roboGoLink(run.receipt));
+      if(roboGoStatus.connected) actions.append(button('刷新原 RoboGO Run',()=>pollRoboGo(true)));
+      else actions.append(button('授权查询原 RoboGO Run',connectRoboGo));
+    }
+    return;
+  }
+  note.textContent=ownExternal?'当前实验已使用外部训练回执。':roboGoNote||
+    (roboGoStatus.connected?'RoboGO 已授权。登记原 Run 后自动查询状态。':'授权后可在工作台查询原 Run。');
+  checks.replaceChildren();
+  if(ownExternal) return;
+  const datasetReady=steps.data.fields.every(item=>report?.resume.evidence[item]);
+  for(const [label,value,ready] of [
+    ['课堂数据',datasetReady?'类别、划分与版本已记录':'核对类别顺序、训练与验证划分',datasetReady],
+    ['RoboGO',roboGoStatus.connected?'账号已授权':'等待本组授权',roboGoStatus.connected],
+    ['训练模板',roboGoStatus.profileConfigured?'已读到本机模板，提交前再核对实际镜像和算力':
+      roboGoStatus.profileIssue==='robogo_profile_invalid'?'格式无效，请助教核对模板':'待助教提供训练镜像与本组配置',roboGoStatus.profileConfigured],
+  ]) {
+    const item=element('div','','preflight-check');
+    item.append(element('h3',label),element('span',ready?'已记录':'待核对','status-tag'+(ready?' ok':'')),element('p',value));
+    checks.append(item);
+  }
+  if(!roboGoStatus.connected) actions.append(button('连接 RoboGO',connectRoboGo));
+  if(run?.source==='robogo') {
+    if(roboGoStatus.connected) actions.append(button('刷新原 Run',()=>pollRoboGo(true)));
+    actions.append(roboGoLink(run.name?'https://robogo.d-robotics.cc/train-job/detail/'+run.name:run.receipt));
+  }
+  if(!run&&roboGoStatus.otherStationTraining) {
+    const previous=roboGoStatus.otherStationTraining;
+    note.textContent=previous.runId?'另一实验已有原 Run '+previous.runId+'。请登记该任务继续。':
+      '另一实验的训练提交待确认。请在 RoboGO 找到原任务，再登记 Run。';
+    actions.append(button('登记原 Run',editRun,'primary'),roboGoLink(undefined));
+    return;
+  }
+  const elapsed=report?.resume.elapsedMinutes;
+  const insideWindow=elapsed>=plan.deadlines.submitStart&&elapsed<plan.deadlines.submitBy;
+  const canCheckSharedImage=insideWindow&&datasetReady&&roboGoStatus.profileConfigured&&
+    Boolean(report?.resume.blockers.training_image_unavailable)&&!report?.training.id;
+  if((report?.nextStep?.stageId==='train'||canCheckSharedImage)&&!roboGoStatus.uncertainTraining) {
+    if(roboGoStatus.connected&&roboGoStatus.profileConfigured) actions.append(button('核对并提交课程训练',prepareRoboGo,'primary'));
+    else {
+      actions.append(roboGoLink(undefined));
+      if(roboGoStatus.connected&&!roboGoStatus.profileConfigured) note.textContent='本组未配置课程训练模板。可在 RoboGO 网页提交一次，并在这里登记原 Run。';
+    }
+  }
+  if(roboGoStatus.uncertainTraining) {
+    note.textContent='上一笔提交结果仍待核对。请在 RoboGO 查找原任务并登记，工作台会查询该 Run。';
+    actions.append(roboGoLink(undefined));
+  }
+}
+async function readExternalTraining() {
+  try {
+    const response=await fetch('/training/receipt',{headers:{'X-Workshop-Session':key}});
+    const data=await response.json();
+    if(data.error==='training_receipt_task_unverified') throw new Error('请先登记本组原任务。回执须包含相同任务 ID，再读取训练与 PTQ。');
+    if(!response.ok) throw new Error(data.error==='training_receipt_unconfigured'?'实验还没有配置本组训练回执。已有 RoboGO Run 时，可记录平台上的原任务。':'训练与量化回执格式或绑定错误，请核对出处。');
+    const old=report.resume.run;
+    if(report.training.id&&old?.source!=='external') throw new Error('本组已有原 Run，请核对并继续更新原任务。');
+    const checkpoint=report.resume.evidence.completed_checkpoint;
+    if(checkpoint?.startsWith('sha256:')&&checkpoint!==data.evidence.completed_checkpoint) {
+      throw new Error('本次回执的权重与已记录的本组权重不一致，请核对来源。');
+    }
+    const id=report.training.id??'本组 RTX 训练 · '+data.checkpointSha256.slice(0,12);
+    trainingEvidence=data;
+    save({run:{id,source:'external',state:'artifact_ready',receipt:'训练与量化回执 sha256:'+data.receiptSha256,
+      ...(minute()!==undefined?{checkedAtMinute:minute()}:{} )},evidence:{...report.resume.evidence,
+        run_id:id,...data.evidence}},'已读取本组训练与量化回执。');
+  } catch(error) {notify(error.message);}
+}
+function editBlockers() {
+  const map={vision_device_transport_failed:'X5 连接失败',dataset_unconfirmed:'数据集待选',training_image_unavailable:'RoboGO 训练资源不可用',
+    devmachine_unavailable:'本组开发机或数据未就绪',
+    training_run_failed:'原训练任务失败',ptq_image_unavailable:'PTQ 资源不可用',course_runner_unavailable:'板端执行入口缺失',recovery_unconfirmed:'ISP 恢复待确认'};
+  openDialog('更新异常排查记录',Object.keys(guideSchema.properties.blockers.properties).map(k=>
+    field(k,map[k],{required:false,value:report.resume.blockers[k],placeholder:'填写当前情况；已解决则留空'})),
+  data=>save({blockers:Object.fromEntries(Object.entries(data).filter(([,v])=>v.trim()))}));
+}
+
+function loadPhotosIntoComparison(pair, readback) {
+  for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+  photos=Object.fromEntries(pair.map((file,index)=>[index?'candidate':'original',{file,url:URL.createObjectURL(file)}]));
+  comparisonReadback=readback&&{label:'候选独立 ISP 回读',hash:readback.hash};
+  resetBlindOrder();
+  render();
+}
+
+function renderComparison() {
+  const stage=viewedStage??report.nextStep?.stageId;
+  const visible=['gamma_demo','gamma_trial','blind','reproduce'].includes(stage)||Object.keys(photos).length>0;
+  $('comparison').hidden=!visible;
+  if (!visible) return;
+  const inBlindStage=stage==='blind';
+  const blind=inBlindStage&&!revealed;
+  const slots=blind&&blindOrder?blindOrder:['original','candidate'];
+  const slotLabels={original:'原始画面',candidate:'调整后的新图'};
+  const content=$('comparison-images');
+  const actions=$('comparison-actions');
+  const ready=Boolean(photos.original&&photos.candidate);
+  content.replaceChildren();actions.replaceChildren();
+  $('comparison-title').textContent=inBlindStage?'盲选对照 · 先看图再揭晓':'Gamma 实拍对照';
+  $('comparison-state').textContent=blind&&ready?'盲选中 · 标签已隐藏':inBlindStage&&revealed?'已揭晓前后':ready?'两张图已就绪':'等待放图';
+  $('comparison-state').className='status-tag'+(revealed||ready&&!blind?' ok':'');
+  $('comparison-help').textContent=blind&&ready?'两张图的顺序已随机打乱并隐藏标签。比较同一观察区域，选出更符合目标的一张并写理由，再揭晓前后。':
+    inBlindStage&&!ready?'放入调前、调后两张图后，系统会自动打乱顺序并隐藏标签，进入盲选。':
+    '放入同一场景的调前与调后实拍，可同步放大同一区域核对细节变化。';
+
+  if(inBlindStage&&!ready) {
+    const latest=ispPanel.latestBlindPair();
+    if(latest) {
+      actions.append(button('载入第 '+latest.round+' 轮 Gamma 实拍进入盲选',()=>{
+        loadPhotosIntoComparison(latest.pair,latest.readback);
+        notify('已载入第 '+latest.round+' 轮实拍并隐藏标签。');
+      },'primary'));
+    }
+  }
+
+  for (const [index,slot] of slots.entries()) {
+    const title=blind&&ready?`画面 ${index+1}`:(inBlindStage&&!ready?`待放图片 ${index+1}（${slotLabels[slot]}）`:slotLabels[slot]);
+    const figure=element('figure','','comparison-frame');
+    if (photos[slot]) {
+      const image=element('img');image.src=photos[slot].url;image.alt=title;figure.append(image);
+    } else figure.append(element('div','点击右侧按钮导入图片','comparison-placeholder'));
+    const caption=element('figcaption',title);
+    if (!blind||!ready) caption.append(button(photos[slot]?'更换':'添加图片',()=>{
+      photoSlot=slot;$('comparison-file').click();
+    },'plain'));
+    figure.append(caption);content.append(figure);
+  }
+  if(ready) actions.append(button('放大同一区域',()=>compareFrames(slots.map((slot,index)=>({
+    src:photos[slot].url,label:blind?`画面 ${index+1}`:slotLabels[slot],
+  }))),'ghost'));
+  if(ready&&!blind) {
+    if(comparisonReadback) {
+      const proof=element('details','','proof-details');
+      proof.append(element('summary','已关联 ISP 回读'),element('code',comparisonReadback.hash,'comparison-readback'));
+      actions.append(proof);
+    } else actions.append(element('small','当前图片未关联同次 ISP 回读。可从相机实验或板端回执重新打开配对实拍。','comparison-readback'));
+  }
+  // Allow recording blind selection whenever in blind view with both photos ready (never deadlock on earlier missing stages).
+  if (blind&&ready) {
+    actions.prepend(button('记录选择并揭晓',()=>openDialog('这两张图，你更偏好哪张？',[
+      field('choice','你更偏好的画面',{options:[['first','画面 1'],['second','画面 2'],['same','差异不明显']]}),
+      field('reason','观察区域和理由',{placeholder:'例如暗处轮廓更清楚，亮处细节还在',max:210}),
+    ],data=>{
+      const preference=data.choice==='same'?'差异不明显':slotLabels[blindOrder[data.choice==='first'?0:1]];
+      revealed=true;
+      save({evidence:{...report.resume.evidence,blind_review:preference+' · '+data.reason.trim()}},'已记录盲选。两张图的身份已揭晓。');
+    },'保存并揭晓'),'primary'));
+    actions.append(button('重新选图',()=>{
+      for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+      photos={};blindOrder=undefined;revealed=false;comparisonReadback=undefined;render();
+    },'plain'));
+  }
+}
+function resetBlindOrder() {
+  blindOrder=crypto.getRandomValues(new Uint8Array(1))[0]%2?['candidate','original']:['original','candidate'];
+  revealed=false;
+}
+function addCameraFiles(entries) {
+  const incoming=entries.filter(entry=>!attachedCameraEvidence.has(entry.frame.id));
+  if(files.length+incoming.length>32||files.reduce((total,file)=>total+file.size,0)+incoming.reduce((total,entry)=>total+entry.file.size,0)>128*1024*1024) {
+    const error=new Error('成果包最多保存 32 个文件，合计 128 MB。');notify(error.message);throw error;
+  }
+  for(const entry of incoming) {
+    files.push(entry.file);
+    attachedCameraEvidence.set(entry.frame.id,entry);
+  }
+}
+$('comparison-file').onchange=event=>{
+  const file=event.target.files[0];event.target.value='';
+  if (!file||!photoSlot) return;
+  const prior=photos[photoSlot];
+  const priorIsArchived=prior&&[...attachedCameraEvidence.values()].some(entry=>entry.file===prior.file);
+  const retained=prior&&!priorIsArchived?files.filter(item=>item!==prior.file):files;
+  if (!['image/png','image/jpeg','image/webp'].includes(file.type)||retained.length>=32||retained.reduce((n,f)=>n+f.size,0)+file.size>128*1024*1024) {
+    notify('请选择 PNG、JPG 或 WebP 图片。成果包最多 32 个文件、128 MB。');return;
+  }
+  if (prior) URL.revokeObjectURL(prior.url);
+  photos[photoSlot]={file,url:URL.createObjectURL(file)};
+  files=[...retained,file];
+  comparisonReadback=undefined;
+  resetBlindOrder();
+  render();
+};
+function renderDetection() {
+  const path=report.routing.selected;
+  const evidence=report.resume.evidence;
+  const own=path==='A';
+  const stage=report.nextStep?.stageId;
+  const prefix=own?'':'preset_';
+  const runtime=prefix+'inference_result';
+  const target=prefix+'target_result';
+  const visible=['live','preset_deploy'].includes(stage)||(path==='A'||path==='B')&&Boolean(evidence[runtime]);
+  $('detection').hidden=!visible;
+  if (!visible) return;
+  $('detection-summary').replaceChildren(...[[path+' · '+(own?'本组':'预置'),'模型来源'],
+    [evidence[runtime]??'待回执','推理是否运行'],[evidence[target]??'待观察','目标是否检出']].map(([value,label])=>{
+    const card=element('div');card.append(element('span',label),element('strong',value));return card;
+  }));
+  const fields=own?['board_model_hash','tuning_in_detection_pipeline','fresh_frames','live_detections']:
+    ['preset_board_model_hash','preset_stream_isp','preset_live_frame','preset_live_detections'];
+  $('detection-evidence').replaceChildren(...fields.map(item=>element('li',`${labels[item]} · ${evidence[item]??'等待本轮回执'}`)));
+  if(evidence[target]&&evidence[target]!=='未验证'&&evidence.misses_false_positives) {
+    $('detection-evidence').append(element('li','现场观察 · '+evidence.misses_false_positives));
+  }
+  const proof=boardProof?.path===path?boardProof:undefined;
+  const frame=proof?.receipt.latestDetection;
+  const validFrame=frame&&proof.fileNames.includes('板端-'+frame.file);
+  $('detection-actions').replaceChildren(...(validFrame?
+    [button('记录本帧目标结果',()=>openDialog('记录本帧目标结果',[
+      element('p','核对已留证的板端帧 · SDK '+frame.sdkTimestampNs),
+      field('label','观察类别',{options:[['','请选择观察类别'],['park','park'],['qrcode','qrcode'],['obstacle','obstacle']]}),
+      field('answer','目标是否检出',{options:[['未验证','未验证'],['检出','检出'],['未检出','未检出']]}),
+      field('note','观察依据',{max:180,placeholder:'例如目标完整入镜，框覆盖了目标'}),
+    ],({label,answer,note})=>{
+      if(boardProof!==proof||report.routing.selected!==path) {
+        notify('板端回执已变，请打开当前实拍后记录。');throw new Error('board_receipt_changed');
+      }
+      save({evidence:{...report.resume.evidence,[target]:answer,
+        misses_false_positives:label+' · SDK '+frame.sdkTimestampNs+' · '+note.trim()}},'已保存目标判定');
+    }),'primary')]:evidence[runtime]?
+    [button('复核检测结果',()=>editEvidence('本次检测结果',[runtime,target,'misses_false_positives']),'plain')]:[]));
+}
+
+function renderRoutes() {
+  const area=$('route');
+  const banner=$('route-ready-banner');
+  area.replaceChildren();
+  const modulePreview=viewedStage==='deploy';
+  const canChoose=report.routing.eligible||report.nextStep?.stageId==='route';
+  const isRouteContext=modulePreview||(!viewedStage&&(
+    report.nextStep?.stageId==='route'||
+    (Boolean(report.routing.selected)&&['deploy','live','preset_deploy','demo','restore','deliver'].includes(report.nextStep?.stageId))
+  ));
+
+  // If routing is open by clock, never inject A/B/C cards into unrelated earlier steps; show a dedicated banner instead.
+  const showBanner=!practiceReturnUrl&&!isRouteContext&&canChoose&&!report.routing.selected;
+  banner.hidden=!showBanner;
+  if(showBanner) {
+    const rec=report.routing.choices.find(item=>item.id===report.routing.recommended);
+    $('route-ready-title').textContent='已到 '+formatted(report.routing.decisionAt)+' 分流时间';
+    $('route-ready-detail').textContent='当前建议路径：'+rec.id+' · '+rec.name+'。可先补完当前步骤，或直接前往选择部署路径。';
+  }
+  if (!isRouteContext) return;
+  if (!canChoose) area.append(element('p','课堂分流在 '+formatted(report.routing.decisionAt)+' 开放。可以先了解各路径需要的模型和设备。','action-copy'));
+  const chosen=report.routing.choices.find(path=>path.id===report.routing.selected);
+  const chooser=report.nextStep?.stageId==='route'||!chosen||modulePreview?area:element('details','','proof-details route-review');
+  if(chooser!==area) {
+    chooser.open=routeExpanded;
+    chooser.ontoggle=()=>{if(chooser.isConnected) routeExpanded=chooser.open;};
+    chooser.append(element('summary','已选 '+chosen.id+' · '+chosen.name+' · 查看其他路径'));
+    area.append(chooser);
+  }
+  const group=element('div','','routes');
+  for(const p of report.routing.choices) {
+    const active=report.routing.selected===p.id;
+    const box=button('',()=>{
+      routeExpanded=false;
+      save({path:p.id},'已选择 '+p.id+' 路径');
+    },'');
+    box.className='route-card'+(active?' active':'');
+    box.disabled=!canChoose||!p.available;
+    box.setAttribute('aria-pressed',String(active));
+    box.append(element('strong',p.id+' · '+p.name),element('small',p.description),
+      element('small',p.reason));
+    if(active) box.append(element('span','已选择','status-tag ok'));
+    else if(canChoose&&report.routing.recommended===p.id) box.append(element('span','当前建议','status-tag'));
+    else if(!canChoose||!p.available) box.append(element('span',!canChoose?'未到时间':'条件未齐','status-tag'));
+    group.append(box);
+  }
+  chooser.append(group);
+  if(canChoose) chooser.append(backupButton());
+}
+$('route-ready-open').onclick=()=>selectStage('deploy');
+
+function backupButton() {
+  return button('登记预置模型或演示',()=>editEvidence('登记备用来源',['preset_model','demo_reference'],false));
+}
+function selectStage(id) {
+  viewedStage=id;
+  const example=$('calibration-demo');
+  if(id==='formats'&&!example.dataset.visited) {
+    example.open=true;
+    example.dataset.visited='true';
+  }
+  renderWorkspace();
+  renderTimeline();
+  renderStep();
+  renderComparison();
+  preflightPanel.render();
+  calibrationPanel.syncBinding();
+  renderToolTabs();
+  const title=$('step-title');
+  if(!wide.matches) {
+    timelineDetails.open=false;
+    title.tabIndex=-1;
+    title.focus({preventScroll:true});
+  }
+  const bounds=title.getBoundingClientRect();
+  if(!wide.matches||bounds.top<0||bounds.bottom>innerHeight) title.scrollIntoView({block:'start'});
+}
+function viewedStep() {
+  const id={deploy:'route',wait_run:'check_run'}[viewedStage]??viewedStage;
+  const {title,ask,tool,actions,fields}=classroomStep(plan,id,state.startClock);
+  return {stageId:id,title,instruction:ask,tool,actions,entry:stepEntries[id],
+    requiredEvidence:fields.map(item=>({key:item,label:labels[item]}))};
+}
+function renderTimeline() {
+  const mainList=$('timeline');
+  const parallelList=$('timeline-parallel');
+  const allVisible=report.stages.filter(stage=>stages.has(stage.id));
+  const mainStages=allVisible.filter(stage=>mainStageIds.has(stage.id)).sort((a,b)=>a.start-b.start);
+  const parallelStages=allVisible.filter(stage=>parallelStageIds.has(stage.id)).sort((a,b)=>a.start-b.start);
+  const current=allVisible.find(stage=>stage.status==='current');
+  const selected=viewedStage??current?.id;
+  const completedMain=mainStages.filter(stage=>stage.status==='evidence_recorded').length;
+  $('timeline-progress').textContent=`${completedMain} / ${mainStages.length}`;
+  $('timeline-bar-fill').style.setProperty('--progress',Math.round(completedMain/Math.max(1,mainStages.length)*100)+'%');
+  $('timeline-parallel-wrap').hidden=!parallelStages.length;
+
+  function renderList(listNode, items) {
+    for(const {id,topic,start,end,status} of items) {
+      if(!timelineItems.has(id)) {
+        const row=element('li');
+        const control=button('',()=>{
+          const recommended=report.stages.some(stage=>stage.id===id&&stage.status==='current');
+          selectStage(recommended?undefined:id);
+        },'');
+        control.className='stage-button';
+        control.setAttribute('aria-controls','classroom-step');
+        const marker=element('span','','marker');
+        marker.setAttribute('aria-hidden','true');
+        const copy=element('span'),time=element('span','','stage-time');
+        copy.append(element('span',topic,'stage-name'),time);
+        control.append(marker,copy);
+        row.append(control);
+        listNode.append(row);
+        timelineItems.set(id,{row,control,time});
+      }
+      const {row,control,time}=timelineItems.get(id);
+      row.className='state-'+status;
+      if(id===selected) control.setAttribute('aria-current','location');
+      else control.removeAttribute('aria-current');
+      time.textContent=formatted(start)+'–'+formatted(end)+
+        (status==='current'?' · 当前建议':status==='evidence_recorded'?' · 已完成':status==='blocked'?' · 待处理':'');
+    }
+  }
+  renderList(mainList,mainStages);
+  renderList(parallelList,parallelStages);
+}
+function renderStep() {
+  const browsing=Boolean(viewedStage);
+  const next=browsing?viewedStep():report.nextStep;
+  const localized=next?classroomStep(plan,next.stageId,state.startClock):null;
+  const displayTitle=browsing?next.title:
+    (next?.stageId==='await_route'?localized.title:next?.title)??(report.completion.lessonEvidenceComplete?'本实验记录已齐备':'当前记录可交接');
+  const displayHelp=browsing?next.instruction:
+    (next?.stageId==='break'||next?.stageId==='await_route'?localized.ask:next?.instruction)??'查看成果包和未完成事项，保留本组的实际记录。';
+  $('step-context').textContent=browsing?'自由查看 · '+stages.get(viewedStage).topic:'当前建议步骤';
+  $('step-title').textContent=displayTitle;
+  $('step-help').textContent=displayHelp;
+  $('step-tag').hidden=false;
+  $('step-tag').textContent=browsing?'自由查看':next?.kind==='resolve_blocker'?'需要处理':next?.kind==='recovery'?'先恢复设备':next?.kind==='select_path'?'等待选择':next?'进行中':'本轮结果';
+  $('step-tag').className='status-tag'+(!browsing&&['resolve_blocker','recovery'].includes(next?.kind)?' blocked':'');
+  $('step-back-recommended').hidden=!browsing;
+  $('step-tools').hidden=!next?.tool;
+  $('tool-chain').textContent=next?.tool??'';
+  const slot=$('step-form'), footer=$('step-footer');
+  slot.replaceChildren(); footer.replaceChildren();
+  const instructions=browsing||next?.kind==='action'?next.actions??steps[next.stageId]?.actions:undefined;
+  if (instructions) {
+    const list=element('ol','','action-checklist');
+    for (const item of instructions) list.append(element('li',item));
+    slot.append(list);
+  }
+  if(next?.requiredEvidence.length) {
+    const ul=element('ul','','review-list');
+    for(const row of next.requiredEvidence) {
+      const label=direct&&row.key==='run_id'?'本组开发机任务 ID 或已核实的训练记录':row.label;
+      const recorded=Boolean(report.resume.evidence[row.key]);
+      ul.append(element('li',label+(recorded?' ✓':'')));
+    }
+    slot.append(element('div','本步需要完成','route-heading'),ul);
+    // Allow direct recording both in suggested mode AND when browsing a stage from the timeline.
+    if(!next.actions&&!['gamma_demo','gamma_trial'].includes(next.stageId)) {
+      const actionVerb=next.stageId==='intro'?'写下我的观察目标':'填写本步记录';
+      footer.append(button(actionVerb,()=>editEvidence(next.title,next.requiredEvidence.map(x=>x.key)),next.entry?'ghost':'primary'));
+    }
+  }
+  if(browsing) {
+    if(['train','check_run','break'].includes(next.stageId)) {
+      footer.append(button(direct?'记录原任务':'记录 RoboGO Run',editRun,'ghost'));
+    }
+    renderRoutes();
+    return;
+  }
+  if(next?.entry&&!$('step-workspace').contains($(next.entry.section))) {
+    footer.prepend(button(next.entry.label,()=>showPanel(next.entry.section),'plain'));
+  }
+  if(next?.stageId==='connect'&&report.resume.camera) footer.append(button('定位原始 ISP',()=>showPanel('camera-isp'),'plain'));
+  if(next?.stageId==='baseline'&&next.requiredEvidence.some(x=>x.key==='baseline_raw')) {
+    footer.append(button('登记 RAW 实采受阻',()=>editEvidence('记录 RAW 样例和实采缺口',['baseline_raw_sample']),'plain'));
+  }
+  if(['data','check_run','train','break'].includes(next?.stageId)) {
+    if(!direct) footer.append(roboGoLink(report.training.source==='robogo'?report.training.receipt:undefined));
+    if(!direct||next.stageId!=='data') footer.append(button(direct?'记录原任务':'记录 RoboGO Run',editRun,next.stageId==='check_run'?'primary':'ghost'));
+  }
+  if(['data','train'].includes(next?.stageId)&&!report.training.id&&!roboGoStatus.uncertainTraining) {
+    footer.append(button(direct?'入口未就绪，先做 ISP':'跳过本组训练',()=>openDialog('先继续相机与 ISP',[
+      element('p','继续相机和 ISP 步骤。到分流时，可使用课程预置模型或记录讲师演示。'),
+    ],()=>save({blockers:{[direct?'devmachine_unavailable':'training_image_unavailable']:'本组暂缓启动训练，分流时按实际产物选择。'}},
+      '已跳过训练，继续当前课堂步骤'),'跳过训练'),'plain'));
+  }
+  if(next?.stageId==='await_route') footer.append(backupButton());
+  if(['resolve_blocker','recovery'].includes(next?.kind)) footer.append(button('更新异常记录',editBlockers,'primary'));
+  if(next && next.stageId!=='route') footer.append(button('复制给 Studio 助手',async()=>{
+    try {await navigator.clipboard.writeText(displayHelp+(next.tool?'\n优先使用实际可用的工具：'+next.tool:'')+'\n请给出本组真实回执。');notify('已复制本步指令');}
+    catch {notify('无法访问剪贴板，可选中文案复制。');}
+  },'plain'));
+  renderRoutes();
+}
+$('step-back-recommended').onclick=()=>{
+  selectStage(undefined);
+  $('step-title').tabIndex=-1;
+  $('step-title').focus({preventScroll:true});
+};
+
+function renderWorkspace() {
+  const next=viewedStage?viewedStep():report.nextStep;
+  const primary=$('step-workspace');
+  const tools=$('tool-panels');
+  const selected=[...(activePanels[next?.stageId]??(next?.entry?[next.entry.section]:next?[]:['delivery']))];
+  if(viewedStage==='deploy') selected.push('training','board');
+  if(next?.stageId==='formats') selected.unshift('calibration-demo','calibration-workbench','isp-demo');
+  if(viewedStage==='break') selected.push('training');
+  if(next?.stageId==='connect'&&report.resume.camera) selected.push('camera-capture','camera-isp');
+  if(selected.includes('camera-capture')&&!report.resume.camera) selected.unshift('camera');
+  const uniqueSelected=[...new Set(selected)];
+  for(const panel of toolPanels) {
+    if(uniqueSelected.includes(panel.id)) {
+      delete panel.dataset.tabHidden;
+      continue;
+    }
+    const following=toolPanels.slice(toolPanels.indexOf(panel)+1).find(item=>item.parentElement===tools);
+    if(panel.parentElement!==tools) tools.insertBefore(panel,following??null);
+  }
+  for(const [index,id] of uniqueSelected.entries()) {
+    const panel=$(id);
+    if(panel&&primary.children[index]!==panel) primary.insertBefore(panel,primary.children[index]??null);
+  }
+  primary.classList.toggle('connect-panels',next?.stageId==='connect');
+  $('isp-title').textContent=next?.stageId==='connect'?'保存期初 ISP':'ISP 调参 · 两轮 Gamma 与单项练习';
+  renderToolTabs();
+}
+function renderParallelTraining() {
+  const training=report?.training;
+  if(!training) return;
+  const elapsed=report.resume.elapsedMinutes;
+  const panel=$('parallel-training');
+  panel.hidden=Boolean(practiceReturnUrl)||!training.id||!['submitted','queued','running'].includes(training.state);
+  if(panel.hidden) return;
+  $('parallel-training-title').textContent=(training.id?'RoboGO 原 Run':'RoboGO 训练')+' · '+(runStatus[training.state]??'待核对');
+  if(training.source==='external') $('parallel-training-title').textContent=(direct?'本组开发机任务':'本组外部训练')+' · '+(runStatus[training.state]??'待核对');
+  const last=training.checkedAtMinute===undefined?'': '最近核对 '+formatted(training.checkedAtMinute);
+  const cutoff=elapsed>=training.deployAt?'已到分流时间':'部署分流 '+formatted(training.deployAt);
+  $('parallel-training-detail').textContent=[roboGoNote||last,cutoff].filter(Boolean).join(' · ');
+  $('parallel-training-open').textContent=training.id?'查看训练与量化':'查看训练条件';
+  $('parallel-training-isp').hidden=!(training.id&&['submitted','queued','running'].includes(training.state));
+}
+function renderDeliveryChecklist() {
+  if(!report) return;
+  const summary=ispPanel.evidenceIndex();
+  const path=report.routing.selected;
+  const {evidence}=report.resume;
+  const target=path==='B'?evidence.preset_target_result:evidence.target_result;
+  const model=path==='B'?presetModelHash(evidence.preset_model):normalizedModelHash(evidence.x5_model_hash);
+  const currentProof=Boolean(model&&boardProof?.receipt.modelSha256===model&&
+    (path==='A'||path==='B')&&boardProof.path===path);
+  const demoRecorded=Boolean(path==='C'&&evidence.demo_reference);
+  const demoWithoutDevice=Boolean(path==='C'&&!evidence.original_snapshot&&evidence.device_unused);
+  const restored=summary.restored||Boolean(evidence.restoration_and_release)||demoWithoutDevice;
+  const rows=[
+    ...(path!=='C'||evidence.original_snapshot||summary.rounds?[['两轮 Gamma 实拍与回读',summary.rounds===2,summary.rounds+' / 2 轮已齐备',
+      summary.rounds<2?button('去 ISP 面板',()=>showPanel('camera-isp'),'plain'):null]]:[]),
+    [path==='C'?'讲师演示':'板端检测',demoRecorded||Boolean(currentProof&&target&&target!=='未验证'),path==='C'?
+      (demoRecorded?'已记录演示来源':'等待演示来源'):currentProof?
+        (target&&target!=='未验证'?target:'已有板端回执，待记录目标判定'):'等待本组板端回执',null],
+    ['期初 ISP 恢复与停流',restored,
+      summary.restored?'独立回读一致，已停止采流':evidence.restoration_and_release?'已登记恢复回执':
+        demoWithoutDevice?'已记录本组未启用设备':'等待恢复与停流',
+      !restored?button('去恢复并停流',()=>showPanel('camera-isp'),'plain'):null],
+  ];
+  $('delivery-checklist').replaceChildren(...rows.map(([title,complete,detail,action])=>{
+    const row=element('li');
+    const right=element('div','','delivery-checklist-right');
+    right.append(element('span',detail,complete?'evidence-ready':''));
+    if(action) right.append(action);
+    row.append(element('strong',title),right);
+    return row;
+  }));
+}
+function removeAttachment(index) {
+  const removed=files[index];
+  if(!removed) return;
+  files=files.filter((_,i)=>i!==index);
+  for(const [frameId,entry] of attachedCameraEvidence.entries()) {
+    if(entry.file===removed) attachedCameraEvidence.delete(frameId);
+  }
+  render();
+  notify('已移除附件：'+removed.name);
+}
+function render() {
+  report=derive();
+  const current=minute();
+  lastMinute=current;
+  $('clock-value').textContent=current===undefined?'未开始':(state.manual?'固定 · ':'')+formatted(current);
+  $('clock-meta').textContent='课堂进度 · '+(state.startClock||plan.referenceStart)+' 开场';
+  $('start').textContent=state.anchor!==null?'计时中':state.manual?'恢复计时':current===undefined?'开始计时':'继续计时';
+  $('start').disabled=state.anchor!==null;
+  renderWorkspace();
+  renderTimeline();
+  renderStep();
+  renderEntryChoice();
+  if(!practiceReturnUrl) {
+    cameraPanel.render();
+    calibrationPanel.syncBinding();
+    preflightPanel.syncBinding();
+    ispPanel.syncBinding();
+    capturePanel.syncBinding();
+    renderComparison();
+    renderDetection();
+    boardPanel.syncModel();boardPanel.render();
+    renderToolTabs();
+  }
+  $('training-state').textContent=direct&&report.training.state==='not_submitted'?'待启动':runStatus[report.training.state]??'待检查';
+  $('training-state').className='status-tag'+(['failed','missed'].includes(report.training.state)?' blocked':report.training.state==='artifact_ready'?' ok':'');
+  $('training-help').textContent=report.training.instruction;
+  $('run-edit').textContent=report.training.id?'更新原任务状态':direct?'登记已有任务':'记录已有 Run';
+  const training=$('training-detail');
+  training.replaceChildren();
+  if(report.training.id) training.append(element('span',(report.training.source==='external'?'外部训练':report.training.source==='robogo'?'RoboGO 原 Run':'来源待核对')+' · '+report.training.id,'run-ref'),
+    button('补充模型与 PTQ 回执',()=>editEvidence('补充本人模型与 PTQ',steps.quantize.fields,false),'plain'));
+  if(report.resume.run?.modelSha256) training.append(element('p','原 Run 的 X5 INT8 SHA-256 · '+report.resume.run.modelSha256,'run-ref'));
+  if(trainingEvidence?.modelSha256&&report.resume.evidence.x5_model_hash==='sha256:'+trainingEvidence.modelSha256) {
+    training.append(element('p',`${trainingEvidence.dataset} · ${trainingEvidence.device} · ${trainingEvidence.epochs}/${trainingEvidence.requestedEpochs} 轮`,'last-checked'));
+  }
+  if(report.training.checkedAtMinute!==undefined) training.append(element('small','最近核对 · '+formatted(report.training.checkedAtMinute),'last-checked'));
+  if(report.training.etaMinute!==undefined) training.append(element('small','预计完成 · '+formatted(report.training.etaMinute),'last-checked'));
+  const preflight=$('training-preflight');
+  const cutoff=formatted(plan.deadlines.deployAt);
+  const checkpoint=formatted(plan.deadlines.runCheckpoint);
+  const preflightMessages={due:checkpoint+' 预检到点，请核对原任务，记录状态和预计完成时间。可以接着做当前 ISP。',
+    checked:'已记录 '+checkpoint+' 预查。继续本组 ISP，'+cutoff+' 开放分流。',
+    prepare_backup:'本组产物预计赶不上 '+cutoff+'，或原任务未受理／失败。现在登记预置模型或讲师演示。'};
+  preflight.hidden=!report.training.preflight;
+  preflight.replaceChildren();
+  if(!preflight.hidden) {
+    const actions=element('div','','button-row');
+    if(report.training.id) {
+      if(!direct||report.training.source==='robogo') actions.append(roboGoLink(report.training.receipt,'plain'));
+      actions.append(button('更新原任务状态',editRun));
+    }
+    if(report.training.preflight==='prepare_backup') actions.append(backupButton());
+    preflight.append(element('p',preflightMessages[report.training.preflight]),actions);
+  }
+  const {submitStart,submitBy,checkpointAt,deployAt}=report.training;
+  $('milestones').replaceChildren(...[[formatted(submitStart)+'–'+formatted(submitBy),direct?'启动一次':'分批提交'],
+    [formatted(checkpointAt),'助教预检'],[formatted(deployAt),'分流与部署']].map(([time,label])=>{
+    const entry=element('div');entry.append(element('strong',time),element('span',label));return entry;
+  }));
+  $('evidence-count').textContent=Object.keys(report.resume.evidence).length+' 项记录';
+  $('delivery-help').textContent=report.completion.lessonEvidenceComplete
+    ?'所有课堂核心记录已齐备，下载 ZIP 成果包并解压核对即可。'
+    :'可随时导出当前进度与附件，未完成的环节会在手册中标明。';
+  const assets=$('attachments');
+  assets.replaceChildren(...files.map((file,index)=>{
+    const item=element('li','','attachment-item');
+    item.append(element('span',file.name+' · '+Math.max(1,Math.round(file.size/1024))+' KB'),
+      button('移除',()=>removeAttachment(index),'plain'));
+    return item;
+  }));
+  const review=$('review');
+  const summary=element('ul','','review-list');
+  for(const [k,v] of Object.entries(report.resume.evidence)) summary.append(element('li',labels[k]+' · '+v));
+  review.replaceChildren(button('更新异常排查记录',editBlockers),summary.childElementCount?summary:element('p','暂未填写课堂记录。','action-copy'));
+  renderRoboGo();
+  renderParallelTraining();
+  renderDeliveryChecklist();
+}
+$('parallel-training-open').onclick=()=>showPanel('training');
+$('parallel-training-isp').onclick=()=>showPanel(report.resume.camera?'camera-isp':'camera');
+$('run-edit').onclick=editRun;
+$('read-training').onclick=readExternalTraining;
+$('start').onclick=()=>{
+  if(importingProgress||state.anchor!==null) return;
+  const elapsed=minute()??0;
+  state.anchor=Date.now()-elapsed*60000;
+  state.manual=false;
+  save({elapsedMinutes:elapsed},elapsed?'已恢复课堂实时计时':'课堂计时已开始');
+};
+$('clock-config').onclick=()=>{
+  const startField=field('startClock','本场实际开场时刻（如上午 09:30、下午 14:00）',{type:'time',value:state.startClock||plan.referenceStart,required:true});
+  const stageField=field('stagePreset','按环节快速定位（可选）',{value:'',required:false,options:[
+    ['','保持下方分钟数'],
+    ...plan.schedule.map(s=>[String(s.start),`${formatted(s.start)} · ${s.topic}（第 ${s.start} 分钟）`]),
+  ]});
+  const minuteField=field('minute','开场后经过的分钟（0–180）',{type:'number',max:180,value:minute()??0});
+  const modeField=field('mode','计时方式',{value:state.manual?'rehearsal':'live',options:[
+    ['live','从当前进度继续实时计时（推荐）'],
+    ['rehearsal','固定在此刻用于彩排演示（暂停走时）'],
+  ]});
+  stageField.querySelector('select').onchange=event=>{
+    if(event.currentTarget.value!=='') minuteField.querySelector('input').value=event.currentTarget.value;
+  };
+  openDialog('校准课堂时间与开场时刻',[startField,stageField,minuteField,modeField],data=>{
+    if(importingProgress) return;
+    const n=Math.max(0,Math.min(180,Number(data.minute)));
+    const nextStart=/^\d{1,2}:\d{2}$/.test(data.startClock)?data.startClock:plan.referenceStart;
+    state.startClock=nextStart===plan.referenceStart?null:nextStart;
+    const run=report.resume.run;
+    const adjusted=run?.checkedAtMinute!==undefined && run.checkedAtMinute>n
+      ?Object.fromEntries(Object.entries(run).filter(([prop])=>prop!=='checkedAtMinute')):run;
+    if(data.mode==='rehearsal') {
+      state.anchor=null;state.manual=true;
+    } else {
+      state.anchor=Date.now()-n*60000;state.manual=false;
+    }
+    save({elapsedMinutes:n,...(adjusted?{run:adjusted}:{})},data.mode==='rehearsal'?'已固定到彩排时刻':'已校准课堂时间并继续计时');
+  },'应用时间');
+};
+$('import').onclick=()=>$('progress-file').click();
+$('progress-file').onchange=async event=>{
+  const file=event.target.files[0];event.target.value='';
+  if(importingProgress||!file) return;
+  if(file.size>1024*1024) {notify('请选择小于 1 MB 的进度 JSON。');return;}
+  const control=$('import');
+  importingProgress=true;
+  control.disabled=true;
+  control.textContent='正在导入…';
+  updates++;
+  try {
+    let proposed;
+    try {
+      const input=JSON.parse(await file.text());
+      proposed=guideCourse(plan,input.resume??input).resume;
+    } catch {
+      notify('无法读取进度。请选择工作台导出的进度 JSON 或工具的原始 JSON。');
+      return;
+    }
+    await updateQueue;
+    const accepted=await writeSession(proposed,[],true,AbortSignal.timeout(10000));
+    if(!accepted.resume||!Number.isInteger(accepted.revision)||accepted.revision<sessionRevision) {
+      throw new Error('session_update_unconfirmed');
+    }
+    state={resume:accepted.resume,anchor:null,manual:accepted.resume.elapsedMinutes!==undefined,startClock:state.startClock};
+    files=[];
+    attachedCameraEvidence.clear();
+    trainingEvidence=undefined;boardProof=undefined;
+    for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
+    photos={};blindOrder=undefined;revealed=false;comparisonReadback=undefined;
+    applySession(accepted);
+    notify('已导入实验进度');
+  } catch(error) {
+    const guidance={
+      camera_capture_busy:'请先在原实验完成采集、检测或 ISP 恢复，再导入其他相机的进度。',
+      run_receipt_mismatch:'导入文件里的 Run 与当前实验的原训练任务不一致。请选用当前实验的进度文件。',
+      station_inactive:'请打开当前实验，再导入进度。',
+      route_not_open:'导入的分流路径与当前课堂时间不符。请核对课程配置。',
+      practice_hardware_unavailable:'请回到课堂实验导入带设备或训练记录的进度。',
+    };
+    notify(guidance[error.message]?'进度未导入。原实验已保留。'+guidance[error.message]:
+      '暂时无法确认进度导入结果。此窗口保留了原进度，请刷新核对后再试。');
+  } finally {
+    updates--;
+    importingProgress=false;
+    control.disabled=false;
+    control.textContent='导入进度';
+    cameraPanel.syncBinding();
+  }
+};
+function download(blob,name) {
+  const url=URL.createObjectURL(blob);
+  const a=element('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+$('resume').onclick=()=>download(new Blob([JSON.stringify({resume:report.resume},null,2)],{type:'application/json'}),'视觉-Pipeline-接续进度.json');
+$('attach').onclick=()=>$('evidence-file').click();
+$('evidence-file').onchange=event=>{
+  const next=[...files,...event.target.files];event.target.value='';
+  if(next.length>32||next.reduce((n,f)=>n+f.size,0)>128*1024*1024) {notify('成果包最多添加 32 个文件，总大小 128 MB。');return;}
+  files=next;render();
+};
+$('export').onclick=async()=>{
+  const pending=$('export');pending.disabled=true;
+  const snapshot=report;
+  const comparison=photos.original&&photos.candidate?{...photos,readback:comparisonReadback}:undefined;
+  const encode=s=>new TextEncoder().encode(s);
+  try {
+    const ispEvidence=await ispPanel.evidence();
+    const capturedFiles=[...files,...(ispEvidence?.files??[])];
+    const artifacts=[],entries=[];
+    for(const [i,file] of capturedFiles.entries()) {
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      const safe=file.name.replace(/[^\p{L}\p{N}. _-]/gu,'_').replace(/^\.+/,'').slice(-96)||'evidence';
+      const path='attachments/'+(i+1)+'-'+safe;
+      const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+      artifacts.push({path,bytes:bytes.length,sha256});
+      entries.push([path,bytes]);
+    }
+    const cameraEvidence=[...attachedCameraEvidence.values()].map(entry=>({experimentId:entry.experimentId,frame:entry.frame,
+      ...(entry.readback?{readback:entry.readback}:{})}));
+    const meta={schema:'rdk.vision-workshop-delivery.v1',exportedAt:new Date().toISOString(),generatedFrom:practiceReturnUrl?'classroom_practice':'learner_record',clockMode:state.manual?'rehearsal':'observed_or_unstarted',
+      path:snapshot.routing.selected,completion:snapshot.completion,artifacts,resume:snapshot.resume};
+    const cameraPreflight=preflightPanel.receipt();
+    if(cameraPreflight) meta.cameraPreflight=cameraPreflight;
+    if(ispEvidence) meta.ispSession=ispEvidence.receipt;
+    if(cameraEvidence.length) meta.cameraEvidence=cameraEvidence;
+    if(trainingEvidence?.modelSha256&&snapshot.resume.evidence.x5_model_hash==='sha256:'+trainingEvidence.modelSha256) meta.trainingEvidence=trainingEvidence;
+    if(boardProof) meta.boardEvidence=boardProof.receipt;
+    if(comparison) {
+      const findPhoto=photo=>artifacts[capturedFiles.indexOf(photo.file)]?.path??artifacts.find(item=>item.sha256===photo.sha256)?.path;
+      const original=findPhoto(comparison.original);
+      const candidate=findPhoto(comparison.candidate);
+      if(original&&candidate) meta.gammaComparison={original,candidate,readback:comparison.readback??null};
+    }
+    const notes=['# 视觉 Pipeline 个人手册','','完成路径 · '+(meta.path??'待选择'),
+      '课程记录 · '+(snapshot.completion.lessonEvidenceComplete?'本组出具了所需回执':'还有待完成项'),
+      '实际附件 · '+artifacts.length,'','## Gamma 两轮记录','',
+      ...(meta.ispSession?.rounds??[]).map(round=>'- 第 '+round.number+' 轮 · '+(round.goal??'旧版记录')+' · '+
+        (round.decision?(round.decision.choice==='keep'?'保留调整':'恢复原值')+' · '+round.decision.reason:'待记录取舍')),
+      ...(meta.ispSession?.adjustments?.length?['','## 学员单项 ISP 实验','',
+        ...meta.ispSession.adjustments.map(item=>'- 第 '+item.number+' 次 · '+item.label+' · '+
+          (item.after?item.beforeValue+' → '+item.afterValue+' '+item.unit:'实拍或回读待补')+' · '+
+          (item.decision?(item.decision.choice==='keep'?'保留':'恢复')+'：'+item.decision.reason:'取舍待记录')+
+          (item.restorationReadback?' · 恢复已回读':''))]:[]),
+      ...(meta.ispSession?.exposure?.after?['','## 讲师现场曝光对照','',
+        '- 曝光时间 · '+(meta.ispSession.exposure.beforeUs/1000).toFixed(3)+' ms → '+(meta.ispSession.exposure.afterUs/1000).toFixed(3)+' ms',
+        '- 模拟增益 · '+meta.ispSession.exposure.gain.toFixed(3)+'×',
+        '- 期初 ISP · '+(meta.ispSession.exposure.restorationReadback?'回读已核对':'待恢复核对')]:[]),
+      '','## 已有回执','',
+      ...Object.entries(snapshot.resume.evidence).map(([k,v])=>'- '+labels[k]+'：'+v),
+      '','## 待完成与阻塞','',...snapshot.completion.unfinished.map(v=>'- '+v),
+      ...Object.values(snapshot.resume.blockers).map(v=>'- '+v),
+      ...(snapshot.nextStep?['- 下一步：'+snapshot.nextStep.instruction]:[]),''];
+    download(storedZip([['manifest.json',encode(JSON.stringify(meta,null,2))],
+      ['resume.json',encode(JSON.stringify({resume:snapshot.resume},null,2))],
+      ['handbook.md',encode(notes.join('\n'))],...entries]),practiceReturnUrl?'视觉-Pipeline-练习成果.zip':'视觉-Pipeline-个人成果.zip');
+    notify('已生成成果包。请打开 ZIP 核对文件。');
+  } catch {notify('成果包生成失败，请检查附件。');}
+  finally {pending.disabled=false;}
+};
+if(practiceReturnUrl) {
+  document.body.classList.add('is-practice');
+  $('practice-content').hidden=false;
+  const gamma=$('practice-gamma'), note=$('practice-observation');
+  const draftKey=storageKey+':observation:course-gamma';
+  const update=()=>{
+    const value=Number(gamma.value);
+    $('practice-gamma-value').value=value.toFixed(2);
+    $('practice-candidate-caption').textContent='候选 · Gamma '+value.toFixed(2);
+    $('practice-candidate').src='/isp-example/gamma-'+Math.round(value*20)+'.png';
+  };
+  gamma.oninput=update;
+  update();
+  try {note.value=localStorage.getItem(draftKey)??'';} catch {}
+  note.oninput=()=>{
+    try {localStorage.setItem(draftKey,note.value);} catch {}
+  };
+  $('practice-export').disabled=false;
+  $('practice-note').onsubmit=event=>{
+    event.preventDefault();
+    if(!note.value.trim()) {note.focus();return;}
+    const record={schema:'rdk.isp-example-observation.v1',source:'synthetic_course_chart',
+      parameter:'gamma',baseline:1,gamma:Number(gamma.value),observation:note.value.trim(),exportedAt:new Date().toISOString()};
+    download(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}),'ISP-示例图观察记录.json');
+  };
+}
+setupCalibrationExercise({$,element,openWorkbench:()=>openCalibrationPanel('calibration-workbench')});
+void renderIspDemo({$,element,button});
+render();
+
+if(!practiceReturnUrl) {
+  cameraPanel.syncBinding();
+  if(!direct||state.resume.run?.source==='robogo') {
+    void pollRoboGo(true);
+    setInterval(()=>void pollRoboGo(),4000);
+  }
+  setInterval(()=>{
+    if(!importingProgress&&minute()!==lastMinute&&!$('dialog').open) {
+      if(state.anchor!==null) save({elapsedMinutes:minute()},null);
+      else render();
+    }
+  },5000);
+  async function syncRemoteSession() {
+    if(updates||document.hidden) return;
+    try {
+      const response=await fetch('/session',{headers:{'X-Workshop-Session':key,'X-Workshop-Poll':'1'}});
+      if(!response.ok) return;
+      const result=await response.json();
+      if(typeof result.stationActive==='boolean'&&result.stationActive!==stationActive) {
+        stationActive=result.stationActive;
+        renderEntryChoice();
+      }
+      if(!updates&&result.revision>sessionRevision) {applySession(result);cameraPanel.syncBinding();}
+    } catch {}
+  }
+  if(resume) setInterval(syncRemoteSession,2000);
+  setInterval(cameraPanel.poll,3500);
+  setInterval(capturePanel.poll,1800);
+  setInterval(preflightPanel.poll,1800);
+  setInterval(ispPanel.poll,1800);
+  setInterval(boardPanel.poll,350);
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden) {
+      void syncRemoteSession();
+      void preflightPanel.poll();
+      if(!direct||state.resume.run?.source==='robogo') void pollRoboGo();
+    }
+  });
+  if(['capture','preflight','isp'].includes(initialPanel)) showPanel('camera-'+initialPanel);
+  if(initialPanel==='calibration') {
+    $('calibration-workbench').open=true;
+    showPanel('calibration-workbench');
+  }
+  if(initialPanel==='board'&&!$('board').hidden) showPanel('board');
+}
+}

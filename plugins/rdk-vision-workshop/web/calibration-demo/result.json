@@ -1,0 +1,39 @@
+{
+  "schema": "rdk.course-calibration-demo.v1",
+  "repository": "https://github.com/D-Robotics/isp-calibration-tool",
+  "branch": "numeric-calibration-closeout",
+  "commit": "889d1a02e8a4eaca16b4df44cc54b24ab7a100f0",
+  "input": "upstream_synthetic_raw_demo",
+  "deviceUsed": false,
+  "modules": [
+    "black_level",
+    "shading_mesh",
+    "shading_radial",
+    "gamma_tone",
+    "ccm",
+    "awb",
+    "ca",
+    "noise",
+    "scaler",
+    "iridix",
+    "ta"
+  ],
+  "metrics": {
+    "ccm_max_abs_error": 0.018179136269928176,
+    "black_r": 80.0,
+    "shading_corner_over_centre": 1.765625,
+    "noise_profile_0": 0.0,
+    "scaler_phase0_sum": 64.0,
+    "iridix_exponent": 1.0,
+    "parameter_count": 54.0,
+    "de00": 2.0424596801565738,
+    "ta_frames": 3.0
+  },
+  "sha256": {
+    "static-calibrations.json": "deeee2a8f6f5e24c302eeb451cccbd8012c63229b356bf7c05d375532375e700",
+    "preview.png": "361583151e68d274ddd86244e3e01128d3f950c0a3a61f7a810b075d903947a2",
+    "exercise.json": "608abdd29fc0326d9a7754394f33222f75194eac9878ac4f7c53685c4af6433e",
+    "flat-before.png": "164ac29e1ae6a5888ac8c797ff4f3565e2c1fa2ef8382f7d5489251b0cadbe36",
+    "flat-after.png": "b610b86008de30547f221da55b5b837bb74de44aee6f92f3e7658415d8319332"
+  }
+}
