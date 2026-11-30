@@ -1,8 +1,8 @@
 ---
 name: rdk-vision-workshop
 description: 在 Studio 按 180 分钟方案带学员完成 X5 + IMX415 点亮、Gamma 调优、RoboGO 异步训练、A/B/C 分流、实时检测和个人成果打包。
-version: 0.7.6
-trigger: 视觉 Workshop,视觉 Pipeline,相机与 BPU 工作坊,继续视觉任务,相机训练部署全流程,采集基线图,三张基线图,展示基线图,ISP 示例图,课程测试卡,示例图调 Gamma,本组离线标定,本组黑电平标定,本组 ISPStudio 标定
+version: 0.7.7
+trigger: 视觉 Workshop,视觉 Pipeline,相机与 BPU 工作坊,继续视觉任务,相机训练部署全流程,采集基线图,三张基线图,展示基线图,ISP 示例图,课程测试卡,示例图调 Gamma,本组离线标定,本组黑电平标定,本组 ISPStudio 标定,镜头阴影标定,色彩矩阵标定,白平衡标定,ispcal-lsc
 risk: medium
 requires_board: false
 permissions: network
@@ -43,14 +43,19 @@ enabled: true
 
 ## 离线标定示例与本组数据
 
-学员说「看离线标定示例」时，调用 `vision_course_calibration_demo` 展示上游固定提交对合成 RAW 的计算记录和预览。课堂工作台「ISP 原理与五参数 → 离线标定示例」提供参数表和计算记录下载。合成参数仅用于讲解。
+学员说「看离线标定示例」时，调用 `vision_course_calibration_demo` 展示上游固定提交对合成 RAW 的计算记录和预览。课堂工作台「ISP 原理与五参数 → 离线标定示例」提供 BLC/LSC/CCM/AWB 四合一交互演练，以及参数表和计算记录下载。合成参数仅用于讲解。
 
-学员要检查或计算本组标定时，先调用空参数的 `vision_course_calibration_status`，读取工作台实际关联的实验、ISPStudio 引擎、已归档 RAW 和已有任务。实验尚未关联时，给出工作台入口。引擎不可用或素材缺失时说明实际缺项。合成示例的上游提交与本组计算的服务端引擎哈希分别保留。
+学员要检查或计算本组标定时，先调用空参数的 `vision_course_calibration_status`，读取工作台实际关联的实验、可用离线引擎（ISPStudio / ispcal-lsc / NumPy）、已归档 RAW、色卡测量资产和已有任务。实验尚未关联时，给出工作台入口。引擎不可用或素材缺失时说明实际缺项。合成示例的上游提交与本组计算的服务端引擎哈希分别保留。
 
-学员明确要求登记黑电平任务时，使用实际归档的 `sampleIds`，并让学员确认每张是遮光暗场和真实采集模式 `sensorMode`。确认后用 `vision_course_calibration` 的 `create_dark`。曝光和增益从归档取得。镜头阴影、色彩矩阵和白平衡的采集条件通过工作台里的任务清单填写。学员明确要求计算某个已有任务时，用 `vision_course_calibration` 的 `run`，传工具返回的实验 ID 和任务 ID。收到 `pendingRequest` 后，查询同一任务的 `task` 状态，服务端报告 `completed` 才告知计算完成。提交回执不确定时，先核对同一任务的状态，避免重复发起。
+学员明确要求登记离线标定任务时，使用 `vision_course_calibration`：
+- 黑电平（BLC）：`create_dark`，传入实际归档的 `sampleIds`、真实采集模式 `sensorMode` 与 `darkConfirmed:true`（可选 `engine`: `ispstudio`/`numpy`）；
+- 镜头阴影（LSC）：`create_lsc`，传入平场 `sampleIds`、`sensorMode`、`illuminantId`、`blackLevels`、`grid`、`luxSamples`（默认优先选 `ispcal-lsc`，也可指定 `ispstudio`/`numpy`）；
+- 色彩矩阵（CCM）：`create_ccm`，传入已归档色卡测量资产 `assetId`（可在工作台下载 24 色卡模板 JSON 并上传归档）；
+- 多光源白平衡（AWB）：`create_awb`，传入 `sensorMode`、`blackLevels` 与 ≥2 组不同色温光源的灰卡 `groups`（含 `illuminantId`、`colorTemperatureK`、`roi`、`sampleIds`）。
+曝光和增益均从归档元数据核对。学员明确要求计算某个已有任务时，用 `vision_course_calibration` 的 `run`，传实验 ID 和任务 ID。收到 `pendingRequest` 后，查询同一任务的 `task` 状态，服务端报告 `completed` 才告知计算完成；提交回执不确定时先核对原任务状态避免重复发起。
 
-用户查看结果时用 `vision_course_calibration_status` 的 `result`，确认来源、输出哈希、参数摘要和验证状态。用户想看能否用到设备上时用同工具的 `apply_plan` 读 SDK 映射和前提。给出工作台入口下载完整结果和应用规划。离线计算至此结束，板端应用和画质验收需要单独执行。
+用户查看结果时用 `vision_course_calibration_status` 的 `result`，确认来源、输出哈希、参数摘要和验证状态；在 Studio 环境会自动生成 BLC/LSC/CCM/AWB 标定结果预览图内嵌展示。用户想看能否应用到设备上时用同工具的 `apply_plan` 读 SDK 映射和前提：当 `runtimeMapping.status === 'declared'` 且返回 `nextDeviceTool` 时，经学员明确确认后由相机插件 `vision_calibration_apply` 执行上板、回读与实拍验证；`vision_course_calibration` 本身永不直接写设备。
 
-学员可以从「ISP 原理与五参数 → 本组离线标定」选择本组暗场 RAW、导入带采集条件的任务、计算、下载结果和核对应用规划。预览示例或计算离线任务后，按实际获得的回执回答其来源和能力范围。
+学员也可在「ISP 原理与五参数 → 本组离线标定」通过四步流水线（BLC → LSC → CCM → AWB）选择引擎、一键填入已算 BLC、下载色卡模板、查看热图/矩阵/曲线、一键复制上板应用指令给 Studio 助手并跳转拍照对比画质。
 
 用户明确想重新计算课堂示例时，用 `vision_course_calibration_recompute`。该工具从启动环境的 `RDK_VISION_COURSE_ISPCAL_REPOSITORY` 指定的已安装 Git 仓库提取固定提交，在临时目录运行上游 CLI。它需要本机 Git、tar、Python 及上游依赖。源码路径由宿主配置，工具调用不接受路径参数。未配置时用 `vision_course_calibration_demo` 读取原先计算的参考结果。

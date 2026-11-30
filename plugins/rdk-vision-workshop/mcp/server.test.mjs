@@ -142,8 +142,8 @@ test('Studio chat uses same-group evidence to register and run an offline calibr
   const version=plan.classroomId?'v7-'+plan.classroomId:'v6';
   await writeFile(join(directory,'session-learner-isp-'+version),view.url);
   const entry=fileURLToPath(new URL('./server.mjs',import.meta.url));
-  async function call(name,args,isError=false) {
-    const child=promisify(execFile)(process.execPath,[entry],{env:{...process.env,RDK_VISION_COURSE_SESSION_DIR:root}});
+  async function call(name,args,isError=false,extraEnv={}) {
+    const child=promisify(execFile)(process.execPath,[entry],{env:{...process.env,RDK_VISION_COURSE_SESSION_DIR:root,...extraEnv}});
     child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n');
     const {result}=JSON.parse((await child).stdout);
     assert.equal(result.isError,isError,result.content[0].text);
@@ -179,6 +179,13 @@ test('Studio chat uses same-group evidence to register and run an offline calibr
   assert.equal(result.outputSha256,outputSha256);
   assert.deepEqual(result.values,{R:80,Gr:81,Gb:82,B:83});
   assert.equal(result.qualityVerification,'unverified');
+  const mediaDir=join(root,'studio-media');
+  const previewed=await call('vision_course_calibration_status',{action:'result',experimentId,taskId},false,{RDK_VISION_COURSE_STUDIO_MEDIA_DIR:mediaDir});
+  assert.equal(previewed.__type,'studio_local_preview');
+  assert.equal(previewed.calibrationPreview,'ready');
+  assert.match(previewed.imageUrl,/^\/api\/local-files\/workshop-photo-[a-f0-9]{64}\.png$/);
+  const pngFile=await readFile(join(mediaDir,previewed.imageUrl.slice('/api/local-files/'.length)));
+  assert.ok(pngFile.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')));
   assert.equal((await status({action:'apply_plan',experimentId,taskId})).plan.writesDevice,false);
   assert.equal((await write({action:'apply',taskId},true)).error,'camera_calibration_invalid');
   assert.equal(studioConfig().mcpServers['rdk-vision-workshop'].permissions.tools.vision_course_calibration_status,'readonly');

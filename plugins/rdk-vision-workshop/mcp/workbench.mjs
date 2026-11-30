@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { plan as defaultPlan } from './course.mjs';
 import { guideCourse, guideSchema, normalizedModelHash, presetModelHash } from './guide.mjs';
 import { createCameraSource } from './camera-source.mjs';
-import { darkTaskInput, matchingDarkTask, validateCalibrationAction } from './calibration-chat.mjs';
+import { awbTaskInput, ccmTaskInput, darkTaskInput, lscTaskInput, matchingDarkTask, validateCalibrationAction } from './calibration-chat.mjs';
 import { boardEvidence, externalTrainingReceipt } from './course-evidence.mjs';
 import { createBoardLauncher } from './board-launcher.mjs';
 import { createRoboGo, trainingProfile } from './robogo.mjs';
@@ -147,6 +147,17 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   }
   let cameraJob=false;
   let creatingDarkTask=false;
+  let calibrationSnapshot;
+  function recordCalibrationSnapshot(experimentId,catalog) {
+    if(!experimentId||!Array.isArray(catalog?.engines)||!Array.isArray(catalog?.tasks)||!Array.isArray(catalog?.samples)) return;
+    calibrationSnapshot={
+      experimentId,
+      readyEngines:catalog.engines.filter(e=>e?.available).map(e=>e.id),
+      completedOps:[...new Set(catalog.tasks.filter(t=>t?.status==='completed').map(t=>t.operation))],
+      taskCount:catalog.tasks.length,
+      rawCount:catalog.samples.length,
+    };
+  }
   const calibrationRequests=new Map();
   const calibrationErrorCode=error=>/^(camera|vision)_[a-z0-9_]{1,90}$/.test(error.message)?
     error.message:'camera_calibration_invalid';
@@ -222,6 +233,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     const preflightStatus=pf?.running?'running':pfChecks.length&&pfChecks.every(c=>c.status==='passed')?'passed':
       pfChecks.some(c=>c.status==='blocked')?'blocked':'idle';
     const isp=storedIsp();
+    const cal=calibrationSnapshot&&resume.camera?.experimentId&&calibrationSnapshot.experimentId===resume.camera.experimentId?calibrationSnapshot:null;
     const devMachine=direct?readDeveloperMachineProfile():undefined;
     const launcher=boardLauncher.status(boardSelection());
     return {
@@ -239,6 +251,13 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         roundsCompleted:isp?.rounds?.length??0,
         recoveryPending:Boolean(isp?.recoveryPending),
         changesActive:Boolean(isp?.changesActive),
+      },
+      calibration:{
+        known:Boolean(cal),
+        readyEngines:cal?cal.readyEngines:[],
+        completedOps:cal?cal.completedOps:[],
+        taskCount:cal?cal.taskCount:0,
+        rawCount:cal?cal.rawCount:0,
       },
       training:direct?{
         mode:'devmachine',
@@ -790,7 +809,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     if(changed||submission!=='idle'||verifiedRun) persist(next);
     if (changed) {
       if(JSON.stringify(next.camera)!==JSON.stringify(resume.camera)) inspected=undefined;
-      if(next.camera?.experimentId!==resume.camera?.experimentId) preflight=undefined;
+      if(next.camera?.experimentId!==resume.camera?.experimentId) {preflight=undefined;calibrationSnapshot=undefined;}
       resume=next; revision++;
       emitEvent('session',{revision});
     }
@@ -1027,7 +1046,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           try { data=JSON.parse(Buffer.concat(chunks)); } catch { throw new Error('camera_calibration_invalid'); }
           if(!data||typeof data!=='object'||Array.isArray(data)||
               Object.keys(data).some(key=>!['experimentId','action','input','taskId'].includes(key))||
-              !['create','run','import_measurement','create_dark','run_async'].includes(data.action)) throw new Error('camera_calibration_invalid');
+              !['create','run','import_measurement','create_dark','create_lsc','create_awb','create_ccm','run_async'].includes(data.action)) throw new Error('camera_calibration_invalid');
         } else {res.writeHead(405).end();return;}
         async function assertBinding() {
           if(!binding||data.experimentId!==binding.experimentId||
@@ -1036,24 +1055,35 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         }
         await assertBinding();
         const requestId=binding.experimentId+'/'+data.taskId;
+        const guidedBuilders={create_dark:darkTaskInput,create_lsc:lscTaskInput,create_awb:awbTaskInput,create_ccm:ccmTaskInput};
         let result;
-        if(data.action==='create_dark') {
-          const args=validateCalibrationAction({...data.input,action:'create_dark',experimentId:data.experimentId});
+        if(Object.hasOwn(guidedBuilders,data.action)) {
+          const args=validateCalibrationAction({...data.input,action:data.action,experimentId:data.experimentId});
           if(creatingDarkTask) throw new Error('camera_calibration_busy');
           creatingDarkTask=true;
           try {
             const catalog=await cameraSource.calibration(binding,'overview');
-            const input=darkTaskInput(args,catalog);
+            recordCalibrationSnapshot(binding.experimentId,catalog);
+            const input=guidedBuilders[data.action](args,catalog);
             const existing=catalog.tasks.find(task=>matchingDarkTask(task,input));
             await assertBinding();
             result=existing?{task:existing,reused:true}:await cameraSource.calibration(binding,'create',input);
+            if(!existing&&result?.task) {
+              recordCalibrationSnapshot(binding.experimentId,{...catalog,tasks:[...catalog.tasks,result.task]});
+            }
           } finally {creatingDarkTask=false;}
         } else if(data.action==='run_async') {
           validateCalibrationAction({action:'run',experimentId:data.experimentId,taskId:data.taskId});
           const {task}=await cameraSource.calibration(binding,'task',undefined,data.taskId);
           await assertBinding();
-          if(task.id!==data.taskId||task.engine!=='ispstudio'||!/^[a-f0-9]{64}$/.test(task.engineSourceSha256)) {
+          if(task.id!==data.taskId||!['ispstudio','ispcal-lsc','numpy'].includes(task.engine)) {
+            throw new Error('camera_calibration_invalid');
+          }
+          if(task.engine==='ispstudio'&&!/^[a-f0-9]{64}$/.test(task.engineSourceSha256)) {
             throw new Error('vision_calibration_ispstudio_unavailable');
+          }
+          if(task.engine==='ispcal-lsc'&&!/^[a-f0-9]{64}$/.test(task.engineSourceSha256)) {
+            throw new Error('vision_calibration_ispcal_lsc_unavailable');
           }
           const pending=calibrationRequests.get(requestId);
           if(!['queued','failed','interrupted'].includes(task.status)||pending?.status==='submitting') {
@@ -1067,12 +1097,13 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
             if(calibrationRequests.size>=128) throw new Error('camera_calibration_busy');
             calibrationRequests.set(requestId,submitting);
             void cameraSource.calibration(binding,'run',undefined,data.taskId)
-              .then(()=>calibrationRequests.delete(requestId))
-              .catch(error=>calibrationRequests.set(requestId,{status:'request_failed',error:calibrationErrorCode(error)}));
+              .then(()=>{calibrationRequests.delete(requestId);emitEvent('calibration');})
+              .catch(error=>{calibrationRequests.set(requestId,{status:'request_failed',error:calibrationErrorCode(error)});emitEvent('calibration');});
             result={task,pendingRequest:submitting};
           }
         } else {
           result=await cameraSource.calibration(binding,data.action,data.input,data.taskId);
+          if(data.action==='overview') recordCalibrationSnapshot(binding.experimentId,result);
           if(data.action==='task') result={...result,pendingRequest:calibrationRequests.get(requestId)};
         }
         await assertBinding();

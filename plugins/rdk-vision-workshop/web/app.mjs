@@ -227,7 +227,7 @@ function openCalibrationPanel(id) {
   $(id).open=true;
   showPanel(id);
 }
-const calibrationPanel=createCalibrationPanel({key,$,element,button,getBinding:()=>report?.resume.camera,
+const calibrationPanel=createCalibrationPanel({key,$,element,button,notify,getBinding:()=>report?.resume.camera,
   showCamera:()=>showPanel('camera'),showCapture:()=>showPanel('camera-capture'),
   showExample:()=>openCalibrationPanel('calibration-demo'),
   isExampleOpen:()=>$('step-workspace').contains($('calibration-demo'))&&$('calibration-demo').open});
@@ -449,6 +449,12 @@ function renderStationHealth() {
     (bd?.hasBoardArchive||bd?.hasPresetArchive)?'板端归档可用':'板端检测待配';
   const bdTone=bd?.launcherReady||bd?.hasBoardArchive||bd?.hasPresetArchive?'ok':'';
   pills.append(healthPill(bdLabel,bdTone,()=>showPanel($('board').hidden?'delivery':'board')));
+
+  const cal=h.calibration;
+  const calLabel=!bound?'标定待关联':!cal?.known?'标定就绪':cal.completedOps?.length?'标定 '+cal.completedOps.length+'/4':
+    cal.readyEngines?.length?'标定引擎 '+cal.readyEngines.length+' 个':'标定引擎待查';
+  const calTone=!bound?'':cal?.completedOps?.length||cal?.readyEngines?.length?'ok':'warn';
+  pills.append(healthPill(calLabel,calTone,()=>openCalibrationPanel('calibration-workbench')));
 }
 function openHealthDiagnostics() {
   const h=stationHealthData;
@@ -460,6 +466,9 @@ function openHealthDiagnostics() {
     ['相机实验与实时流',h.camera?.bound?(h.camera.preflightStatus==='passed'?'已通过':'待预检'):'未关联',
       h.camera?.bound?'已绑定实验 '+(h.camera.title||h.camera.experimentId.slice(0,8))+(h.camera.sensorModel?' · '+h.camera.sensorModel:'')+'。点击「设备预检」核对板卡在线与两帧推进；若尚未开流，请先在 Studio 对话里让相机插件点亮相机。':
         '请点「相机实验 → 关联相机实验」绑定本组实验；若还没有实验，可直接在左侧 Studio 对话里说「用 RDK Camera AI 点亮相机」。'],
+    ['离线标定引擎',h.calibration?.known?(h.calibration.readyEngines?.length?'已就绪':'待检查'):(h.camera?.bound?'展开核对':'未关联'),
+      h.calibration?.known?'可用引擎：'+(h.calibration.readyEngines?.length?h.calibration.readyEngines.join(' / '):'无')+' · 已完成 '+(h.calibration.completedOps?.length??0)+'/4 步（BLC/LSC/CCM/AWB）· 本组 RAW '+h.calibration.rawCount+' 张。':
+        '支持 BLC/LSC/CCM/AWB 四步离线标定（ISPStudio / ispcal-lsc / NumPy）。展开「本组离线标定」后自动探测服务端可用引擎；未连相机也可使用「离线标定示例」四合一演练。'],
     ['训练通道',h.training?.runId?'已记录 Run':h.training?.mode==='devmachine'?(h.training.profileStatus==='ready'?'开发机就绪':'待配置'):(h.training?.connected?'已授权':'待授权'),
       h.training?.mode==='devmachine'?'本场使用开发机连接卡（RDK_VISION_COURSE_DEVMACHINE_PROFILE）。未配置时向助教报组号，可先做相机和 ISP 步骤。':
         '本场使用 RoboGO 异步训练。在「训练与量化」面板点击「连接 RoboGO」授权后即可查询或提交原 Run。'],
@@ -1539,7 +1548,7 @@ if(!practiceReturnUrl) {
           else if(topic==='preflight') { void preflightPanel.poll(); void refreshStationHealth(true); }
           else if(topic==='capture') { void capturePanel.poll(); void refreshStationHealth(true); }
           else if(topic==='isp') { void ispPanel.poll(); void refreshStationHealth(true); }
-          else if(topic==='calibration') void calibrationPanel.syncBinding();
+          else if(topic==='calibration') { void calibrationPanel.refreshRecords(); void refreshStationHealth(true); }
           else if(topic==='board') { void boardPanel.poll(); void refreshStationHealth(true); }
         }
       }

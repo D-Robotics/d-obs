@@ -1,4 +1,18 @@
 const operations={blc:'黑电平',lsc:'镜头阴影',ccm:'色彩矩阵',awb:'白平衡'};
+const stageOrder=['blc','lsc','ccm','awb'];
+const stageHeadings={
+  blc:'新建黑电平（BLC）任务',
+  lsc:'新建镜头阴影（LSC）任务',
+  ccm:'新建色彩矩阵（CCM）任务',
+  awb:'新建白平衡（AWB）任务',
+};
+const engineLabels={ispstudio:'ISPStudio','ispcal-lsc':'ispcal-lsc (李乔龙)',numpy:'NumPy'};
+const stageEngines={
+  blc:['ispstudio','numpy'],
+  lsc:['ispcal-lsc','ispstudio','numpy'],
+  ccm:['ispstudio','numpy'],
+  awb:['ispstudio','numpy'],
+};
 const statuses={queued:'待计算',running:'正在计算',completed:'已计算',failed:'计算失败',interrupted:'计算中断'};
 const channels=['R','Gr','Gb','B'];
 const rgb=['R','G','B'];
@@ -14,27 +28,50 @@ const errors={
   camera_service_error:'相机服务暂未返回有效回执，请刷新记录。',
   camera_calibration_busy:'正在处理本组标定请求，请稍后刷新。',
   camera_calibration_file_too_large:'请选择不超过 1 MB 的 JSON 文件。',
-  camera_calibration_invalid:'请选择符合格式的任务或测量 JSON。',
-  camera_calibration_sample_unavailable:'所选 RAW 缺少有效采集记录。刷新后重新选择。',
+  camera_calibration_invalid:'标定参数或 JSON 格式有误，请核对字段后重试。',
+  camera_calibration_sample_unavailable:'所选 RAW 或测量资产缺少有效归档记录，请刷新后重新选择。',
   vision_calibration_invalid_request:'标定输入格式有误，请检查样本 ID、采集条件和选项。',
   vision_calibration_input_kind_mismatch:'请选择符合该算法的 RAW 样本或色卡测量。',
   vision_calibration_capture_metadata_conflict:'曝光或增益与样本归档记录不一致，请重新选择。',
-  vision_calibration_ispstudio_unavailable:'服务端 ISPStudio 当前不可用。可以查看已保存的结果。',
+  vision_calibration_ispstudio_unavailable:'服务端 ISPStudio 当前不可用，可切换 ispcal-lsc 或 NumPy 引擎。',
+  vision_calibration_ispcal_lsc_unavailable:'服务端 ispcal-lsc 引擎当前不可用，可切换 ISPStudio 或 NumPy。',
+  vision_calibration_ispcal_lsc_mesh_minimum_six_nodes:'ispcal-lsc 网格行列数均需 ≥ 6（推荐 17 × 17）。',
+  vision_calibration_ispstudio_mesh_minimum_six_nodes:'ISPStudio 网格行列数均需 ≥ 6（推荐 17 × 17）。',
+  vision_calibration_dependency_numpy_missing:'服务端缺少 NumPy 标定运行环境，请联系助教检查。',
   vision_calibration_mixed_capture_modes_or_exposure:'所选 RAW 的采集设置不一致。使用同模式、同曝光、同增益的一组重新登记。',
-  vision_calibration_black_levels_or_grid_required:'镜头阴影和白平衡需要四通道黑电平。镜头阴影还需网格尺寸。',
+  vision_calibration_black_levels_or_grid_required:'镜头阴影和白平衡需要四通道黑电平，镜头阴影还需网格尺寸。',
   vision_calibration_blocked_light_dark_capture_required:'黑电平标定需要完全遮光的暗场 RAW。',
   vision_calibration_dark_sample_light_leak_saturation_or_drift:'暗场存在漏光、饱和或漂移，请核对遮光并重新采集。',
   vision_calibration_at_least_three_frames_required:'请选择至少三张符合条件的 RAW。',
   vision_calibration_illumination_nonuniform:'平场光照不够均匀，请核对照度网格记录或重新采集。',
   vision_calibration_flat_field_saturated:'平场 RAW 有饱和像素，请降低曝光后重新采集。',
+  vision_calibration_awb_multiple_recorded_illuminants_required:'白平衡需要至少两组不同光源色温的灰卡 RAW。',
   vision_calibration_ccm_training_or_heldout_residual_exceeded:'色卡拟合误差超过阈值，请核对参考色值、测量区域和训练／验证划分。',
   vision_calibration_capacity_exceeded:'服务端计算资源忙，请稍后重试当前任务。',
   vision_calibration_task_busy:'服务端正在计算该任务，请刷新记录。',
 };
 const message=error=>errors[error?.message]??(error?.message?.startsWith('vision_calibration_')
-  ?'标定未完成。请核对素材和采集条件。技术回执 '+error.message
+  ?'标定未完成，请核对素材和采集条件。技术回执 '+error.message
   :'标定暂未完成，请刷新记录后重试。');
 const fail=code=>{throw new Error(code);};
+
+const colorCheckerRefs=[
+  ['P01_DarkSkin',[0.451,0.322,0.267]],['P02_LightSkin',[0.761,0.588,0.510]],['P03_BlueSky',[0.384,0.478,0.616]],
+  ['P04_Foliage',[0.341,0.424,0.263]],['P05_BlueFlower',[0.522,0.502,0.694]],['P06_BluishGreen',[0.404,0.741,0.667]],
+  ['P07_Orange',[0.839,0.494,0.173]],['P08_PurplishBlue',[0.314,0.357,0.651]],['P09_ModerateRed',[0.757,0.353,0.388]],
+  ['P10_Purple',[0.369,0.235,0.424]],['P11_YellowGreen',[0.616,0.737,0.251]],['P12_OrangeYellow',[0.878,0.639,0.180]],
+  ['P13_Blue',[0.220,0.239,0.588]],['P14_Green',[0.275,0.580,0.286]],['P15_Red',[0.686,0.212,0.235]],
+  ['P16_Yellow',[0.906,0.780,0.122]],['P17_Magenta',[0.733,0.337,0.584]],['P18_Cyan',[0.031,0.522,0.631]],
+  ['P19_White',[0.953,0.953,0.949]],['P20_Neutral8',[0.784,0.784,0.784]],['P21_Neutral65',[0.627,0.627,0.627]],
+  ['P22_Neutral5',[0.478,0.478,0.475]],['P23_Neutral35',[0.333,0.333,0.333]],['P24_Black',[0.204,0.204,0.204]],
+];
+
+function engineReady(engine) {
+  if(!engine?.available) return false;
+  if(engine.id==='ispstudio'||engine.id==='ispcal-lsc') return /^[a-f0-9]{64}$/.test(engine.sourceSha256??'');
+  return true;
+}
+
 function captureSettings(sample) {
   const {width,height,bitDepth,bayer,whiteLevel,exposureUs,gain}=sample.metadata??{};
   if(Number.isFinite(exposureUs)&&exposureUs>=1&&exposureUs<=60_000_000&&
@@ -47,6 +84,24 @@ function arrayOfNumbers(value,length) {
 }
 function matrixOfNumbers(value,rows,cols) {
   return Array.isArray(value)&&value.length===rows&&value.every(row=>arrayOfNumbers(row,cols));
+}
+function parseLuxList(text) {
+  const parts=String(text??'').trim().split(/[\s,;，；]+/).filter(Boolean);
+  if(parts.length<5||parts.length>256) return null;
+  const nums=parts.map(Number);
+  return nums.every(v=>Number.isFinite(v)&&v>0)?nums:null;
+}
+function readBlackLevels(prefix,$) {
+  const keys=[['R','r'],['Gr','gr'],['Gb','gb'],['B','b']];
+  const out={};
+  for(const [ch,suffix] of keys) {
+    const raw=$(prefix+suffix)?.value?.trim();
+    if(raw===''||raw===undefined) return null;
+    const val=Number(raw);
+    if(!Number.isFinite(val)||val<0||val>65534) return null;
+    out[ch]=val;
+  }
+  return out;
 }
 
 function resultVisual(operation,parameters,element) {
@@ -142,7 +197,7 @@ function resultVisual(operation,parameters,element) {
   return visual;
 }
 
-export function createCalibrationPanel({key,$,element,button,getBinding,showCamera,showCapture,showExample,isExampleOpen}) {
+export function createCalibrationPanel({key,$,element,button,notify,getBinding,showCamera,showCapture,showExample,isExampleOpen}) {
   const panel=$('calibration-workbench'), status=$('calibration-status');
   const body=$('calibration-body'), tasks=$('calibration-tasks'), outcome=$('calibration-outcome');
   const refresh=$('calibration-refresh'), darkForm=$('calibration-dark-form'), createDark=$('calibration-create-dark');
@@ -150,32 +205,292 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
   const fileForm=$('calibration-file-form'), measurementForm=$('calibration-measurement-form');
   const sensorMode=$('calibration-sensor-mode'), confirmed=$('calibration-dark-confirmed');
   const recovery=$('calibration-recovery'), noRaw=$('calibration-no-raw');
-  let binding,catalog,selectedTask,busy=false,generation=0;
-  let candidates=new Map(),selected=new Set();
+  const enginesBar=$('calibration-engines-bar'), pipelineBar=$('calibration-pipeline');
+  const engineSelect=$('calibration-engine'), newTitle=$('calibration-new-title');
+
+  const lscForm=$('calibration-lsc-form'), lscSamples=$('calibration-lsc-samples'), lscCount=$('calibration-lsc-count');
+  const lscMode=$('calibration-lsc-mode'), lscIlluminant=$('calibration-lsc-illuminant');
+  const lscRows=$('calibration-lsc-rows'), lscCols=$('calibration-lsc-cols'), lscLux=$('calibration-lsc-lux');
+  const createLsc=$('calibration-create-lsc');
+
+  const ccmForm=$('calibration-ccm-form'), ccmUploadForm=$('calibration-ccm-upload-form');
+  const ccmAsset=$('calibration-ccm-asset'), ccmCount=$('calibration-ccm-count'), createCcm=$('calibration-create-ccm');
+
+  const awbForm=$('calibration-awb-form'), awbMode=$('calibration-awb-mode');
+  const awbGroupsEl=$('calibration-awb-groups'), awbCount=$('calibration-awb-count'), createAwb=$('calibration-create-awb');
+
+  let binding,catalog,selectedTask,busy=false,generation=0,activeStage='blc';
+  let candidates=new Map(),selected=new Set(),selectedLsc=new Set();
+  const stageEngineChoice=new Map();
+  let cachedBlcValues=null;
+  let awbGroups=[
+    {illuminantId:'D65',colorTemperatureK:'6500',x:'160',y:'120',width:'160',height:'120',sampleIds:new Set()},
+    {illuminantId:'A',colorTemperatureK:'2856',x:'160',y:'120',width:'160',height:'120',sampleIds:new Set()},
+  ];
 
   function setStatus(text,tone='') {
     status.textContent=text;
     status.dataset.tone=tone;
   }
+  function readyEngineList(stage=activeStage) {
+    const allowed=stageEngines[stage]??['ispstudio','numpy'];
+    return allowed.filter(id=>engineReady(catalog?.engines?.find(item=>item.id===id)));
+  }
+  function selectedEngine() {
+    const val=engineSelect?.value;
+    const ready=readyEngineList();
+    return ready.includes(val)?val:(ready[0]??null);
+  }
+  function renderEnginesAndPipeline() {
+    if(!catalog) return;
+    enginesBar.replaceChildren();
+    const sorted=[...catalog.engines].sort((a,b)=>
+      ['ispcal-lsc','ispstudio','numpy'].indexOf(a.id)-['ispcal-lsc','ispstudio','numpy'].indexOf(b.id));
+    for(const eng of sorted) {
+      const ok=engineReady(eng);
+      const pill=element('span','','calibration-engine-pill'+(ok?' ok':''));
+      pill.append(element('i'),element('span',(engineLabels[eng.id]??eng.id)+' · '+(ok?'就绪':'未就绪')));
+      if(eng.sourceSha256) pill.title='SHA-256: '+eng.sourceSha256;
+      enginesBar.append(pill);
+    }
+    pipelineBar.replaceChildren();
+    stageOrder.forEach((stage,index)=>{
+      const stageTasks=catalog.tasks.filter(t=>t.operation===stage);
+      const done=stageTasks.filter(t=>t.status==='completed').length;
+      const active=stageTasks.some(t=>t.status==='running'||t.status==='queued');
+      const btn=element('button','','calibration-stage-btn'+(stage===activeStage?' is-active':'')+(done?' is-done':''));
+      btn.type='button';
+      btn.setAttribute('role','tab');
+      btn.setAttribute('aria-selected',String(stage===activeStage));
+      btn.dataset.stage=stage;
+      btn.append(
+        element('strong',(index+1)+'. '+stage.toUpperCase()+' '+operations[stage]),
+        element('span',done?'已完成 ×'+done:active?'进行中':'待标定'),
+      );
+      btn.onclick=()=>{activeStage=stage;syncStageView();};
+      pipelineBar.append(btn);
+    });
+  }
+  function syncEngineOptions() {
+    if(!catalog) return;
+    const allowed=stageEngines[activeStage]??['ispstudio','numpy'];
+    const preferred=stageEngineChoice.get(activeStage);
+    engineSelect.replaceChildren();
+    for(const id of allowed) {
+      const eng=catalog.engines.find(item=>item.id===id);
+      const ok=engineReady(eng);
+      const opt=element('option',(engineLabels[id]??id)+(ok?'':'（服务端未就绪）'));
+      opt.value=id;
+      opt.disabled=!ok;
+      engineSelect.append(opt);
+    }
+    const ready=readyEngineList();
+    if(preferred&&ready.includes(preferred)) engineSelect.value=preferred;
+    else if(ready.length) engineSelect.value=ready[0];
+  }
+  function syncStageView() {
+    newTitle.textContent=stageHeadings[activeStage]??'新建标定任务';
+    for(const stage of stageOrder) {
+      $('calibration-stage-'+stage).hidden=stage!==activeStage;
+    }
+    syncEngineOptions();
+    renderEnginesAndPipeline();
+    updateControls();
+  }
+  function latestCompletedBlc() {
+    return catalog?.tasks?.findLast(task=>task.operation==='blc'&&task.status==='completed');
+  }
+  async function fillBlcInto(prefix) {
+    const blcTask=latestCompletedBlc();
+    if(!blcTask) {
+      notify?.('本组还没有已完成的黑电平（BLC）任务，请先完成第 1 步。');
+      return;
+    }
+    const apply=vals=>{
+      $('calibration-'+prefix+'-bl-r').value=String(vals.R);
+      $('calibration-'+prefix+'-bl-gr').value=String(vals.Gr);
+      $('calibration-'+prefix+'-bl-gb').value=String(vals.Gb);
+      $('calibration-'+prefix+'-bl-b').value=String(vals.B);
+      updateControls();
+      notify?.('已自动填入本组最新 BLC 四通道黑电平。');
+    };
+    if(cachedBlcValues?.taskId===blcTask.id) {
+      apply(cachedBlcValues.values);
+      return;
+    }
+    await perform('正在读取本组已算 BLC…',async()=>{
+      const {result}=await request('result',{taskId:blcTask.id});
+      const vals=result?.parameters?.values;
+      if(!channels.every(ch=>Number.isFinite(vals?.[ch]))) fail('camera_calibration_invalid');
+      cachedBlcValues={taskId:blcTask.id,values:vals};
+      apply(vals);
+      return {text:'已填入最新黑电平参数。',tone:'success'};
+    });
+  }
+  function renderAwbGroups() {
+    awbGroupsEl.replaceChildren();
+    const usedElsewhere=(excludeIndex)=>{
+      const set=new Set();
+      awbGroups.forEach((group,idx)=>{if(idx!==excludeIndex) for(const sid of group.sampleIds) set.add(sid);});
+      return set;
+    };
+    awbGroups.forEach((group,idx)=>{
+      const card=element('div','','calibration-awb-group');
+      const head=element('div','','calibration-awb-group-head');
+      head.append(element('span','光源组 #'+(idx+1)));
+      if(awbGroups.length>2) {
+        head.append(button('移除',()=>{awbGroups.splice(idx,1);renderAwbGroups();updateControls();},'plain'));
+      }
+      const meta=element('div','','calibration-form-grid');
+      const idLabel=element('label','光源 ID','field');
+      const idInput=element('input'); idInput.value=group.illuminantId; idInput.maxLength=128; idInput.required=true;
+      idInput.oninput=()=>{group.illuminantId=idInput.value.trim();updateControls();};
+      idLabel.append(idInput);
+      const ctLabel=element('label','色温（K）','field');
+      const ctInput=element('input'); ctInput.type='number'; ctInput.min='1000'; ctInput.max='25000'; ctInput.value=group.colorTemperatureK; ctInput.required=true;
+      ctInput.oninput=()=>{group.colorTemperatureK=ctInput.value;updateControls();};
+      ctLabel.append(ctInput);
+      meta.append(idLabel,ctLabel);
+
+      const roiWrap=element('div','','calibration-roi-grid');
+      for(const [fieldKey,labelText] of [['x','ROI X'],['y','ROI Y'],['width','宽 W'],['height','高 H']]) {
+        const lbl=element('label',labelText,'field');
+        const inp=element('input'); inp.type='number'; inp.min=fieldKey==='x'||fieldKey==='y'?'0':'2'; inp.value=group[fieldKey]; inp.required=true;
+        inp.oninput=()=>{group[fieldKey]=inp.value;updateControls();};
+        lbl.append(inp);roiWrap.append(lbl);
+      }
+
+      const list=element('div','','calibration-samples');
+      const taken=usedElsewhere(idx);
+      const firstId=group.sampleIds.values().next().value;
+      const groupSettings=candidates.get(firstId)?.settings;
+      for(const {sample,settings} of candidates.values()) {
+        const {scene,exposureUs,gain,width,height,bayer}=sample.metadata;
+        const lbl=element('label','','calibration-sample');
+        const check=element('input'); check.type='checkbox'; check.value=sample.id;
+        check.checked=group.sampleIds.has(sample.id);
+        check.disabled=busy||(!check.checked&&(taken.has(sample.id)||group.sampleIds.size>=16||(groupSettings&&settings!==groupSettings)));
+        check.onchange=()=>{
+          if(check.checked) group.sampleIds.add(sample.id); else group.sampleIds.delete(sample.id);
+          renderAwbGroups();updateControls();
+        };
+        const info=element('span','','calibration-sample-info');
+        const nameRow=element('span','','calibration-sample-name');
+        const code=element('code',sample.id.slice(-8)); code.title=sample.id;
+        nameRow.append(element('strong',scene||'Bayer RAW'),code);
+        info.append(nameRow,element('small',[width&&height?width+'×'+height:'',bayer,number(exposureUs/1000)+' ms',number(gain)+'×'].filter(Boolean).join(' · ')));
+        lbl.append(check,info);
+        list.append(lbl);
+      }
+      card.append(head,meta,roiWrap,list);
+      awbGroupsEl.append(card);
+    });
+  }
   function updateControls() {
-    const ready=catalog?.engines.some(engine=>engine.id==='ispstudio'&&engine.available&&engine.sourceSha256);
-    const settings=candidates.get(selected.values().next().value)?.settings;
+    const engine=selectedEngine();
+    const hasEngine=Boolean(engine);
+    const needRaw=activeStage!=='ccm';
     body.hidden=!catalog;
     refresh.hidden=!binding;
     refresh.disabled=busy;
-    $('calibration-create').disabled=busy||!ready;
+    engineSelect.disabled=busy||!catalog;
+    noRaw.hidden=!catalog||!needRaw||candidates.size>0;
+    darkForm.hidden=candidates.size===0;
+    lscForm.hidden=candidates.size===0;
+    awbForm.hidden=candidates.size===0;
+
+    $('calibration-create').disabled=busy||!catalog||!catalog.engines.some(engineReady);
     $('calibration-import').disabled=busy||!catalog;
+    $('calibration-ccm-upload').disabled=busy||!catalog;
     $('calibration-task-file').disabled=busy;
     $('calibration-measurement-file').disabled=busy;
+    $('calibration-ccm-upload-file').disabled=busy;
+    $('calibration-lsc-fill-blc').disabled=busy||!latestCompletedBlc();
+    $('calibration-awb-fill-blc').disabled=busy||!latestCompletedBlc();
+    $('calibration-awb-add-group').disabled=busy||awbGroups.length>=8;
+
+    // BLC controls
+    const settings=candidates.get(selected.values().next().value)?.settings;
     sensorMode.disabled=busy;
     confirmed.disabled=busy;
     const modeValid=/^[A-Za-z0-9_-]{1,128}$/.test(sensorMode.value.trim());
-    createDark.disabled=busy||!ready||selected.size<3||!modeValid||!confirmed.checked;
-    const next=!ready?'ISPStudio 暂时不可用。':!modeValid?'填写相机模式 ID 后才能登记。':!confirmed.checked?'请确认采集条件和遮光。':'已具备登记条件。';
-    count.textContent=selected.size+' 张已选'+(selected.size<3?'，还需 '+(3-selected.size)+' 张同条件 RAW。':'。 '+next);
+    createDark.disabled=busy||!hasEngine||selected.size<3||!modeValid||!confirmed.checked;
+    const nextDark=!hasEngine?'服务端暂无可用标定引擎。':!modeValid?'填写相机模式 ID 后才能登记。':!confirmed.checked?'请确认采集条件和遮光。':'已具备登记条件（引擎：'+(engineLabels[engine]??engine)+'）。';
+    count.textContent=selected.size+' 张已选'+(selected.size<3?'，还需 '+(3-selected.size)+' 张同条件 RAW。':'。 '+nextDark);
     for(const check of samples.querySelectorAll('input')) {
       check.disabled=busy||!check.checked&&(selected.size>=32||(settings&&candidates.get(check.value)?.settings!==settings));
     }
+
+    // LSC controls
+    const lscSettings=candidates.get(selectedLsc.values().next().value)?.settings;
+    const lscModeOk=/^[A-Za-z0-9_-]{1,128}$/.test(lscMode.value.trim());
+    const lscLightOk=/^[A-Za-z0-9_-]{1,128}$/.test(lscIlluminant.value.trim());
+    const lscBl=readBlackLevels('calibration-lsc-bl-',$);
+    const rows=Number(lscRows.value), cols=Number(lscCols.value);
+    const minGrid=engine==='numpy'?2:6;
+    const gridOk=Number.isInteger(rows)&&Number.isInteger(cols)&&rows>=minGrid&&rows<=33&&cols>=minGrid&&cols<=33;
+    const lux=parseLuxList(lscLux.value);
+    createLsc.disabled=busy||!hasEngine||selectedLsc.size<3||!lscModeOk||!lscLightOk||!lscBl||!gridOk||!lux;
+    const lscHint=!hasEngine?'服务端暂无可用 LSC 引擎。'
+      :selectedLsc.size<3?'还需 '+(3-selectedLsc.size)+' 张同条件平场 RAW。'
+      :!lscModeOk||!lscLightOk?'请填写相机模式与光源标识。'
+      :!lscBl?'请填写四通道黑电平（或点「一键填入已算 BLC」）。'
+      :!gridOk?(engine==='numpy'?'网格范围 2–33。':'所选引擎要求网格行列数 ≥ 6（推荐 17 × 17）。')
+      :!lux?'请填写至少 5 个照度计正数读数（逗号分隔）。'
+      :'已具备登记条件（引擎：'+(engineLabels[engine]??engine)+'）。';
+    lscCount.textContent=selectedLsc.size+' 张平场已选 · '+lscHint;
+    for(const check of lscSamples.querySelectorAll('input')) {
+      check.disabled=busy||!check.checked&&(selectedLsc.size>=32||(lscSettings&&candidates.get(check.value)?.settings!==lscSettings));
+    }
+
+    // CCM controls
+    const assetCount=catalog?.assets?.length??0;
+    ccmAsset.disabled=busy||!assetCount;
+    createCcm.disabled=busy||!hasEngine||!ccmAsset.value;
+    ccmCount.textContent=!assetCount
+      ?'尚无已归档色卡测量，请先下载模板、填入实测线性 RGB 并上传归档。'
+      :!hasEngine?'服务端暂无可用 CCM 引擎。'
+      :'共 '+assetCount+' 份色卡测量资产可选（引擎：'+(engineLabels[engine]??engine)+'）。';
+
+    // AWB controls
+    const awbModeOk=/^[A-Za-z0-9_-]{1,128}$/.test(awbMode.value.trim());
+    const awbBl=readBlackLevels('calibration-awb-bl-',$);
+    const lightSet=new Set();
+    let totalAwbSamples=0;
+    const groupsValid=awbGroups.length>=2&&awbGroups.every(g=>{
+      const idOk=/^[A-Za-z0-9_-]{1,128}$/.test(g.illuminantId)&&!lightSet.has(g.illuminantId);
+      if(idOk) lightSet.add(g.illuminantId);
+      const ct=Number(g.colorTemperatureK);
+      const x=Number(g.x),y=Number(g.y),w=Number(g.width),h=Number(g.height);
+      totalAwbSamples+=g.sampleIds.size;
+      return idOk&&Number.isFinite(ct)&&ct>=1000&&ct<=25000&&
+        Number.isInteger(x)&&x>=0&&Number.isInteger(y)&&y>=0&&
+        Number.isInteger(w)&&w>=2&&Number.isInteger(h)&&h>=2&&
+        g.sampleIds.size>=3&&g.sampleIds.size<=16;
+    })&&totalAwbSamples<=32;
+    createAwb.disabled=busy||!hasEngine||!awbModeOk||!awbBl||!groupsValid;
+    awbCount.textContent=!hasEngine?'服务端暂无可用 AWB 引擎。'
+      :!awbModeOk?'请填写相机模式 ID。'
+      :!awbBl?'请填写四通道黑电平（或点「一键填入已算 BLC」）。'
+      :!groupsValid?'至少 2 组不同光源 ID，每组需填写合法色温/ROI 并勾选 ≥ 3 张不重复灰卡 RAW。'
+      :'已配置 '+awbGroups.length+' 组光源、共 '+totalAwbSamples+' 张灰卡 RAW（引擎：'+(engineLabels[engine]??engine)+'）。';
+    const awbCards=[...awbGroupsEl.querySelectorAll('.calibration-awb-group')];
+    awbCards.forEach((card,idx)=>{
+      const group=awbGroups[idx];
+      if(!group) return;
+      const taken=new Set();
+      awbGroups.forEach((other,j)=>{if(j!==idx) for(const sid of other.sampleIds) taken.add(sid);});
+      const firstId=group.sampleIds.values().next().value;
+      const groupSettings=candidates.get(firstId)?.settings;
+      for(const check of card.querySelectorAll('.calibration-samples input[type=checkbox]')) {
+        const sid=check.value;
+        check.disabled=busy||(!check.checked&&(taken.has(sid)||group.sampleIds.size>=16||(groupSettings&&candidates.get(sid)?.settings!==groupSettings)));
+      }
+      for(const fieldInput of card.querySelectorAll('input:not([type=checkbox]),button')) {
+        fieldInput.disabled=busy;
+      }
+    });
+
     for(const action of tasks.querySelectorAll('button')) action.disabled=busy;
     panel.setAttribute('aria-busy',String(busy));
   }
@@ -199,8 +514,61 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
     const link=element('a');link.href=href;link.download=name;link.click();
     setTimeout(()=>URL.revokeObjectURL(href),1000);
   }
+  function downloadCcmTemplate() {
+    const ref=catalog?.samples?.[0]??catalog?.frames?.[0];
+    const width=ref?.metadata?.width??ref?.width??1920;
+    const height=ref?.metadata?.height??ref?.height??1080;
+    const sourceArtifactId=ref?.id??'00000000-0000-4000-8000-000000000001';
+    const cellW=Math.max(16,Math.floor(width/10));
+    const cellH=Math.max(16,Math.floor(height/8));
+    const template={
+      target:'recorded_color_chart',
+      measurementSpace:'camera-linear-rgb',
+      preprocessing:'blc_lsc_awb_applied_linear_raw',
+      referenceEncoding:'srgb',
+      referenceWhitePoint:'D65',
+      referenceIlluminantId:'D65',
+      imageWidth:width,
+      imageHeight:height,
+      illuminant:{id:'D65',colorTemperatureK:6500,source:'recorded-camera-artifact'},
+      patches:colorCheckerRefs.map(([patchId,refRgb],index)=>{
+        const col=index%6,row=Math.floor(index/6);
+        const linear=refRgb.map(v=>Number((v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)).toFixed(4)));
+        return {
+          patchId,
+          sourceArtifactId,
+          roi:{x:col*(cellW+8)+8,y:row*(cellH+8)+8,width:cellW,height:cellH},
+          measuredLinearRgb:linear.map(v=>Math.min(0.95,Math.max(0.01,v))),
+          referenceRgb:refRgb,
+          split:index<18?'train':'heldout',
+        };
+      }),
+    };
+    saveJson(template,'ccm-colorchecker-measurement-template.json');
+    notify?.('已下载 24 色卡线性测量模板 JSON，填入实测线性 RGB 后上传归档即可。');
+  }
+  function renderSamplePicker(container,selectedSet,onChange) {
+    container.replaceChildren();
+    for(const {sample} of candidates.values()) {
+      const {scene,exposureUs,gain,width,height,bitDepth,bayer}=sample.metadata;
+      const label=element('label','','calibration-sample');
+      const check=element('input');check.type='checkbox';check.value=sample.id;check.checked=selectedSet.has(sample.id);
+      check.onchange=()=>{
+        if(check.checked) selectedSet.add(sample.id);else selectedSet.delete(sample.id);
+        onChange();
+      };
+      const text=element('span','','calibration-sample-info');
+      const heading=element('span','','calibration-sample-name');
+      const sampleRef=element('code',sample.id.slice(-8));sampleRef.title=sample.id;
+      heading.append(element('strong',scene||'Bayer RAW'),sampleRef);
+      text.append(heading,
+        element('small',[width&&height?width+' × '+height:'',bitDepth?bitDepth+' bit':'',bayer,
+          number(exposureUs/1000)+' ms',number(gain)+'×'].filter(Boolean).join(' · ')));
+      label.append(check,text);container.append(label);
+    }
+  }
   function renderMaterials() {
-    samples.replaceChildren();archive.replaceChildren();
+    archive.replaceChildren();
     candidates=new Map();
     const groups=new Map();
     for(const sample of catalog.samples) {
@@ -214,32 +582,47 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
       for(const row of group) candidates.set(row.sample.id,row);
     }
     selected=new Set([...selected].filter(id=>candidates.has(id)));
-    noRaw.hidden=candidates.size>0;
-    darkForm.hidden=!noRaw.hidden;
-    $('calibration-raw-help').textContent=!catalog.samples.length
-      ?'本组还没有 Bayer RAW。遮住镜头，在同一相机模式、曝光和增益下采集并归档至少三张。'
-      :'现有归档中找不到三张同条件、带曝光与增益记录的 RAW。请补采后刷新。';
-    for(const {sample} of candidates.values()) {
-      const {scene,exposureUs,gain,width,height,bitDepth,bayer}=sample.metadata;
-      const label=element('label','','calibration-sample');
-      const check=element('input');check.type='checkbox';check.value=sample.id;check.checked=selected.has(sample.id);
-      check.onchange=()=>{
-        if(check.checked) selected.add(sample.id);else selected.delete(sample.id);
-        confirmed.checked=false;updateControls();
-      };
-      const text=element('span','','calibration-sample-info');
-      const heading=element('span','','calibration-sample-name');
-      const sampleRef=element('code',sample.id.slice(-8));sampleRef.title=sample.id;
-      heading.append(element('strong',scene||'Bayer RAW'),sampleRef);
-      text.append(heading,
-        element('small',[width&&height?width+' × '+height:'',bitDepth?bitDepth+' bit':'',bayer,
-          number(exposureUs/1000)+' ms',number(gain)+'×'].filter(Boolean).join(' · ')));
-      label.append(check,text);samples.append(label);
+    selectedLsc=new Set([...selectedLsc].filter(id=>candidates.has(id)));
+    for(const g of awbGroups) g.sampleIds=new Set([...g.sampleIds].filter(id=>candidates.has(id)));
+
+    const firstSample=candidates.values().next().value?.sample?.metadata;
+    if(firstSample?.width&&firstSample?.height) {
+      for(const g of awbGroups) {
+        if(Number(g.x)+Number(g.width)>firstSample.width||Number(g.y)+Number(g.height)>firstSample.height) {
+          g.width=String(Math.max(16,Math.floor(firstSample.width/4)&~1));
+          g.height=String(Math.max(16,Math.floor(firstSample.height/4)&~1));
+          g.x=String(Math.floor((firstSample.width-Number(g.width))/2)&~1);
+          g.y=String(Math.floor((firstSample.height-Number(g.height))/2)&~1);
+        }
+      }
     }
-    const engines=catalog.engines.find(engine=>engine.id==='ispstudio');
-    if(engines?.sourceSha256) {
-      const source=element('p','ISPStudio 引擎 SHA-256 ','calibration-small');
-      source.append(element('code',engines.sourceSha256));archive.append(source);
+
+    $('calibration-raw-help').textContent=!catalog.samples.length
+      ?'本组还没有 Bayer RAW。在同一相机模式、曝光和增益下采集并归档至少三张，或切到「3. CCM」使用色卡测量 JSON。'
+      :'现有归档中找不到三张同条件、带曝光与增益记录的 RAW。请补采后刷新。';
+    renderSamplePicker(samples,selected,()=>{confirmed.checked=false;updateControls();});
+    renderSamplePicker(lscSamples,selectedLsc,updateControls);
+    renderAwbGroups();
+
+    // Populate CCM asset select
+    const prevAsset=ccmAsset.value;
+    ccmAsset.replaceChildren();
+    if(!catalog.assets.length) {
+      const opt=element('option','（请先上传归档色卡测量 JSON）'); opt.value=''; ccmAsset.append(opt);
+    } else {
+      for(const asset of [...catalog.assets].reverse()) {
+        const opt=element('option',(asset.kind||'色卡测量')+' · '+asset.id.slice(-8));
+        opt.value=asset.id; ccmAsset.append(opt);
+      }
+      if(catalog.assets.some(a=>a.id===prevAsset)) ccmAsset.value=prevAsset;
+    }
+
+    // Provenance & engine info
+    for(const eng of catalog.engines) {
+      const line=element('p',(engineLabels[eng.id]??eng.id)+' · '+(engineReady(eng)?'可用':'不可用')+' ','calibration-small');
+      if(eng.sourceSha256) line.append(element('code',eng.sourceSha256.slice(0,16)+'…'));
+      else if(eng.error) line.append(element('code',eng.error));
+      archive.append(line);
     }
     const list=element('ul','','review-list');
     for(const [items,label] of [[catalog.samples,'Bayer RAW'],[catalog.frames,'实拍图'],[catalog.assets,'线性色卡测量']]) {
@@ -253,7 +636,7 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
   function renderTasks() {
     tasks.replaceChildren();
     if(!catalog.tasks.length) {
-      tasks.append(element('p','还没有任务。选取同条件暗场 RAW，或导入标定任务。','calibration-empty action-copy'));
+      tasks.append(element('p','还没有标定任务。按上方 1→4 流水线选取 RAW 或色卡测量，登记后即可离线计算。','calibration-empty action-copy'));
       return;
     }
     for(const task of [...catalog.tasks].reverse()) {
@@ -264,7 +647,7 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
         'status-tag'+(task.status==='completed'?' ok':['failed','interrupted'].includes(task.status)?' blocked':''));
       head.append(title,tag);
       const count=task.inputs?.length;
-      const provenance=element('p',[task.engine==='ispstudio'?'ISPStudio':'NumPy',count?count+' 份素材':'',task.id.slice(-8)].filter(Boolean).join(' · '),'calibration-small');
+      const provenance=element('p',[engineLabels[task.engine]??task.engine??'NumPy',count?count+' 份素材':'',task.id.slice(-8)].filter(Boolean).join(' · '),'calibration-small');
       card.append(head,provenance);
       if(task.error) card.append(element('p',message({message:task.error}),'calibration-task-error'));
       const actions=element('div','','button-row');
@@ -286,10 +669,12 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
   async function load() {
     catalog=await request('overview');
     recovery.hidden=true;
-    renderMaterials();renderTasks();
-    const ready=catalog.engines.some(engine=>engine.id==='ispstudio'&&engine.available&&engine.sourceSha256);
+    renderMaterials();
+    renderTasks();
+    syncStageView();
+    const readyNames=catalog.engines.filter(engineReady).map(e=>engineLabels[e.id]??e.id);
     const inventory=catalog.samples.length+' 张 RAW · '+catalog.tasks.length+' 项任务';
-    return inventory+(ready?'':' · ISPStudio 暂不可用');
+    return inventory+(readyNames.length?' · 可用引擎：'+readyNames.join(' / '):' · 暂无可用离线引擎');
   }
   function showRecovery(text) {
     recovery.hidden=false;
@@ -338,6 +723,9 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
   }
   async function readResult(task) {
     const {result}=await request('result',{taskId:task.id});
+    if(task.operation==='blc'&&channels.every(ch=>Number.isFinite(result?.parameters?.values?.[ch]))) {
+      cachedBlcValues={taskId:task.id,values:result.parameters.values};
+    }
     const name=operations[task.operation];
     const sources=element('details','','proof-details');
     sources.append(element('summary','计算来源'));
@@ -352,13 +740,13 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
     const actions=element('div','','button-row');
     actions.append(button('下载结果 JSON',()=>saveJson(result,task.operation+'-calibration-'+task.id+'.json'),'ghost'),
       button('应用条件',()=>void inspect(task,'apply_plan'),'plain'));
-    showOutcome(task,[element('h4',name+'结果'),resultVisual(task.operation,result.parameters,element),
-      element('p','计算已完成。板端应用和画质仍待实拍验证。','calibration-small'),actions,sources]);
+    showOutcome(task,[element('h4',name+'结果 · '+(engineLabels[task.engine]??task.engine??'NumPy')),resultVisual(task.operation,result.parameters,element),
+      element('p','离线计算已完成。板端应用和画质仍待实拍验证。','calibration-small'),actions,sources]);
   }
   async function readPlan(task) {
     const {plan}=await request('apply_plan',{taskId:task.id});
     const mapping=plan.runtimeMapping;
-    const explanations={declared:'该设备已声明 SDK 映射。应用前核对运行模式与原始 ISP 快照。',
+    const explanations={declared:'该设备已声明 SDK 映射。经你确认后可由 Studio 相机助手执行上板并自动回读验证。',
       unavailable:'当前设备缺少匹配的 SDK 映射。请联系助教核对板卡、传感器和 SDK 版本。',
       unknown:'还需核对当前设备支持的 SDK 映射。'};
     const explanation=explanations[mapping?.status]??(plan.mappingAvailability==='unavailable'
@@ -366,7 +754,19 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
     const identifiers=Object.entries({板卡:plan.target?.board,传感器:plan.target?.sensorModel,SDK:plan.target?.sdkVersion}).filter(([,value])=>value);
     const info=element('p',identifiers.map(([label,value])=>label+' '+value).join(' · '),'calibration-small');
     const actions=element('div','','button-row');
-    actions.append(button('下载应用规划',()=>saveJson(plan,task.operation+'-apply-plan-'+task.id+'.json'),'ghost'),
+    if(mapping?.status==='declared') {
+      const promptText='请用 vision_calibration_apply 将本组实验 '+binding+' 的 '+operations[task.operation]+' 标定任务 '+task.id+' 应用到相机，回读参数并拍验证帧对比画质。';
+      actions.append(button('复制上板应用指令给 Studio 助手',async()=>{
+        try {
+          await navigator.clipboard.writeText(promptText);
+          notify?.('已复制上板指令，直接粘贴发送给左侧 Studio 助手即可触发审批上板。');
+        } catch {
+          notify?.('请将以下指令发给 Studio 助手：'+promptText);
+        }
+      },'primary'));
+    }
+    if(showCapture) actions.append(button('去拍照对比画质',showCapture,'ghost'));
+    actions.append(button('下载应用规划',()=>saveJson(plan,task.operation+'-apply-plan-'+task.id+'.json'),'plain'),
       button('返回结果',()=>void inspect(task,'result'),'plain'));
     showOutcome(task,[element('h4','应用条件 · '+operations[task.operation]),element('p',explanation,'action-copy'),
       ...(identifiers.length?[info]:[]),actions]);
@@ -379,7 +779,7 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
   }
   async function run(task) {
     await perform('正在提交离线计算…',async current=>{
-      const asyncRun=task.engine==='ispstudio';
+      const asyncRun=task.engine==='ispstudio'||task.engine==='ispcal-lsc';
       let readback=await request(asyncRun?'run_async':'run',{taskId:task.id},true);
       if(asyncRun) {
         for(let checks=0;checks<35&&generation===current&&
@@ -417,10 +817,71 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
     event.preventDefault();
     if(createDark.disabled) return;
     void perform('正在登记黑电平任务…',async()=>{
-      const input={sampleIds:[...selected],sensorMode:sensorMode.value.trim(),darkConfirmed:confirmed.checked};
+      const engine=selectedEngine();
+      const input={sampleIds:[...selected],sensorMode:sensorMode.value.trim(),darkConfirmed:confirmed.checked,...(engine?{engine}:{})};
       const result=await request('create_dark',{input},true);
       await load();
-      const text=result.reused?'已找到这组素材的已有任务。':'黑电平任务已登记。可以开始离线计算。';
+      const text=result.reused?'已找到这组素材的已有黑电平任务。':'黑电平任务已登记，可以开始离线计算。';
+      return {text,tone:'success',focus:()=>focusTask(result.task.id)};
+    });
+  };
+  lscForm.onsubmit=event=>{
+    event.preventDefault();
+    if(createLsc.disabled) return;
+    void perform('正在登记镜头阴影任务…',async()=>{
+      const engine=selectedEngine();
+      const blackLevels=readBlackLevels('calibration-lsc-bl-',$);
+      const luxSamples=parseLuxList(lscLux.value);
+      const input={
+        sampleIds:[...selectedLsc],sensorMode:lscMode.value.trim(),illuminantId:lscIlluminant.value.trim(),
+        blackLevels,grid:{rows:Number(lscRows.value),cols:Number(lscCols.value)},luxSamples,...(engine?{engine}:{}),
+      };
+      const result=await request('create_lsc',{input},true);
+      await load();
+      const text=result.reused?'已找到这组素材的已有镜头阴影任务。':'镜头阴影任务已登记，可以开始离线计算。';
+      return {text,tone:'success',focus:()=>focusTask(result.task.id)};
+    });
+  };
+  ccmUploadForm.onsubmit=event=>{
+    event.preventDefault();
+    void perform('正在归档色卡测量…',async current=>{
+      const input=await readFile($('calibration-ccm-upload-file'));
+      if(current!==generation) fail('camera_binding_invalid');
+      const created=await request('import_measurement',{input},true);
+      await load();ccmUploadForm.reset();
+      if(created?.asset?.id) ccmAsset.value=created.asset.id;
+      updateControls();
+      return {text:'色卡测量已归档，可直接登记色彩矩阵任务。',tone:'success'};
+    });
+  };
+  ccmForm.onsubmit=event=>{
+    event.preventDefault();
+    if(createCcm.disabled) return;
+    void perform('正在登记色彩矩阵任务…',async()=>{
+      const engine=selectedEngine();
+      const input={assetId:ccmAsset.value,...(engine?{engine}:{})};
+      const result=await request('create_ccm',{input},true);
+      await load();
+      const text=result.reused?'已找到该测量资产的已有 CCM 任务。':'色彩矩阵任务已登记，可以开始离线计算。';
+      return {text,tone:'success',focus:()=>focusTask(result.task.id)};
+    });
+  };
+  awbForm.onsubmit=event=>{
+    event.preventDefault();
+    if(createAwb.disabled) return;
+    void perform('正在登记白平衡任务…',async()=>{
+      const engine=selectedEngine();
+      const blackLevels=readBlackLevels('calibration-awb-bl-',$);
+      const groups=awbGroups.map(g=>({
+        illuminantId:g.illuminantId.trim(),
+        colorTemperatureK:Number(g.colorTemperatureK),
+        roi:{x:Number(g.x),y:Number(g.y),width:Number(g.width),height:Number(g.height)},
+        sampleIds:[...g.sampleIds],
+      }));
+      const input={sensorMode:awbMode.value.trim(),blackLevels,groups,...(engine?{engine}:{})};
+      const result=await request('create_awb',{input},true);
+      await load();
+      const text=result.reused?'已找到这组光源的已有白平衡任务。':'白平衡任务已登记，可以开始离线计算。';
       return {text,tone:'success',focus:()=>focusTask(result.task.id)};
     });
   };
@@ -430,9 +891,11 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
       const task=await readFile($('calibration-task-file'));
       if(current!==generation) fail('camera_binding_invalid');
       if(!task||!Object.hasOwn(operations,task.operation)||!Array.isArray(task.inputs)) fail('camera_calibration_invalid');
-      const result=await request('create',{input:{...task,engine:'ispstudio'}},true);
+      const ready=readyEngineList(task.operation);
+      const engine=task.engine??ready[0]??'numpy';
+      const result=await request('create',{input:{...task,engine}},true);
       await load();fileForm.reset();
-      return {text:'任务已登记。可以开始离线计算。',tone:'success',focus:()=>focusTask(result.task.id)};
+      return {text:'任务已登记，可以开始离线计算。',tone:'success',focus:()=>focusTask(result.task.id)};
     });
   };
   measurementForm.onsubmit=event=>{
@@ -442,18 +905,38 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
       if(current!==generation) fail('camera_binding_invalid');
       await request('import_measurement',{input},true);
       await load();measurementForm.reset();
-      return {text:'色卡测量已归档。可在本组素材中查看测量 ID。',tone:'success'};
+      return {text:'色卡测量已归档，可在色彩矩阵步骤或素材列表查看。',tone:'success'};
     });
   };
+
   $('calibration-connect').onclick=showCamera;
   $('calibration-capture').onclick=showCapture;
+  $('calibration-lsc-fill-blc').onclick=()=>void fillBlcInto('lsc');
+  $('calibration-awb-fill-blc').onclick=()=>void fillBlcInto('awb');
+  $('calibration-ccm-template').onclick=downloadCcmTemplate;
+  $('calibration-awb-add-group').onclick=()=>{
+    if(awbGroups.length>=8) return;
+    const defaults=[['TL84','4000'],['D50','5000'],['CWF','4150'],['H','2300'],['D75','7500'],['LED','5600']];
+    const pick=defaults.find(([id])=>!awbGroups.some(g=>g.illuminantId===id))??['L'+(awbGroups.length+1),'5000'];
+    awbGroups.push({illuminantId:pick[0],colorTemperatureK:pick[1],x:'160',y:'120',width:'160',height:'120',sampleIds:new Set()});
+    renderAwbGroups();updateControls();
+  };
   for(const id of ['calibration-example','calibration-raw-example']) $(id).onclick=showExample;
   for(const [id,action] of [['calibration-capture',showCapture],['calibration-example',showExample],['calibration-raw-example',showExample]]) {
     $(id).hidden=!action;
   }
-  sensorMode.oninput=confirmed.onchange=updateControls;
+  engineSelect.addEventListener('change',()=>{
+    if(engineSelect.value) stageEngineChoice.set(activeStage,engineSelect.value);
+    updateControls();
+  });
+  for(const input of [sensorMode,confirmed,lscMode,lscIlluminant,lscRows,lscCols,lscLux,
+    $('calibration-lsc-bl-r'),$('calibration-lsc-bl-gr'),$('calibration-lsc-bl-gb'),$('calibration-lsc-bl-b'),
+    ccmAsset,awbMode,$('calibration-awb-bl-r'),$('calibration-awb-bl-gr'),$('calibration-awb-bl-gb'),$('calibration-awb-bl-b')]) {
+    if(input) input.addEventListener(input.type==='checkbox'||input.tagName==='SELECT'?'change':'input',updateControls);
+  }
   refresh.onclick=loadRecords;
   panel.addEventListener('toggle',()=>{if(panel.open&&!catalog) void loadRecords();});
+
   function syncBinding() {
     const next=getBinding()?.experimentId;
     if(next===binding) {
@@ -461,18 +944,28 @@ export function createCalibrationPanel({key,$,element,button,getBinding,showCame
       return;
     }
     generation++;
-    binding=next;catalog=undefined;busy=false;selectedTask=undefined;
-    selected.clear();candidates.clear();
-    tasks.replaceChildren();outcome.replaceChildren();archive.replaceChildren();samples.replaceChildren();
-    darkForm.reset();fileForm.reset();measurementForm.reset();
+    binding=next;catalog=undefined;busy=false;selectedTask=undefined;cachedBlcValues=null;
+    selected.clear();selectedLsc.clear();candidates.clear();
+    for(const g of awbGroups) g.sampleIds.clear();
+    tasks.replaceChildren();outcome.replaceChildren();archive.replaceChildren();
+    samples.replaceChildren();lscSamples.replaceChildren();awbGroupsEl.replaceChildren();
+    darkForm.reset();lscForm.reset();ccmForm.reset();ccmUploadForm.reset();awbForm.reset();fileForm.reset();measurementForm.reset();
     recovery.hidden=Boolean(binding);
     setStatus(binding?'展开后读取本组素材和任务。':'本组相机实验尚未关联。');
     if(!binding) showRecovery('关联后可使用本组的 Bayer RAW 和测量记录。');
     updateControls();
     if(panel.open&&binding) void loadRecords();
   }
+  async function refreshRecords() {
+    if(!binding||busy) return;
+    if(!panel.open&&!catalog) return;
+    try {
+      const text=await load();
+      setStatus(text);
+    } catch {}
+  }
   setStatus('本组相机实验尚未关联。');
   showRecovery('关联后可使用本组的 Bayer RAW 和测量记录。');
   updateControls();
-  return {syncBinding};
+  return {syncBinding,refreshRecords};
 }

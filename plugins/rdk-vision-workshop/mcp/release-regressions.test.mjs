@@ -10,7 +10,9 @@ import {normalizeTrainingJob,trainingProfile} from './robogo.mjs';
 import {steps} from './steps.mjs';
 import {startWorkbench} from './workbench.mjs';
 import {readWorkbenchState} from './workbench-state.mjs';
-import {darkFrameMeans} from '../web/calibration-exercise.mjs';
+import {darkFrameMeans,decodeAwbCurve,decodeCcmMatrix} from '../web/calibration-exercise.mjs';
+import {summarizeCalibration} from './calibration-chat.mjs';
+import {renderCalibrationResultPng} from './calibration-visual.mjs';
 import {storedZip} from '../web/zip.mjs';
 
 const fill=(...ids)=>Object.fromEntries(ids.flatMap(id=>steps[id].fields).map(k=>[k,'fixture']));
@@ -324,5 +326,166 @@ test('workbench SSE /events, /health, /session/focus, and bidirectional UI event
   const retireRes=await fetch(new URL('/session/retire',base),{method:'POST',headers:auth});
   assert.equal(retireRes.status,200);
   assert.equal((await retireRes.json()).retiring,true);
+  sseController.abort();
+});
+
+test('offline calibration demo decodes real CCM matrix and 5-point AWB curve, and visual PNG renderer outputs valid PNGs for all 4 ops',async()=>{
+  const table=JSON.parse(await readFile(new URL('../web/calibration-demo/static-calibrations.json',import.meta.url),'utf8'));
+  const ccm=decodeCcmMatrix(table);
+  assert.equal(ccm.length,3);
+  for(const row of ccm) {
+    assert.equal(row.length,3);
+    assert.ok(Math.abs(row.reduce((a,b)=>a+b,0)-1)<0.005);
+  }
+  const awb=decodeAwbCurve(table);
+  assert.equal(awb.length,5);
+  assert.equal(awb[0].kelvin,6494);
+  assert.equal(awb[4].kelvin,2849);
+  assert.ok(awb[4].blueGain>1.5&&awb[4].redGain<1);
+
+  const fixtures=[
+    {operation:'blc',parameters:{values:{R:80,Gr:82,Gb:81,B:84}}},
+    {operation:'lsc',parameters:{grid:{rows:4,cols:4},values:{
+      R:[[1.4,1.2,1.2,1.4],[1.2,1.0,1.0,1.2],[1.2,1.0,1.0,1.2],[1.4,1.2,1.2,1.4]],
+      Gr:[[1.3,1.1,1.1,1.3],[1.1,1.0,1.0,1.1],[1.1,1.0,1.0,1.1],[1.3,1.1,1.1,1.3]],
+      Gb:[[1.3,1.1,1.1,1.3],[1.1,1.0,1.0,1.1],[1.1,1.0,1.0,1.1],[1.3,1.1,1.1,1.3]],
+      B:[[1.5,1.2,1.2,1.5],[1.2,1.0,1.0,1.2],[1.2,1.0,1.0,1.2],[1.5,1.2,1.2,1.5]],
+    }}},
+    {operation:'ccm',parameters:{values:ccm,statistics:{trainRmseLinear:0.012,heldoutRmseLinear:0.018}}},
+    {operation:'awb',parameters:{values:[
+      {illuminantId:'A',colorTemperatureK:2856,redGain:1.1,greenGain:1.0,blueGain:2.3},
+      {illuminantId:'D65',colorTemperatureK:6500,redGain:1.8,greenGain:1.0,blueGain:1.3},
+    ]}},
+  ];
+  const pngMagic=Buffer.from('89504e470d0a1a0a','hex');
+  for(const fx of fixtures) {
+    const rendered=renderCalibrationResultPng(fx);
+    assert.ok(rendered,'expected PNG for '+fx.operation);
+    assert.ok(rendered.bytes.subarray(0,8).equals(pngMagic));
+    assert.equal(rendered.sha256,digest(rendered.bytes));
+    assert.ok(rendered.bytes.length>400);
+  }
+});
+
+test('multi-engine guided calibration (BLC/LSC/CCM/AWB), run_async SSE push, health readiness, and apply_plan handoff',async t=>{
+  const experimentId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const rawIds=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333',
+    '44444444-4444-4444-8444-444444444444','55555555-5555-4555-8555-555555555555','66666666-6666-4666-8666-666666666666'];
+  const assetId='77777777-7777-4777-8777-777777777777';
+  const ispcalSha='a'.repeat(64);
+  const created=[];
+  const tasks=[];
+  const catalog={
+    engines:[
+      {id:'numpy',available:true},
+      {id:'ispcal-lsc',available:true,sourceSha256:ispcalSha},
+      {id:'ispstudio',available:false,error:'ispstudio_unavailable'},
+    ],
+    samples:rawIds.map((id,idx)=>({id,source:'runner',hash:String(idx).repeat(64),
+      metadata:{width:640,height:480,bitDepth:12,bayer:'RGGB',whiteLevel:4095,exposureUs:10000,gain:1.5,scene:'s'+idx}})),
+    frames:[],
+    assets:[{id:assetId,kind:'ccm-measurement',sha256:'c'.repeat(64)}],
+    tasks,
+  };
+  let runResolve;
+  const view=await startWorkbench({camera:{experimentId}},0,{
+    async calibration(binding,action,input,taskId) {
+      if(action==='overview') return {...catalog,tasks:[...tasks]};
+      if(action==='create') {
+        const task={id:'99999999-9999-4999-8999-99999999990'+tasks.length,operation:input.operation,engine:input.engine,
+          engineSourceSha256:input.engine==='ispcal-lsc'?ispcalSha:undefined,status:'queued',
+          inputs:input.inputs.map(i=>({artifactId:i.sampleId??i.artifactId,capture:i.capture})),options:input.options??{}};
+        tasks.push(task);
+        created.push(input);
+        return {task};
+      }
+      if(action==='task') return {task:tasks.find(item=>item.id===taskId)};
+      if(action==='run') {
+        await new Promise(resolve=>{runResolve=resolve;});
+        const found=tasks.find(item=>item.id===taskId);
+        found.status='completed';
+        return {task:found};
+      }
+      throw new Error('unexpected_'+action);
+    },
+  });
+  const base=new URL(view.url);
+  const auth={'X-Workshop-Session':base.hash.slice(1),'Content-Type':'application/json'};
+  const post=body=>fetch(new URL('/calibration',base),{method:'POST',headers:auth,body:JSON.stringify({experimentId,...body})});
+
+  // Connect SSE to confirm calibration push fires on create + async run completion.
+  const sseController=new AbortController();
+  t.after(async()=>{
+    sseController.abort();
+    view.server.closeAllConnections?.();
+    await new Promise(resolve=>view.server.close(resolve));
+  });
+  const sseRes=await fetch(new URL('/events',base),{headers:{'X-Workshop-Session':base.hash.slice(1)},signal:sseController.signal});
+  const reader=sseRes.body.getReader();
+  const decoder=new TextDecoder();
+  let streamText='';
+  async function waitSse(pattern) {
+    const deadline=Date.now()+4000;
+    while(Date.now()<deadline) {
+      if(pattern.test(streamText)) return;
+      const {done,value}=await reader.read();
+      if(done) break;
+      streamText+=decoder.decode(value,{stream:true});
+    }
+    assert.match(streamText,pattern);
+  }
+  await waitSse(/event: ready/);
+
+  // 1. BLC auto-picks numpy when ispstudio is unavailable.
+  const blcRes=await post({action:'create_dark',input:{sampleIds:rawIds.slice(0,3),sensorMode:'m0',darkConfirmed:true}});
+  assert.equal(blcRes.status,200);
+  const blcTask=(await blcRes.json()).task;
+  assert.equal(blcTask.engine,'numpy');
+  await waitSse(/"topic":"calibration"/);
+
+  // 2. LSC auto-picks ispcal-lsc when ready.
+  const lscRes=await post({action:'create_lsc',input:{sampleIds:rawIds.slice(0,3),sensorMode:'m0',illuminantId:'D65',
+    blackLevels:{R:80,Gr:80,Gb:80,B:80},grid:{rows:17,cols:17},luxSamples:[1000,998,1001,999,1002]}});
+  assert.equal(lscRes.status,200);
+  const lscTask=(await lscRes.json()).task;
+  assert.equal(lscTask.engine,'ispcal-lsc');
+
+  // 3. CCM & AWB guided create endpoints work with numpy.
+  const ccmRes=await post({action:'create_ccm',input:{assetId}});
+  assert.equal(ccmRes.status,200);
+  assert.equal((await ccmRes.json()).task.operation,'ccm');
+
+  const awbRes=await post({action:'create_awb',input:{sensorMode:'m0',blackLevels:{R:80,Gr:80,Gb:80,B:80},groups:[
+    {illuminantId:'D65',colorTemperatureK:6500,roi:{x:100,y:100,width:100,height:100},sampleIds:rawIds.slice(0,3)},
+    {illuminantId:'A',colorTemperatureK:2856,roi:{x:100,y:100,width:100,height:100},sampleIds:rawIds.slice(3,6)},
+  ]}});
+  assert.equal(awbRes.status,200);
+  assert.equal((await awbRes.json()).task.operation,'awb');
+
+  // 4. run_async supports ispcal-lsc and emits SSE on completion.
+  const runRes=await post({action:'run_async',taskId:lscTask.id});
+  assert.equal(runRes.status,200);
+  assert.equal((await runRes.json()).pendingRequest.status,'submitting');
+  const beforeLen=streamText.length;
+  runResolve();
+  await waitSse(new RegExp('[\\s\\S]{'+beforeLen+'}.*"topic":"calibration"'));
+
+  // 5. /health reflects calibration engine readiness & completed ops after overview.
+  assert.equal((await fetch(new URL('/calibration?action=overview&experimentId='+experimentId,base),{headers:auth})).status,200);
+  const health=await (await fetch(new URL('/health',base),{headers:auth})).json();
+  assert.equal(health.calibration.known,true);
+  assert.deepEqual(health.calibration.readyEngines,['numpy','ispcal-lsc']);
+  assert.deepEqual(health.calibration.completedOps,['lsc']);
+
+  // 6. apply_plan handoff includes nextDeviceTool ONLY when declared.
+  const declared=summarizeCalibration('apply_plan',{plan:{taskId:lscTask.id,operation:'lsc',status:'ready',
+    mappingAvailability:'declared',runtimeMapping:{status:'declared'},hardwareVerification:'unverified',
+    qualityVerification:'unverified',writesDevice:false,prerequisites:[]}},experimentId);
+  assert.equal(declared.plan.nextDeviceTool.tool,'vision_calibration_apply');
+  assert.deepEqual(declared.plan.nextDeviceTool.arguments,{experimentId,taskId:lscTask.id});
+  const unavail=summarizeCalibration('apply_plan',{plan:{taskId:lscTask.id,operation:'lsc',status:'ready',
+    mappingAvailability:'unavailable',runtimeMapping:{status:'unavailable'},hardwareVerification:'unverified',
+    qualityVerification:'unverified',writesDevice:false,prerequisites:[]}},experimentId);
+  assert.equal(unavail.plan.nextDeviceTool,undefined);
   sseController.abort();
 });

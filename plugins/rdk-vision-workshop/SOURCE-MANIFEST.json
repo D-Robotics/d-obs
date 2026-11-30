@@ -1,5 +1,5 @@
 {
-  "version": "0.7.6",
+  "version": "0.7.7",
   "hardwareVerification": "unverified",
   "files": [
     {
@@ -34,8 +34,13 @@
     },
     {
       "path": "mcp/calibration-chat.mjs",
-      "bytes": 5461,
-      "sha256": "6162194727561941eafa6de2fe2b38a80fcabff84e24f9fe86471cd8f05ac288"
+      "bytes": 12654,
+      "sha256": "70fa7c8692291c488bc2f2d02614e00ce648c1dbe8c32816b597dbbb1f270395"
+    },
+    {
+      "path": "mcp/calibration-visual.mjs",
+      "bytes": 11321,
+      "sha256": "0c8e3beaaeacdae013fc4bc1a68972ef9ba39359f3ba1f3ec4aefd052e8c6aee"
     },
     {
       "path": "mcp/camera-source.mjs",
@@ -74,8 +79,8 @@
     },
     {
       "path": "mcp/server.mjs",
-      "bytes": 16929,
-      "sha256": "fde8f12e2ed5c0688ab5961c681c3a1445a4496f415fbc489a8a11b55fdb554c"
+      "bytes": 17050,
+      "sha256": "fb8d955799be20f9f3df1f507800e56290b106c008fd33aa8e7b1225fe6735cd"
     },
     {
       "path": "mcp/steps.mjs",
@@ -94,8 +99,8 @@
     },
     {
       "path": "mcp/workbench-session.mjs",
-      "bytes": 21803,
-      "sha256": "c43d979ad099891159185055a3d79a3d0943d9e75c6896bf27e63d4f59674d65"
+      "bytes": 22445,
+      "sha256": "119a3aca41a25d09ed2a0f449bb0c17924fce2a186ee4edd2bae91d474a639fa"
     },
     {
       "path": "mcp/workbench-state.mjs",
@@ -104,18 +109,18 @@
     },
     {
       "path": "mcp/workbench.mjs",
-      "bytes": 76493,
-      "sha256": "1ecf1b156a133a3beaafaa4b20569fc4ede961bf0d852d5f7dc3973be8e76121"
+      "bytes": 78379,
+      "sha256": "0a6147245a091d0efe4b1731a79d0356b89b1a52275bedbe49118d326e1608b6"
     },
     {
       "path": "plugin.json",
       "bytes": 504,
-      "sha256": "ee71eb393b3181e555cc400fae965b524ab7290c106fc6ad833a4bd1909e2bce"
+      "sha256": "bcc41867235ffc9a786d728805e2ba55988b24273f6ee5a4af35e16be45db8b6"
     },
     {
       "path": "skills/rdk-vision-workshop/SKILL.md",
-      "bytes": 10310,
-      "sha256": "a01ecf82b32883551bdfd237ecf1522ebc2aab9706a8a9589d79bd074e7eba65"
+      "bytes": 11197,
+      "sha256": "a09c8a43ffa899b712da659771d48c19b122922ce421d52b12b39e729d38dac9"
     },
     {
       "path": "skills/rdk-vision-workshop/assets/course-plan.json",
@@ -139,8 +144,8 @@
     },
     {
       "path": "web/app.mjs",
-      "bytes": 87889,
-      "sha256": "d2206087819a2b1310811afd0a8c7714fb583b7bf845a035e06dd941b3289600"
+      "bytes": 89028,
+      "sha256": "3c4bea210834e04ef47e68c80891a4a1cc8146d3d36267f3b5fcbea387dca7f8"
     },
     {
       "path": "web/board-panel.mjs",
@@ -179,13 +184,13 @@
     },
     {
       "path": "web/calibration-exercise.mjs",
-      "bytes": 5958,
-      "sha256": "8e3e05348fd80af86c3812ae7de309fedcfa13dc83f82aae33c7e1b604feaffc"
+      "bytes": 12999,
+      "sha256": "aee486acc3b854b412ac7f08325e8825a44c981319164944e39e4a343b452655"
     },
     {
       "path": "web/calibration-panel.mjs",
-      "bytes": 27745,
-      "sha256": "db086293c47855b18caf8ba98a5bb6cbb79bb740ed2b843d660fbe9f2d9311a5"
+      "bytes": 53413,
+      "sha256": "a1c2bd5454efc22f2132d763800d0ac81199ebfb5550435df394f2e44a2aee7d"
     },
     {
       "path": "web/camera-panel.mjs",
@@ -199,8 +204,8 @@
     },
     {
       "path": "web/index.html",
-      "bytes": 24467,
-      "sha256": "13dd444dc14b3482816e2bc6bd789070b26cc9df21889395161077ab08b61a3b"
+      "bytes": 34630,
+      "sha256": "28d64fb46587a3bc818b2f7d701e06b85897c2803bc2cfd8353c1cb764f552ce"
     },
     {
       "path": "web/isp-demo.mjs",
@@ -459,8 +464,8 @@
     },
     {
       "path": "web/style.css",
-      "bytes": 35982,
-      "sha256": "0eaf122e938653aef6ec4f93dfa5bcc342386beb5332d3baa4aaf51c0cb41570"
+      "bytes": 40796,
+      "sha256": "f1ba37c150f40ef340fa7520ff5a9a97f0956be8f6317c2e58b91a756489d0ed"
     },
     {
       "path": "web/zip.mjs",

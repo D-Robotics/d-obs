@@ -176,48 +176,134 @@
               <button id="calibration-example" type="button" class="button ghost">查看离线标定示例</button>
             </div>
           </div>
-          <div id="calibration-body" class="calibration-layout" hidden>
-            <section class="calibration-column" aria-labelledby="calibration-task-title">
-              <h3 id="calibration-task-title">本组任务</h3>
-              <div id="calibration-outcome"></div>
-              <div id="calibration-tasks"></div>
-            </section>
-            <section class="calibration-column" aria-labelledby="calibration-new-title">
-              <h3 id="calibration-new-title">从暗场 RAW 算黑电平</h3>
-              <div id="calibration-no-raw" class="calibration-empty" hidden>
-                <p id="calibration-raw-help" class="action-copy"></p>
-                <div class="button-row">
-                  <button id="calibration-capture" type="button" class="button ghost">打开采集与归档</button>
-                  <button id="calibration-raw-example" type="button" class="button plain">查看离线标定示例</button>
+          <div id="calibration-body" class="calibration-shell" hidden>
+            <div class="calibration-overview-bar">
+              <div id="calibration-engines-bar" class="calibration-engines" aria-label="服务端标定引擎"></div>
+              <div id="calibration-pipeline" class="calibration-pipeline" role="tablist" aria-label="四步离线标定流水线"></div>
+            </div>
+            <div class="calibration-layout">
+              <section class="calibration-column" aria-labelledby="calibration-task-title">
+                <h3 id="calibration-task-title">本组任务与结果</h3>
+                <div id="calibration-outcome"></div>
+                <div id="calibration-tasks"></div>
+              </section>
+              <section class="calibration-column" aria-labelledby="calibration-new-title">
+                <div class="calibration-create-head">
+                  <h3 id="calibration-new-title">新建黑电平（BLC）任务</h3>
+                  <label class="calibration-engine-field">
+                    <span>计算引擎</span>
+                    <select id="calibration-engine" aria-label="标定计算引擎"></select>
+                  </label>
                 </div>
-              </div>
-              <form id="calibration-dark-form" hidden>
-                <p class="action-copy">选至少三张遮光暗场 RAW。尺寸、Bayer 排列、曝光和增益须匹配。</p>
-                <div id="calibration-dark-samples" class="calibration-samples" role="group" aria-label="本组 RAW 样本"></div>
-                <p id="calibration-sample-count" class="calibration-small" aria-live="polite"></p>
-                <label class="field">采集记录中的相机模式 ID
-                  <input id="calibration-sensor-mode" required maxlength="128" pattern="[A-Za-z0-9_\-]+" autocomplete="off">
-                </label>
-                <label class="calibration-check">
-                  <input id="calibration-dark-confirmed" type="checkbox" required>
-                  <span>我确认这些 RAW 在同一相机模式下采集，采集时已完全遮住镜头。</span>
-                </label>
-                <button id="calibration-create-dark" type="submit" class="button primary" disabled>登记黑电平任务</button>
-              </form>
-              <details class="proof-details calibration-extra">
-                <summary>导入镜头阴影、白平衡或色彩矩阵任务</summary>
-                <p class="action-copy">选择引用本组归档的任务 JSON。色彩矩阵可先归档线性色卡测量。</p>
-                <form id="calibration-file-form">
-                  <label class="field">标定任务 JSON<input id="calibration-task-file" type="file" accept=".json,application/json" required></label>
-                  <button id="calibration-create" type="submit" class="button ghost" disabled>登记标定任务</button>
-                </form>
-                <form id="calibration-measurement-form">
-                  <label class="field">线性色卡测量 JSON<input id="calibration-measurement-file" type="file" accept=".json,application/json" required></label>
-                  <button id="calibration-import" type="submit" class="button ghost" disabled>归档色卡测量</button>
-                </form>
-              </details>
-              <details class="proof-details calibration-extra"><summary>本组素材与引擎信息</summary><div id="calibration-materials"></div></details>
-            </section>
+                <div id="calibration-no-raw" class="calibration-empty" hidden>
+                  <p id="calibration-raw-help" class="action-copy"></p>
+                  <div class="button-row">
+                    <button id="calibration-capture" type="button" class="button ghost">打开采集与归档</button>
+                    <button id="calibration-raw-example" type="button" class="button plain">查看离线标定示例</button>
+                  </div>
+                </div>
+                <div id="calibration-stage-blc" class="calibration-stage-panel">
+                  <form id="calibration-dark-form" hidden>
+                    <p class="action-copy">选至少 3 张遮光暗场 RAW（同模式、同曝光、同增益），计算 R/Gr/Gb/B 四通道黑电平。</p>
+                    <div id="calibration-dark-samples" class="calibration-samples" role="group" aria-label="本组暗场 RAW 样本"></div>
+                    <p id="calibration-sample-count" class="calibration-small" aria-live="polite"></p>
+                    <label class="field">采集记录中的相机模式 ID
+                      <input id="calibration-sensor-mode" required maxlength="128" pattern="[A-Za-z0-9_\-]+" placeholder="例如 mode0 或 imx415_4k" autocomplete="off">
+                    </label>
+                    <label class="calibration-check">
+                      <input id="calibration-dark-confirmed" type="checkbox" required>
+                      <span>我确认这些 RAW 在同一相机模式下采集，采集时已完全遮住镜头。</span>
+                    </label>
+                    <button id="calibration-create-dark" type="submit" class="button primary" disabled>登记黑电平任务</button>
+                  </form>
+                </div>
+                <div id="calibration-stage-lsc" class="calibration-stage-panel" hidden>
+                  <form id="calibration-lsc-form">
+                    <p class="action-copy">选至少 3 张均匀平场 RAW，填入黑电平、照度网格读数与补偿网格，支持 ispcal-lsc / ISPStudio / NumPy。</p>
+                    <div id="calibration-lsc-samples" class="calibration-samples" role="group" aria-label="本组平场 RAW 样本"></div>
+                    <p id="calibration-lsc-count" class="calibration-small" aria-live="polite"></p>
+                    <div class="calibration-form-grid">
+                      <label class="field">相机模式 ID<input id="calibration-lsc-mode" required maxlength="128" pattern="[A-Za-z0-9_\-]+" placeholder="mode0" autocomplete="off"></label>
+                      <label class="field">光源标识<input id="calibration-lsc-illuminant" required maxlength="128" pattern="[A-Za-z0-9_\-]+" value="D65" autocomplete="off"></label>
+                    </div>
+                    <div class="calibration-bl-head">
+                      <span>四通道黑电平（DN）</span>
+                      <button id="calibration-lsc-fill-blc" type="button" class="button plain">一键填入已算 BLC</button>
+                    </div>
+                    <div class="calibration-bl-grid">
+                      <label class="field">R<input id="calibration-lsc-bl-r" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">Gr<input id="calibration-lsc-bl-gr" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">Gb<input id="calibration-lsc-bl-gb" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">B<input id="calibration-lsc-bl-b" type="number" step="any" min="0" max="65534" required></label>
+                    </div>
+                    <div class="calibration-form-grid">
+                      <label class="field">网格行数（6–33）<input id="calibration-lsc-rows" type="number" min="2" max="33" value="17" required></label>
+                      <label class="field">网格列数（6–33）<input id="calibration-lsc-cols" type="number" min="2" max="33" value="17" required></label>
+                    </div>
+                    <label class="field">独立照度计网格读数（≥ 5 个正数，逗号分隔，单位 lux）
+                      <input id="calibration-lsc-lux" required placeholder="例如 1000, 998, 1002, 997, 1001" autocomplete="off">
+                    </label>
+                    <button id="calibration-create-lsc" type="submit" class="button primary" disabled>登记镜头阴影任务</button>
+                  </form>
+                </div>
+                <div id="calibration-stage-ccm" class="calibration-stage-panel" hidden>
+                  <div class="calibration-ccm-guide">
+                    <p class="action-copy">先归档 24 色卡线性 RGB 测量 JSON（包含训练集与独立验证集拆分），再选择该测量资产登记 CCM 任务。</p>
+                    <div class="button-row">
+                      <button id="calibration-ccm-template" type="button" class="button ghost">下载色卡测量模板 JSON</button>
+                    </div>
+                    <form id="calibration-ccm-upload-form" class="calibration-inline-form">
+                      <label class="field">上传并归档线性色卡测量 JSON<input id="calibration-ccm-upload-file" type="file" accept=".json,application/json" required></label>
+                      <button id="calibration-ccm-upload" type="submit" class="button ghost" disabled>归档色卡测量</button>
+                    </form>
+                    <form id="calibration-ccm-form">
+                      <label class="field">选择已归档的色卡测量资产
+                        <select id="calibration-ccm-asset" required></select>
+                      </label>
+                      <p id="calibration-ccm-count" class="calibration-small" aria-live="polite"></p>
+                      <button id="calibration-create-ccm" type="submit" class="button primary" disabled>登记色彩矩阵任务</button>
+                    </form>
+                  </div>
+                </div>
+                <div id="calibration-stage-awb" class="calibration-stage-panel" hidden>
+                  <form id="calibration-awb-form">
+                    <p class="action-copy">配置 ≥ 2 组不同色温光源下的中性灰卡 RAW（每组至少 3 张且不重复）与灰卡 ROI，拟合多光源白平衡曲线。</p>
+                    <label class="field">相机模式 ID
+                      <input id="calibration-awb-mode" required maxlength="128" pattern="[A-Za-z0-9_\-]+" placeholder="mode0" autocomplete="off">
+                    </label>
+                    <div class="calibration-bl-head">
+                      <span>四通道黑电平（DN）</span>
+                      <button id="calibration-awb-fill-blc" type="button" class="button plain">一键填入已算 BLC</button>
+                    </div>
+                    <div class="calibration-bl-grid">
+                      <label class="field">R<input id="calibration-awb-bl-r" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">Gr<input id="calibration-awb-bl-gr" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">Gb<input id="calibration-awb-bl-gb" type="number" step="any" min="0" max="65534" required></label>
+                      <label class="field">B<input id="calibration-awb-bl-b" type="number" step="any" min="0" max="65534" required></label>
+                    </div>
+                    <div id="calibration-awb-groups" class="calibration-awb-groups"></div>
+                    <div class="button-row">
+                      <button id="calibration-awb-add-group" type="button" class="button ghost">+ 添加光源组</button>
+                    </div>
+                    <p id="calibration-awb-count" class="calibration-small" aria-live="polite"></p>
+                    <button id="calibration-create-awb" type="submit" class="button primary" disabled>登记白平衡任务</button>
+                  </form>
+                </div>
+                <details class="proof-details calibration-extra">
+                  <summary>高级：直接导入任务 / 测量 JSON</summary>
+                  <p class="action-copy">适合从脚本导出或自定义参数时直接上传符合协议的任务 JSON 或线性色卡测量 JSON。</p>
+                  <form id="calibration-file-form">
+                    <label class="field">标定任务 JSON<input id="calibration-task-file" type="file" accept=".json,application/json" required></label>
+                    <button id="calibration-create" type="submit" class="button ghost" disabled>按所选引擎登记任务</button>
+                  </form>
+                  <form id="calibration-measurement-form">
+                    <label class="field">线性色卡测量 JSON<input id="calibration-measurement-file" type="file" accept=".json,application/json" required></label>
+                    <button id="calibration-import" type="submit" class="button ghost" disabled>归档色卡测量</button>
+                  </form>
+                </details>
+                <details class="proof-details calibration-extra"><summary>本组素材与引擎信息</summary><div id="calibration-materials"></div></details>
+              </section>
+            </div>
           </div>
         </details>
         <details id="calibration-demo" class="box isp-demo" data-tool-label="标定示例">
@@ -277,6 +363,52 @@
                 <div id="calibration-demo-values" class="dark-values" aria-label="四通道黑电平"></div>
               </div>
               <p id="calibration-demo-calculated" class="action-copy" role="status"></p>
+            </section>
+            <section class="ccm-lesson" aria-labelledby="ccm-lesson-title">
+              <div class="action-head">
+                <div>
+                  <h3 id="ccm-lesson-title">色彩校正矩阵（CCM）交互演示</h3>
+                  <p class="action-copy">直接解码上游标定表的 D50 3×3 矩阵，拖动滑块对比传感器未校正色与校正后色卡。</p>
+                </div>
+                <span id="calibration-demo-ccm-metric" class="status-tag ok"></span>
+              </div>
+              <div class="ccm-lesson-layout">
+                <div class="ccm-card-wrap">
+                  <div id="calibration-demo-ccm-grid" class="ccm-grid" aria-label="24 色卡色彩校正前后对照"></div>
+                  <label class="flat-slider">
+                    <span>矩阵强度 <output id="calibration-demo-ccm-strength-val">100%</output></span>
+                    <input id="calibration-demo-ccm-strength" type="range" min="0" max="100" value="100" aria-label="CCM 校正强度">
+                  </label>
+                </div>
+                <div class="ccm-readout">
+                  <h4>D50 3×3 矩阵（行和 = 1.000）</h4>
+                  <div id="calibration-demo-ccm-matrix"></div>
+                  <p class="calibration-small">每个色块左上角为未校正原始响应，主区域为应用当前矩阵后的线性→sRGB 结果。</p>
+                </div>
+              </div>
+            </section>
+            <section class="awb-lesson" aria-labelledby="awb-lesson-title">
+              <div>
+                <h3 id="awb-lesson-title">多光源白平衡（AWB）曲线演示</h3>
+                <p class="action-copy">读取上游标定表 5 组色温的 R/G、B/G 曲线，切换光源看色偏如何被通道增益拉回中性灰。</p>
+              </div>
+              <div id="calibration-demo-awb-lights" class="button-row" role="group" aria-label="选择标定光源"></div>
+              <div class="awb-lesson-layout">
+                <div class="awb-swatches">
+                  <div class="awb-swatch-box">
+                    <span id="calibration-demo-awb-before" class="awb-swatch"></span>
+                    <small>校正前灰卡（带光源色偏）</small>
+                  </div>
+                  <div class="awb-swatch-box">
+                    <span id="calibration-demo-awb-after" class="awb-swatch"></span>
+                    <small>应用 AWB 增益后（中性灰）</small>
+                  </div>
+                </div>
+                <div class="awb-gains-wrap">
+                  <dl id="calibration-demo-awb-gains" class="calibration-channels"></dl>
+                  <p id="calibration-demo-awb-caption" class="calibration-small"></p>
+                </div>
+              </div>
             </section>
             <div class="cal-demo-actions button-row">
               <button id="calibration-demo-open-live" type="button" class="button ghost">打开本组标定</button>
@@ -343,7 +475,7 @@
   </main>
   <dialog id="dialog"><form id="dialog-form"><h2 id="dialog-title"></h2><div id="dialog-fields"></div><div class="button-row"><button class="button primary" id="dialog-save" type="submit">保存</button><button class="button ghost" id="dialog-close" type="button">取消</button></div></form></dialog>
   <dialog id="frame-dialog" class="frame-dialog" aria-labelledby="frame-dialog-title">
-    <div class="action-head"><h2 id="frame-dialog-title">同一区域对照</h2><form method="dialog"><button class="button ghost" autofocus>关闭</button></form></div>
+    <div class="action-head"><h2 id="frame-dialog-title">同一区域对照</h2><form method="dialog"><button class="button ghost">关闭</button></form></div>
     <div id="frame-dialog-images" class="comparison-images"></div>
     <div class="frame-controls">
       <label>放大 <output id="frame-scale-value" for="frame-scale">1×</output><input id="frame-scale" type="range" min="1" max="4" step="0.25" value="1"></label>

@@ -360,9 +360,25 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .dark-value.bayer-gb{background:#ecf4e5}.dark-value.bayer-b{background:#e9f0fc}
 #calibration-demo-calculated:empty{display:none}
 .cal-demo-actions{margin:16px 0 8px}
+.ccm-lesson,.awb-lesson{display:grid;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.ccm-lesson-layout,.awb-lesson-layout{display:grid;gap:12px;align-items:start}
+.ccm-card-wrap{min-width:0}
+.ccm-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding:8px;border-radius:10px;background:#1d2430;border:1px solid #2d3848}
+.ccm-patch{position:relative;aspect-ratio:1;border-radius:5px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:var(--after)}
+.ccm-patch::before{content:'';position:absolute;inset:0;background:var(--before);clip-path:polygon(0 0,52% 0,0 52%);opacity:.96}
+.ccm-patch::after{content:'';position:absolute;left:0;top:0;width:54%;height:54%;border-bottom:1px solid rgba(255,255,255,.45);transform:rotate(-45deg);transform-origin:top right;pointer-events:none}
+.ccm-readout{padding:11px;border-radius:10px;border:1px solid var(--line);background:#f6f9fd;min-width:0}
+.ccm-readout h4{margin:0 0 8px;font-size:13px}
+.awb-swatches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.awb-swatch-box{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:9px;background:#fff;text-align:center}
+.awb-swatch{display:block;height:52px;border-radius:6px;border:1px solid rgba(20,36,63,.16);transition:background-color .18s ease}
+.awb-swatch-box small{color:var(--muted);font-size:11px;line-height:1.35}
+.awb-gains-wrap{padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:#f6f9fd;min-width:0}
 @container (min-width:540px) {
   .flat-lesson-layout{grid-template-columns:minmax(0,1.7fr) minmax(155px,1fr);align-items:start;gap:12px}
   .dark-lesson{grid-template-columns:minmax(0,1fr) minmax(215px,1fr)}
+  .ccm-lesson-layout{grid-template-columns:minmax(0,1.25fr) minmax(210px,1fr)}
+  .awb-lesson-layout{grid-template-columns:minmax(0,1fr) minmax(220px,1fr)}
   #calibration-demo-calculated{grid-column:1/-1}
 }
 
@@ -378,6 +394,39 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .calibration-bar .button{white-space:nowrap}
 #calibration-status[data-tone=error],.calibration-task-error{color:#972e26}
 #calibration-status[data-tone=success]{color:var(--green)}
+.calibration-shell{display:grid;gap:12px}
+.calibration-overview-bar{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#f7faff}
+.calibration-engines{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.calibration-engine-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--muted)}
+.calibration-engine-pill.ok{border-color:#9dd6c4;background:#ebf9f4;color:#11644e}
+.calibration-engine-pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.calibration-pipeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+@container (min-width:520px){.calibration-pipeline{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.calibration-stage-btn{display:grid;gap:2px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:var(--text);transition:border-color .15s,background .15s}
+.calibration-stage-btn:hover{border-color:#8faee8;background:#f2f6ff}
+.calibration-stage-btn.is-active{border-color:var(--blue);background:#eaf1ff;box-shadow:inset 0 0 0 1px var(--blue)}
+.calibration-stage-btn strong{font-size:12px;line-height:1.3}
+.calibration-stage-btn span{font-size:11px;color:var(--muted)}
+.calibration-stage-btn.is-done span{color:var(--green);font-weight:600}
+.calibration-create-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.calibration-engine-field{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.calibration-engine-field select{padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:12px;color:var(--text)}
+.calibration-stage-panel{display:grid;gap:10px}
+.calibration-stage-panel .field{margin-block:6px}
+.calibration-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.calibration-bl-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--text);margin-top:4px}
+.calibration-bl-head .button{padding:3px 8px;font-size:11px;min-height:auto}
+.calibration-bl-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.calibration-bl-grid .field{margin-block:0;font-size:11px}
+.calibration-bl-grid input{padding:5px 6px;font-size:12px}
+.calibration-inline-form{padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:#fafcff}
+.calibration-awb-groups{display:grid;gap:8px}
+.calibration-awb-group{padding:9px;border:1px solid var(--line);border-radius:9px;background:#f9fbff;display:grid;gap:6px}
+.calibration-awb-group-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:650}
+.calibration-awb-group-head .button{padding:2px 7px;font-size:11px;min-height:auto}
+.calibration-roi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.calibration-roi-grid .field{margin-block:0;font-size:11px}
+.calibration-roi-grid input{padding:4px 5px;font-size:12px}
 .calibration-layout{display:grid;gap:14px}
 .calibration-column{display:grid;align-content:start;gap:10px;min-width:0}
 .calibration-column + .calibration-column{border-top:1px solid var(--line);padding-top:14px}

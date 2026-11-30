@@ -9,6 +9,7 @@ import { startWorkbench, workbenchBuild } from './workbench.mjs';
 import { plan } from './course.mjs';
 import { readWorkbenchState,writeWorkbenchState } from './workbench-state.mjs';
 import { summarizeCalibration, summarizeCalibrationTask } from './calibration-chat.mjs';
+import { renderCalibrationResultPng } from './calibration-visual.mjs';
 
 const worker=fileURLToPath(import.meta.url);
 const sessionUrl=/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[-a-f0-9]{36}$/;
@@ -275,14 +276,27 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     }
     if(calibrationChat!==true) return {...view,status:'workbench_update_required'};
     if(!experimentId) return {...view,status:'camera_binding_required'};
-    const {action,taskId,sampleIds,sensorMode,darkConfirmed}=args;
+    const {action,taskId,experimentId:reqExp,...rest}=args;
     if(!mutating) {
       const query=new URLSearchParams({action,experimentId,...(taskId&&{taskId})});
       const data=await request(url,undefined,'/calibration?'+query,20000);
-      return {...view,...summarizeCalibration(action,data)};
+      if(action!=='overview') void notifyFocus(url,'calibration-workbench');
+      const summarized={...view,...summarizeCalibration(action,data,experimentId)};
+      if(action==='result'&&data?.result) {
+        const mediaDir=studioMediaDir();
+        if(mediaDir) {
+          try {
+            const visual=renderCalibrationResultPng(data.result);
+            if(visual) {
+              const image=await publishImage(mediaDir,{mimeType:'image/png',sha256:visual.sha256},visual.bytes,visual.label);
+              return {...summarized,__type:'studio_local_preview',ok:true,...image,calibrationPreview:'ready'};
+            }
+          } catch {}
+        }
+      }
+      return summarized;
     }
-    const body=action==='run'?{action:'run_async',experimentId,taskId}:
-      {action:'create_dark',experimentId,input:{sampleIds,sensorMode,darkConfirmed}};
+    const body=action==='run'?{action:'run_async',experimentId,taskId}:{action,experimentId,input:rest};
     let data;
     try { data=await request(url,body,'/calibration',20000); }
     catch(error) {
