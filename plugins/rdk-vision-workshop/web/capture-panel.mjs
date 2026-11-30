@@ -24,7 +24,7 @@ const explain=code=>messages[code]??(code?.includes('raw_replay')?'请核对 SDK
   :code?'相机服务未完成此项。技术回执 '+code:'相机服务暂无回执。');
 const unconfirmedCapture=new Set(['camera_capture_unconfirmed','vision_device_transport_failed']);
 
-export function createCapturePanel({key,$,element,button,field,openDialog,notify,getBinding,attach}) {
+export function createCapturePanel({key,$,element,button,field,openDialog,notify,getBinding,canRefresh=()=>true,attach}) {
   let bindingId;
   let capture;
   let note='';
@@ -79,21 +79,27 @@ export function createCapturePanel({key,$,element,button,field,openDialog,notify
     render();
   }
   async function poll() {
-    if(!bindingId||refreshing||busy||document.hidden) return;
+    if(!bindingId||!canRefresh()||refreshing||busy||document.hidden) return;
     const id=bindingId;
     refreshing=true;
     try {
       const value=await(await request('/camera/capture',undefined,true)).json();
-      if(id===bindingId&&!busy) {if(note) {note='';render();}update(value.capture);}
+      if(id===bindingId&&canRefresh()&&!busy&&(value.experimentId===undefined||value.experimentId===id)) {
+        if(note) {note='';render();}
+        update(value.capture);
+      }
     } catch(error) {
-      if(id===bindingId&&!busy&&note!==error.message) {note=error.message;render();}
+      if(id===bindingId&&canRefresh()&&!busy&&note!==error.message) {note=error.message;render();}
     } finally {refreshing=false;}
   }
   function syncBinding() {
     const next=getBinding()?.experimentId??null;
-    if(next===bindingId) return;
-    bindingId=next;note='';
-    update(undefined);render();void poll();
+    const changed=next!==bindingId;
+    if(changed) {
+      bindingId=next;note='';
+      update(undefined);render();
+    }
+    if(bindingId&&canRefresh()&&(changed||!capture)) void poll();
   }
   async function start(action,scene) {
     if(busy||capture?.running) return;

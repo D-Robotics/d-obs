@@ -1,5 +1,5 @@
 {
-  "version": "0.7.7",
+  "version": "0.7.8",
   "hardwareVerification": "unverified",
   "files": [
     {
@@ -109,18 +109,18 @@
     },
     {
       "path": "mcp/workbench.mjs",
-      "bytes": 78379,
-      "sha256": "0a6147245a091d0efe4b1731a79d0356b89b1a52275bedbe49118d326e1608b6"
+      "bytes": 78426,
+      "sha256": "93ed3f3986bb3ec3a7f5270b2ab0fc364def9b4a41ee616b86d672d3763466d2"
     },
     {
       "path": "plugin.json",
       "bytes": 504,
-      "sha256": "bcc41867235ffc9a786d728805e2ba55988b24273f6ee5a4af35e16be45db8b6"
+      "sha256": "2c0b704d9dd54338bcf81aad9e4c88978519640666dd345a84a33241f9882c82"
     },
     {
       "path": "skills/rdk-vision-workshop/SKILL.md",
-      "bytes": 11197,
-      "sha256": "a09c8a43ffa899b712da659771d48c19b122922ce421d52b12b39e729d38dac9"
+      "bytes": 11538,
+      "sha256": "16844c991b7e3cb0b3f56a556a32193c760341dcdff53f5e5362ed3c30ad493c"
     },
     {
       "path": "skills/rdk-vision-workshop/assets/course-plan.json",
@@ -144,8 +144,8 @@
     },
     {
       "path": "web/app.mjs",
-      "bytes": 89028,
-      "sha256": "3c4bea210834e04ef47e68c80891a4a1cc8146d3d36267f3b5fcbea387dca7f8"
+      "bytes": 89085,
+      "sha256": "ef67e03599d307dffe1ae9982a49af7ba9d05f884a2e7a69806c6b6238aecb5c"
     },
     {
       "path": "web/board-panel.mjs",
@@ -199,8 +199,8 @@
     },
     {
       "path": "web/capture-panel.mjs",
-      "bytes": 11082,
-      "sha256": "84b3974f44bc39749294aaa4a6bf3a4c83a58fa3e86d8f3f58da4623d333f5ef"
+      "bytes": 11314,
+      "sha256": "f8071f420e335ee78eea45b489f55753593598aa5e96ce49f89cd14fdde89b58"
     },
     {
       "path": "web/index.html",

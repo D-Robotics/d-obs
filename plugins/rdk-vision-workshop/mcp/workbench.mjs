@@ -1205,7 +1205,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         }
         if(url.pathname!=='/camera/capture') {res.writeHead(405).end();return;}
         res.setHeader('Content-Type','application/json; charset=utf-8');
-        if(req.method==='GET') {res.end(JSON.stringify({capture:captureStatus(),recordingRevision:revision}));return;}
+        if(req.method==='GET') {res.end(JSON.stringify({experimentId:resume.camera?.experimentId??null,capture:captureStatus(),recordingRevision:revision}));return;}
         if(req.method!=='POST'||!isJsonContent(req)) {res.writeHead(405).end();return;}
         const chunks=[];
         let size=0;

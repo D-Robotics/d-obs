@@ -221,6 +221,7 @@ const preflightPanel=createPreflightPanel({key,$,element,button,notify,showCamer
   getBinding:()=>report?.resume.camera});
 const capturePanel=createCapturePanel({key,$,element,button,field,openDialog,notify,
   getBinding:()=>report?.resume.camera,
+  canRefresh:()=>updates===0,
   attach:entries=>{addCameraFiles(entries);render();notify('已附入相机原件与回执。');},
 });
 function openCalibrationPanel(id) {
@@ -521,7 +522,7 @@ function publish(patch, clearBlockers=[]) {
   updates++;
   updateQueue=updateQueue.then(async()=>{
     applySession(await writeSession(patch,clearBlockers));
-  }).catch(()=>notify('进度暂存在此窗口。同步失败，可保存进度 JSON 留存。')).finally(()=>{updates--;cameraPanel.syncBinding();});
+  }).catch(()=>notify('进度暂存在此窗口。同步失败，可保存进度 JSON 留存。')).finally(()=>{updates--;cameraPanel.syncBinding();capturePanel.syncBinding();});
 }
 function save(patch,message='已保存') {
   if(importingProgress) {
