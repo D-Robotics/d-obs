@@ -26,6 +26,24 @@ h1{font-size:clamp(22px,3.4vw,34px);letter-spacing:-.04em;line-height:1.18;margi
 .clock #clock-value{display:block;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .clock-label{font-size:11px;color:#445a7c;white-space:nowrap}
 .clock .button{font-size:12px;padding:7px 10px;white-space:nowrap}
+.station-health{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;margin-bottom:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 10px rgba(29,55,97,.03)}
+.station-health[hidden]{display:none}
+.health-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.health-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid #d4e0f2;border-radius:999px;background:#f7faff;color:var(--text);font-size:12px;font-weight:600;line-height:1.25}
+.health-pill:hover{border-color:#8cb0ea;background:#edf4ff}
+.health-pill i{width:7px;height:7px;border-radius:50%;flex:none;background:#99adc8}
+.health-pill.ok{background:#edf9f4;border-color:#b8e3d2;color:#0e5946}.health-pill.ok i{background:#188766}
+.health-pill.warn{background:#fff9eb;border-color:#ebd4a2;color:#734b0e}.health-pill.warn i{background:#c5841d}
+.health-pill.blocked{background:#fff3f2;border-color:#ecc0bc;color:#8e2a23}.health-pill.blocked i{background:#c93d34}
+.health-meta{display:flex;align-items:center;gap:8px;flex:none}
+.health-meta .button{padding:4px 8px;font-size:12px}
+.live-sync{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:650;color:var(--muted);white-space:nowrap}
+.live-sync i{width:7px;height:7px;border-radius:50%;background:#99adc8}
+.live-sync.connected{color:#0e5946}.live-sync.connected i{background:#188766}
+.health-diag-list{display:grid;gap:8px;margin:0}
+.health-diag-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#f8fbff}
+.health-diag-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.health-diag-item strong{font-size:13px}.health-diag-item p{margin:0;font-size:12px;color:var(--muted);line-height:1.55}
 .grid{display:grid;grid-template-columns:minmax(228px, .78fr) minmax(0, 2.35fr);gap:18px;align-items:start}
 .main-column{display:grid;gap:14px;min-width:0}
 .box{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 5px 18px rgba(29,55,97,.035);min-width:0}
@@ -270,7 +288,7 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .entry-choice h2{margin:0 0 3px;font-size:17px}
 .entry-choice p{margin:0;font-size:13px}
 .parallel-actions{justify-content:flex-end;flex-wrap:wrap;margin-top:0}
-.is-practice :is(#camera,#camera-preflight,#camera-capture,#camera-isp,#board,#training,#training-preflight,#route-ready-banner){display:none}
+.is-practice :is(#camera,#camera-preflight,#camera-capture,#camera-isp,#board,#training,#training-preflight,#route-ready-banner,#station-health){display:none}
 .is-practice :is(.shell>.grid,.hero,.top-actions,#isp-live-exposure,.isp-demo-archive){display:none}
 .is-practice .shell{max-width:920px;padding-block:16px 32px}
 #practice-content .practice-card{padding:16px 18px}
@@ -442,6 +460,8 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 @media(max-width:639px){
   .brand span:not(.brand-mark){display:none}
   .top-actions{gap:5px}
+  .station-health{padding:8px 10px;gap:8px}
+  .health-pill{font-size:11px;padding:4px 8px}
   .entry-choice{align-items:flex-start;flex-direction:column}
   .parallel-actions{justify-content:flex-start}
   #practice-content .comparison-images{grid-template-columns:1fr}

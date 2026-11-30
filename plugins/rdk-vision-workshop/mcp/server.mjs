@@ -101,14 +101,15 @@ export async function dispatch(req) {
       const legacy=current.workbenchBuild!==workbenchBuild;
       const nextStep=guideCourse(plan,current.resume).nextStep;
       return respond(content({url,...(legacy?{previousWorkbench:true}:{}),title:'视觉 Pipeline · 课堂工作台',scope:'this_computer',
-        openInStudio:{url,target:'local'},nextStep,
+        openInStudio:{url,target:'local'},nextStep,...(current.recentUiEvents?.length?{recentUiEvents:current.recentUiEvents}:{}),
         instruction:(legacy?'原实验仍运行旧界面。可继续原实验。需要新版界面时请先导出进度和成果，关闭旧工作台并重启 RDK Studio 后再打开工作台。':'')+'请用 openInStudio 的原始参数调用 studio_open_url。工具不可用时给出可点击的 [打开课堂工作台] 链接。请按 nextStep 给出当前一个动作和验收条件。仅打开课堂时无需连接设备或启动采集。'}));
     }
     if (name==='vision_course_sync') {
       if (Object.keys(args).some(key=>!['patch','clearBlockers'].includes(key))) throw new Error('invalid_arguments');
       const body=Object.keys(args).length?{patch:args.patch??{},clearBlockers:args.clearBlockers}:undefined;
       const updated=await session.sync(body);
-      return respond(content({...guideCourse(plan,updated.resume),revision:updated.revision}));
+      return respond(content({...guideCourse(plan,updated.resume),revision:updated.revision,
+        ...(updated.recentUiEvents?.length?{recentUiEvents:updated.recentUiEvents}:{})}));
     }
     if (name==='vision_course_camera') {
       if (!Object.hasOwn(args,'action')||Object.keys(args).some(key=>!['action','scene'].includes(key))) throw new Error('invalid_arguments');

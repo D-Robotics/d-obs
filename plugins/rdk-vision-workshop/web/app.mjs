@@ -104,6 +104,7 @@ let trainingEvidence, boardProof;
 let comparisonReadback;
 let roboGoStatus={}, roboGoBusy=false, roboGoNote='', lastRoboGoCall=0, lastRoboGoStateCall=0;
 let activeToolTab='';
+let stationHealthData=null, sseConnected=false, lastFocusSeq=0;
 const attachedCameraEvidence=new Map();
 const toolPanels=Array.from($('tool-panels').children).filter(panel=>!practiceReturnUrl||panel.id!=='isp-demo');
 const activePanels={
@@ -384,11 +385,127 @@ function applySession(result) {
   render();
 }
 async function writeSession(patch,clearBlockers,replace=false,signal) {
-  const reply=await fetch('/session',{method:'POST',headers:{'Content-Type':'application/json','X-Workshop-Session':key},
+  const reply=await fetch('/session',{method:'POST',headers:{'Content-Type':'application/json','X-Workshop-Session':key,'X-Workshop-Source':'ui'},
     body:JSON.stringify({patch,clearBlockers,replace}),signal});
   const result=await reply.json();
   if(!reply.ok) throw new Error(result.error??'session_update_failed');
   return result;
+}
+function reportUiEvent(type,summary,stageId) {
+  if(!key||practiceReturnUrl) return;
+  void fetch('/session/ui-event',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Workshop-Session':key},
+    body:JSON.stringify({type,summary,...(stageId?{stageId}:{})}),
+  }).catch(()=>{});
+}
+function updateSyncBadge(connected) {
+  sseConnected=connected;
+  const badge=$('live-sync-badge');
+  if(!badge) return;
+  badge.className='live-sync'+(connected?' connected':'');
+  const label=badge.querySelector('span');
+  if(label) label.textContent=connected?'实时联动':'轮询同步';
+}
+function healthPill(label,tone,onClick) {
+  const node=element('button','','health-pill'+(tone?' '+tone:''));
+  node.type='button';
+  node.append(element('i'),element('span',label));
+  node.addEventListener('click',onClick);
+  return node;
+}
+function renderStationHealth() {
+  const bar=$('station-health');
+  if(!bar||practiceReturnUrl) return;
+  bar.hidden=false;
+  const pills=$('station-health-pills');
+  pills.replaceChildren();
+  const h=stationHealthData;
+  if(!h||h.practice) {
+    pills.append(healthPill('工位检查中…','',()=>void refreshStationHealth(true)));
+    return;
+  }
+  const camCfg=h.camera?.configStatus;
+  const camCfgLabel=camCfg==='configured'?'相机服务已配':camCfg==='credential_missing'?'缺少相机凭据':camCfg==='invalid'?'相机配置异常':'相机服务未配';
+  const camCfgTone=camCfg==='configured'?'ok':camCfg==='unconfigured'?'warn':'blocked';
+  pills.append(healthPill(camCfgLabel,camCfgTone,()=>openHealthDiagnostics()));
+
+  const bound=Boolean(h.camera?.bound);
+  const pf=h.camera?.preflightStatus;
+  const bindLabel=!bound?'未关联实验':pf==='passed'?'实时流预检通过':pf==='running'?'预检进行中':pf==='blocked'?'相机预检受阻':
+    '已关联 · '+(h.camera?.title?h.camera.title.slice(0,12):'待预检');
+  const bindTone=!bound?'warn':pf==='passed'?'ok':pf==='blocked'?'blocked':'';
+  pills.append(healthPill(bindLabel,bindTone,()=>showPanel(bound?'camera-preflight':'camera')));
+
+  const tr=h.training;
+  const trLabel=tr?.runId?'训练已登记':tr?.mode==='devmachine'?
+    (tr.profileStatus==='ready'?'开发机卡就绪':tr.profileStatus==='invalid'?'开发机卡异常':'开发机待配置'):
+    (tr?.connected?'RoboGO 已授权':'RoboGO 待授权');
+  const trTone=tr?.runId||tr?.profileStatus==='ready'||tr?.connected?'ok':tr?.profileStatus==='invalid'?'blocked':'warn';
+  pills.append(healthPill(trLabel,trTone,()=>showPanel('training')));
+
+  const bd=h.board;
+  const bdLabel=bd?.path==='C'?'路径 C（演示）':bd?.launcherReady?'板端执行器就绪':
+    (bd?.hasBoardArchive||bd?.hasPresetArchive)?'板端归档可用':'板端检测待配';
+  const bdTone=bd?.launcherReady||bd?.hasBoardArchive||bd?.hasPresetArchive?'ok':'';
+  pills.append(healthPill(bdLabel,bdTone,()=>showPanel($('board').hidden?'delivery':'board')));
+}
+function openHealthDiagnostics() {
+  const h=stationHealthData;
+  const list=element('div','','health-diag-list');
+  const rows=h?[
+    ['相机服务连接',h.camera?.configStatus==='configured'?'已配置':'待处理',
+      h.camera?.configStatus==='configured'?'已检测到本机相机连接配置与凭据文件。若查询失败，请在终端执行 node mcp/setup.mjs doctor 核对服务可达性。':
+        '尚未配置 ~/.config/rdk-camera-workshop/connection.json（或 RDK_CAMERA_WORKSHOP_CONFIG）。请按相机插件 README 运行 node mcp/setup.mjs configure 配置服务与凭据，或先使用顶部「示例图练习」。'],
+    ['相机实验与实时流',h.camera?.bound?(h.camera.preflightStatus==='passed'?'已通过':'待预检'):'未关联',
+      h.camera?.bound?'已绑定实验 '+(h.camera.title||h.camera.experimentId.slice(0,8))+(h.camera.sensorModel?' · '+h.camera.sensorModel:'')+'。点击「设备预检」核对板卡在线与两帧推进；若尚未开流，请先在 Studio 对话里让相机插件点亮相机。':
+        '请点「相机实验 → 关联相机实验」绑定本组实验；若还没有实验，可直接在左侧 Studio 对话里说「用 RDK Camera AI 点亮相机」。'],
+    ['训练通道',h.training?.runId?'已记录 Run':h.training?.mode==='devmachine'?(h.training.profileStatus==='ready'?'开发机就绪':'待配置'):(h.training?.connected?'已授权':'待授权'),
+      h.training?.mode==='devmachine'?'本场使用开发机连接卡（RDK_VISION_COURSE_DEVMACHINE_PROFILE）。未配置时向助教报组号，可先做相机和 ISP 步骤。':
+        '本场使用 RoboGO 异步训练。在「训练与量化」面板点击「连接 RoboGO」授权后即可查询或提交原 Run。'],
+    ['板端检测与 Studio 联动',h.board?.launcherReady?'就绪':h.studio?.mediaDirConfigured?'Studio 预览已接通':'部分待配',
+      'Studio 聊天内嵌出图通道：'+(h.studio?.mediaDirConfigured?'已接通（RDK_VISION_COURSE_STUDIO_MEDIA_DIR）':'未检测到 Studio 媒体目录（外部浏览器模式正常）')+'；工作台实时推送：'+(sseConnected?'SSE 实时联动已连接':'自动轮询同步')+'。'],
+  ]:[['工位状态','读取中','正在获取本机工位配置状态…']];
+  for(const [title,tag,desc] of rows) {
+    const item=element('div','','health-diag-item');
+    const head=element('div','','health-diag-head');
+    head.append(element('strong',title),element('span',tag,'status-tag'+(tag.includes('已')||tag==='就绪'?' ok':'')));
+    item.append(head,element('p',desc));
+    list.append(item);
+  }
+  openDialog('本组工位能力体检',[list],()=>void refreshStationHealth(true),'重新检查');
+}
+async function refreshStationHealth(force=false) {
+  if(!key||practiceReturnUrl||(!force&&document.hidden)) return;
+  try {
+    const res=await fetch('/health',{headers:{'X-Workshop-Session':key,...(!force?{'X-Workshop-Poll':'1'}:{})}});
+    if(!res.ok) return;
+    stationHealthData=await res.json();
+    renderStationHealth();
+  } catch {}
+}
+function applyPanelQuery(search,roundOverride) {
+  const params=new URLSearchParams(search||'');
+  const panel=params.get('panel');
+  const round=roundOverride??(panel==='isp'&&params.get('round')?Number(params.get('round')):undefined);
+  const map={capture:'camera-capture',preflight:'camera-preflight',isp:'camera-isp',calibration:'calibration-workbench',board:'board',camera:'camera',training:'training',comparison:'comparison',delivery:'delivery'};
+  const targetId=map[panel]??panel;
+  if(!targetId) return false;
+  if(targetId==='calibration-workbench') $('calibration-workbench').open=true;
+  if(targetId==='board'&&$('board').hidden) return false;
+  showPanel(targetId);
+  if(targetId==='camera-isp'&&Number.isSafeInteger(round)) {
+    const card=document.querySelector(`[data-isp-round="${round}"]`);
+    if(card) card.scrollIntoView({block:'nearest'});
+  }
+  return true;
+}
+function handleRemoteFocus(focus) {
+  if(!focus||!Number.isSafeInteger(focus.seq)||focus.seq<=lastFocusSeq) return;
+  lastFocusSeq=focus.seq;
+  if(focus.panel==='calibration-workbench') $('calibration-workbench').open=true;
+  if(focus.panel==='board'&&$('board').hidden) return;
+  showPanel(focus.panel);
 }
 function publish(patch, clearBlockers=[]) {
   if (!resume) return;
@@ -700,6 +817,7 @@ function renderComparison() {
       const preference=data.choice==='same'?'差异不明显':slotLabels[blindOrder[data.choice==='first'?0:1]];
       revealed=true;
       save({evidence:{...report.resume.evidence,blind_review:preference+' · '+data.reason.trim()}},'已记录盲选。两张图的身份已揭晓。');
+      reportUiEvent('blind_revealed','盲选揭晓：'+preference,'blind');
     },'保存并揭晓'),'primary'));
     actions.append(button('重新选图',()=>{
       for(const photo of Object.values(photos)) URL.revokeObjectURL(photo.url);
@@ -833,6 +951,7 @@ function backupButton() {
 }
 function selectStage(id) {
   viewedStage=id;
+  reportUiEvent('stage_view',id?'切换到自由查看：'+(stages.get(id)?.topic??id):'回到当前建议步骤',id);
   const example=$('calibration-demo');
   if(id==='formats'&&!example.dataset.visited) {
     example.open=true;
@@ -943,9 +1062,19 @@ function renderStep() {
     }
   }
   if(browsing) {
+    if(next?.entry&&!$('step-workspace').contains($(next.entry.section))) {
+      footer.prepend(button(next.entry.label,()=>showPanel(next.entry.section),'plain'));
+    }
     if(['train','check_run','break'].includes(next.stageId)) {
       footer.append(button(direct?'记录原任务':'记录 RoboGO Run',editRun,'ghost'));
     }
+    if(next && next.stageId!=='route') footer.append(button('复制给 Studio 助手',async()=>{
+      try {
+        await navigator.clipboard.writeText(displayHelp+(next.tool?'\n优先使用实际可用的工具：'+next.tool:'')+'\n请给出本组真实回执。');
+        notify('已复制本步指令，可直接粘贴到左侧 Studio 对话发送');
+        reportUiEvent('prompt_copied','复制步骤指令：'+next.title,next.stageId);
+      } catch {notify('无法访问剪贴板，可选中文案复制。');}
+    },'plain'));
     renderRoutes();
     return;
   }
@@ -969,8 +1098,11 @@ function renderStep() {
   if(next?.stageId==='await_route') footer.append(backupButton());
   if(['resolve_blocker','recovery'].includes(next?.kind)) footer.append(button('更新异常记录',editBlockers,'primary'));
   if(next && next.stageId!=='route') footer.append(button('复制给 Studio 助手',async()=>{
-    try {await navigator.clipboard.writeText(displayHelp+(next.tool?'\n优先使用实际可用的工具：'+next.tool:'')+'\n请给出本组真实回执。');notify('已复制本步指令');}
-    catch {notify('无法访问剪贴板，可选中文案复制。');}
+    try {
+      await navigator.clipboard.writeText(displayHelp+(next.tool?'\n优先使用实际可用的工具：'+next.tool:'')+'\n请给出本组真实回执。');
+      notify('已复制本步指令，可直接粘贴到左侧 Studio 对话发送');
+      reportUiEvent('prompt_copied','复制步骤指令：'+next.title,next.stageId);
+    } catch {notify('无法访问剪贴板，可选中文案复制。');}
   },'plain'));
   renderRoutes();
 }
@@ -1306,6 +1438,7 @@ $('export').onclick=async()=>{
     download(storedZip([['manifest.json',encode(JSON.stringify(meta,null,2))],
       ['resume.json',encode(JSON.stringify({resume:snapshot.resume},null,2))],
       ['handbook.md',encode(notes.join('\n'))],...entries]),practiceReturnUrl?'视觉-Pipeline-练习成果.zip':'视觉-Pipeline-个人成果.zip');
+    reportUiEvent('export_downloaded','导出个人成果 ZIP（'+artifacts.length+' 个附件）','deliver');
     notify('已生成成果包。请打开 ZIP 核对文件。');
   } catch {notify('成果包生成失败，请检查附件。');}
   finally {pending.disabled=false;}
@@ -1341,7 +1474,9 @@ void renderIspDemo({$,element,button});
 render();
 
 if(!practiceReturnUrl) {
+  $('station-health-diag').onclick=openHealthDiagnostics;
   cameraPanel.syncBinding();
+  void refreshStationHealth(true);
   if(!direct||state.resume.run?.source==='robogo') {
     void pollRoboGo(true);
     setInterval(()=>void pollRoboGo(),4000);
@@ -1352,8 +1487,8 @@ if(!practiceReturnUrl) {
       else render();
     }
   },5000);
-  async function syncRemoteSession() {
-    if(updates||document.hidden) return;
+  async function syncRemoteSession(force=false) {
+    if(updates||(!force&&document.hidden)) return;
     try {
       const response=await fetch('/session',{headers:{'X-Workshop-Session':key,'X-Workshop-Poll':'1'}});
       if(!response.ok) return;
@@ -1362,27 +1497,112 @@ if(!practiceReturnUrl) {
         stationActive=result.stationActive;
         renderEntryChoice();
       }
-      if(!updates&&result.revision>sessionRevision) {applySession(result);cameraPanel.syncBinding();}
+      if(!updates&&result.revision>sessionRevision) {
+        applySession(result);
+        cameraPanel.syncBinding();
+        void refreshStationHealth();
+      }
+      if(result.focus) handleRemoteFocus(result.focus);
     } catch {}
   }
-  if(resume) setInterval(syncRemoteSession,2000);
-  setInterval(cameraPanel.poll,3500);
-  setInterval(capturePanel.poll,1800);
-  setInterval(preflightPanel.poll,1800);
-  setInterval(ispPanel.poll,1800);
-  setInterval(boardPanel.poll,350);
-  document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden) {
-      void syncRemoteSession();
+  let sseController=null, sseRetryMs=1000, sseRetryTimer=null;
+  async function connectLiveEvents() {
+    if(document.hidden||sseController) return;
+    const controller=new AbortController();
+    sseController=controller;
+    try {
+      const response=await fetch('/events',{headers:{'X-Workshop-Session':key},signal:controller.signal});
+      if(!response.ok||!response.body) throw new Error('events_unavailable');
+      updateSyncBadge(true);
+      sseRetryMs=1000;
+      const reader=response.body.getReader();
+      const decoder=new TextDecoder();
+      let buffer='';
+      for(;;) {
+        const {done,value}=await reader.read();
+        if(done) break;
+        buffer+=decoder.decode(value,{stream:true});
+        let split;
+        while((split=buffer.indexOf('\n\n'))!==-1) {
+          const block=buffer.slice(0,split);
+          buffer=buffer.slice(split+2);
+          let dataLine='';
+          for(const line of block.split('\n')) {
+            if(line.startsWith('data:')) dataLine+=(dataLine?'\n':'')+line.slice(5).trim();
+          }
+          if(!dataLine) continue;
+          let payload;
+          try { payload=JSON.parse(dataLine); } catch { continue; }
+          if(payload.focus) handleRemoteFocus(payload.focus);
+          const topic=payload.topic;
+          if(topic==='session') void syncRemoteSession(true);
+          else if(topic==='preflight') { void preflightPanel.poll(); void refreshStationHealth(true); }
+          else if(topic==='capture') { void capturePanel.poll(); void refreshStationHealth(true); }
+          else if(topic==='isp') { void ispPanel.poll(); void refreshStationHealth(true); }
+          else if(topic==='calibration') void calibrationPanel.syncBinding();
+          else if(topic==='board') { void boardPanel.poll(); void refreshStationHealth(true); }
+        }
+      }
+    } catch {
+      // Fall back to bounded polling and reconnect with backoff.
+    } finally {
+      if(sseController===controller) sseController=null;
+      updateSyncBadge(false);
+      if(!document.hidden) {
+        clearTimeout(sseRetryTimer);
+        sseRetryTimer=setTimeout(()=>void connectLiveEvents(),sseRetryMs);
+        sseRetryMs=Math.min(sseRetryMs*2,10000);
+      }
+    }
+  }
+  void connectLiveEvents();
+  window.addEventListener('rdk-studio-navigate',event=>{
+    const detail=event?.detail??{};
+    if(typeof detail.href==='string') {
+      try {
+        const parsed=new URL(detail.href);
+        if(parsed.origin===location.origin&&parsed.hash===location.hash) {
+          history.replaceState(null,'',parsed.pathname+parsed.search+parsed.hash);
+          applyPanelQuery(parsed.search);
+          void syncRemoteSession(true);
+          return;
+        }
+      } catch {}
+    }
+    if(typeof detail.search==='string') applyPanelQuery(detail.search);
+  });
+  // Fallback polling runs at relaxed cadence while SSE is connected, and normal cadence if disconnected.
+  let pollTick=0;
+  setInterval(()=>{
+    if(document.hidden) return;
+    pollTick++;
+    const slow=sseConnected;
+    if(resume&&(pollTick%7===0||!slow)) void syncRemoteSession();
+    if(pollTick%6===0||(!slow&&pollTick%2===0)) void cameraPanel.poll();
+    if(pollTick%6===0||!slow) {
+      void capturePanel.poll();
       void preflightPanel.poll();
+      void ispPanel.poll();
+    }
+    if(pollTick%8===0) void refreshStationHealth();
+  },2000);
+  setInterval(()=>{
+    if(document.hidden) return;
+    if(!$('board').hidden||!sseConnected) void boardPanel.poll();
+  },700);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden) {
+      if(sseController) { sseController.abort(); sseController=null; }
+      clearTimeout(sseRetryTimer);
+      updateSyncBadge(false);
+    } else {
+      void connectLiveEvents();
+      void syncRemoteSession(true);
+      void preflightPanel.poll();
+      void refreshStationHealth(true);
       if(!direct||state.resume.run?.source==='robogo') void pollRoboGo();
     }
   });
-  if(['capture','preflight','isp'].includes(initialPanel)) showPanel('camera-'+initialPanel);
-  if(initialPanel==='calibration') {
-    $('calibration-workbench').open=true;
-    showPanel('calibration-workbench');
-  }
-  if(initialPanel==='board'&&!$('board').hidden) showPanel('board');
+  if(initialPanel) applyPanelQuery(location.search);
 }
 }

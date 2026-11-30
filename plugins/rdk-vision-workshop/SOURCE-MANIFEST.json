@@ -1,5 +1,5 @@
 {
-  "version": "0.7.5",
+  "version": "0.7.6",
   "hardwareVerification": "unverified",
   "files": [
     {
@@ -74,8 +74,8 @@
     },
     {
       "path": "mcp/server.mjs",
-      "bytes": 16762,
-      "sha256": "555afa2ef8d11e704b4682fd434ea948e3597cbaf564b84235032588b37e1fea"
+      "bytes": 16929,
+      "sha256": "fde8f12e2ed5c0688ab5961c681c3a1445a4496f415fbc489a8a11b55fdb554c"
     },
     {
       "path": "mcp/steps.mjs",
@@ -94,8 +94,8 @@
     },
     {
       "path": "mcp/workbench-session.mjs",
-      "bytes": 21222,
-      "sha256": "91eafb07aa56fe0c5fed4e21c13a71fc5a05a4971e131b272071fe44e995d89c"
+      "bytes": 21803,
+      "sha256": "c43d979ad099891159185055a3d79a3d0943d9e75c6896bf27e63d4f59674d65"
     },
     {
       "path": "mcp/workbench-state.mjs",
@@ -104,18 +104,18 @@
     },
     {
       "path": "mcp/workbench.mjs",
-      "bytes": 66972,
-      "sha256": "b18e923ef12c0c97caf3a278db7e2b6b4c9bd3e83b4a34d9da294853580a7e42"
+      "bytes": 76493,
+      "sha256": "1ecf1b156a133a3beaafaa4b20569fc4ede961bf0d852d5f7dc3973be8e76121"
     },
     {
       "path": "plugin.json",
       "bytes": 504,
-      "sha256": "7e96cf2ced421974f81e19c1753fec5460e7b667644feee3775f23d5b28aeea0"
+      "sha256": "ee71eb393b3181e555cc400fae965b524ab7290c106fc6ad833a4bd1909e2bce"
     },
     {
       "path": "skills/rdk-vision-workshop/SKILL.md",
       "bytes": 10310,
-      "sha256": "beeea4a95a7d38057665e44b1b706c300dd384fb22014c196cc2760cbb082444"
+      "sha256": "a01ecf82b32883551bdfd237ecf1522ebc2aab9706a8a9589d79bd074e7eba65"
     },
     {
       "path": "skills/rdk-vision-workshop/assets/course-plan.json",
@@ -139,8 +139,8 @@
     },
     {
       "path": "web/app.mjs",
-      "bytes": 75997,
-      "sha256": "f4e05f5b7b3de6c031e3735de9a08df978c0b68a0cfdadd130b56e42a821ac54"
+      "bytes": 87889,
+      "sha256": "d2206087819a2b1310811afd0a8c7714fb583b7bf845a035e06dd941b3289600"
     },
     {
       "path": "web/board-panel.mjs",
@@ -189,8 +189,8 @@
     },
     {
       "path": "web/camera-panel.mjs",
-      "bytes": 9689,
-      "sha256": "27fdc20fa722bd18c714fdb9c22e984ecb7bc9b65ab75aacee54faf8b91c968a"
+      "bytes": 10039,
+      "sha256": "6061472d8d751c778d79313bb184dac878d9e7a0dff31d0c2f54735d15cda09c"
     },
     {
       "path": "web/capture-panel.mjs",
@@ -199,8 +199,8 @@
     },
     {
       "path": "web/index.html",
-      "bytes": 24008,
-      "sha256": "3641ce9d6f462fe245b47bf09e59e3c21b4bd0c3855dcd9b70d951216bafdd43"
+      "bytes": 24467,
+      "sha256": "13dd444dc14b3482816e2bc6bd789070b26cc9df21889395161077ab08b61a3b"
     },
     {
       "path": "web/isp-demo.mjs",
@@ -459,8 +459,8 @@
     },
     {
       "path": "web/style.css",
-      "bytes": 34036,
-      "sha256": "7e4b9fcee26b8239f873fd55a64b684b4f51367c816268374998d1ed7c22435e"
+      "bytes": 35982,
+      "sha256": "0eaf122e938653aef6ec4f93dfa5bcc342386beb5332d3baa4aaf51c0cb41570"
     },
     {
       "path": "web/zip.mjs",

@@ -200,6 +200,14 @@ async function openStation(base,id,{allowPrevious=false}={}) {
   throw new Error('workbench_start_timeout');
 }
 
+async function notifyFocus(url,panel,round) {
+  try {
+    await request(url,{panel,...(Number.isSafeInteger(round)?{round}:{})},'/session/focus',800);
+  } catch {
+    // Older detached workbenches without /session/focus ignore silently.
+  }
+}
+
 export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   const scope=createHash('sha256').update(worker+'|persistent-workbench').digest('hex').slice(0,32);
   const directory=join(root,scope);
@@ -213,7 +221,9 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const url=await open();
     const target=new URL(url);
     target.searchParams.set('panel','capture');
-    return {url:target.href,...await request(url,body,'/camera/capture')};
+    const result=await request(url,body,'/camera/capture');
+    void notifyFocus(url,'camera-capture');
+    return {url:target.href,...result};
   },async cameraStatus(photoRequestId) {
     const url=await open();
     for (let attempt=0;attempt<2;attempt++) {
@@ -249,7 +259,9 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const url=await open();
     const target=new URL(url);
     target.searchParams.set('panel','preflight');
-    return {url:target.href,...await request(url,run?{}:undefined,'/camera/preflight')};
+    const result=await request(url,run?{}:undefined,'/camera/preflight');
+    if(run) void notifyFocus(url,'camera-preflight');
+    return {url:target.href,...result};
   },async calibration(args,mutating=false) {
     const url=await open();
     const target=new URL(url);
@@ -277,6 +289,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       if(['TimeoutError','AbortError'].includes(error.name)) throw new Error('camera_calibration_submission_unconfirmed');
       throw error;
     }
+    void notifyFocus(url,'calibration-workbench');
     return {...view,task:summarizeCalibrationTask(data.task),reused:data.reused,
       ...(data.pendingRequest&&{pendingRequest:data.pendingRequest})};
   },async detection() {
@@ -307,6 +320,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       });
       const label='板端检测归档帧 · '+(boxes.length?boxes.join(' · '):'本帧无检测框');
       const preview=await publishImage(mediaDir,asset,bytes,label);
+      void notifyFocus(workbenchUrl,'board');
       return {...status,__type:'studio_local_preview',ok:true,...preview,detectionPreview:'ready'};
     } catch {
       return {...status,detectionPreview:'preview_unavailable'};
@@ -319,6 +333,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const proposal=result.isp?.gammaProposal;
     const round=proposal??result.isp?.rounds?.findLast(item=>item.before&&item.after);
     if(round) target.searchParams.set('round',String(round.number));
+    if(body||selection) void notifyFocus(url,'camera-isp',selection?.round??round?.number);
     const status={url:target.href,...result,presentation:{panel:'isp',
       ...(round?{round:round.number}:{}),...(proposal?{candidatePending:true}:{}),
       archivedFrames:['before','after','restored'].filter(name=>round?.[name])}};

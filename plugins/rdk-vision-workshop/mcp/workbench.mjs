@@ -2,7 +2,8 @@
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync, realpathSync, existsSync, lstatSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { plan as defaultPlan } from './course.mjs';
@@ -28,6 +29,10 @@ const unconfirmedCapture=new Set(['camera_capture_unconfirmed','vision_device_tr
 const evidenceErrors=new Set(['training_receipt_unconfigured','training_receipt_invalid','board_archive_unconfigured','board_receipt_pending',
   'board_model_mismatch','board_receipt_changed','board_asset_missing','board_asset_integrity_failed','evidence_file_invalid',
   'board_comparison_unavailable','board_comparison_region_invalid','training_receipt_task_unverified']);
+const focusPanels=new Set(['camera','camera-preflight','camera-capture','camera-isp','calibration-workbench','calibration-demo','training','comparison','board','delivery']);
+const uiEventTypes=new Set(['stage_view','evidence_saved','camera_bound','camera_unbound','preflight_started','capture_started','isp_decision','blind_revealed','route_selected','export_downloaded','station_switched','prompt_copied']);
+const maxSseClients=16;
+const maxUiEvents=12;
 
 function gammaCurveChange(before,after) {
   const original=before?.config?.modules?.gamma;
@@ -150,6 +155,115 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   const boardLauncher=createBoardLauncher();
   let lastRoboGoCheck, checkingRoboGo;
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
+  let focusSeq=0, focusTarget=null;
+  const uiEvents=[];
+  const sseClients=new Set();
+  const sseHeartbeat=setInterval(()=>{
+    for(const client of sseClients) {
+      try { client.write(': ping\n\n'); } catch { sseClients.delete(client); }
+    }
+  },25000);
+  sseHeartbeat.unref();
+  function emitEvent(topic, detail={}) {
+    if(!sseClients.size) return;
+    const payload='event: update\ndata: '+JSON.stringify({topic,revision,focusSeq,at:new Date().toISOString(),...detail})+'\n\n';
+    for(const client of sseClients) {
+      try { client.write(payload); } catch { sseClients.delete(client); }
+    }
+  }
+  function closeSseClients() {
+    clearInterval(sseHeartbeat);
+    for(const client of sseClients) {
+      try { client.end(); } catch {}
+    }
+    sseClients.clear();
+  }
+  function requestFocus(panel, round) {
+    if(typeof panel!=='string'||!focusPanels.has(panel)) throw new Error('invalid_focus_panel');
+    if(round!==undefined&&(!Number.isSafeInteger(round)||round<1||round>10)) throw new Error('invalid_focus_panel');
+    focusSeq++;
+    focusTarget={seq:focusSeq,panel,...(round!==undefined?{round}:{}),at:new Date().toISOString()};
+    emitEvent('focus',{focus:focusTarget});
+    return focusTarget;
+  }
+  function recordUiEvent(type, summary, stageId) {
+    if(typeof type!=='string'||!uiEventTypes.has(type)) throw new Error('invalid_ui_event');
+    const cleanSummary=typeof summary==='string'?summary.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,180):'';
+    if(!cleanSummary) throw new Error('invalid_ui_event');
+    const cleanStage=typeof stageId==='string'&&/^[a-z0-9_]{1,40}$/.test(stageId)?stageId:undefined;
+    const now=Date.now();
+    const prev=uiEvents.at(-1);
+    if(prev&&prev.type===type&&prev.summary===cleanSummary&&now-Date.parse(prev.at)<3000) return prev;
+    const entry={at:new Date(now).toISOString(),type,summary:cleanSummary,...(cleanStage?{stageId:cleanStage}:{})};
+    uiEvents.push(entry);
+    if(uiEvents.length>maxUiEvents) uiEvents.splice(0,uiEvents.length-maxUiEvents);
+    return entry;
+  }
+  function cameraConfigHealth() {
+    const file=process.env.RDK_CAMERA_WORKSHOP_CONFIG??join(homedir(),'.config','rdk-camera-workshop','connection.json');
+    try {
+      if(!isAbsolute(file)) return 'invalid';
+      const st=lstatSync(file);
+      if(!st.isFile()||st.size>32768) return 'invalid';
+      if(process.platform!=='win32'&&(st.uid!==process.getuid()||(st.mode&0o777)!==0o600)) return 'invalid';
+      const parsed=JSON.parse(readFileSync(file,'utf8'));
+      if(!parsed?.url||!parsed?.auth?.credentialFile) return 'invalid';
+      return existsSync(parsed.auth.credentialFile)?'configured':'credential_missing';
+    } catch(error) {
+      return error?.code==='ENOENT'?'unconfigured':'invalid';
+    }
+  }
+  function stationHealth() {
+    if(practiceReturnUrl) {
+      return {practice:true,studio:{mediaDirConfigured:Boolean(process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR),liveEvents:true}};
+    }
+    const pf=readPreflight();
+    const pfChecks=pf?.checks?Object.values(pf.checks):[];
+    const preflightStatus=pf?.running?'running':pfChecks.length&&pfChecks.every(c=>c.status==='passed')?'passed':
+      pfChecks.some(c=>c.status==='blocked')?'blocked':'idle';
+    const isp=storedIsp();
+    const devMachine=direct?readDeveloperMachineProfile():undefined;
+    const launcher=boardLauncher.status(boardSelection());
+    return {
+      camera:{
+        configStatus:cameraConfigHealth(),
+        bound:Boolean(resume.camera?.experimentId),
+        experimentId:resume.camera?.experimentId??null,
+        title:inspected?.experiment?.title??null,
+        sensorModel:inspected?.experiment?.sensorModel??null,
+        preflightStatus,
+        preflightCode:pf?.checks?.service?.code??pf?.checks?.board?.code??pf?.checks?.frame?.code??null,
+      },
+      isp:{
+        hasOriginal:Boolean(isp?.original),
+        roundsCompleted:isp?.rounds?.length??0,
+        recoveryPending:Boolean(isp?.recoveryPending),
+        changesActive:Boolean(isp?.changesActive),
+      },
+      training:direct?{
+        mode:'devmachine',
+        profileStatus:devMachine.status,
+        runId:resume.run?.id??null,
+        runState:resume.run?.state??null,
+      }:{
+        mode:'robogo',
+        connected:Boolean(roboGo.connected?.()),
+        runId:resume.run?.id??null,
+        runState:resume.run?.state??null,
+      },
+      board:{
+        path:resume.path??null,
+        launcherReady:launcher.ready,
+        launcherReason:launcher.reason??null,
+        hasBoardArchive:Boolean(process.env.RDK_VISION_COURSE_BOARD_ARCHIVE),
+        hasPresetArchive:Boolean(process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE),
+      },
+      studio:{
+        mediaDirConfigured:Boolean(process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR),
+        liveEvents:true,
+      },
+    };
+  }
   const persist=(next=resume)=>writeWorkbenchState(stateFile,{resume:next,submission,verifiedRun,lockedRun,cameraCapture,cameraIsp});
   const selectedModelHash=()=>resume.path==='B'?presetModelHash(resume.evidence.preset_model)
     :resume.path==='C'||resume.run?.source==='robogo'&&resume.run.modelSha256!==normalizedModelHash(resume.evidence.x5_model_hash)
@@ -243,10 +357,12 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       checks:{service:{status:'checking'},board:{status:'waiting'},frame:{status:'waiting'}}};
     preflight=result;
     preflightRunning=true;
+    emitEvent('preflight',{running:true});
     void (async()=>{
       try {
         await cameraSource.preflight(binding,(layer,receipt)=>{
           result.checks[layer]={...receipt,checkedAt:new Date().toISOString()};
+          emitEvent('preflight',{layer,status:receipt.status});
         });
         if(binding?.experimentId&&binding.experimentId===resume.camera?.experimentId&&
            Object.values(result.checks).every(check=>check.status==='passed')) {
@@ -261,6 +377,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         result.running=false;
         result.completedAt=new Date().toISOString();
         preflightRunning=false;
+        emitEvent('preflight',{running:false});
       }
     })();
     return result;
@@ -300,7 +417,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   function saveIsp(value) {
     const previous=cameraIsp;
     cameraIsp=value;
-    try {persist();}
+    try {persist();emitEvent('isp');}
     catch(error) {cameraIsp=previous;throw error;}
   }
   function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId}={}) {
@@ -552,7 +669,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   function saveCapture(value) {
     const previous=cameraCapture;
     cameraCapture=value;
-    try {persist();}
+    try {persist();emitEvent('capture');}
     catch(error) {cameraCapture=previous;throw error;}
   }
   function recordCapture(action,value) {
@@ -675,6 +792,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       if(JSON.stringify(next.camera)!==JSON.stringify(resume.camera)) inspected=undefined;
       if(next.camera?.experimentId!==resume.camera?.experimentId) preflight=undefined;
       resume=next; revision++;
+      emitEvent('session',{revision});
     }
     return read();
   }
@@ -724,6 +842,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       }
       retiring=true;
       req.resume();
+      closeSseClients();
       res.setHeader('Connection','close');
       res.end(JSON.stringify({retiring:true}),()=>server.close());
       return;
@@ -732,7 +851,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       res.writeHead(409,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify({error:'station_retiring'}));
       return;
     }
-    if ((req.headers['x-workshop-session']===key||url.pathname==='/course.json'&&url.searchParams.get('view')===key)&&req.headers['x-workshop-poll']!=='1') keepAlive();
+    if ((req.headers['x-workshop-session']===key||url.pathname==='/course.json'&&url.searchParams.get('view')===key)&&req.headers['x-workshop-poll']!=='1'&&url.pathname!=='/events') keepAlive();
     if(req.method==='POST'&&req.headers['x-workshop-session']===key&&isActiveStation&&
         (!await isActiveStation()||switchingStation)) {
       res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'station_inactive'}));
@@ -831,6 +950,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
             throw new Error('board_launcher_comparison_scene_unconfirmed');
           }
           const job=boardLauncher.start(boardSelection(),req.headers['x-workshop-isp-mode']);
+          emitEvent('board');
           return res.writeHead(202).end(JSON.stringify(job));
         }
         res.writeHead(405).end();
@@ -956,6 +1076,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           if(data.action==='task') result={...result,pendingRequest:calibrationRequests.get(requestId)};
         }
         await assertBinding();
+        if(req.method==='POST') emitEvent('calibration');
         res.end(JSON.stringify(result));
       } catch(error) {
         const code=calibrationErrorCode(error);
@@ -1097,11 +1218,74 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       }
       return;
     }
+    if (url.pathname==='/events') {
+      if (req.method!=='GET'||req.headers['x-workshop-session']!==key||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.writeHead(200,{
+        'Content-Type':'text/event-stream; charset=utf-8',
+        'Cache-Control':'no-store',
+        'Connection':'keep-alive',
+        'X-Accel-Buffering':'no',
+      });
+      if(sseClients.size>=maxSseClients) {
+        const oldest=sseClients.values().next().value;
+        sseClients.delete(oldest);
+        try { oldest.end(); } catch {}
+      }
+      sseClients.add(res);
+      res.write(': connected\n\n');
+      res.write('event: ready\ndata: '+JSON.stringify({revision,focusSeq,...(focusTarget?{focus:focusTarget}:{})})+'\n\n');
+      req.on('close',()=>{ sseClients.delete(res); });
+      return;
+    }
+    if (url.pathname==='/health') {
+      if (req.method!=='GET'||req.headers['x-workshop-session']!==key||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      res.end(JSON.stringify(stationHealth()));
+      return;
+    }
+    if (url.pathname==='/session/focus') {
+      if (req.method!=='POST'||req.headers['x-workshop-session']!==key||!isJsonContent(req)||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      try {
+        let size=0;
+        const chunks=[];
+        for await (const chunk of req) {
+          if((size+=chunk.length)>2048) { res.writeHead(413).end(); return; }
+          chunks.push(chunk);
+        }
+        const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const focus=requestFocus(body?.panel,body?.round);
+        res.end(JSON.stringify({ok:true,focus}));
+      } catch(error) { res.writeHead(400).end(JSON.stringify({error:error.message})); }
+      return;
+    }
+    if (url.pathname==='/session/ui-event') {
+      if (req.method!=='POST'||req.headers['x-workshop-session']!==key||!isJsonContent(req)||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      try {
+        let size=0;
+        const chunks=[];
+        for await (const chunk of req) {
+          if((size+=chunk.length)>4096) { res.writeHead(413).end(); return; }
+          chunks.push(chunk);
+        }
+        const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const entry=recordUiEvent(body?.type,body?.summary,body?.stageId);
+        res.end(JSON.stringify({ok:true,event:entry}));
+      } catch(error) { res.writeHead(400).end(JSON.stringify({error:error.message})); }
+      return;
+    }
     if (url.pathname==='/session') {
       if (req.headers['x-workshop-session']!==key) { res.writeHead(404).end(); return; }
       res.setHeader('Content-Type','application/json; charset=utf-8');
       if (req.method==='GET') {
         res.end(JSON.stringify({...read(),workbenchUi:2,calibrationWorkbench:true,calibrationChat:true,calibrationView:2,workbenchBuild:reportedBuild,
+          ...(focusTarget?{focus:focusTarget}:{}),
+          ...(uiEvents.length?{recentUiEvents:uiEvents.slice(-5)}:{}),
           ...(isActiveStation?{stationActive:await isActiveStation()}:{})}));
         return;
       }
@@ -1116,7 +1300,20 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           chunks.push(chunk);
         }
         const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        res.end(JSON.stringify(update(input.patch,input.clearBlockers,input.replace===true)));
+        const prevCamera=resume.camera?.experimentId??null;
+        const prevPath=resume.path??null;
+        const updated=update(input.patch,input.clearBlockers,input.replace===true);
+        if(req.headers['x-workshop-source']==='ui') {
+          const nextCamera=resume.camera?.experimentId??null;
+          if(nextCamera!==prevCamera) {
+            recordUiEvent(nextCamera?'camera_bound':'camera_unbound',nextCamera?'绑定相机实验 '+nextCamera.slice(0,8):'解除相机实验绑定');
+          } else if(resume.path&&resume.path!==prevPath) {
+            recordUiEvent('route_selected','选择完成路径 '+resume.path,'route');
+          } else if(input.patch?.evidence&&Object.keys(input.patch.evidence).length) {
+            recordUiEvent('evidence_saved','更新记录：'+Object.keys(input.patch.evidence).slice(0,3).join(', '));
+          }
+        }
+        res.end(JSON.stringify(updated));
       } catch(error) { res.writeHead(400).end(JSON.stringify({error:error.message})); }
       return;
     }
@@ -1140,6 +1337,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   });
   server.once('close',()=>{
     clearTimeout(idle);
+    closeSseClients();
     if (practice) void practice.then(view=>view.server.close(),()=>{});
   });
   keepAlive();

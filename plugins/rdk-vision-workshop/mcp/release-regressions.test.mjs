@@ -244,3 +244,85 @@ test('corrupt workbench state is backed up cleanly, charset JSON is accepted, an
   const png=await fetch(new URL('/isp-example/gamma-20.png',base));
   assert.equal(png.headers.get('content-type'),'image/png');
 });
+
+test('workbench SSE /events, /health, /session/focus, and bidirectional UI events work and retire cleanly',async t=>{
+  const view=await startWorkbench({},0);
+  const base=new URL(view.url);
+  const key=base.hash.slice(1);
+  const auth={'X-Workshop-Session':key};
+
+  // Unauthorized requests are rejected.
+  assert.equal((await fetch(new URL('/health',base))).status,404);
+  assert.equal((await fetch(new URL('/events',base))).status,404);
+
+  // /health reports structured readiness without secrets.
+  const healthRes=await fetch(new URL('/health',base),{headers:auth});
+  assert.equal(healthRes.status,200);
+  const health=await healthRes.json();
+  assert.equal(typeof health.camera.configStatus,'string');
+  assert.equal(health.camera.bound,false);
+  assert.equal(health.studio.liveEvents,true);
+  assert.equal(JSON.stringify(health).includes('.config'),false);
+
+  // Connect to SSE stream and verify real-time ready + focus + session push.
+  const sseController=new AbortController();
+  t.after(()=>sseController.abort());
+  const sseRes=await fetch(new URL('/events',base),{headers:auth,signal:sseController.signal});
+  assert.equal(sseRes.status,200);
+  assert.match(sseRes.headers.get('content-type')??'',/text\/event-stream/);
+  const reader=sseRes.body.getReader();
+  const decoder=new TextDecoder();
+  let streamText='';
+  async function waitForEvent(pattern) {
+    const deadline=Date.now()+4000;
+    while(Date.now()<deadline) {
+      if(pattern.test(streamText)) return;
+      const {done,value}=await reader.read();
+      if(done) break;
+      streamText+=decoder.decode(value,{stream:true});
+    }
+    assert.match(streamText,pattern);
+  }
+  await waitForEvent(/event: ready/);
+
+  // Focus validation + SSE delivery.
+  const badFocus=await fetch(new URL('/session/focus',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json'},
+    body:JSON.stringify({panel:'invalid-panel'}),
+  });
+  assert.equal(badFocus.status,400);
+  const goodFocus=await fetch(new URL('/session/focus',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json'},
+    body:JSON.stringify({panel:'camera-isp',round:2}),
+  });
+  assert.equal(goodFocus.status,200);
+  assert.equal((await goodFocus.json()).focus.seq,1);
+  await waitForEvent(/"topic":"focus".*"panel":"camera-isp".*"round":2/);
+
+  // Session update triggers SSE session event and UI source records recentUiEvents.
+  const saveRes=await fetch(new URL('/session',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json','X-Workshop-Source':'ui'},
+    body:JSON.stringify({patch:{evidence:{group_and_target_identified:'第 1 组 · 看清暗部二维码'}}}),
+  });
+  assert.equal(saveRes.status,200);
+  await waitForEvent(/"topic":"session".*"revision":1/);
+
+  // Explicit UI event + readback on /session.
+  const uiRes=await fetch(new URL('/session/ui-event',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json'},
+    body:JSON.stringify({type:'prompt_copied',summary:'复制步骤指令：写下一个观察目标',stageId:'intro'}),
+  });
+  assert.equal(uiRes.status,200);
+  const sess=await (await fetch(new URL('/session',base),{headers:auth})).json();
+  assert.equal(sess.focus.panel,'camera-isp');
+  assert.equal(sess.focus.round,2);
+  assert.equal(sess.recentUiEvents.length,2);
+  assert.equal(sess.recentUiEvents[0].type,'evidence_saved');
+  assert.equal(sess.recentUiEvents[1].type,'prompt_copied');
+
+  // Retire must close active SSE clients cleanly without hanging.
+  const retireRes=await fetch(new URL('/session/retire',base),{method:'POST',headers:auth});
+  assert.equal(retireRes.status,200);
+  assert.equal((await retireRes.json()).retiring,true);
+  sseController.abort();
+});

@@ -31,9 +31,12 @@ export function createCameraPanel({key, $, element, button, field, openDialog, n
     try {
       const {experiments}=await (await request('/camera/experiments')).json();
       if(!experiments.length) {notify('当前账号没有相机实验。请先在 Camera Workshop 创建本组实验。');return;}
+      const sorted=[...experiments].sort((a,b)=>(Date.parse(b.updatedAt)||0)-(Date.parse(a.updatedAt)||0));
+      const defaultId=getBinding()?.experimentId??sorted[0].id;
       openDialog('关联本组相机实验',[
-        field('experimentId','实验名称',{value:getBinding()?.experimentId??'',options:[['','选择此实验的实验'],
-          ...experiments.map(exp=>[exp.id,exp.title+' · '+(exp.sensorModel??'相机型号待确认')])]}),
+        element('p',getBinding()?'切换本组关联的相机实验，原实验记录仍保留。':'已默认选中最近更新的实验，确认后即可运行预检、拍照与调参。','action-copy'),
+        field('experimentId','实验名称',{value:defaultId,options:[
+          ...sorted.map((exp,idx)=>[exp.id,(idx===0?'[最近] ':'')+exp.title+' · '+(exp.sensorModel??'相机型号待确认')])]}),
       ],data=>bind({experimentId:data.experimentId}),'关联');
     } catch(error) { notify(error.message); }
   }
