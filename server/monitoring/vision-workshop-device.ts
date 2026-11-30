@@ -4,7 +4,7 @@ import { quantizeVisionNumericValue, type VisionNumericPrecision } from './visio
 
 export const VISION_DEVICE_OPERATIONS = ['probe', 'pipeline_validate', 'bringup', 'capture_raw', 'process_raw', 'apply_tuning', 'preview_start', 'preview_stop', 'preview_frame', 'capture_frame', 'controls_get', 'controls_set', 'restore_tuning', 'tuning_get', 'tuning_load', 'tuning_export', 'calibration_apply'] as const;
 export type VisionDeviceOperation = typeof VISION_DEVICE_OPERATIONS[number];
-export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string };
+export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision; nativeFixedScale?: number; nativeLog2GainSteps?: number } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string };
 export type VisionCameraControls = Record<string, VisionCameraControl>;
 const CONTROL_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const unsafeControl = (): never => { throw new VisionWorkshopError('vision_camera_controls_invalid', 'Camera controls must contain actual bounded values and supported ranges', 502); };
@@ -15,8 +15,11 @@ export function validateVisionCameraControls(input: unknown): VisionCameraContro
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
     if (!CONTROL_KEY.test(key) || ['constructor', 'prototype', '__proto__'].includes(key) || !value || typeof value !== 'object' || Array.isArray(value)) unsafeControl();
     const row = value as Record<string, unknown>;
-    if (Object.keys(row).some(field => !['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit', 'nativePrecision'].includes(field)) || typeof row.writable !== 'boolean' || row.active !== undefined && typeof row.active !== 'boolean') unsafeControl();
+    if (Object.keys(row).some(field => !['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit', 'nativePrecision', 'nativeFixedScale', 'nativeLog2GainSteps'].includes(field)) || typeof row.writable !== 'boolean' || row.active !== undefined && typeof row.active !== 'boolean') unsafeControl();
     if (row.nativePrecision !== undefined && (typeof row.value === 'boolean' || !['float32', 'seconds-float32-us'].includes(row.nativePrecision as string))) unsafeControl();
+    if (row.nativeFixedScale !== undefined && (row.nativePrecision !== 'float32' || typeof row.nativeFixedScale !== 'number' || !Number.isSafeInteger(row.nativeFixedScale) || row.nativeFixedScale < 1 || row.nativeFixedScale > 65536)) unsafeControl();
+    if (row.nativeLog2GainSteps !== undefined && (row.nativePrecision !== 'float32' || typeof row.nativeLog2GainSteps !== 'number' || !Number.isSafeInteger(row.nativeLog2GainSteps) || row.nativeLog2GainSteps < 1 || row.nativeLog2GainSteps > 1024 || typeof row.min !== 'number' || row.min <= 0)) unsafeControl();
+    if (row.nativeFixedScale !== undefined && row.nativeLog2GainSteps !== undefined) unsafeControl();
     for (const field of ['nativeName', 'unit']) if (row[field] !== undefined && (typeof row[field] !== 'string' || !(row[field] as string).trim() || (row[field] as string).length > 120 || /[\x00-\x1f\x7f]/.test(row[field] as string))) unsafeControl();
     if (typeof row.value === 'boolean') { if (['min', 'max', 'step'].some(field => row[field] !== undefined)) unsafeControl(); }
     else if (![row.value, row.min, row.max].every(number => typeof number === 'number' && Number.isFinite(number)) || (row.min as number) > (row.max as number) || (row.value as number) < (row.min as number) || (row.value as number) > (row.max as number) || (row.step !== undefined && (typeof row.step !== 'number' || !Number.isFinite(row.step) || row.step <= 0))) unsafeControl();
@@ -34,7 +37,22 @@ export function validateVisionControlValues(input: unknown, controls?: VisionCam
     const precision = control && typeof control.value === 'number' ? control.nativePrecision : undefined;
     const fallback = control?.nativeName === 'hbn_isp_cproc_attr_t.manual_attr.' + (key === 'brightness' ? 'bright' : key)
       && ['brightness', 'contrast', 'saturation', 'hue'].includes(key) ? 'float32' : undefined;
-    const value = typeof requested === 'number' ? quantizeVisionNumericValue(requested, precision ?? fallback) : requested;
+    let value = typeof requested === 'number' ? quantizeVisionNumericValue(requested, precision ?? fallback) : requested;
+    if (typeof requested === 'number' && control && 'nativeFixedScale' in control && control.nativeFixedScale !== undefined) {
+      const scale = control.nativeFixedScale;
+      const idx = Math.round(requested * scale);
+      let snapped = Math.fround(idx / scale);
+      if (requested <= control.max && snapped > control.max) snapped = Math.fround((idx - 1) / scale);
+      if (requested >= control.min && snapped < control.min) snapped = Math.fround((idx + 1) / scale);
+      value = snapped;
+    } else if (typeof requested === 'number' && requested > 0 && control && 'nativeLog2GainSteps' in control && control.nativeLog2GainSteps !== undefined) {
+      const steps = control.nativeLog2GainSteps;
+      const idx = Math.round(Math.log2(requested) * steps);
+      let snapped = Math.fround(Math.pow(2, idx / steps));
+      if (requested <= control.max && snapped > control.max) snapped = Math.fround(Math.pow(2, (idx - 1) / steps));
+      if (requested >= control.min && snapped < control.min) snapped = Math.fround(Math.pow(2, (idx + 1) / steps));
+      value = snapped;
+    }
     if (!CONTROL_KEY.test(key) || ['constructor', 'prototype', '__proto__'].includes(key) || !(typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value))) throw new VisionWorkshopError('vision_camera_controls_request_invalid', 'Supply supported finite camera control values');
     if (controls) {
       const control = controls[key];

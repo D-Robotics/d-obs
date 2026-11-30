@@ -205,8 +205,12 @@ class NativeBackend:
                 row.update(min=low.value, max=high.value)
                 if self.abi == 2 and key in (1, 2, 4, 5):
                     row['nativePrecision'] = 'seconds-float32-us' if key == 1 else 'float32'
+                    if key == 2 and self.config.get('analogGainQuantization'):
+                        row['nativeLog2GainSteps'] = self.config['analogGainQuantization']['log2Steps']
                     if key in (4, 5):
                         row.update(boundsSource='operator-policy', evidenceRef=self.config['awbGainLimits']['evidenceRef'])
+                        if 'fixedScale' in self.config['awbGainLimits']:
+                            row['nativeFixedScale'] = self.config['awbGainLimits']['fixedScale']
                 if step.value > 0:
                     row["step"] = step.value
             qualification='exposure' if name in ('autoExposure','exposureUs','gain') else 'awb' if name in ('autoWhiteBalance','redGain','blueGain') else None
@@ -246,7 +250,7 @@ class NativeBackend:
 
 
 def validate_config(config):
-    allowed = {"token", *IDENTITY, "nativeLibrary", "sensorConfig", "csiPort", "port", "stateDir", "colorMatrix", "colorRange", "blackLevel", "whiteLevel", "discardFrames", "awbGainLimits", "ispFieldPolicies", "calibrationBindings", "effectLibrary", "modeReadbackEvidence", "disabledIspModules", "effectLibraryExportBinding"}
+    allowed = {"token", *IDENTITY, "nativeLibrary", "sensorConfig", "csiPort", "port", "stateDir", "colorMatrix", "colorRange", "blackLevel", "whiteLevel", "discardFrames", "awbGainLimits", "analogGainQuantization", "ispFieldPolicies", "calibrationBindings", "effectLibrary", "modeReadbackEvidence", "disabledIspModules", "effectLibraryExportBinding"}
     if not isinstance(config, dict) or set(config) - allowed:
         raise ValueError("invalid_private_config")
     if config.get("board") != "RDK X5" or config.get("sensorModel") != "IMX415" or config.get("cameraInterface") != "MIPI CSI-2":
@@ -274,8 +278,12 @@ def validate_config(config):
         raise ValueError('absolute_private_path_required')
     if 'awbGainLimits' in config:
         policy=config['awbGainLimits']
-        if not isinstance(policy,dict) or set(policy)!={'min','max','evidenceRef'} or any(type(policy[k]) not in (int,float) or not math.isfinite(policy[k]) for k in ('min','max')) or not 0<policy['min']<policy['max'] or not isinstance(policy['evidenceRef'],str) or not policy['evidenceRef'].strip():
+        if not isinstance(policy,dict) or not {'min','max','evidenceRef'}.issubset(policy) or set(policy)-{'min','max','evidenceRef','fixedScale'} or any(type(policy[k]) not in (int,float) or not math.isfinite(policy[k]) for k in ('min','max')) or not 0<policy['min']<policy['max'] or not isinstance(policy['evidenceRef'],str) or not policy['evidenceRef'].strip() or ('fixedScale' in policy and (type(policy['fixedScale']) is not int or not 1<=policy['fixedScale']<=65536)):
             raise ValueError('invalid_awb_operator_policy')
+    if 'analogGainQuantization' in config:
+        policy=config['analogGainQuantization']
+        if not isinstance(policy,dict) or set(policy)!={'log2Steps','evidenceRef'} or type(policy['log2Steps']) is not int or not 1<=policy['log2Steps']<=1024 or not isinstance(policy['evidenceRef'],str) or not policy['evidenceRef'].strip():
+            raise ValueError('invalid_gain_quantization_policy')
     policies=config.get('ispFieldPolicies',{})
     if not isinstance(policies,dict) or len(policies)>128: raise ValueError('invalid_isp_operator_policy')
     for key,policy in policies.items():
@@ -447,6 +455,14 @@ class Camera:
             if type(value) is not bool:
                 precision=row.get('nativePrecision')
                 quantized=ctypes.c_float(value/1e6).value*1e6 if precision=='seconds-float32-us' else ctypes.c_float(value).value if precision=='float32' or row.get("nativeName", "").startswith("hbn_isp_cproc_attr_t.manual_attr.") else value
+                if precision == 'float32' and row.get('nativeFixedScale'):
+                    scale = row['nativeFixedScale']
+                    quantized = ctypes.c_float(math.floor(value * scale + .5) / scale).value
+                elif precision == 'float32' and row.get('nativeLog2GainSteps'):
+                    if value <= 0:
+                        raise ValueError("isp_control_out_of_range")
+                    steps = row['nativeLog2GainSteps']
+                    quantized = ctypes.c_float(math.pow(2.0, math.floor(math.log2(value) * steps + .5) / steps)).value
                 if quantized != value:
                     raise ValueError("isp_control_float32_required")
                 switch = "autoExposure" if key in ("exposureUs", "gain") else "autoWhiteBalance" if key in ("redGain", "blueGain") else None

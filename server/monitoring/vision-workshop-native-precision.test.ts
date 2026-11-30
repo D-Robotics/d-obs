@@ -60,3 +60,26 @@ test('the model sees operator precision while candidates cannot override it', as
   assert.equal(result.patches[0]!.value, Math.fround(1.1));
   await assert.rejects(generateVisionIspCandidate(input, async () => ({ model: 'fixture', text: JSON.stringify({ patches: [{ path: '/gain', value: 1.1, reason: 'fixture', precision: 'float64' }] }) })), /vision_model_invalid_output/);
 });
+
+test('fixed-scale AWB gains and log2-stepped analog gain quantize idempotently within bounds', () => {
+  const maxGain = Math.fround(Math.pow(2, 255 / 32));
+  const maxAwb = Math.fround(3.996);
+  const controls = validateVisionCameraControls({
+    gain: { value: 1, min: 1, max: maxGain, writable: true, nativePrecision: 'float32', nativeLog2GainSteps: 32 },
+    blueGain: { value: 2.5, min: 1, max: maxAwb, writable: true, nativePrecision: 'float32', nativeFixedScale: 1024 },
+  });
+  const q1 = validateVisionControlValues({ gain: 3, blueGain: 1.6 }, controls);
+  assert.equal(q1.gain, Math.fround(Math.pow(2, 51 / 32)));
+  assert.equal(q1.blueGain, 1638 / 1024);
+  assert.deepEqual(validateVisionControlValues(q1, controls), q1);
+  const qBoundary = validateVisionControlValues({ gain: maxGain, blueGain: 3.9959 }, controls);
+  assert.ok((qBoundary.gain as number) <= maxGain);
+  assert.equal(qBoundary.blueGain, 4091 / 1024);
+  assert.throws(() => validateVisionControlValues({ gain: 300 }, controls), { code: 'vision_camera_control_out_of_range' });
+  assert.throws(() => validateVisionCameraControls({
+    gain: { value: 1, min: 0, max: 10, writable: true, nativePrecision: 'float32', nativeLog2GainSteps: 32 },
+  }), { code: 'vision_camera_controls_invalid' });
+  assert.throws(() => validateVisionCameraControls({
+    blueGain: { value: 1, min: 1, max: 4, writable: true, nativePrecision: 'float32', nativeFixedScale: 1024, nativeLog2GainSteps: 32 },
+  }), { code: 'vision_camera_controls_invalid' });
+});

@@ -458,6 +458,26 @@ class CameraTests(unittest.TestCase):
         self.assertFalse(self.camera.execute("preview_stop", {})["running"])
         self.assertFalse(self.camera.cleanup_required)
 
+    def test_fixed_scale_awb_and_log2_gain_quantization_require_canonical_values(self):
+        import ctypes
+        snapped_gain = ctypes.c_float(2.0 ** (51 / 32.0)).value
+        snapped_awb = ctypes.c_float(1638 / 1024.0).value
+        controls = {
+            'gain': {'value': 1.0, 'min': 1.0, 'max': 250.6, 'writable': True, 'active': True, 'nativePrecision': 'float32', 'nativeLog2GainSteps': 32},
+            'blueGain': {'value': 2.5, 'min': 1.0, 'max': 3.996, 'writable': True, 'active': True, 'nativePrecision': 'float32', 'nativeFixedScale': 1024},
+        }
+        self.camera.validate_values({'gain': snapped_gain, 'blueGain': snapped_awb}, controls)
+        with self.assertRaisesRegex(ValueError, 'isp_control_float32_required'):
+            self.camera.validate_values({'gain': 3.0}, controls)
+        with self.assertRaisesRegex(ValueError, 'isp_control_float32_required'):
+            self.camera.validate_values({'blueGain': ctypes.c_float(1.6).value}, controls)
+        native.validate_config({**self.config, 'awbGainLimits': {'min': 1, 'max': 3.996, 'fixedScale': 1024, 'evidenceRef': 'q10'},
+                                'analogGainQuantization': {'log2Steps': 32, 'evidenceRef': 'q5'}})
+        with self.assertRaisesRegex(ValueError, 'invalid_awb_operator_policy'):
+            native.validate_config({**self.config, 'awbGainLimits': {'min': 1, 'max': 3.996, 'fixedScale': 0, 'evidenceRef': 'q10'}})
+        with self.assertRaisesRegex(ValueError, 'invalid_gain_quantization_policy'):
+            native.validate_config({**self.config, 'analogGainQuantization': {'log2Steps': 0, 'evidenceRef': 'q5'}})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
