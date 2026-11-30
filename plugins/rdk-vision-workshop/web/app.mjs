@@ -117,10 +117,19 @@ const timelineDetails=$('timeline').closest('details');
 const wide=matchMedia('(min-width: 1000px)');
 let lastWide=null;
 function syncTimeline() {
-  if(lastWide===wide.matches) return;
-  lastWide=wide.matches;
-  timelineDetails.open=wide.matches;
+  if(wide.matches) {
+    timelineDetails.open=true;
+    lastWide=true;
+    return;
+  }
+  if(lastWide!==false) {
+    timelineDetails.open=false;
+    lastWide=false;
+  }
 }
+timelineDetails.addEventListener('toggle',()=>{
+  if(wide.matches&&!timelineDetails.open) timelineDetails.open=true;
+});
 wide.addEventListener('change',syncTimeline);
 window.addEventListener('resize',syncTimeline);
 syncTimeline();
@@ -1127,7 +1136,10 @@ function render() {
   }));
   const review=$('review');
   const summary=element('ul','','review-list');
-  for(const [k,v] of Object.entries(report.resume.evidence)) summary.append(element('li',labels[k]+' · '+v));
+  for(const [k,v] of Object.entries(report.resume.evidence)) {
+    const label=direct&&k==='run_id'?'本组开发机任务 ID 或已核实的训练记录':labels[k];
+    summary.append(element('li',label+' · '+v));
+  }
   review.replaceChildren(button('更新异常排查记录',editBlockers),summary.childElementCount?summary:element('p','暂未填写课堂记录。','action-copy'));
   renderRoboGo();
   renderParallelTraining();
@@ -1269,11 +1281,14 @@ $('export').onclick=async()=>{
       const candidate=findPhoto(comparison.candidate);
       if(original&&candidate) meta.gammaComparison={original,candidate,readback:comparison.readback??null};
     }
+    const handbookLabel=key=>direct&&key==='run_id'?'本组开发机任务 ID 或已核实的训练记录':labels[key];
+    const gammaRounds=meta.ispSession?.rounds??[];
     const notes=['# 视觉 Pipeline 个人手册','','完成路径 · '+(meta.path??'待选择'),
       '课程记录 · '+(snapshot.completion.lessonEvidenceComplete?'本组出具了所需回执':'还有待完成项'),
-      '实际附件 · '+artifacts.length,'','## Gamma 两轮记录','',
-      ...(meta.ispSession?.rounds??[]).map(round=>'- 第 '+round.number+' 轮 · '+(round.goal??'旧版记录')+' · '+
-        (round.decision?(round.decision.choice==='keep'?'保留调整':'恢复原值')+' · '+round.decision.reason:'待记录取舍')),
+      '实际附件 · '+artifacts.length,
+      ...(gammaRounds.length?['','## Gamma 两轮记录','',
+        ...gammaRounds.map(round=>'- 第 '+round.number+' 轮 · '+(round.goal??'旧版记录')+' · '+
+          (round.decision?(round.decision.choice==='keep'?'保留调整':'恢复原值')+' · '+round.decision.reason:'待记录取舍'))]:[]),
       ...(meta.ispSession?.adjustments?.length?['','## 学员单项 ISP 实验','',
         ...meta.ispSession.adjustments.map(item=>'- 第 '+item.number+' 次 · '+item.label+' · '+
           (item.after?item.beforeValue+' → '+item.afterValue+' '+item.unit:'实拍或回读待补')+' · '+
@@ -1283,8 +1298,8 @@ $('export').onclick=async()=>{
         '- 曝光时间 · '+(meta.ispSession.exposure.beforeUs/1000).toFixed(3)+' ms → '+(meta.ispSession.exposure.afterUs/1000).toFixed(3)+' ms',
         '- 模拟增益 · '+meta.ispSession.exposure.gain.toFixed(3)+'×',
         '- 期初 ISP · '+(meta.ispSession.exposure.restorationReadback?'回读已核对':'待恢复核对')]:[]),
-      '','## 已有回执','',
-      ...Object.entries(snapshot.resume.evidence).map(([k,v])=>'- '+labels[k]+'：'+v),
+      '','## 已有记录','',
+      ...Object.entries(snapshot.resume.evidence).map(([k,v])=>'- '+handbookLabel(k)+'：'+v),
       '','## 待完成与阻塞','',...snapshot.completion.unfinished.map(v=>'- '+v),
       ...Object.values(snapshot.resume.blockers).map(v=>'- '+v),
       ...(snapshot.nextStep?['- 下一步：'+snapshot.nextStep.instruction]:[]),''];

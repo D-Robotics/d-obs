@@ -181,8 +181,11 @@ dialog::backdrop{background:#11264888}
 .station-tools .box{box-shadow:none;padding:16px}
 .station-tools [data-tab-hidden="true"]{display:none}
 .connect-panels .isp-rounds,.connect-panels #isp-status{display:none}
-.parallel-training{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
-  gap:10px;padding:10px 12px;background:#f5f8ff;border:1px solid #cadcff;border-radius:10px;box-shadow:0 4px 13px #194fc212}
+.parallel-training{display:flex;align-items:center;justify-content:space-between;
+  gap:10px;padding:10px 14px;background:#f5f8ff;border:1px solid #cadcff;border-radius:10px}
+.action{border-top:4px solid #2659c7;scroll-margin-top:16px}
+.route-ready-banner .button{background:#fff8e6;border-color:#d9b36c;color:#6c450d}
+.route-ready-banner .button:hover{background:#ffefc9}
 .parallel-training[hidden]{display:none}
 .parallel-training div{min-width:0;overflow-wrap:anywhere}
 .parallel-training strong,.parallel-training span{display:block;font-size:13px}
@@ -433,12 +436,14 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
   .timeline[open] summary::before{content:'▾'}
   .timeline ol{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+@media(max-width:720px){
+  .capture-cards,.preflight-checks,.routes,.milestones,.frame-controls,.ai-isp-pair{grid-template-columns:1fr}
+}
 @media(max-width:639px){
   .brand span:not(.brand-mark){display:none}
   .top-actions{gap:5px}
   .entry-choice{align-items:flex-start;flex-direction:column}
   .parallel-actions{justify-content:flex-start}
-  .capture-cards,.preflight-checks,.routes,.milestones,.frame-controls,.ai-isp-pair{grid-template-columns:1fr}
   #practice-content .comparison-images{grid-template-columns:1fr}
   .board-comparison-images,.board-coordinates{gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
   .board-comparison,.isp-round{padding:10px}

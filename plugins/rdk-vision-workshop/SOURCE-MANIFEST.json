@@ -139,8 +139,8 @@
     },
     {
       "path": "web/app.mjs",
-      "bytes": 75499,
-      "sha256": "935e45350974ac1b0919fb437887b87d6c283576de602403c6b6247a168a5774"
+      "bytes": 75997,
+      "sha256": "f4e05f5b7b3de6c031e3735de9a08df978c0b68a0cfdadd130b56e42a821ac54"
     },
     {
       "path": "web/board-panel.mjs",
@@ -199,8 +199,8 @@
     },
     {
       "path": "web/index.html",
-      "bytes": 24012,
-      "sha256": "4243aeb42069bd590a451b37e1d59d4c373be5e5dc485fbf67156f7652d26db4"
+      "bytes": 24008,
+      "sha256": "3641ce9d6f462fe245b47bf09e59e3c21b4bd0c3855dcd9b70d951216bafdd43"
     },
     {
       "path": "web/isp-demo.mjs",
@@ -459,8 +459,8 @@
     },
     {
       "path": "web/style.css",
-      "bytes": 33875,
-      "sha256": "14525d7072f0f6cd444a345882ce0328a3ba7c0f3da8a97dba4dd8737a8f8743"
+      "bytes": 34036,
+      "sha256": "7e4b9fcee26b8239f873fd55a64b684b4f51367c816268374998d1ed7c22435e"
     },
     {
       "path": "web/zip.mjs",
