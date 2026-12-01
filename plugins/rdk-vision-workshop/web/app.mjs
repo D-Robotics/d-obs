@@ -1539,6 +1539,22 @@ if(practiceReturnUrl) {
     labInputs.saturation.value=String(p.saturation??1);
     labInputs.wbShift.value=String(p.wbShift??0);
   };
+  const labPresetList=[
+    {label:'暗部救回',params:{exposureEv:0.6,gamma:0.75,brightness:8,contrast:1.05,saturation:1.10,wbShift:0}},
+    {label:'高光压实',params:{exposureEv:-0.5,gamma:1.25,brightness:-6,contrast:1.15,saturation:1.05,wbShift:0}},
+    {label:'鲜明通透',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.20,saturation:1.45,wbShift:4}},
+    {label:'暖调平衡',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:18}},
+    {label:'冷色清新',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.15,wbShift:-18}},
+  ];
+  const syncLabPresets=p=>{
+    const wrap=$('practice-lab-presets');
+    for(const chip of wrap.querySelectorAll('button')) {
+      const preset=labPresetList[Number(chip.dataset.presetIndex)];
+      const active=Boolean(preset)&&Object.entries(preset.params).every(([k,v])=>Math.abs((p[k]??0)-v)<1e-6);
+      chip.className='button '+(active?'primary':'ghost');
+      chip.setAttribute('aria-pressed',String(active));
+    }
+  };
   const renderLabReadouts=p=>{
     $('lab-ev-val').textContent=(p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+' EV';
     $('lab-gamma-val').textContent=p.gamma.toFixed(2);
@@ -1547,6 +1563,7 @@ if(practiceReturnUrl) {
     $('lab-sat-val').textContent=p.saturation.toFixed(2);
     $('lab-wb-val').textContent=p.wbShift===0?'0 中性':(p.wbShift>0?'+'+p.wbShift+' 暖':String(p.wbShift)+' 冷');
     drawToneCurve($('practice-tone-curve'),p);
+    syncLabPresets(p);
   };
   const renderLabFrame=()=>{
     const p=labParams();
@@ -1586,17 +1603,15 @@ if(practiceReturnUrl) {
     img.src=scene.prefix+'gamma-20.'+scene.ext;
   };
 
-  const labPresetList=[
-    {label:'暗部救回',params:{exposureEv:0.6,gamma:0.75,brightness:8,contrast:1.05,saturation:1.10,wbShift:0}},
-    {label:'高光压实',params:{exposureEv:-0.5,gamma:1.25,brightness:-6,contrast:1.15,saturation:1.05,wbShift:0}},
-    {label:'鲜明通透',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.20,saturation:1.45,wbShift:4}},
-    {label:'暖调平衡',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:18}},
-    {label:'冷色清新',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.15,wbShift:-18}},
-  ];
-  $('practice-lab-presets').replaceChildren(...labPresetList.map(preset=>button(preset.label,()=>{
-    setLabParams(preset.params);
-    renderLabFrame();
-  },'ghost')));
+  $('practice-lab-presets').replaceChildren(...labPresetList.map((preset,idx)=>{
+    const chip=button(preset.label,()=>{
+      setLabParams(preset.params);
+      renderLabFrame();
+    },'ghost');
+    chip.dataset.presetIndex=String(idx);
+    chip.setAttribute('aria-pressed','false');
+    return chip;
+  }));
   $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame();};
   for(const input of Object.values(labInputs)) input.oninput=renderLabFrame;
 

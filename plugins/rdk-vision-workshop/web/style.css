@@ -5,6 +5,7 @@
 }
 *{box-sizing:border-box}
 body{margin:0}
+[hidden]{display:none !important}
 button,input,select,textarea{font:inherit}
 button,summary{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid #5f8bed;outline-offset:3px}
@@ -349,7 +350,7 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .isp-lab-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .isp-lab-head .practice-presets{margin-top:0}
 .isp-lab-head .button{padding:4px 10px;font-size:12px}
-.isp-lab-layout{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:14px;align-items:start}
+.isp-lab-layout{display:grid;grid-template-columns:minmax(0,1fr) 176px;gap:14px;align-items:start}
 .isp-lab-sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
 .isp-lab-slider{display:grid;gap:4px;font-size:12px;font-weight:650;color:#334a6b}
 .isp-lab-slider span{display:flex;justify-content:space-between;align-items:center;gap:6px}
@@ -358,7 +359,8 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .isp-curve-mini{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;display:grid;gap:6px;text-align:center}
 .isp-curve-mini strong{font-size:12px;color:var(--text)}
 .isp-curve-mini canvas{width:100%;height:auto;border-radius:6px;display:block}
-.isp-curve-mini small{font-size:10px;color:var(--muted);line-height:1.35}
+.isp-curve-mini small{font-size:10px;color:var(--muted);line-height:1.35;white-space:nowrap}
+.frame-dialog-actions{margin-top:0}
 @media(max-width:660px){.isp-lab-layout{grid-template-columns:1fr}.isp-lab-sliders{grid-template-columns:1fr}}
 
 .ai-isp-proposal { display: grid; gap: 12px; margin-top: 12px; }
