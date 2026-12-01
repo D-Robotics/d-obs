@@ -7,6 +7,7 @@ import {
   TOOL_INVOCATION_MATCH_WINDOW_MS,
 } from './observability-event-tool-invocation.js';
 import { OPS_OBSERVABILITY_SCRIPT_INVESTIGATION } from './observability-page-script-investigation.js';
+import { normalizeOpsEventId } from './observability-trace-routes.js';
 
 test('blocked execution_failed event is a misclassified pre-execution rejection', () => {
   // Production event 2b6452a7…: exec reported execution_failed while the span
@@ -119,6 +120,16 @@ test('loader skips incomplete correlation and tolerates missing trace storage', 
     ),
     /boom/,
   );
+});
+
+test('event route accepts both bare UUID and event:<UUID> evidence copy format', () => {
+  const id = '2b6452a7-9401-4801-80a6-7890aaffe568';
+  assert.equal(normalizeOpsEventId(id), id);
+  assert.equal(normalizeOpsEventId(`event:${id}`), id);
+  assert.equal(normalizeOpsEventId(`  EVENT:${id}  `), id);
+  assert.equal(normalizeOpsEventId('event:not-a-uuid'), null);
+  assert.equal(normalizeOpsEventId(`run:${id}`), null);
+  assert.equal(normalizeOpsEventId(''), null);
 });
 
 test('event drawer renders the tool invocation verdict section', () => {

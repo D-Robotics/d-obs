@@ -15,6 +15,11 @@ import { getRunObservability, RunObservabilityStoreUnavailableError } from '../o
 import { TelemetryAuditUnavailableError } from '../observability/governance-audit.js';
 import { createCentralPostgresTelemetryAuditGuard } from '../observability/governance-postgres-audit-sink.js';
 import { registerSessionTraceRoutes } from './observability-session-trace-routes.js';
+export function normalizeOpsEventId(raw: unknown): string | null {
+  const cleaned = String(raw ?? '').trim().replace(/^event:/i, '');
+  return OPS_EVENT_ID_PATTERN.test(cleaned) ? cleaned : null;
+}
+
 export function registerTraceRoutes(router: Router): void {
   registerSessionTraceRoutes(router);
   /**
@@ -179,8 +184,8 @@ export function registerTraceRoutes(router: Router): void {
     requireObservabilityAccess,
     requireOpsContextGuard,
     async (req: Request, res: Response) => {
-      const eventId = String(req.params.eventId ?? '').trim();
-      if (!OPS_EVENT_ID_PATTERN.test(eventId)) {
+      const eventId = normalizeOpsEventId(req.params.eventId);
+      if (!eventId) {
         res.status(400).json({ ok: false, error: 'invalid_ops_event_id' });
         return;
       }

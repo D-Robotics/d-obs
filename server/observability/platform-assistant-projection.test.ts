@@ -23,6 +23,37 @@ test('large overview retains late SLOs and error budgets while sampling bulky ch
   assert.ok(JSON.stringify(projected).length <= 12_000);
 });
 
+test('large event detail keeps toolInvocation intact ahead of bulky conversation turns', () => {
+  const toolInvocation = {
+    toolName: 'exec',
+    recordedCategory: 'execution_failed',
+    verdict: 'pre_execution_rejected',
+    outcomeKind: 'blocked',
+    spanStatus: 'ok',
+    turn: 14,
+    matchDeltaMs: 5,
+    misclassified: true,
+    countsAsToolFailure: false,
+    note: '工具在执行前被宿主拦截（策略、模式、未开放工具或参数校验），未实际执行。',
+  };
+  const payload = {
+    ok: true,
+    detail: {
+      event: { id: '2b6452a7-9401-4801-80a6-7890aaffe568', component: 'agent-tool', eventCode: 'tool_call', outcome: 'error', summary: '工具 exec 调用失败（execution_failed）' },
+      context: { clientType: 'desktop', appVersion: '1.6.0' },
+      toolInvocation,
+      run: { ref: 'run-ref', toolSequence: Array.from({ length: 80 }, (_, i) => `tool_${i}`) },
+      conversation: {
+        status: 'available',
+        turns: Array.from({ length: 6 }, (_, i) => ({ userMessage: `u${i}-` + 'x'.repeat(2_000), assistantMessage: `a${i}-` + 'y'.repeat(2_000) })),
+      },
+    },
+  };
+  const projected = projectPlatformAssistantData(payload, 4_000) as any;
+  assert.deepEqual(projected.detail.toolInvocation, toolInvocation);
+  assert.ok(JSON.stringify(projected).length <= 4_000);
+});
+
 test('small evidence is preserved and an evidence proof has priority over bulky log records', () => {
   const small = { summary: { count: 1 }, records: [{ id: 'a' }] };
   assert.deepEqual(projectPlatformAssistantData(small), small);

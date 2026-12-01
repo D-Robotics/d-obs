@@ -4,7 +4,7 @@ function size(value: unknown): number {
 }
 
 function weight(key: string): number {
-  if (/^(serviceLevels|errorBudget|objectives|evidenceProof)$/i.test(key)) return 10;
+  if (/^(serviceLevels|errorBudget|objectives|evidenceProof|toolInvocation)$/i.test(key)) return 10;
   if (/^(summary|policy|config|modelMapping|fallbackPolicy|health|sourceAvailability|timeWindow|dataCompleteness|warnings|registrationScope)$/i.test(key)) return 6;
   if (/^(incidents|alerts|status|state|total|count|.*Cursor|.*Id)$/i.test(key)) return 3;
   return 1;
