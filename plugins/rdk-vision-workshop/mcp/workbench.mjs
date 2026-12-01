@@ -173,6 +173,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   let lastRoboGoCheck, checkingRoboGo;
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;
+  let practiceSyncSeq=0, practiceSyncState=null, practiceSyncPayload=null, practiceCustomImage=null;
   const uiEvents=[];
   const sseClients=new Set();
   const sseHeartbeat=setInterval(()=>{
@@ -194,6 +195,47 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       try { client.end(); } catch {}
     }
     sseClients.clear();
+  }
+  function applyPracticeSync(input) {
+    if(!input||typeof input!=='object'||Array.isArray(input)) throw new Error('invalid_practice_sync');
+    const mode=input.mode==='gamma'?'gamma':'lab';
+    const scene=typeof input.scene==='string'&&/^[a-z0-9_-]{1,40}$/.test(input.scene)?input.scene:undefined;
+    const gamma=typeof input.gamma==='number'&&Number.isFinite(input.gamma)?Math.min(1.45,Math.max(0.55,input.gamma)):undefined;
+    const goal=typeof input.goal==='string'?input.goal.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,180):undefined;
+    let params;
+    if(input.params&&typeof input.params==='object'&&!Array.isArray(input.params)) {
+      const clean={};
+      for(const [k,bounds] of [['exposureEv',[-2,2]],['gamma',[0.55,1.45]],['brightness',[-60,60]],['contrast',[0.5,1.8]],['saturation',[0,2]],['wbShift',[-50,50]],['sharpness',[0,2]]]) {
+        const v=input.params[k];
+        if(typeof v==='number'&&Number.isFinite(v)) clean[k]=Math.min(bounds[1],Math.max(bounds[0],v));
+      }
+      params=clean;
+    }
+    let hasCustomImage=false;
+    let customImageLabel;
+    if(typeof input.customImageBase64==='string'&&input.customImageBase64.length>0) {
+      const bytes=Buffer.from(input.customImageBase64,'base64');
+      if(bytes.length>4*1024*1024) throw new Error('practice_image_too_large');
+      const mime=input.customImageMimeType==='image/png'?'image/png':'image/jpeg';
+      customImageLabel=typeof input.customImageLabel==='string'?input.customImageLabel.slice(0,120):'本地图片';
+      practiceCustomImage={bytes,mimeType:mime,label:customImageLabel};
+      hasCustomImage=true;
+    } else if(scene) {
+      practiceCustomImage=null;
+    }
+    practiceSyncSeq++;
+    practiceSyncPayload=input;
+    practiceSyncState={
+      seq:practiceSyncSeq,mode,at:new Date().toISOString(),
+      ...(scene?{scene}:{}),
+      ...(gamma!==undefined?{gamma}:{}),
+      ...(params?{params}:{}),
+      ...(goal?{goal}:{}),
+      ...(hasCustomImage?{hasCustomImage:true,customImageLabel}:{}),
+    };
+    emitEvent('practice',{practice:practiceSyncState});
+    if(practice) void practice.then(view=>{try{view.syncPractice(input);}catch{}},()=>{});
+    return practiceSyncState;
   }
   function requestFocus(panel, round) {
     if(typeof panel!=='string'||!focusPanels.has(panel)) throw new Error('invalid_focus_panel');
@@ -907,6 +949,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       try {
         practice??=startWorkbench({},0,undefined,{idleMs:idleMs??8*60*60*1000,classroomPlan:plan,practiceReturnUrl:'http://'+host+'/#'+key}).then(view=>{
           view.server.once('close',()=>{practice=undefined;});
+          if(practiceSyncPayload) {try{view.syncPractice(practiceSyncPayload);}catch{}}
           return view;
         });
         const view=await practice;
@@ -1271,8 +1314,34 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       }
       sseClients.add(res);
       res.write(': connected\n\n');
-      res.write('event: ready\ndata: '+JSON.stringify({revision,focusSeq,...(focusTarget?{focus:focusTarget}:{})})+'\n\n');
+      res.write('event: ready\ndata: '+JSON.stringify({revision,focusSeq,...(focusTarget?{focus:focusTarget}:{}),...(practiceSyncState?{practice:practiceSyncState}:{})})+'\n\n');
       req.on('close',()=>{ sseClients.delete(res); });
+      return;
+    }
+    if (url.pathname==='/practice/sync') {
+      if (req.method!=='POST'||req.headers['x-workshop-session']!==key||!isJsonContent(req)||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      try {
+        let size=0;
+        const chunks=[];
+        for await (const chunk of req) {
+          if((size+=chunk.length)>6*1024*1024) { res.writeHead(413).end(); return; }
+          chunks.push(chunk);
+        }
+        const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const state=applyPracticeSync(body);
+        res.end(JSON.stringify({ok:true,practice:state}));
+      } catch(error) { res.writeHead(400).end(JSON.stringify({error:error.message})); }
+      return;
+    }
+    if (url.pathname==='/practice/custom-image') {
+      if (req.method!=='GET'||req.headers['x-workshop-session']!==key||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      if (!practiceCustomImage) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type',practiceCustomImage.mimeType);
+      res.setHeader('Cache-Control','no-store');
+      res.end(practiceCustomImage.bytes);
       return;
     }
     if (url.pathname==='/health') {
@@ -1322,6 +1391,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       if (req.method==='GET') {
         res.end(JSON.stringify({...read(),workbenchUi:2,calibrationWorkbench:true,calibrationChat:true,calibrationView:2,workbenchBuild:reportedBuild,
           ...(focusTarget?{focus:focusTarget}:{}),
+          ...(practiceSyncState?{practice:practiceSyncState}:{}),
           ...(uiEvents.length?{recentUiEvents:uiEvents.slice(-5)}:{}),
           ...(isActiveStation?{stationActive:await isActiveStation()}:{})}));
         return;
@@ -1359,7 +1429,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       res.setHeader('Content-Type','application/json; charset=utf-8');
       const local=url.searchParams.get('view')===key;
       const station=local&&stationKind?{stationKind,lastStation:await lastStation(),stationActive:await isActiveStation()}:{};
-      res.end(JSON.stringify({plan,workbenchBuild:reportedBuild,...(reportedBuild?{workbenchRetirement:1}:{}),...station,...(local?{...read(),...(practiceReturnUrl?{practiceReturnUrl}:direct?
+      res.end(JSON.stringify({plan,workbenchBuild:reportedBuild,...(reportedBuild?{workbenchRetirement:1}:{}),...station,...(local?{...read(),...(practiceSyncState?{practice:practiceSyncState}:{}),...(practiceReturnUrl?{practiceReturnUrl}:direct?
         {developerMachine:readDeveloperMachineProfile()}:{} )}:{})}));
       return;
     }
@@ -1378,7 +1448,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     if (practice) void practice.then(view=>view.server.close(),()=>{});
   });
   keepAlive();
-  return {server, read, update, url:'http://127.0.0.1:'+server.address().port+'/#'+key};
+  return {server, read, update, syncPractice: applyPracticeSync, url:'http://127.0.0.1:'+server.address().port+'/#'+key};
 }
 
 const entry=process.argv[1];

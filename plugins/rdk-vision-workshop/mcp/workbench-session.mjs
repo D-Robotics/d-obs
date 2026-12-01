@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname,isAbsolute,join } from 'node:path';
@@ -382,6 +383,16 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
         comparison:{...after,caption},ispPreview:'ready'};
     } catch {
       return {...status,ispPreview:'preview_unavailable'};
+    }
+  },async syncPractice(payload) {
+    if(!payload||!existsSync(directory)) return {synced:false};
+    try {
+      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      if(!current) return {synced:false};
+      await request(current.url,payload,'/practice/sync',2000);
+      return {synced:true,url:current.url};
+    } catch {
+      return {synced:false};
     }
   }};
 }

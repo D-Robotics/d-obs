@@ -343,6 +343,44 @@ test('workbench SSE /events, /health, /session/focus, and bidirectional UI event
   assert.equal(sess.recentUiEvents[0].type,'evidence_saved');
   assert.equal(sess.recentUiEvents[1].type,'prompt_copied');
 
+  // Natural-language /practice/sync SSE push, child practice seeding, and authenticated custom-image serving.
+  const unauthPractice=await fetch(new URL('/practice/sync',base),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'lab',scene:'warm_wb'}),
+  });
+  assert.equal(unauthPractice.status,404);
+  const syncRes=await fetch(new URL('/practice/sync',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json'},
+    body:JSON.stringify({mode:'lab',scene:'warm_wb',params:{exposureEv:0.1,gamma:0.95,contrast:1.05,saturation:1.1,wbShift:-36,sharpness:0.25},goal:'对话校正白平衡'}),
+  });
+  assert.equal(syncRes.status,200);
+  const syncBody=await syncRes.json();
+  assert.equal(syncBody.practice.seq,1);
+  assert.equal(syncBody.practice.params.wbShift,-36);
+  await waitForEvent(/"topic":"practice".*"scene":"warm_wb".*"wbShift":-36/);
+
+  // Child practice workbench opened after chat sync inherits seeded state & forwards custom local image.
+  const practiceOpen=await fetch(new URL('/practice',base),{method:'POST',headers:auth});
+  assert.equal(practiceOpen.status,200);
+  const {url:practiceUrl}=await practiceOpen.json();
+  const pBase=new URL(practiceUrl);
+  const pKey=pBase.hash.slice(1);
+  const pCourse=await (await fetch(new URL('/course.json?view='+pKey,pBase))).json();
+  assert.equal(pCourse.practice.scene,'warm_wb');
+  assert.equal(pCourse.practice.params.wbShift,-36);
+
+  const tinyJpg=Buffer.from([0xff,0xd8,0xff,0xd9]).toString('base64');
+  const customSync=await fetch(new URL('/practice/sync',base),{
+    method:'POST',headers:{...auth,'Content-Type':'application/json'},
+    body:JSON.stringify({mode:'lab',params:{contrast:1.4,sharpness:0.8},customImageBase64:tinyJpg,customImageMimeType:'image/jpeg',customImageLabel:'本地图.jpg'}),
+  });
+  assert.equal(customSync.status,200);
+  const unauthImg=await fetch(new URL('/practice/custom-image',pBase));
+  assert.equal(unauthImg.status,404);
+  const authImg=await fetch(new URL('/practice/custom-image',pBase),{headers:{'X-Workshop-Session':pKey}});
+  assert.equal(authImg.status,200);
+  assert.equal(authImg.headers.get('content-type'),'image/jpeg');
+  assert.equal((await authImg.arrayBuffer()).byteLength,4);
+
   // Retire must close active SSE clients cleanly without hanging.
   const retireRes=await fetch(new URL('/session/retire',base),{method:'POST',headers:auth});
   assert.equal(retireRes.status,200);

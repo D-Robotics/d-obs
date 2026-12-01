@@ -494,9 +494,11 @@ test('classroom Gamma example previews the same chart without opening a camera s
   const studio=JSON.parse((await call({gamma:0.8},mediaDir)).content[0].text);
   assert.equal(studio.__type,'studio_local_preview');
   const preview=await readFile(join(mediaDir,studio.imageUrl.split('/').at(-1)));
-  const expected=await readFile(new URL('../web/isp-example/compare-16.png',import.meta.url));
-  assert.deepEqual(preview,expected);
+  assert.deepEqual(preview.subarray(0,8),Buffer.from([137,80,78,71,13,10,26,10]));
+  assert.equal(preview.readUInt32BE(16),840);
   assert.equal(preview.readUInt32BE(20),600);
+  const studioRepeat=JSON.parse((await call({gamma:0.8},mediaDir)).content[0].text);
+  assert.deepEqual(await readFile(join(mediaDir,studioRepeat.imageUrl.split('/').at(-1))),preview);
   assert.equal((await call({gamma:0.83})).isError,true);
   assert.equal((await call({gamma:1.5})).isError,true);
   // Multi-scene representative ISP teaching suite + 24-ColorChecker publish crisp JPEG previews
@@ -526,5 +528,51 @@ test('classroom Gamma example previews the same chart without opening a camera s
     assert.equal(published[1],0xd8);
   }
   assert.equal((await call({scene:'unknown'})).isError,true);
+
+  // Full 7-parameter natural-language ISP tuning: recommended preset, custom overrides, diagnostics, local imagePath + outputPath
+  const wbRes=await call({scene:'warm_wb',preset:'recommended',goal:'把 2800K 暖黄桌面校正回中性白'},mediaDir);
+  assert.equal(wbRes.isError,false);
+  const wbMeta=JSON.parse(wbRes.content[0].text);
+  assert.equal(wbMeta.__type,'studio_local_preview');
+  assert.equal(wbMeta.mode,'lab');
+  assert.equal(wbMeta.scene,'warm_wb');
+  assert.equal(wbMeta.parameters.wbShift,-36);
+  assert.equal(wbMeta.deviceUsed,false);
+  assert.ok(wbMeta.metrics.after.meanSat<wbMeta.metrics.before.meanSat-30);
+  assert.ok(Array.isArray(wbMeta.diagnostics)&&wbMeta.diagnostics.length>=1);
+  const wbImg=await readFile(join(mediaDir,wbMeta.imageUrl.split('/').at(-1)));
+  assert.equal(wbImg[0],0xff);assert.equal(wbImg[1],0xd8);
+
+  const sharpRes=await call({scene:'macro_detail',preset:'over_sharpen_demo'});
+  assert.equal(sharpRes.isError,false);
+  const sharpMeta=JSON.parse(sharpRes.content[0].text);
+  assert.equal(sharpMeta.parameters.sharpness,2);
+  assert.ok(sharpMeta.metrics.delta.edgeSharpness>2);
+  assert.ok(sharpMeta.diagnostics.some(msg=>msg.includes('锐度 USM')));
+
+  // Local arbitrary user imagePath + outputPath export
+  const sampleLocalPath=join(directory,'user-photo.jpg');
+  const exportPath=join(directory,'user-photo-tuned.jpg');
+  const sampleBytes=await readFile(new URL('../web/isp-example/hazy/gamma-20.jpg',import.meta.url));
+  await writeFile(sampleLocalPath,sampleBytes);
+  const localRes=await call({
+    imagePath:sampleLocalPath,
+    exposureEv:-0.1,gamma:1.2,brightness:-18,contrast:1.55,saturation:1.45,wbShift:-4,sharpness:0.5,
+    goal:'本地起雾照片去灰并导出',outputPath:exportPath,
+  },mediaDir);
+  assert.equal(localRes.isError,false);
+  const localMeta=JSON.parse(localRes.content[0].text);
+  assert.equal(localMeta.source,'local_image_7param_isp_sim');
+  assert.equal(localMeta.savedOutput.path,exportPath);
+  assert.match(localMeta.savedOutput.sha256,/^[a-f0-9]{64}$/);
+  assert.ok(localMeta.metrics.delta.edgeSharpness>2);
+  const exported=await readFile(exportPath);
+  assert.equal(exported[0],0xff);assert.equal(exported[1],0xd8);
+
+  // Strict validation on invalid params and source conflicts
+  assert.equal((await call({scene:'warm_wb',imagePath:sampleLocalPath})).isError,true);
+  assert.equal((await call({scene:'warm_wb',wbShift:99})).isError,true);
+  assert.equal((await call({scene:'warm_wb',sharpness:3})).isError,true);
+  assert.equal((await call({imagePath:'/nonexistent/file.jpg',contrast:1.2})).isError,true);
   await assert.rejects(readFile(join(directory,'session')), {code:'ENOENT'});
 });

@@ -24,7 +24,7 @@ enabled: true
 
 学员要开场、继续 Workshop、接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_history_capacity` 表示当前实验操作记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
 
-学员说「用示例图调 ISP」「给我看课程测试卡」「换一张示例图」「看 24 色卡示例」「看逆光/偏色/起雾/暗光示例」，或未指定相机而想练习调参时，优先用 `vision_course_isp_example`。支持 7 套典型场景：`lowlight`（暗光机器人工作台）、`backlight`（逆光通道机器人）、`warm_wb`（暖黄偏色室内桌面）、`hazy`（起雾泛白智慧仓库）、`macro_detail`（多色零件与刻度尺）、`colorchecker`（24 色卡综合标板）和 `chart`（经典合成测试卡，空参默认）；传 `scene` 切换场景，传 `gamma` 返回同一张图的调前调后对照。示例范围 0.55–1.45，步长 0.05，仅改 Gamma。不要为示例调用真机操作或把离线模拟称为实时设备回读。工作台「示例图练习」支持全部 7 套场景、ISP 病灶诊断与一键推荐调法、卷帘对比、2.5× 放大镜、实时直方图与 7 项（含锐度 USM）ISP 实时模拟。
+学员用自然语言提出「用示例图调 ISP」「把偏色桌面/起雾仓库/暗光工作台/逆光通道救回来」「加点锐度看看效果和过锐白边」「帮我把本地这张图 `/path/to/photo.jpg` 提亮去灰并导出」，或未指定真机而想练习调参时，优先用 `vision_course_isp_example`。支持 7 套典型场景（`lowlight` / `backlight` / `warm_wb` / `hazy` / `macro_detail` / `colorchecker` / `chart`）及任意本地图片（`imagePath`），支持全部 7 项参数（`exposureEv`、`gamma`、`brightness`、`contrast`、`saturation`、`wbShift`、`sharpness`）、一键预设（`preset: "recommended"` 等）、目标描述 `goal` 和成图导出 `outputPath`；返回带 5 项量化指标与自动诊断告警的前后对照图，并自动实时同步到已打开的工作台「示例图练习」滑块与卷帘。仅传 `scene`/`gamma` 时走精确 Gamma 曲线（0.55–1.45 步长 0.05）。不要为离线图像模拟调用真机操作或将其称为实时设备回读。
 
 课堂 Gamma 使用实验 ISP 工具。先 `vision_course_isp` 的 `save` 保存原始版本，再按已确认的学员观察目标执行 `gamma`。使用 `vision_course_isp_status` 查看实际应用、回读和前后图；学员记录保留或恢复理由。先 `revert` 取得恢复后新图，再用 `reload` 验证同一个候选。最后按课堂授权调用 `restore` 恢复并停流。候选不符合单模块要求时按失败回执说明缺项；恢复结果不明确时继续核对同一个原始快照。
 

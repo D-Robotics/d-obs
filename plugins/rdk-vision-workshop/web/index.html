@@ -77,7 +77,12 @@
         <div id="practice-lab-controls" class="isp-lab-panel">
           <div class="isp-lab-head">
             <div id="practice-lab-presets" class="button-row practice-presets" role="group" aria-label="多参数快捷预设"></div>
-            <button id="practice-lab-reset" class="button ghost" type="button">全部重置</button>
+            <div class="isp-lab-actions">
+              <button id="practice-upload-btn" class="button ghost" type="button">导入本地图</button>
+              <button id="practice-download-tuned" class="button ghost" type="button">下载调优图</button>
+              <button id="practice-lab-reset" class="button ghost" type="button">全部重置</button>
+              <input id="practice-upload" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" hidden>
+            </div>
           </div>
           <div class="isp-lab-layout">
             <div class="isp-lab-sliders">

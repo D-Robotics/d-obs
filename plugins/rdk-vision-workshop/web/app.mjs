@@ -81,7 +81,7 @@ async function loadCourse() {
 const course=await loadCourse();
 if(course) startClassroom(course);
 
-function startClassroom({plan,resume,revision=0,practiceReturnUrl,stationKind,lastStation,stationActive,developerMachine}) {
+function startClassroom({plan,resume,revision=0,practiceReturnUrl,practice:initialPractice,stationKind,lastStation,stationActive,developerMachine}) {
 const direct=plan.training.workflow==='devmachine';
 const stages=new Map([...plan.schedule,...plan.parallel].map(stage=>[stage.id,stage]));
 const mainStageIds=new Set(plan.schedule.map(stage=>stage.id));
@@ -331,10 +331,10 @@ function renderEntryChoice() {
   const needsBanner=Boolean(practiceReturnUrl)||stationActive===false||stationKind==='fresh'||Boolean(lastStation&&stationKind==='original');
   choice.hidden=!needsBanner;
   if(choice.hidden) return;
-  $('entry-title').textContent=practiceReturnUrl?'Gamma 示例图练习':
+  $('entry-title').textContent=practiceReturnUrl?'ISP 图像调试实验室':
     stationActive===false?'当前页面不是活跃实验':
     stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
-  $('entry-summary').textContent=practiceReturnUrl?'可在 5 套参考卡与 X5 实拍场景间自由切换，支持卷帘对比、2.5× 放大镜、实时直方图与 6 项 ISP 实时模拟。':
+  $('entry-summary').textContent=practiceReturnUrl?'可在 7 套典型 ISP 病灶与标板场景（或导入本地图）间自由切换，支持卷帘对比、2.5× 放大镜、实时直方图与 7 项 ISP 实时模拟，并与 AI 对话实时同步。':
     stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
     stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
     '本机已有另一份新建实验，可直接切换，或继续当前实验。';
@@ -1607,25 +1607,74 @@ if(practiceReturnUrl) {
       afterMeta:'前端 7 参数实时像素模拟 · 不写板卡',
     });
   };
-  const loadLabBase=scene=>{
+  const loadLabImageUrl=(src,id)=>{
     const seq=++labLoadSeq;
     const img=new Image();
     img.onload=()=>{
       if(seq!==labLoadSeq) return;
-      labCanvasBefore.width=img.naturalWidth;labCanvasBefore.height=img.naturalHeight;
-      labCanvasAfter.width=img.naturalWidth;labCanvasAfter.height=img.naturalHeight;
+      const maxW=960;
+      const scale=img.naturalWidth>maxW?maxW/img.naturalWidth:1;
+      const w=Math.max(2,Math.round(img.naturalWidth*scale));
+      const h=Math.max(2,Math.round(img.naturalHeight*scale));
+      labCanvasBefore.width=w;labCanvasBefore.height=h;
+      labCanvasAfter.width=w;labCanvasAfter.height=h;
       const bctx=labCanvasBefore.getContext('2d',{willReadFrequently:true});
-      bctx.drawImage(img,0,0);
-      labSourceData=bctx.getImageData(0,0,img.naturalWidth,img.naturalHeight);
-      labOutputData=bctx.createImageData(img.naturalWidth,img.naturalHeight);
-      labSceneLoadedId=scene.id;
+      bctx.drawImage(img,0,0,w,h);
+      labSourceData=bctx.getImageData(0,0,w,h);
+      labOutputData=bctx.createImageData(w,h);
+      labSceneLoadedId=id;
       if(practiceMode==='lab') renderLabFrame();
     };
-    img.src=scene.prefix+'gamma-20.'+scene.ext;
+    img.src=src;
+  };
+  const loadLabBase=scene=>loadLabImageUrl(scene.prefix+'gamma-20.'+scene.ext,scene.id);
+  let customObjectUrl=null;
+  const selectCustomImage=(src,label,goalText='')=>{
+    currentScene={
+      id:'custom',title:label||'本地图片 · 7 参数 ISP 实验室',shortTitle:label||'本地图片',
+      source:'local_image_7param_browser_sim',badge:'本地图片 · 7 参数实时调优',
+      diagnosis:goalText?'当前调优目标：'+goalText:'已载入本地图片，可自由调节 7 项 ISP 参数、拖拽卷帘、开 2.5× 放大镜并导出调优成图。',
+      description:'本地图片在浏览器端实时处理，不上传云端、不写板卡。',
+      recommendedNote:'提示：可结合底部直方图的高光裁切（>248）、暗部（<16）与边缘锐度读数微调，满意后点「下载调优图」。',
+      placeholder:'记录本张本地图片的 ISP 调优目标与最终参数取舍。',
+      captureSummary:label||'本地导入图片',
+      ext:'jpg',prefix:'',
+    };
+    $('example-title').textContent=currentScene.title;
+    $('practice-badge').textContent=currentScene.badge;
+    $('practice-desc').textContent=currentScene.description;
+    $('practice-diagnosis').hidden=false;
+    $('practice-diagnosis').textContent=currentScene.diagnosis;
+    $('practice-lab-tip').hidden=false;
+    $('practice-lab-tip').textContent=currentScene.recommendedNote;
+    $('practice-meta').hidden=false;
+    $('practice-meta').textContent=currentScene.captureSummary;
+    for(const btn of sceneButtons) {btn.className='button ghost';btn.setAttribute('aria-pressed','false');}
+    renderLabPresetButtons();
+    setPracticeMode('lab');
+    loadLabImageUrl(src,'custom:'+Date.now());
   };
 
   renderLabPresetButtons();
   $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame();};
+  $('practice-upload-btn').onclick=()=>$('practice-upload').click();
+  $('practice-upload').onchange=event=>{
+    const file=event.target.files?.[0];
+    if(!file) return;
+    if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
+    customObjectUrl=URL.createObjectURL(file);
+    setLabParams({});
+    selectCustomImage(customObjectUrl,'本地图片 · '+file.name);
+    event.target.value='';
+  };
+  $('practice-download-tuned').onclick=()=>{
+    if(!labCanvasAfter.width||!labCanvasAfter.height) return;
+    labCanvasAfter.toBlob(blob=>{
+      if(!blob) return;
+      download(blob,'ISP-调优成图-'+currentScene.id+'.jpg');
+      notify('已下载当前 7 参数调优成图。');
+    },'image/jpeg',0.92);
+  };
   for(const input of Object.values(labInputs)) input.oninput=renderLabFrame;
 
   const setPracticeMode=nextMode=>{
@@ -1637,7 +1686,7 @@ if(practiceReturnUrl) {
     $('practice-mode-lab').setAttribute('aria-pressed',String(isLab));
     $('practice-gamma-controls').hidden=isLab;
     $('practice-lab-controls').hidden=!isLab;
-    $('practice-mode-tag').textContent=isLab?'前端 7 参数实时像素模拟 · 不写板卡':'离线曲线预渲染 · 与对话一致';
+    $('practice-mode-tag').textContent=isLab?'前端 7 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
     if(isLab) {
       if(labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
       else renderLabFrame();
@@ -1753,6 +1802,76 @@ if(practiceReturnUrl) {
     };
     download(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}),'ISP-示例图观察记录-'+currentScene.id+'.json');
   };
+  let lastPracticeSeq=0;
+  async function applyRemotePractice(payload) {
+    if(!payload||!Number.isSafeInteger(payload.seq)||payload.seq<=lastPracticeSeq) return;
+    lastPracticeSeq=payload.seq;
+    if(payload.hasCustomImage) {
+      try {
+        const res=await fetch('/practice/custom-image?seq='+payload.seq,{headers:{'X-Workshop-Session':key}});
+        if(res.ok) {
+          const blob=await res.blob();
+          if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
+          customObjectUrl=URL.createObjectURL(blob);
+          setLabParams(payload.params??{});
+          selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'');
+          notify('已实时同步 AI 对话调参（本地图片）。');
+          return;
+        }
+      } catch {}
+    }
+    const target=payload.scene?scenes.find(s=>s.id===payload.scene):null;
+    if(target) selectScene(target,false);
+    if(payload.mode==='gamma'&&Number.isFinite(payload.gamma)) {
+      gamma.value=payload.gamma.toFixed(2);
+      setPracticeMode('gamma');
+      updateGamma();
+    } else {
+      setLabParams(payload.params??{});
+      setPracticeMode('lab');
+      renderLabFrame();
+    }
+    if(payload.goal) {
+      $('practice-diagnosis').hidden=false;
+      $('practice-diagnosis').textContent='AI 对话调优目标：'+payload.goal+(target?.diagnosis?' · '+target.diagnosis:'');
+    }
+    notify('已实时同步 AI 对话 ISP 参数。');
+  }
+  async function connectPracticeEvents() {
+    if(!key) return;
+    let retryMs=1000;
+    for(;;) {
+      try {
+        const response=await fetch('/events',{headers:{'X-Workshop-Session':key}});
+        if(!response.ok||!response.body) throw new Error();
+        retryMs=1000;
+        const reader=response.body.getReader();
+        const decoder=new TextDecoder();
+        let buf='';
+        for(;;) {
+          const {done,value}=await reader.read();
+          if(done) break;
+          buf+=decoder.decode(value,{stream:true});
+          let split;
+          while((split=buf.indexOf('\n\n'))!==-1) {
+            const block=buf.slice(0,split);
+            buf=buf.slice(split+2);
+            let dataLine='';
+            for(const line of block.split('\n')) {
+              if(line.startsWith('data:')) dataLine+=(dataLine?'\n':'')+line.slice(5).trim();
+            }
+            if(!dataLine) continue;
+            try {
+              const evt=JSON.parse(dataLine);
+              if(evt.practice) void applyRemotePractice(evt.practice);
+            } catch {}
+          }
+        }
+      } catch {}
+      await new Promise(r=>setTimeout(r,retryMs));
+      retryMs=Math.min(retryMs*2,10000);
+    }
+  }
   renderLabReadouts(labParams());
   selectScene(fallbackScene,false);
   fetch('/isp-example/scenes.json').then(r=>r.ok?r.json():null).then(data=>{
@@ -1760,7 +1879,9 @@ if(practiceReturnUrl) {
     scenes=data.scenes;
     sceneButtons=scenes.map(scene=>button(scene.shortTitle,()=>selectScene(scene,true),'ghost'));
     scenesWrap.replaceChildren(...sceneButtons);
-    selectScene(scenes[0],true);
+    if(initialPractice) void applyRemotePractice(initialPractice);
+    else selectScene(scenes[0],true);
+    void connectPracticeEvents();
   }).catch(()=>{});
 }
 setupCalibrationExercise({$,element,openWorkbench:()=>openCalibrationPanel('calibration-workbench')});
@@ -1835,6 +1956,7 @@ if(!practiceReturnUrl) {
           else if(topic==='isp') { void ispPanel.poll(); void refreshStationHealth(true); }
           else if(topic==='calibration') { void calibrationPanel.refreshRecords(); void refreshStationHealth(true); }
           else if(topic==='board') { void boardPanel.poll(); void refreshStationHealth(true); }
+          else if(topic==='practice') { notify('AI 对话已更新示例图 ISP 参数，点右上角「示例图练习」可继续拖拽微调。'); }
         }
       }
     } catch {
