@@ -1543,7 +1543,7 @@ if(practiceReturnUrl) {
     labInputs.sharpness.value=String(p.sharpness??0);
   };
   const baseLabPresets=[
-    {label:'暗部救回',params:{exposureEv:0.7,gamma:0.70,brightness:4,contrast:1.08,saturation:1.12,wbShift:0,sharpness:0.35}},
+    {label:'暗部救回',params:{exposureEv:0.7,gamma:0.70,brightness:4,contrast:1.10,saturation:1.10,wbShift:0,sharpness:0.35}},
     {label:'去灰通透',params:{exposureEv:-0.1,gamma:1.20,brightness:-18,contrast:1.55,saturation:1.45,wbShift:-4,sharpness:0.50}},
     {label:'冷色纠偏',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:-36,sharpness:0.25}},
     {label:'细节锐化',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.15,saturation:1.25,wbShift:0,sharpness:1.10}},
