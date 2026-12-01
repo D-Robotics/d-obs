@@ -75,6 +75,7 @@ const routes = new Map([
   ['/preflight-panel.mjs', ['text/javascript', '../web/preflight-panel.mjs']],
   ['/isp-panel.mjs', ['text/javascript', '../web/isp-panel.mjs']],
   ['/isp-demo.mjs', ['text/javascript', '../web/isp-demo.mjs']],
+  ['/isp-engine.mjs', ['text/javascript', '../web/isp-engine.mjs']],
   ['/image-compare.mjs', ['text/javascript', '../web/image-compare.mjs']],
   ['/isp-demo/manifest.json', ['application/json', '../web/isp-demo/manifest.json']],
   ['/board-panel.mjs', ['text/javascript', '../web/board-panel.mjs']],
@@ -121,7 +122,7 @@ function readDeveloperMachineProfile(file=process.env.RDK_VISION_COURSE_DEVMACHI
 
 export async function startWorkbench(input={}, port=0, cameraSource=createCameraSource(), {
   idleMs,roboGo=createRoboGo(),stateFile,practiceReturnUrl,stationActions,isActiveStation,stationKind,lastStation,priorTraining,
-  classroomPlan:plan=defaultPlan,workbenchBuild:reportedBuild=workbenchBuild
+  classroomPlan:plan=defaultPlan,workbenchBuild:reportedBuild=workbenchBuild,onPracticeMirror
 }={}) {
   const direct=plan.training.workflow==='devmachine';
   const stored=readWorkbenchState(stateFile);
@@ -174,6 +175,8 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;
   let practiceSyncSeq=0, practiceSyncState=null, practiceSyncPayload=null, practiceCustomImage=null;
+  const practiceHistory=[];
+  const maxPracticeHistory=20;
   const uiEvents=[];
   const sseClients=new Set();
   const sseHeartbeat=setInterval(()=>{
@@ -196,46 +199,121 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     }
     sseClients.clear();
   }
+  const PRACTICE_PARAM_BOUNDS=[
+    ['exposureEv',[-2,2]],['shadows',[-100,100]],['highlights',[-100,100]],
+    ['gamma',[0.55,1.45]],['brightness',[-60,60]],['contrast',[0.5,1.8]],
+    ['saturation',[0,2]],['wbShift',[-50,50]],['denoise',[0,1]],['sharpness',[0,2]],
+  ];
+  function practiceSnapshotPublic(includeImage=false) {
+    return {
+      state:practiceSyncState,
+      historyCount:practiceHistory.length,
+      canUndo:practiceHistory.length>1,
+      history:practiceHistory.slice(-8).map(h=>({
+        seq:h.seq,at:h.at,source:h.source,mode:h.mode,
+        ...(h.scene?{scene:h.scene}:{}),
+        ...(h.hasCustomImage?{hasCustomImage:true,customImageLabel:h.customImageLabel}:{}),
+        ...(h.goal?{goal:h.goal}:{}),
+        ...(h.params?{params:h.params}:{}),
+      })),
+      ...(includeImage&&practiceCustomImage?{
+        customImageBase64:practiceCustomImage.bytes.toString('base64'),
+        customImageMimeType:practiceCustomImage.mimeType,
+        customImageLabel:practiceCustomImage.label,
+      }:{}),
+    };
+  }
   function applyPracticeSync(input) {
     if(!input||typeof input!=='object'||Array.isArray(input)) throw new Error('invalid_practice_sync');
     const mode=input.mode==='gamma'?'gamma':'lab';
+    const source=input.source==='ui'?'ui':'chat';
     const scene=typeof input.scene==='string'&&/^[a-z0-9_-]{1,40}$/.test(input.scene)?input.scene:undefined;
     const gamma=typeof input.gamma==='number'&&Number.isFinite(input.gamma)?Math.min(1.45,Math.max(0.55,input.gamma)):undefined;
     const goal=typeof input.goal==='string'?input.goal.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,180):undefined;
     let params;
     if(input.params&&typeof input.params==='object'&&!Array.isArray(input.params)) {
       const clean={};
-      for(const [k,bounds] of [['exposureEv',[-2,2]],['gamma',[0.55,1.45]],['brightness',[-60,60]],['contrast',[0.5,1.8]],['saturation',[0,2]],['wbShift',[-50,50]],['sharpness',[0,2]]]) {
+      for(const [k,bounds] of PRACTICE_PARAM_BOUNDS) {
         const v=input.params[k];
         if(typeof v==='number'&&Number.isFinite(v)) clean[k]=Math.min(bounds[1],Math.max(bounds[0],v));
       }
       params=clean;
     }
-    let hasCustomImage=false;
-    let customImageLabel;
+    let hasCustomImage=Boolean(practiceCustomImage);
+    let customImageLabel=practiceCustomImage?.label;
     if(typeof input.customImageBase64==='string'&&input.customImageBase64.length>0) {
       const bytes=Buffer.from(input.customImageBase64,'base64');
-      if(bytes.length>4*1024*1024) throw new Error('practice_image_too_large');
+      if(bytes.length>6*1024*1024) throw new Error('practice_image_too_large');
       const mime=input.customImageMimeType==='image/png'?'image/png':'image/jpeg';
       customImageLabel=typeof input.customImageLabel==='string'?input.customImageLabel.slice(0,120):'本地图片';
       practiceCustomImage={bytes,mimeType:mime,label:customImageLabel};
       hasCustomImage=true;
-    } else if(scene) {
+    } else if(scene&&scene!=='custom') {
       practiceCustomImage=null;
+      hasCustomImage=false;
+      customImageLabel=undefined;
     }
     practiceSyncSeq++;
-    practiceSyncPayload=input;
-    practiceSyncState={
-      seq:practiceSyncSeq,mode,at:new Date().toISOString(),
+    const nextState={
+      seq:practiceSyncSeq,mode,source,at:new Date().toISOString(),
       ...(scene?{scene}:{}),
       ...(gamma!==undefined?{gamma}:{}),
       ...(params?{params}:{}),
       ...(goal?{goal}:{}),
       ...(hasCustomImage?{hasCustomImage:true,customImageLabel}:{}),
     };
-    emitEvent('practice',{practice:practiceSyncState});
-    if(practice) void practice.then(view=>{try{view.syncPractice(input);}catch{}},()=>{});
-    return practiceSyncState;
+    practiceSyncState=nextState;
+    practiceSyncPayload={...input,_mirrored:undefined};
+    if(input.pushHistory!==false) {
+      const last=practiceHistory.at(-1);
+      const sameKey=input.coalesce===true&&last&&source==='ui'&&last.source==='ui'&&last.scene===nextState.scene&&
+        Boolean(last.hasCustomImage)===Boolean(nextState.hasCustomImage)&&Date.now()-Date.parse(last.at)<2500;
+      if(sameKey) practiceHistory[practiceHistory.length-1]=nextState;
+      else {
+        practiceHistory.push(nextState);
+        while(practiceHistory.length>maxPracticeHistory) practiceHistory.shift();
+      }
+    }
+    const enriched={...nextState,historyCount:practiceHistory.length,canUndo:practiceHistory.length>1};
+    practiceSyncState=enriched;
+    if(source!=='ui'||input._broadcastUi===true) {
+      emitEvent('practice',{practice:enriched});
+    }
+    if(!input._mirrored) {
+      const mirrorPayload={...input,_mirrored:true};
+      if(practice) void practice.then(view=>{try{view.syncPractice(mirrorPayload);}catch{}},()=>{});
+      if(onPracticeMirror) {try{onPracticeMirror(mirrorPayload);}catch{}}
+    }
+    return enriched;
+  }
+  function undoPracticeSync(input={}) {
+    if(practiceHistory.length<=1) throw new Error('practice_undo_unavailable');
+    practiceHistory.pop();
+    const prev=practiceHistory.at(-1);
+    practiceSyncSeq++;
+    const restored={
+      ...prev,
+      seq:practiceSyncSeq,
+      source:'undo',
+      at:new Date().toISOString(),
+      historyCount:practiceHistory.length,
+      canUndo:practiceHistory.length>1,
+    };
+    practiceSyncState=restored;
+    practiceSyncPayload={
+      mode:restored.mode,scene:restored.scene,gamma:restored.gamma,params:restored.params,goal:restored.goal,
+      ...(practiceCustomImage&&restored.hasCustomImage?{
+        customImageBase64:practiceCustomImage.bytes.toString('base64'),
+        customImageMimeType:practiceCustomImage.mimeType,
+        customImageLabel:practiceCustomImage.label,
+      }:{}),
+    };
+    emitEvent('practice',{practice:restored});
+    if(!input._mirrored) {
+      if(practice) void practice.then(view=>{try{view.undoPractice({_mirrored:true});}catch{}},()=>{});
+      if(onPracticeMirror) {try{onPracticeMirror({...practiceSyncPayload,pushHistory:false,_mirrored:true});}catch{}}
+    }
+    return restored;
   }
   function requestFocus(panel, round) {
     if(typeof panel!=='string'||!focusPanels.has(panel)) throw new Error('invalid_focus_panel');
@@ -487,15 +565,19 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     try {persist();emitEvent('isp');}
     catch(error) {cameraIsp=previous;throw error;}
   }
-  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId}={}) {
+  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId,values}={}) {
     const validText=(input,max)=>typeof input==='string'&&input.trim().length>0&&input.trim().length<=max&&!/[\u0000-\u001f\u007f]/u.test(input);
     const isChoice=['keep','restore'].includes(choice)&&validText(reason,180);
-    if(!['save','gamma','gamma_prepare','gamma_apply','gamma_discard','decision','reload','revert','restore','exposure','learner_options','learner_apply','learner_decision'].includes(action)||
+    const validMultiValues=values&&typeof values==='object'&&!Array.isArray(values)&&
+      Object.keys(values).length>=1&&Object.keys(values).length<=8&&
+      Object.entries(values).every(([k,v])=>['exposureUs','gain','redGain','blueGain','brightness','contrast','saturation','hue'].includes(k)&&typeof v==='number'&&Number.isFinite(v));
+    if(!['save','gamma','gamma_prepare','gamma_apply','gamma_discard','decision','reload','revert','restore','exposure','learner_options','learner_apply','learner_decision','auto_plan','multi_apply'].includes(action)||
       (['gamma','gamma_prepare'].includes(action)&&!validText(goal,180))||
       (action==='gamma_apply'&&!/^[a-f0-9-]{36}$/u.test(candidateId??''))||
-      (action==='learner_apply'&&(goal!==undefined&&!validText(goal,180)||reason!==undefined&&!validText(reason,180)))||
+      (['learner_apply','auto_plan','multi_apply'].includes(action)&&(goal!==undefined&&!validText(goal,180)||reason!==undefined&&!validText(reason,180)))||
       (action==='decision'&&(![1,2].includes(round)||!isChoice))||
       (action==='learner_apply'&&(!/^[a-zA-Z]{1,40}$/.test(field??'')||typeof field!=='string'||!Number.isFinite(expected)||!Number.isFinite(value)))||
+      (action==='multi_apply'&&!validMultiValues)||
       (action==='learner_decision'&&(!Number.isSafeInteger(trial)||!isChoice))) {
       throw new Error('camera_isp_action_invalid');
     }
@@ -508,6 +590,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     if(action!=='save'&&!current?.original) throw new Error('camera_isp_snapshot_missing');
     if((action==='restore'||action==='revert')&&current.stop) return ispStatus();
     if(['gamma','gamma_prepare','gamma_apply','reload','exposure','learner_apply','learner_options'].includes(action)&&(current.recoveryPending||current.changesActive||current.stop)) throw new Error('camera_recovery_required');
+    if(['auto_plan','multi_apply'].includes(action)&&(current.recoveryPending||current.stop)) throw new Error('camera_recovery_required');
     const rounds=current?.rounds??[];
     const nextRound=rounds.length+1;
     const selected=rounds.at(-1);
@@ -560,6 +643,30 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           status.learnerOptions=await cameraSource.getLearnerOptions(binding,status.original);
           status.learnerOptionsReadAt=new Date().toISOString();
           status.stage=status.gammaProposal?'gamma_proposed':'learner_ready';
+        } else if(action==='auto_plan') {
+          status.autoPlan=await cameraSource.autoPlanHardwareIsp(binding,status.original,goal?.trim()??'');
+          status.stage='auto_planned';
+        } else if(action==='multi_apply') {
+          delete status.learnerOptions;
+          delete status.learnerOptionsReadAt;
+          const number=(adjustments.at(-1)?.number??0)+1;
+          let record={number,kind:'multi',entry:'ai_multi_tune',
+            ...(goal?{goal:goal.trim()}:{}),...(reason?{reason:reason.trim()}:{})};
+          await cameraSource.multiHardwareTrial(binding,status.original,{values,goal:goal?.trim(),reason:reason?.trim()},(stage,progress,writing)=>{
+            status.stage=stage;
+            if(progress) {
+              record={...record,...progress};
+              status.adjustments=[...adjustments,record];
+            }
+            if(writing) {
+              status.activeAdjustment=number;
+              status.recoveryPending=true;
+              delete status.readback;
+              delete status.stopPending;
+            }
+            saveIsp({...status});
+          });
+          Object.assign(status,{stage:'multi_saved',recoveryPending:false,changesActive:true});
         } else if(action==='learner_apply') {
           delete status.learnerOptions;
           delete status.learnerOptionsReadAt;
@@ -947,9 +1054,12 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       if (req.method!=='POST'||req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(405).end(); return; }
       res.setHeader('Content-Type','application/json; charset=utf-8');
       try {
-        practice??=startWorkbench({},0,undefined,{idleMs:idleMs??8*60*60*1000,classroomPlan:plan,practiceReturnUrl:'http://'+host+'/#'+key}).then(view=>{
+        practice??=startWorkbench({},0,undefined,{
+          idleMs:idleMs??8*60*60*1000,classroomPlan:plan,practiceReturnUrl:'http://'+host+'/#'+key,
+          onPracticeMirror:payload=>{try{applyPracticeSync(payload);}catch{}},
+        }).then(view=>{
           view.server.once('close',()=>{practice=undefined;});
-          if(practiceSyncPayload) {try{view.syncPractice(practiceSyncPayload);}catch{}}
+          if(practiceSyncPayload) {try{view.syncPractice({...practiceSyncPayload,_mirrored:true});}catch{}}
           return view;
         });
         const view=await practice;
@@ -1216,7 +1326,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           chunks.push(chunk);
         }
         const body=JSON.parse(Buffer.concat(chunks));
-        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId'].includes(k))) throw new Error('camera_isp_action_invalid');
+        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId','values'].includes(k))) throw new Error('camera_isp_action_invalid');
         const result=queueIsp(body.action,body.goal,body);
         res.writeHead(202).end(JSON.stringify({isp:result}));
       } catch(error) {
@@ -1318,6 +1428,24 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       req.on('close',()=>{ sseClients.delete(res); });
       return;
     }
+    if (url.pathname==='/practice/state') {
+      if (req.method!=='GET'||req.headers['x-workshop-session']!==key||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      res.setHeader('Cache-Control','no-store');
+      res.end(JSON.stringify(practiceSnapshotPublic(url.searchParams.get('includeImage')==='1')));
+      return;
+    }
+    if (url.pathname==='/practice/undo') {
+      if (req.method!=='POST'||req.headers['x-workshop-session']!==key||
+          req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      try {
+        const restored=undoPracticeSync();
+        res.end(JSON.stringify({ok:true,practice:restored}));
+      } catch(error) { res.writeHead(409).end(JSON.stringify({error:error.message})); }
+      return;
+    }
     if (url.pathname==='/practice/sync') {
       if (req.method!=='POST'||req.headers['x-workshop-session']!==key||!isJsonContent(req)||
           req.headers.origin&&req.headers.origin!=='http://'+host) { res.writeHead(404).end(); return; }
@@ -1326,7 +1454,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         let size=0;
         const chunks=[];
         for await (const chunk of req) {
-          if((size+=chunk.length)>6*1024*1024) { res.writeHead(413).end(); return; }
+          if((size+=chunk.length)>9*1024*1024) { res.writeHead(413).end(); return; }
           chunks.push(chunk);
         }
         const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -1433,6 +1561,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         {developerMachine:readDeveloperMachineProfile()}:{} )}:{})}));
       return;
     }
+    if(url.pathname==='/favicon.ico') { res.writeHead(204).end(); return; }
     const file=files.get(url.pathname);
     if (!file) { res.writeHead(404).end(); return; }
     res.setHeader('Content-Type',file[0].startsWith('image/')?file[0]:file[0]+'; charset=utf-8');
@@ -1448,7 +1577,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     if (practice) void practice.then(view=>view.server.close(),()=>{});
   });
   keepAlive();
-  return {server, read, update, syncPractice: applyPracticeSync, url:'http://127.0.0.1:'+server.address().port+'/#'+key};
+  return {server, read, update, syncPractice: applyPracticeSync, undoPractice: undoPracticeSync, readPractice: practiceSnapshotPublic, url:'http://127.0.0.1:'+server.address().port+'/#'+key};
 }
 
 const entry=process.argv[1];

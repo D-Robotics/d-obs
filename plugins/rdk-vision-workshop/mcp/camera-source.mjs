@@ -4,7 +4,12 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cameraIdPattern } from './steps.mjs';
-import { learnerOptions, publicLearnerOptions, checkedLearnerValue, singleFieldMatches } from './learner-isp.mjs';
+import {
+  learnerOptions, publicLearnerOptions, checkedLearnerValue, singleFieldMatches,
+  MULTI_TUNE_FIELDS, quantizeControlToHardware, planHardwareIspFromFrame,
+} from './learner-isp.mjs';
+import { analyzeIspImage } from '../web/isp-engine.mjs';
+import { decodeImageAuto, resizeRgb } from './isp-codec.mjs';
 
 const mcpSuffix='/api/ops/vision-workshop/mcp';
 const restSuffix='/api/ops/observability/vision-workshop';
@@ -597,5 +602,156 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     if(action==='apply_plan') return json(task+'/apply-plan');
     throw new Error('camera_calibration_invalid');
   }
-  return {calibration,list,inspect,frame,capture,captureFile,preflight,saveOriginalIsp,restoreOriginalIsp,exposureTrial,gammaTrial,prepareGamma,applyPreparedGamma,reloadGamma,confirmIsp,getLearnerOptions,learnerTrial};
+  async function analyzeArchivedFrame(binding, asset) {
+    try {
+      const file = await captureFile(binding, 'isp', asset);
+      const dec = decodeImageAuto(file.bytes);
+      const small = resizeRgb(dec.data, dec.width, dec.height, 480);
+      return analyzeIspImage(small.data, small.width, small.height, 3);
+    } catch {
+      return null;
+    }
+  }
+  async function autoPlanHardwareIsp(binding, original, goal = '') {
+    const experiment = await experimentArchive(binding);
+    if (experiment.targetId !== original.adapterId || experiment.baseline?.id !== original.baselineId ||
+        experiment.baseline.hash !== original.hash) throw new Error('camera_isp_snapshot_changed');
+    const { result } = await device(experiment, 'pipeline_validate', {});
+    if (result.passed !== true) throw new Error('camera_isp_stream_required');
+    const readback = await ispReadback(experiment);
+    const controls = await controlsReadback(experiment);
+    const frameAsset = await capture(binding, 'isp', { scene: 'AI 自主硬件 ISP 诊断采样' });
+    const metrics = await analyzeArchivedFrame(binding, frameAsset);
+    if (!metrics) throw new Error('camera_isp_analysis_unavailable');
+    const plan = planHardwareIspFromFrame(metrics, controls, goal);
+    const currentSnapshot = {};
+    for (const k of ['autoExposure', 'autoWhiteBalance', ...MULTI_TUNE_FIELDS]) {
+      if (controls[k] && controls[k].value !== undefined) {
+        currentSnapshot[k] = {
+          value: controls[k].value,
+          ...(Number.isFinite(controls[k].min) ? { min: controls[k].min, max: controls[k].max } : {}),
+          writable: controls[k].writable !== false,
+        };
+      }
+    }
+    return {
+      frame: frameAsset,
+      readback,
+      goal: goal || undefined,
+      metrics,
+      currentControls: currentSnapshot,
+      ...plan,
+      plannedAt: new Date().toISOString(),
+    };
+  }
+  async function multiHardwareTrial(binding, original, { values, goal, reason }, onPhase) {
+    if (!values || typeof values !== 'object' || Array.isArray(values)) {
+      throw new Error('camera_isp_action_invalid');
+    }
+    const requestedEntries = Object.entries(values).filter(([, v]) => typeof v === 'number' && Number.isFinite(v));
+    if (!requestedEntries.length || requestedEntries.some(([k]) => !MULTI_TUNE_FIELDS.includes(k))) {
+      throw new Error('camera_isp_action_invalid');
+    }
+    const experiment = await experimentArchive(binding);
+    if (experiment.targetId !== original.adapterId || experiment.baseline?.id !== original.baselineId ||
+        experiment.baseline.hash !== original.hash) throw new Error('camera_isp_snapshot_changed');
+    const { result: valid } = await device(experiment, 'pipeline_validate', {});
+    if (valid.passed !== true) throw new Error('camera_isp_stream_required');
+
+    const beforeReadback = await ispReadback(experiment);
+    let controls = await controlsReadback(experiment);
+    const beforeControls = {};
+    for (const [k] of requestedEntries) {
+      if (controls[k] !== undefined) beforeControls[k] = controls[k].value;
+    }
+
+    onPhase('multi_before');
+    const before = await capture(binding, 'isp', { scene: 'AI 联调真机 ISP · 调前' });
+    if (before.tuningHash !== beforeReadback.hash || !before.sdkTimestampNs) {
+      throw new Error('camera_isp_readback_invalid');
+    }
+    const beforeMetrics = await analyzeArchivedFrame(binding, before);
+
+    // Prepare manual AE / AWB automatically if required by requested controls
+    const modePatch = {};
+    const needManualAe = requestedEntries.some(([k]) => k === 'exposureUs' || k === 'gain');
+    const needManualAwb = requestedEntries.some(([k]) => k === 'redGain' || k === 'blueGain');
+    if (needManualAe && controls.autoExposure?.value === true) {
+      if (controls.autoExposure.writable === false) throw new Error('camera_exposure_unavailable');
+      modePatch.autoExposure = false;
+    }
+    if (needManualAwb && controls.autoWhiteBalance?.value === true) {
+      if (controls.autoWhiteBalance.writable === false) throw new Error('camera_awb_unavailable');
+      modePatch.autoWhiteBalance = false;
+    }
+
+    onPhase('multi_apply', {
+      kind: 'multi',
+      label: '多参数硬件联调 (' + requestedEntries.map(([k]) => k).join('+') + ')',
+      before,
+      beforeReadback,
+      beforeValues: beforeControls,
+      requestedValues: Object.fromEntries(requestedEntries),
+      ...(beforeMetrics ? { beforeMetrics } : {}),
+      ...(goal ? { goal } : {}),
+      ...(reason ? { reason } : {}),
+    }, true);
+
+    const modeReceipts = [];
+    if (Object.keys(modePatch).length > 0) {
+      const { deviceRun } = await device(experiment, 'controls_set', { values: modePatch });
+      modeReceipts.push(deviceRun.id);
+      controls = await controlsReadback(experiment);
+    }
+
+    // Hardware-quantize every requested field against fresh manual control limits
+    const quantized = {};
+    for (const [k, rawVal] of requestedEntries) {
+      const row = controls[k];
+      if (!row || row.writable === false) throw new Error('camera_learner_control_unavailable');
+      quantized[k] = quantizeControlToHardware(row, rawVal);
+    }
+
+    const { deviceRun } = await device(experiment, 'controls_set', { values: quantized });
+    onPhase('multi_verify', { writeReceipt: deviceRun.id, modeReceipts, appliedValues: quantized });
+
+    const afterReadback = await ispReadback(experiment);
+    const afterControls = await controlsReadback(experiment);
+    const verifiedValues = {};
+    for (const [k, targetVal] of Object.entries(quantized)) {
+      const actual = afterControls[k]?.value;
+      if (!Number.isFinite(actual) || Math.abs(actual - targetVal) > Math.max(1e-3, Math.abs(targetVal) * 0.03)) {
+        throw new Error('camera_learner_readback_mismatch');
+      }
+      verifiedValues[k] = actual;
+    }
+
+    onPhase('multi_verify', { afterReadback, afterValues: verifiedValues });
+    const after = await capture(binding, 'isp', { scene: 'AI 联调真机 ISP · 调后' });
+    if (after.tuningHash !== afterReadback.hash || !after.sdkTimestampNs ||
+        BigInt(after.sdkTimestampNs) <= BigInt(before.sdkTimestampNs)) {
+      throw new Error('camera_learner_freshness_failed');
+    }
+    const afterMetrics = await analyzeArchivedFrame(binding, after);
+    onPhase('multi_saved', {
+      after,
+      ...(afterMetrics ? { afterMetrics } : {}),
+      ...(beforeMetrics && afterMetrics ? {
+        metricsDelta: {
+          meanLuma: Number((afterMetrics.meanLuma - beforeMetrics.meanLuma).toFixed(2)),
+          darkPct: Number((afterMetrics.darkPct - beforeMetrics.darkPct).toFixed(2)),
+          clipPct: Number((afterMetrics.clipPct - beforeMetrics.clipPct).toFixed(2)),
+          meanSat: Number((afterMetrics.meanSat - beforeMetrics.meanSat).toFixed(2)),
+          edgeSharpness: Number((afterMetrics.edgeSharpness - beforeMetrics.edgeSharpness).toFixed(2)),
+          wbCastIndex: Number((afterMetrics.wbCastIndex - beforeMetrics.wbCastIndex).toFixed(1)),
+        },
+      } : {}),
+    });
+  }
+  return {
+    calibration,list,inspect,frame,capture,captureFile,preflight,
+    saveOriginalIsp,restoreOriginalIsp,exposureTrial,gammaTrial,
+    prepareGamma,applyPreparedGamma,reloadGamma,confirmIsp,
+    getLearnerOptions,learnerTrial,autoPlanHardwareIsp,multiHardwareTrial,
+  };
 }

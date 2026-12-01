@@ -1,25 +1,52 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import {
+  DEFAULT_ISP_PARAMS,
+  ISP_PARAM_BOUNDS,
+  ISP_PARAM_KEYS,
+  analyzeIspImage,
+  applyIspDelta,
+  applyIspPipeline,
+  buildIspDiagnosisNotes,
+  demosaicBayerRaw,
+  formatIspParamSummary,
+  normalizeIspParams,
+  parseRelativeGoalDelta,
+  solveAutoIsp,
+} from '../web/isp-engine.mjs';
+import {
+  applyGammaRgb,
+  composeCompareRgb,
+  decodeImageAuto,
+  decodeJpeg,
+  decodePng,
+  encodeJpeg,
+  encodePng,
+  resizeRgb,
+} from './isp-codec.mjs';
 
 const sceneCatalog = JSON.parse(readFileSync(new URL('../web/isp-example/scenes.json', import.meta.url), 'utf8')).scenes;
 const sceneMap = new Map(sceneCatalog.map(item => [item.id, item]));
 export const ISP_EXAMPLE_SCENES = sceneCatalog.map(item => item.id);
 
-const codecUrl = new URL('./isp-codec.mjs', import.meta.url);
-const codec = existsSync(codecUrl) ? await import(codecUrl.href) : null;
 const baselineCache = new Map();
 const renderedCache = new Map();
+
+function sceneImageUrl(scene, name) {
+  const rel = scene.id === 'chart'
+    ? '../web/isp-example/' + name + '.' + scene.ext
+    : '../web/isp-example/' + scene.id + '/' + name + '.' + scene.ext;
+  return new URL(rel, import.meta.url);
+}
 
 function loadBaseline(scene) {
   let cached = baselineCache.get(scene.id);
   if (cached) return cached;
   const raw = readFileSync(sceneImageUrl(scene, 'gamma-20'));
-  const decoded = codec
-    ? (scene.ext === 'png' ? codec.decodePng(raw) : codec.decodeJpeg(raw))
-    : null;
+  const decoded = scene.ext === 'png' ? decodePng(raw) : decodeJpeg(raw);
   cached = { raw, decoded };
   baselineCache.set(scene.id, cached);
   return cached;
@@ -41,7 +68,6 @@ export function renderIspExampleAsset(pathname) {
   if (existsSync(assetUrl)) {
     return [scene.mimeType, readFileSync(assetUrl)];
   }
-  if (!codec) return null;
 
   const cacheKey = `${scene.id}:${kind}:${index}`;
   const hit = renderedCache.get(cacheKey);
@@ -53,21 +79,21 @@ export function renderIspExampleAsset(pathname) {
     bytes = raw;
   } else {
     const gamma = index / 20;
-    const adjusted = codec.applyGammaRgb(decoded.data, gamma);
+    const adjusted = applyGammaRgb(decoded.data, gamma);
     if (kind === 'gamma') {
       bytes = scene.ext === 'png'
-        ? codec.encodePng(decoded.width, decoded.height, adjusted)
-        : codec.encodeJpeg(decoded.width, decoded.height, adjusted, 88);
+        ? encodePng(decoded.width, decoded.height, adjusted)
+        : encodeJpeg(decoded.width, decoded.height, adjusted, 88);
     } else {
       const barHeight = scene.ext === 'png' ? 36 : 30;
-      const cmp = codec.composeCompareRgb(decoded.width, decoded.height, decoded.data, adjusted, {
+      const cmp = composeCompareRgb(decoded.width, decoded.height, decoded.data, adjusted, {
         topLabel: 'BASELINE  GAMMA 1.00',
         bottomLabel: 'CANDIDATE  GAMMA ' + gamma.toFixed(2),
         barHeight,
       });
       bytes = scene.ext === 'png'
-        ? codec.encodePng(cmp.width, cmp.height, cmp.data)
-        : codec.encodeJpeg(cmp.width, cmp.height, cmp.data, 86);
+        ? encodePng(cmp.width, cmp.height, cmp.data)
+        : encodeJpeg(cmp.width, cmp.height, cmp.data, 86);
     }
   }
   renderedCache.set(cacheKey, bytes);
@@ -75,55 +101,53 @@ export function renderIspExampleAsset(pathname) {
 }
 
 export const ISP_EXAMPLE_PRESETS = [
+  'auto',
   'recommended',
   'lowlight_rescue',
+  'hdr_backlight',
   'dehaze',
   'cool_wb',
   'warm_wb',
   'sharp_detail',
+  'denoise_clean',
   'over_sharpen_demo',
   'reset',
 ];
 
 const NAMED_PRESETS = {
-  lowlight_rescue: { exposureEv: 0.7, gamma: 0.70, brightness: 4, contrast: 1.10, saturation: 1.10, wbShift: 0, sharpness: 0.35 },
-  dehaze: { exposureEv: -0.1, gamma: 1.20, brightness: -18, contrast: 1.55, saturation: 1.45, wbShift: -4, sharpness: 0.50 },
-  cool_wb: { exposureEv: 0.1, gamma: 0.95, brightness: 0, contrast: 1.05, saturation: 1.10, wbShift: -36, sharpness: 0.25 },
-  warm_wb: { exposureEv: 0, gamma: 0.95, brightness: 0, contrast: 1.05, saturation: 1.10, wbShift: 24, sharpness: 0.20 },
-  sharp_detail: { exposureEv: 0, gamma: 0.95, brightness: 0, contrast: 1.15, saturation: 1.25, wbShift: 0, sharpness: 1.10 },
-  over_sharpen_demo: { exposureEv: 0, gamma: 1.00, brightness: 0, contrast: 1.20, saturation: 1.30, wbShift: 0, sharpness: 2.00 },
-  reset: { exposureEv: 0, gamma: 1.00, brightness: 0, contrast: 1.00, saturation: 1.00, wbShift: 0, sharpness: 0 },
-};
-
-const PARAM_BOUNDS = {
-  exposureEv: [-2, 2],
-  gamma: [0.55, 1.45],
-  brightness: [-60, 60],
-  contrast: [0.5, 1.8],
-  saturation: [0, 2],
-  wbShift: [-50, 50],
-  sharpness: [0, 2],
+  lowlight_rescue: { exposureEv: 0.7, shadows: 52, highlights: -25, gamma: 0.72, brightness: 2, contrast: 1.10, saturation: 1.12, wbShift: 0, denoise: 0.30, sharpness: 0.40 },
+  hdr_backlight: { exposureEv: -0.2, shadows: 68, highlights: -75, gamma: 0.80, brightness: 0, contrast: 1.10, saturation: 1.12, wbShift: 0, denoise: 0.20, sharpness: 0.35 },
+  dehaze: { exposureEv: -0.1, shadows: 0, highlights: -10, gamma: 1.20, brightness: -18, contrast: 1.55, saturation: 1.45, wbShift: -4, denoise: 0.10, sharpness: 0.50 },
+  cool_wb: { exposureEv: 0.1, shadows: 0, highlights: 0, gamma: 0.95, brightness: 0, contrast: 1.05, saturation: 1.10, wbShift: -36, denoise: 0, sharpness: 0.25 },
+  warm_wb: { exposureEv: 0, shadows: 0, highlights: 0, gamma: 0.95, brightness: 0, contrast: 1.05, saturation: 1.10, wbShift: 24, denoise: 0, sharpness: 0.20 },
+  sharp_detail: { exposureEv: 0, shadows: 0, highlights: 0, gamma: 0.95, brightness: 0, contrast: 1.15, saturation: 1.25, wbShift: 0, denoise: 0.10, sharpness: 1.10 },
+  denoise_clean: { exposureEv: 0.2, shadows: 25, highlights: -10, gamma: 0.90, brightness: 0, contrast: 1.06, saturation: 1.08, wbShift: 0, denoise: 0.55, sharpness: 0.25 },
+  over_sharpen_demo: { exposureEv: 0, shadows: 0, highlights: 0, gamma: 1.00, brightness: 0, contrast: 1.20, saturation: 1.30, wbShift: 0, denoise: 0, sharpness: 2.00 },
+  reset: { ...DEFAULT_ISP_PARAMS },
 };
 
 const ALLOWED_KEYS = new Set([
-  'scene', 'imagePath', 'preset', 'goal', 'outputPath',
-  ...Object.keys(PARAM_BOUNDS),
+  'action', 'mode', 'scene', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
+  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta',
+  'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
+  ...ISP_PARAM_KEYS,
 ]);
 
 const LAB_TRIGGER_KEYS = [
-  'imagePath', 'preset', 'goal', 'outputPath',
-  'exposureEv', 'brightness', 'contrast', 'saturation', 'wbShift', 'sharpness',
+  'action', 'mode', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
+  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta',
+  'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
+  'exposureEv', 'shadows', 'highlights', 'brightness', 'contrast',
+  'saturation', 'wbShift', 'denoise', 'sharpness',
 ];
 
-const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp']);
+const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.raw', '.bin']);
+const ALLOWED_RAW_EXTS = new Set(['.raw', '.bin']);
 const ALLOWED_OUTPUT_EXTS = new Set(['.jpg', '.jpeg', '.png']);
-const MAX_LOCAL_IMAGE_BYTES = 24 * 1024 * 1024;
+const MAX_LOCAL_IMAGE_BYTES = 32 * 1024 * 1024;
 
-function sceneImageUrl(scene, name) {
-  const rel = scene.id === 'chart'
-    ? '../web/isp-example/' + name + '.' + scene.ext
-    : '../web/isp-example/' + scene.id + '/' + name + '.' + scene.ext;
-  return new URL(rel, import.meta.url);
+function withHint(code, hint) {
+  return Object.assign(new Error(code), { hint });
 }
 
 function readImage(scene, name, label) {
@@ -142,381 +166,534 @@ function readImage(scene, name, label) {
   return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), label, mimeType: scene.mimeType };
 }
 
-function withHint(code, hint) {
-  return Object.assign(new Error(code), { hint });
-}
-
-function formatParamSummary(p) {
-  const parts = [];
-  if (Math.abs(p.exposureEv) > 1e-6) parts.push((p.exposureEv > 0 ? '+' : '') + p.exposureEv.toFixed(1) + 'EV');
-  if (Math.abs(p.gamma - 1) > 1e-6) parts.push('γ' + p.gamma.toFixed(2));
-  if (Math.abs(p.brightness) > 1e-6) parts.push('亮' + (p.brightness > 0 ? '+' : '') + Math.round(p.brightness));
-  if (Math.abs(p.contrast - 1) > 1e-6) parts.push('对比' + p.contrast.toFixed(2));
-  if (Math.abs(p.saturation - 1) > 1e-6) parts.push('饱和' + p.saturation.toFixed(2));
-  if (Math.abs(p.wbShift) > 1e-6) parts.push('色温' + (p.wbShift > 0 ? '+' : '') + Math.round(p.wbShift));
-  if (p.sharpness > 1e-6) parts.push('锐度' + p.sharpness.toFixed(2));
-  return parts.length ? parts.join(' ') : '原始未调';
-}
-
-const PYTHON_ISP_RENDERER = String.raw`
-import base64, io, json, math, os, sys
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-
-job = json.loads(sys.argv[1])
-src_path = job["sourcePath"]
-p = job["params"]
-title = job["title"]
-summary = job["summary"]
-goal = job.get("goal") or ""
-output_path = job.get("outputPath") or ""
-
-im = Image.open(src_path)
-im = ImageOps.exif_transpose(im).convert("RGB")
-orig_w, orig_h = im.size
-max_w = 840
-if orig_w > max_w:
-    scale = max_w / float(orig_w)
-    nw = max(2, int(round(orig_w * scale)) & ~1)
-    nh = max(2, int(round(orig_h * scale)) & ~1)
-    work = im.resize((nw, nh), Image.Resampling.LANCZOS)
-else:
-    work = im
-
-def apply_pipeline(pil_im, params):
-    a = np.asarray(pil_im, dtype=np.float32) / 255.0
-    ev = float(params["exposureEv"])
-    gamma = float(params["gamma"])
-    bright = float(params["brightness"]) / 255.0
-    contrast = float(params["contrast"])
-    sat = float(params["saturation"])
-    wb = float(params["wbShift"])
-    sharp = float(params["sharpness"])
-
-    exp_mul = 2.0 ** ev
-    r_wb = 1.0 + (wb / 100.0) * 0.78 if wb >= 0 else 1.0 + (wb / 100.0) * 0.55
-    b_wb = 1.0 + (-wb / 100.0) * 0.95 if wb <= 0 else 1.0 - (wb / 100.0) * 0.55
-    muls = np.array([exp_mul * r_wb, exp_mul, exp_mul * b_wb], dtype=np.float32)
-
-    v = np.clip(a * muls, 0.0, 1.0)
-    if abs(gamma - 1.0) > 1e-6:
-        v = np.power(v, gamma)
-    if abs(contrast - 1.0) > 1e-6:
-        v = (v - 0.5) * contrast + 0.5
-    if abs(bright) > 1e-6:
-        v = v + bright
-    v = np.clip(v, 0.0, 1.0)
-    if abs(sat - 1.0) > 1e-4:
-        luma = (0.2126 * v[:, :, 0] + 0.7152 * v[:, :, 1] + 0.0722 * v[:, :, 2])[..., None]
-        v = np.clip(luma + (v - luma) * sat, 0.0, 1.0)
-    if sharp > 1e-4 and v.shape[0] > 2 and v.shape[1] > 2:
-        y = 0.2126 * v[:, :, 0] + 0.7152 * v[:, :, 1] + 0.0722 * v[:, :, 2]
-        pad = np.pad(y, 1, mode="edge")
-        blur = (
-            pad[:-2, :-2] + 2 * pad[:-2, 1:-1] + pad[:-2, 2:] +
-            2 * pad[1:-1, :-2] + 4 * pad[1:-1, 1:-1] + 2 * pad[1:-1, 2:] +
-            pad[2:, :-2] + 2 * pad[2:, 1:-1] + pad[2:, 2:]
-        ) / 16.0
-        v = np.clip(v + (y - blur)[..., None] * (sharp * 1.45), 0.0, 1.0)
-    return Image.fromarray(np.clip(np.round(v * 255.0), 0, 255).astype(np.uint8))
-
-def measure(pil_im):
-    s = pil_im.resize((240, 135), Image.Resampling.BILINEAR)
-    arr = np.asarray(s, dtype=np.float32)
-    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
-    y = 0.299 * r + 0.587 * g + 0.114 * b
-    mx = np.maximum(np.maximum(r, g), b)
-    mn = np.minimum(np.minimum(r, g), b)
-    sat = np.where(mx > 0, ((mx - mn) / np.maximum(mx, 1e-6)) * 255.0, 0.0)
-    gx = np.abs(np.diff(y, axis=1))[:-1, :]
-    gy = np.abs(np.diff(y, axis=0))[:, :-1]
-    edge = float((gx.mean() + gy.mean()) / 2.0)
-    return {
-        "meanLuma": round(float(y.mean()), 2),
-        "darkPct": round(float((y < 16).mean() * 100.0), 2),
-        "clipPct": round(float((y > 248).mean() * 100.0), 2),
-        "meanSat": round(float(sat.mean()), 2),
-        "edgeSharpness": round(edge, 2),
-        "meanRgb": [round(float(r.mean()), 1), round(float(g.mean()), 1), round(float(b.mean()), 1)],
-    }
-
-tuned = apply_pipeline(work, p)
-m_before = measure(work)
-m_after = measure(tuned)
-m_delta = {
-    k: round(m_after[k] - m_before[k], 2)
-    for k in ("meanLuma", "darkPct", "clipPct", "meanSat", "edgeSharpness")
-}
-
-diagnostics = []
-if m_after["clipPct"] > 12.0 and m_after["clipPct"] > m_before["clipPct"] + 3.0:
-    diagnostics.append(f"高光裁切升至 {m_after['clipPct']:.1f}%（+{m_delta['clipPct']:.1f}%），存在亮部溢出风险，建议微降 exposureEv 或调高 gamma。")
-if m_after["darkPct"] > 18.0 and m_after["darkPct"] > m_before["darkPct"] + 4.0:
-    diagnostics.append(f"暗部死黑占比升至 {m_after['darkPct']:.1f}%（+{m_delta['darkPct']:.1f}%），建议压低 gamma 或适度提升 exposureEv / brightness。")
-if float(p["sharpness"]) >= 1.5:
-    diagnostics.append(f"锐度 USM 已达 {float(p['sharpness']):.2f}，高反差边缘可能出现白边光晕与噪点放大，日常建议控制在 0.35–1.10。")
-if m_after["meanSat"] > 110.0 and m_after["meanSat"] > m_before["meanSat"] + 15.0:
-    diagnostics.append(f"平均饱和度达到 {m_after['meanSat']:.1f}，请留意高纯度红/黄区域是否色彩溢出。")
-rb_before = abs(m_before["meanRgb"][0] - m_before["meanRgb"][2])
-rb_after = abs(m_after["meanRgb"][0] - m_after["meanRgb"][2])
-if abs(float(p["wbShift"])) >= 8 and rb_after < rb_before - 10:
-    diagnostics.append(f"白平衡明显收敛：红蓝通道差由 {rb_before:.1f} 降至 {rb_after:.1f}（RGB {m_after['meanRgb']}）。")
-if not diagnostics:
-    diagnostics.append("曝光、动态范围、色彩与锐度变化均衡，未触发明显裁切或过锐告警。")
-
-def pick_font(size):
-    for fp in (
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ):
-        if os.path.isfile(fp):
-            try:
-                return ImageFont.truetype(fp, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-font_hd = pick_font(15)
-font_sm = pick_font(13)
-w, h = work.size
-bar_h = 34
-foot_h = 44 if goal else 34
-canvas = Image.new("RGB", (w, bar_h + h + bar_h + h + foot_h), (16, 25, 42))
-draw = ImageDraw.Draw(canvas)
-draw.text((14, 9), f"基线 · 原始画面（{title}）", fill=(228, 238, 255), font=font_hd)
-canvas.paste(work, (0, bar_h))
-y_mid = bar_h + h
-draw.text((14, y_mid + 9), f"调优 · {summary}", fill=(147, 197, 253), font=font_hd)
-canvas.paste(tuned, (0, y_mid + bar_h))
-y_foot = y_mid + bar_h + h
-metrics_line = (
-    f"均亮Y {m_before['meanLuma']:.1f}->{m_after['meanLuma']:.1f}  |  "
-    f"暗部 {m_before['darkPct']:.1f}%->{m_after['darkPct']:.1f}%  |  "
-    f"高光裁切 {m_before['clipPct']:.1f}%->{m_after['clipPct']:.1f}%  |  "
-    f"饱和 {m_before['meanSat']:.1f}->{m_after['meanSat']:.1f}  |  "
-    f"锐度 {m_before['edgeSharpness']:.1f}->{m_after['edgeSharpness']:.1f}"
-)
-draw.text((14, y_foot + 9), metrics_line, fill=(203, 213, 225), font=font_sm)
-if goal:
-    draw.text((14, y_foot + 25), f"目标：{goal[:60]}", fill=(148, 163, 184), font=font_sm)
-
-def to_jpg_b64(pil_im, q=88):
-    buf = io.BytesIO()
-    pil_im.save(buf, format="JPEG", quality=q, optimize=True)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
-saved_info = None
-if output_path:
-    # Export at original resolution (up to 1920px) so saved user photos stay sharp
-    export_src = im if max(orig_w, orig_h) <= 1920 else im.resize(
-        (int(round(orig_w * 1920 / max(orig_w, orig_h))), int(round(orig_h * 1920 / max(orig_w, orig_h)))),
-        Image.Resampling.LANCZOS,
-    )
-    export_img = apply_pipeline(export_src, p)
-    ext = os.path.splitext(output_path)[1].lower()
-    if ext == ".png":
-        export_img.save(output_path, format="PNG")
-    else:
-        export_img.save(output_path, format="JPEG", quality=92, optimize=True)
-    saved_info = {"path": output_path, "width": export_img.width, "height": export_img.height}
-
-print(json.dumps({
-    "width": w,
-    "height": h,
-    "originalWidth": orig_w,
-    "originalHeight": orig_h,
-    "metrics": {"before": m_before, "after": m_after, "delta": m_delta},
-    "diagnostics": diagnostics,
-    "compareB64": to_jpg_b64(canvas, 86),
-    "tunedB64": to_jpg_b64(tuned, 88),
-    "baseB64": to_jpg_b64(work, 88),
-    "saved": saved_info,
-}))
+/** Optional fallback decoder ONLY for exotic formats (WebP/BMP/Progressive JPEG) not covered by pure-JS SOF0/PNG. */
+function decodeWithPythonFallback(srcPath) {
+  const script = String.raw`
+import io, json, sys
+from PIL import Image, ImageOps
+im = ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB")
+w, h = im.size
+if w > 840:
+    nh = max(2, int(round(h * (840.0 / w))) & ~1)
+    im = im.resize((840, nh), Image.Resampling.LANCZOS)
+buf = io.BytesIO()
+im.save(buf, format="PNG")
+sys.stdout.buffer.write(buf.getvalue())
 `;
+  const pngBytes = execFileSync('python3', ['-c', script, srcPath], {
+    maxBuffer: 20 * 1024 * 1024,
+    timeout: 15000,
+  });
+  return decodePng(pngBytes);
+}
 
-function renderMultiParamIsp({ sourcePath, title, params, goal, outputPath }) {
-  const summary = formatParamSummary(params);
-  let raw;
-  try {
-    raw = execFileSync('python3', ['-c', PYTHON_ISP_RENDERER, JSON.stringify({
-      sourcePath,
-      title,
-      params,
-      summary,
-      goal: goal ?? '',
-      outputPath: outputPath ?? '',
-    })], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 15000 });
-  } catch (err) {
-    throw withHint('isp_example_render_failed', '多参数 ISP 渲染失败，请确认本机 python3 已安装 Pillow 与 NumPy，且输入图片可正常解码。' + (err?.stderr ? ' ' + String(err.stderr).slice(0, 160) : ''));
-  }
-  const parsed = JSON.parse(raw);
-  const mkImg = (b64, label) => {
-    const bytes = Buffer.from(b64, 'base64');
-    return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), label, mimeType: 'image/jpeg' };
+/** Find newest uploaded image inside RDK Studio chat-attachments directory (within maxAgeMs). */
+export function findLatestChatAttachment(
+  root = process.env.RDK_VISION_COURSE_CHAT_ATTACHMENTS_DIR ?? join(homedir(), '.rdkstudio', 'chat-attachments'),
+  maxAgeMs = 60 * 60 * 1000,
+) {
+  if (!root || !existsSync(root)) return null;
+  let newest = null;
+  const cutoff = Date.now() - maxAgeMs;
+  const scan = (dir, depth = 0) => {
+    if (depth > 3) return;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const full = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        scan(full, depth + 1);
+      } else if (ent.isFile()) {
+        const ext = extname(ent.name).toLowerCase();
+        if (!ALLOWED_IMAGE_EXTS.has(ext)) continue;
+        try {
+          const st = statSync(full);
+          if (st.size > 0 && st.size <= MAX_LOCAL_IMAGE_BYTES && st.mtimeMs >= cutoff) {
+            if (!newest || st.mtimeMs > newest.mtimeMs) {
+              newest = { path: full, mtimeMs: st.mtimeMs, size: st.size, name: ent.name };
+            }
+          }
+        } catch {}
+      }
+    }
   };
+  scan(root, 0);
+  return newest;
+}
+
+function validateParamMap(obj, labelPrefix = '') {
+  for (const key of ISP_PARAM_KEYS) {
+    if (!Object.hasOwn(obj, key) || obj[key] === undefined) continue;
+    const val = obj[key];
+    const [lo, hi] = ISP_PARAM_BOUNDS[key];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < lo || val > hi) {
+      throw withHint('invalid_arguments', `${labelPrefix}${key} 必须在 [${lo}, ${hi}] 范围内。`);
+    }
+  }
+}
+
+function validateDeltaMap(delta) {
+  if (!delta || typeof delta !== 'object' || Array.isArray(delta)) {
+    throw withHint('invalid_arguments', 'delta 必须为对象，例如 { wbShift: -10, sharpness: -0.2 }。');
+  }
+  for (const [key, val] of Object.entries(delta)) {
+    if (!ISP_PARAM_KEYS.includes(key)) {
+      throw withHint('invalid_arguments', `delta 不支持参数 ${key}，可用：${ISP_PARAM_KEYS.join(', ')}。`);
+    }
+    const [lo, hi] = ISP_PARAM_BOUNDS[key];
+    const span = hi - lo;
+    if (typeof val !== 'number' || !Number.isFinite(val) || Math.abs(val) > span) {
+      throw withHint('invalid_arguments', `delta.${key} 增量超出合理跨度（±${span}）。`);
+    }
+  }
+}
+
+function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
+  if (ALLOWED_RAW_EXTS.has(ext)) {
+    if (!rawMeta?.width || !rawMeta?.height) {
+      throw withHint('invalid_arguments', '处理 Bayer RAW 文件需同时提供 rawWidth 和 rawHeight（及可选 bayerPattern/bitDepth/blackLevel）。');
+    }
+    const demosaiced = demosaicBayerRaw(bytes, rawMeta);
+    const resized = resizeRgb(demosaiced.data, demosaiced.width, demosaiced.height, 840);
+    return { ...resized, origWidth: demosaiced.width, origHeight: demosaiced.height, isRaw: true };
+  }
+  let decoded;
+  try {
+    decoded = decodeImageAuto(bytes);
+  } catch {
+    if (filePath && existsSync(filePath)) {
+      decoded = decodeWithPythonFallback(filePath);
+    } else {
+      throw withHint('isp_decode_failed', '纯 JS 解码器仅直接支持 PNG/Baseline JPEG/Bayer RAW；请检查图片格式或提供本地文件路径。');
+    }
+  }
+  const resized = resizeRgb(decoded.data, decoded.width, decoded.height, 840);
+  return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false };
+}
+
+function computeDeltaMetrics(before, after) {
   return {
-    ...parsed,
-    summary,
-    baseImage: mkImg(parsed.baseB64, title + ' · 基线'),
-    tunedImage: mkImg(parsed.tunedB64, title + ' · ' + summary),
-    compareImage: mkImg(parsed.compareB64, title + ' · ' + summary),
+    meanLuma: Number((after.meanLuma - before.meanLuma).toFixed(2)),
+    darkPct: Number((after.darkPct - before.darkPct).toFixed(2)),
+    clipPct: Number((after.clipPct - before.clipPct).toFixed(2)),
+    meanSat: Number((after.meanSat - before.meanSat).toFixed(2)),
+    edgeSharpness: Number((after.edgeSharpness - before.edgeSharpness).toFixed(2)),
+    noiseEstimate: Number((after.noiseEstimate - before.noiseEstimate).toFixed(2)),
+    dynamicRange: after.dynamicRange - before.dynamicRange,
+    wbCastIndex: Number((after.wbCastIndex - before.wbCastIndex).toFixed(1)),
   };
 }
 
-export function ispExample(args = {}) {
+function buildCompareAsciiLabels(params, isAuto) {
+  const parts = [];
+  if (Math.abs(params.exposureEv) > 1e-6) parts.push(`EV${params.exposureEv > 0 ? '+' : ''}${params.exposureEv.toFixed(1)}`);
+  if (Math.abs(params.shadows) >= 1) parts.push(`SH${params.shadows > 0 ? '+' : ''}${Math.round(params.shadows)}`);
+  if (Math.abs(params.highlights) >= 1) parts.push(`HI${params.highlights > 0 ? '+' : ''}${Math.round(params.highlights)}`);
+  if (Math.abs(params.gamma - 1) > 1e-6) parts.push(`G${params.gamma.toFixed(2)}`);
+  if (Math.abs(params.contrast - 1) > 1e-6) parts.push(`C${params.contrast.toFixed(2)}`);
+  if (Math.abs(params.saturation - 1) > 1e-6) parts.push(`S${params.saturation.toFixed(2)}`);
+  if (Math.abs(params.wbShift) >= 1) parts.push(`WB${params.wbShift > 0 ? '+' : ''}${Math.round(params.wbShift)}`);
+  if (params.denoise > 1e-6) parts.push(`NR${params.denoise.toFixed(2)}`);
+  if (params.sharpness > 1e-6) parts.push(`EE${params.sharpness.toFixed(2)}`);
+  const tag = parts.length ? parts.slice(0, 6).join(' ') : 'IDENTITY';
+  return {
+    topLabel: 'BEFORE  ORIGINAL',
+    bottomLabel: `${isAuto ? 'AUTO ' : 'TUNED '}${tag}`,
+  };
+}
+
+/**
+ * Pure-JS, Zero-Python 10-Parameter Linear ISP Tuning, 2-Pass Auto-ISP Solver,
+ * Bayer RAW Demosaic & Multi-Turn Stateful Workbench Sync.
+ */
+export function ispExample(args = {}, context = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('invalid_arguments');
-  if (Object.keys(args).some(key => !ALLOWED_KEYS.has(key))) throw new Error('invalid_arguments');
-  if (args.scene !== undefined && args.imagePath !== undefined) {
-    throw withHint('isp_example_source_conflict', 'scene（内置场景）与 imagePath（本地图片）只能二选一。');
+  for (const key of Object.keys(args)) {
+    if (!ALLOWED_KEYS.has(key)) throw new Error('invalid_arguments');
   }
 
-  const isLabCall = LAB_TRIGGER_KEYS.some(key => args[key] !== undefined);
+  const action = args.action ?? 'tune';
+  if (!['tune', 'auto', 'undo', 'inspect'].includes(action)) {
+    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / undo / inspect。');
+  }
 
-  // Fast, byte-exact backward-compatible pre-rendered single-Gamma path
-  if (!isLabCall) {
-    const { gamma = 1, scene: sceneId = 'chart' } = args;
-    if (typeof sceneId !== 'string' || !sceneMap.has(sceneId)) throw new Error('isp_example_scene_unknown');
-    const scene = sceneMap.get(sceneId);
-    const index = Math.round(gamma * 20);
-    if (typeof gamma !== 'number' || !Number.isFinite(gamma) || index < 11 || index > 29 ||
-        Math.abs(gamma - index / 20) > 1e-9) throw new Error('isp_example_gamma_out_of_range');
-    const labelPrefix = scene.id === 'chart' ? '课堂合成测试卡' : scene.shortTitle;
-    const baseline = readImage(scene, 'gamma-20', labelPrefix + ' · Gamma 1.00');
-    const images = [baseline];
-    const caption = 'Gamma 1.00 → ' + (index / 20).toFixed(2);
-    const preview = index === 20 ? baseline : readImage(scene, 'compare-' + index, labelPrefix + ' · ' + caption);
-    if (index !== 20) images.push(readImage(scene, 'gamma-' + index, labelPrefix + ' · Gamma ' + (index / 20).toFixed(2)));
+  const wbPractice = context.workbenchPractice ?? null;
+  const wbState = wbPractice?.state ?? null;
+
+  // ── Inspect current bidirectional workbench practice state ──
+  if (action === 'inspect') {
     return {
       status: {
-        source: scene.source,
-        mode: 'gamma',
-        scene: scene.id,
-        sceneTitle: scene.title,
-        captureSummary: scene.captureSummary,
-        parameter: 'gamma',
-        baseline: 1,
-        gamma: index / 20,
-        range: { min: 0.55, max: 1.45, step: 0.05 },
+        mode: 'inspect',
         deviceUsed: false,
-        observation: scene.observation,
-        ...(scene.diagnosis ? { diagnosis: scene.diagnosis } : {}),
-        ...(scene.recommendedLab ? { recommendedLab: scene.recommendedLab, recommendedNote: scene.recommendedNote } : {}),
-        ...(scene.device ? { device: scene.device, date: scene.date, frameId: scene.frameId, sourceImageSha256: scene.sourceImageSha256, readbackHash: scene.readbackHash } : {}),
-        availableScenes: sceneCatalog.map(item => ({ id: item.id, title: item.shortTitle, source: item.source, recommendedGamma: item.recommendedGamma, diagnosis: item.diagnosis })),
+        workbenchOpen: Boolean(wbPractice),
+        activeScene: wbState?.scene ?? (wbState?.hasCustomImage ? 'custom' : null),
+        hasCustomImage: Boolean(wbState?.hasCustomImage),
+        customImageLabel: wbState?.customImageLabel ?? null,
+        currentParameters: wbState?.params ? normalizeIspParams(wbState.params) : null,
+        parameterSummary: wbState?.params ? formatIspParamSummary(wbState.params) : null,
+        historyCount: wbPractice?.historyCount ?? 0,
+        canUndo: Boolean(wbPractice?.canUndo),
+        recentHistory: wbPractice?.history ?? [],
+        availableScenes: sceneCatalog.map(item => ({
+          id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
+        })),
       },
-      images,
-      preview,
-      practiceSync: { mode: 'gamma', scene: scene.id, gamma: index / 20 },
+      images: [],
+      preview: null,
+      practiceSync: null,
     };
   }
 
-  // Full 7-parameter natural-language ISP path (supports 7 built-in scenes + arbitrary local imagePath!)
-  let scene = null;
-  let sourcePath;
-  let title;
-  let sourceKind;
-  if (args.imagePath !== undefined) {
-    if (typeof args.imagePath !== 'string' || !args.imagePath.trim() || args.imagePath.includes('\0') || !isAbsolute(args.imagePath)) {
-      throw withHint('isp_example_image_invalid', 'imagePath 必须是本机存在的绝对图片路径（支持 .jpg/.jpeg/.png/.webp/.bmp）。');
-    }
-    const ext = extname(args.imagePath).toLowerCase();
-    if (!ALLOWED_IMAGE_EXTS.has(ext) || !existsSync(args.imagePath)) {
-      throw withHint('isp_example_image_invalid', '未找到可读取的本地图片文件（支持 .jpg/.jpeg/.png/.webp/.bmp）。');
-    }
-    const st = statSync(args.imagePath);
-    if (!st.isFile() || st.size <= 0 || st.size > MAX_LOCAL_IMAGE_BYTES) {
-      throw withHint('isp_example_image_too_large', '本地图片文件为空或超过 24 MB 上限。');
-    }
-    sourcePath = args.imagePath;
-    title = '本地图片 · ' + basename(args.imagePath);
-    sourceKind = 'local_image_7param_isp_sim';
-  } else {
-    const sceneId = args.scene ?? 'lowlight';
-    if (typeof sceneId !== 'string' || !sceneMap.has(sceneId)) throw new Error('isp_example_scene_unknown');
-    scene = sceneMap.get(sceneId);
-    sourcePath = fileURLToPath(sceneImageUrl(scene, 'gamma-20'));
-    title = scene.shortTitle;
-    sourceKind = scene.source + '_7param_isp_sim';
+  // ── Undo marker (handled asynchronously by server.mjs via session.undoPractice) ──
+  if (action === 'undo') {
+    return { undoRequested: true };
   }
 
-  if (args.preset !== undefined) {
-    if (typeof args.preset !== 'string' || !ISP_EXAMPLE_PRESETS.includes(args.preset)) {
-      throw withHint('isp_example_preset_unknown', 'preset 仅支持：' + ISP_EXAMPLE_PRESETS.join(', '));
+  const hasImagePath = args.imagePath !== undefined;
+  const hasSceneArg = args.scene !== undefined;
+  const useWbArg = args.useWorkbenchImage === true;
+  const useLatestAttArg = args.useLatestAttachment === true;
+  const explicitSourceCount = [hasSceneArg, hasImagePath, useWbArg, useLatestAttArg].filter(Boolean).length;
+  if (explicitSourceCount > 1) {
+    throw withHint('invalid_arguments', 'scene、imagePath、useWorkbenchImage 与 useLatestAttachment 请只传其中一个。');
+  }
+
+  // Validate explicit parameters & delta early
+  validateParamMap(args);
+  if (args.delta !== undefined) validateDeltaMap(args.delta);
+
+  // Determine whether to run 10-param linear Lab mode vs exact legacy single-Gamma course mode
+  const useLabMode = LAB_TRIGGER_KEYS.some(k => args[k] !== undefined);
+
+  // ── Legacy single-Gamma exact mode (100% backward compatible with course & tests) ──
+  if (!useLabMode) {
+    const sceneId = args.scene ?? 'chart';
+    const scene = sceneMap.get(sceneId);
+    if (!scene) {
+      throw withHint('invalid_arguments', '未知示例场景：' + String(sceneId) + '。可用场景：' + ISP_EXAMPLE_SCENES.join('、'));
     }
+    const gamma = args.gamma ?? 1;
+    if (typeof gamma !== 'number' || !Number.isFinite(gamma) || gamma < 0.55 || gamma > 1.45) {
+      throw new Error('invalid_arguments');
+    }
+    const index = Math.round(gamma * 20);
+    if (Math.abs(gamma - index / 20) > 1e-9) throw new Error('invalid_arguments');
+    const baseline = readImage(scene, 'gamma-20', scene.shortTitle + ' · 基线 Gamma 1.00');
+    const candidate = index === 20
+      ? baseline
+      : readImage(scene, 'gamma-' + index, scene.shortTitle + ' · 候选 Gamma ' + gamma.toFixed(2));
+    const preview = index === 20
+      ? baseline
+      : readImage(scene, 'compare-' + index, scene.shortTitle + ' · Gamma 1.00 → ' + gamma.toFixed(2));
+    const status = {
+      source: scene.source,
+      scene: scene.id,
+      sceneTitle: scene.title,
+      shortTitle: scene.shortTitle,
+      deviceUsed: false,
+      parameter: 'gamma',
+      baseline: 1,
+      gamma: Number(gamma.toFixed(2)),
+      recommendedGamma: scene.recommendedGamma,
+      availableScenes: sceneCatalog.map(item => ({
+        id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
+      })),
+      ...(scene.device ? { device: scene.device, date: scene.date, frameId: scene.frameId } : {}),
+      ...(scene.readbackHash ? { readbackHash: scene.readbackHash } : {}),
+      note: '仅基于离线示例图生成，不是实时相机采集或板端 ISP 回读。',
+    };
+    return {
+      status,
+      images: index === 20 ? [baseline] : [baseline, candidate],
+      preview,
+      practiceSync: { mode: 'gamma', scene: scene.id, gamma: Number(gamma.toFixed(2)), source: 'chat' },
+    };
   }
-  if (args.goal !== undefined && (typeof args.goal !== 'string' || args.goal.length > 180)) {
-    throw new Error('invalid_arguments');
+
+  // ── Full 10-Parameter Linear-Light ISP / Auto-ISP / Multi-Turn Delta / Bayer RAW Mode ──
+  const goal = typeof args.goal === 'string' ? args.goal.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 240) : '';
+  const preset = args.preset;
+  if (preset !== undefined && (typeof preset !== 'string' || !ISP_EXAMPLE_PRESETS.includes(preset))) {
+    throw withHint('invalid_arguments', '未知预设：' + String(preset) + '。可用预设：' + ISP_EXAMPLE_PRESETS.join('、'));
   }
+
+  // Decide source (explicit -> latest chat attachment -> workbench custom image -> inherited scene -> lowlight default)
+  let sourceKind = 'scene'; // 'scene' | 'local' | 'workbench' | 'attachment'
+  let scene = null;
+  let sourcePath = null;
+  let sourceBytes = null;
+  let sourceExt = '.jpg';
+  let sourceTitle = '';
+  let customLabel = '';
+
+  const hasExplicitNumericParams = ISP_PARAM_KEYS.some(k => args[k] !== undefined);
+  const autoInherit = args.inheritCurrent === true ||
+    args.delta !== undefined ||
+    (!hasSceneArg && !hasImagePath && !useWbArg && !useLatestAttArg && wbState && (wbState.hasCustomImage || wbState.scene));
+
+  if (useLatestAttArg) {
+    const latest = findLatestChatAttachment();
+    if (!latest) {
+      throw withHint('attachment_not_found', '最近 60 分钟内在 ~/.rdkstudio/chat-attachments 未找到上传图片；请先拖图进对话框或传 imagePath。');
+    }
+    sourceKind = 'attachment';
+    sourcePath = latest.path;
+    sourceExt = extname(latest.path).toLowerCase();
+    sourceBytes = readFileSync(latest.path);
+    customLabel = '聊天附件 · ' + latest.name;
+    sourceTitle = customLabel;
+  } else if (useWbArg || (!hasSceneArg && !hasImagePath && autoInherit && wbState?.hasCustomImage && wbPractice?.customImageBase64)) {
+    if (!wbPractice?.customImageBase64) {
+      throw withHint('workbench_image_missing', '右侧工作台当前没有已上传的本地图片；请先在工作台点击「导入本地图」，或在对话里传 imagePath。');
+    }
+    sourceKind = 'workbench';
+    sourceBytes = Buffer.from(wbPractice.customImageBase64, 'base64');
+    sourceExt = wbPractice.customImageMimeType === 'image/png' ? '.png' : '.jpg';
+    customLabel = wbPractice.customImageLabel || wbState?.customImageLabel || '工作台图片';
+    sourceTitle = customLabel;
+  } else if (hasImagePath) {
+    if (typeof args.imagePath !== 'string' || !isAbsolute(args.imagePath)) {
+      throw withHint('invalid_arguments', 'imagePath 必须是本机图片的绝对路径。');
+    }
+    sourceExt = extname(args.imagePath).toLowerCase();
+    if (!ALLOWED_IMAGE_EXTS.has(sourceExt)) {
+      throw withHint('invalid_arguments', '仅支持 jpg/jpeg/png/webp/bmp/raw/bin 图片格式。');
+    }
+    if (!existsSync(args.imagePath)) throw withHint('image_not_found', '本地图片不存在：' + args.imagePath);
+    const st = statSync(args.imagePath);
+    if (!st.isFile() || st.size > MAX_LOCAL_IMAGE_BYTES) {
+      throw withHint('invalid_arguments', '本地图片无效或超过 32 MB 限制。');
+    }
+    sourceKind = 'local';
+    sourcePath = args.imagePath;
+    sourceBytes = readFileSync(args.imagePath);
+    customLabel = '本地图片 · ' + basename(args.imagePath);
+    sourceTitle = customLabel;
+  } else {
+    const inheritedSceneId = autoInherit && wbState?.scene && sceneMap.has(wbState.scene) ? wbState.scene : 'lowlight';
+    const sceneId = args.scene ?? inheritedSceneId;
+    scene = sceneMap.get(sceneId);
+    if (!scene) {
+      throw withHint('invalid_arguments', '未知示例场景：' + String(sceneId) + '。可用场景：' + ISP_EXAMPLE_SCENES.join('、'));
+    }
+    sourceKind = 'scene';
+    sourceExt = '.' + scene.ext;
+    sourceBytes = readFileSync(sceneImageUrl(scene, 'gamma-20'));
+    sourceTitle = scene.shortTitle;
+  }
+
+  // Validate optional outputPath
   let outputPath = '';
   if (args.outputPath !== undefined) {
-    if (typeof args.outputPath !== 'string' || !args.outputPath.trim() || args.outputPath.includes('\0') || !isAbsolute(args.outputPath)) {
-      throw withHint('isp_example_output_invalid', 'outputPath 必须是绝对路径且以 .jpg/.jpeg/.png 结尾。');
+    if (typeof args.outputPath !== 'string' || !isAbsolute(args.outputPath)) {
+      throw withHint('invalid_arguments', 'outputPath 必须是绝对路径（.jpg 或 .png）。');
     }
-    if (!ALLOWED_OUTPUT_EXTS.has(extname(args.outputPath).toLowerCase()) || !existsSync(dirname(args.outputPath))) {
-      throw withHint('isp_example_output_invalid', 'outputPath 须位于已存在目录中且扩展名为 .jpg/.jpeg/.png。');
+    const outExt = extname(args.outputPath).toLowerCase();
+    if (!ALLOWED_OUTPUT_EXTS.has(outExt)) {
+      throw withHint('invalid_arguments', 'outputPath 仅支持 .jpg/.jpeg/.png。');
+    }
+    if (!existsSync(dirname(args.outputPath))) {
+      throw withHint('invalid_arguments', 'outputPath 所在目录不存在：' + dirname(args.outputPath));
     }
     outputPath = args.outputPath;
   }
 
-  // Merge preset defaults + explicit parameter overrides
-  let baseParams = { ...NAMED_PRESETS.reset };
-  if (args.preset === 'recommended') {
-    if (scene?.recommendedLab) baseParams = { ...baseParams, ...scene.recommendedLab };
-  } else if (args.preset) {
-    baseParams = { ...baseParams, ...NAMED_PRESETS[args.preset] };
-  }
+  // Decode source image cleanly in pure JS (PNG/JPEG/Bayer RAW; fallback to Python only for WebP/BMP/progressive)
+  const rawMeta = ALLOWED_RAW_EXTS.has(sourceExt) ? {
+    width: args.rawWidth,
+    height: args.rawHeight,
+    pattern: args.bayerPattern ?? 'RGGB',
+    bitDepth: args.bitDepth ?? 10,
+    blackLevel: args.blackLevel ?? 64,
+  } : null;
+  const decoded = decodeSourceBuffer({ bytes: sourceBytes, ext: sourceExt, filePath: sourcePath, rawMeta });
 
-  const params = { ...baseParams };
-  for (const [key, [min, max]] of Object.entries(PARAM_BOUNDS)) {
-    if (args[key] !== undefined) {
-      const val = args[key];
-      if (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max) {
-        throw withHint('isp_example_param_out_of_range', `参数 ${key} 超出允许范围 [${min}, ${max}]。`);
-      }
-      params[key] = val;
+  // Decide whether to run 2-Pass Auto-ISP Solver vs Explicit / Preset / Relative Delta
+  const sameWorkbenchTarget = Boolean(
+    wbState?.params && (
+      (sourceKind === 'workbench') ||
+      (sourceKind === 'scene' && wbState.scene === scene?.id) ||
+      ((sourceKind === 'local' || sourceKind === 'attachment') && wbState.hasCustomImage && wbState.customImageLabel === customLabel)
+    ),
+  );
+  const shouldInheritParams = Boolean(
+    sameWorkbenchTarget &&
+    preset !== 'reset' &&
+    preset !== 'recommended' &&
+    preset !== 'auto' &&
+    args.mode !== 'auto' &&
+    action !== 'auto' &&
+    (args.inheritCurrent === true || args.delta !== undefined || (!preset && !hasExplicitNumericParams && Boolean(goal))),
+  );
+
+  const wantAutoSolve =
+    action === 'auto' ||
+    args.mode === 'auto' ||
+    preset === 'auto' ||
+    (!preset && !hasExplicitNumericParams && !args.delta && !shouldInheritParams && Boolean(goal));
+
+  let params;
+  let afterRgb;
+  let beforeStats;
+  let afterStats;
+  let autoMeta = null;
+  let appliedDelta = null;
+
+  if (wantAutoSolve) {
+    const solved = solveAutoIsp(decoded.data, decoded.width, decoded.height, goal, 3);
+    params = solved.params;
+    afterRgb = solved.outputBytes;
+    beforeStats = solved.beforeStats;
+    afterStats = solved.afterStats;
+    autoMeta = {
+      iterations: solved.iterations,
+      diagnosedDefects: solved.diagnosedDefects,
+      refinements: solved.refinements,
+    };
+  } else {
+    let base = { ...DEFAULT_ISP_PARAMS };
+    if (shouldInheritParams) {
+      base = normalizeIspParams(wbState.params);
+    } else if (preset === 'recommended') {
+      base = normalizeIspParams(scene?.recommendedLab ?? NAMED_PRESETS.lowlight_rescue);
+    } else if (preset && NAMED_PRESETS[preset]) {
+      base = normalizeIspParams(NAMED_PRESETS[preset]);
+    } else if (scene && !hasExplicitNumericParams && !args.delta) {
+      base = normalizeIspParams(scene.recommendedLab ?? DEFAULT_ISP_PARAMS);
     }
+
+    // Apply explicit parameter overrides first
+    params = normalizeIspParams(args, base);
+
+    // Apply numeric delta and/or relative natural-language delta when inheriting
+    if (args.delta) {
+      params = applyIspDelta(params, args.delta);
+      appliedDelta = args.delta;
+    } else if (shouldInheritParams && !hasExplicitNumericParams && goal) {
+      const parsedDelta = parseRelativeGoalDelta(goal);
+      if (Object.keys(parsedDelta).length > 0) {
+        params = applyIspDelta(params, parsedDelta);
+        appliedDelta = parsedDelta;
+      }
+    }
+
+    beforeStats = analyzeIspImage(decoded.data, decoded.width, decoded.height, 3);
+    afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
+    afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
   }
 
-  const rendered = renderMultiParamIsp({
-    sourcePath,
-    title,
-    params,
-    goal: args.goal?.trim(),
-    outputPath,
+  // Encode tuned JPEG & before/after vertical comparison JPEG in pure JS (zero Python!)
+  const tunedJpeg = encodeJpeg(decoded.width, decoded.height, afterRgb, 90);
+  const { topLabel, bottomLabel } = buildCompareAsciiLabels(params, wantAutoSolve);
+  const cmp = composeCompareRgb(decoded.width, decoded.height, decoded.data, afterRgb, {
+    topLabel,
+    bottomLabel,
+    barHeight: 30,
   });
+  const compareJpeg = encodeJpeg(cmp.width, cmp.height, cmp.data, 88);
 
-  const savedSha256 = rendered.saved?.path
-    ? createHash('sha256').update(readFileSync(rendered.saved.path)).digest('hex')
-    : undefined;
+  // Optional export of full-resolution tuned file to outputPath
+  let savedOutput = null;
+  if (outputPath) {
+    const outExt = extname(outputPath).toLowerCase();
+    const outBytes = outExt === '.png'
+      ? encodePng(decoded.width, decoded.height, afterRgb)
+      : encodeJpeg(decoded.width, decoded.height, afterRgb, 94);
+    writeFileSync(outputPath, outBytes);
+    savedOutput = {
+      path: outputPath,
+      sha256: createHash('sha256').update(outBytes).digest('hex'),
+      bytes: outBytes.length,
+    };
+  }
+
+  const summary = formatIspParamSummary(params);
+  const deltaMetrics = computeDeltaMetrics(beforeStats, afterStats);
+  const diagnostics = buildIspDiagnosisNotes(beforeStats, afterStats, params, autoMeta);
+  if (params.sharpness >= 1.55 && !diagnostics.some(m => m.includes('锐度 USM'))) {
+    diagnostics.unshift(`锐度 USM 已推到 ${params.sharpness.toFixed(2)}，黑白高反差边缘会出现明显白边光晕（Overshoot），请用 2.5× 放大镜核查。`);
+  }
+
+  const compareSha = createHash('sha256').update(compareJpeg).digest('hex');
+  const tunedSha = createHash('sha256').update(tunedJpeg).digest('hex');
+
+  const compareAsset = {
+    bytes: compareJpeg,
+    sha256: compareSha,
+    label: `${sourceTitle} · ${summary}`,
+    mimeType: 'image/jpeg',
+  };
+  const tunedAsset = {
+    bytes: tunedJpeg,
+    sha256: tunedSha,
+    label: `${sourceTitle} · 调优结果 (${summary})`,
+    mimeType: 'image/jpeg',
+  };
+
+  // Encode custom source preview JPEG for workbench SSE sync when using local/attachment/RAW image
+  let customPreviewBase64;
+  if (sourceKind !== 'scene') {
+    const baseJpeg = encodeJpeg(decoded.width, decoded.height, decoded.data, 88);
+    customPreviewBase64 = baseJpeg.toString('base64');
+  }
+
+  const resolvedSource = decoded.isRaw
+    ? 'local_bayer_raw_isp_sim'
+    : sourceKind === 'scene'
+      ? (scene.source + '_10param_linear_isp')
+      : 'local_image_7param_isp_sim';
+
+  const status = {
+    mode: 'lab',
+    engine: 'pure_js_linear_10param_isp_v2',
+    source: resolvedSource,
+    ...(scene ? { scene: scene.id, sceneTitle: scene.title, shortTitle: scene.shortTitle } : { scene: 'custom', shortTitle: customLabel }),
+    ...(sourcePath ? { imagePath: sourcePath } : {}),
+    ...(sourceKind === 'attachment' ? { fromChatAttachment: true } : {}),
+    ...(sourceKind === 'workbench' ? { fromWorkbenchUpload: true } : {}),
+    ...(decoded.isRaw ? { bayerRaw: rawMeta } : {}),
+    deviceUsed: false,
+    inheritedPreviousParams: shouldInheritParams,
+    ...(appliedDelta ? { appliedDelta } : {}),
+    ...(autoMeta ? { autoSolver: autoMeta } : {}),
+    ...(preset ? { preset } : {}),
+    ...(goal ? { goal } : {}),
+    parameters: params,
+    parameterSummary: summary,
+    dimensions: {
+      original: [decoded.origWidth, decoded.origHeight],
+      rendered: [decoded.width, decoded.height],
+    },
+    metrics: {
+      before: beforeStats,
+      after: afterStats,
+      delta: deltaMetrics,
+    },
+    diagnostics,
+    ...(savedOutput ? { savedOutput } : {}),
+    availableScenes: sceneCatalog.map(item => ({
+      id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
+    })),
+    availablePresets: ISP_EXAMPLE_PRESETS,
+    note: '基于纯 JS 线性 RGB 域 10 参数 ISP 管线实时渲染（零 Python 依赖），不是实时相机硬件寄存器回读；已同步至右侧工作台「示例图练习」可继续微调或撤销。',
+  };
 
   return {
-    status: {
-      source: sourceKind,
-      mode: 'lab',
-      ...(scene ? { scene: scene.id, sceneTitle: scene.title, captureSummary: scene.captureSummary, diagnosis: scene.diagnosis, observation: scene.observation, recommendedNote: scene.recommendedNote } : { imagePath: sourcePath, sceneTitle: title }),
-      ...(args.preset ? { preset: args.preset } : {}),
-      ...(args.goal ? { goal: args.goal.trim() } : {}),
-      parameter: 'multi_isp_lab',
-      parameters: params,
-      parameterSummary: rendered.summary,
-      gamma: params.gamma,
-      deviceUsed: false,
-      dimensions: { previewWidth: rendered.width, previewHeight: rendered.height, originalWidth: rendered.originalWidth, originalHeight: rendered.originalHeight },
-      metrics: rendered.metrics,
-      diagnostics: rendered.diagnostics,
-      ...(rendered.saved ? { savedOutput: { ...rendered.saved, sha256: savedSha256 } } : {}),
-      availableScenes: sceneCatalog.map(item => ({ id: item.id, title: item.shortTitle, source: item.source, recommendedGamma: item.recommendedGamma, diagnosis: item.diagnosis })),
-      availablePresets: ISP_EXAMPLE_PRESETS,
-    },
-    images: [rendered.baseImage, rendered.tunedImage],
-    preview: rendered.compareImage,
+    status,
+    images: [compareAsset, tunedAsset],
+    preview: compareAsset,
     practiceSync: {
       mode: 'lab',
-      ...(scene ? { scene: scene.id } : { customImageBase64: rendered.baseB64, customImageMimeType: 'image/jpeg', customImageLabel: title }),
+      source: 'chat',
+      ...(scene ? { scene: scene.id } : { scene: 'custom' }),
       params,
-      ...(args.goal ? { goal: args.goal.trim() } : {}),
+      ...(goal ? { goal } : {}),
+      ...(customPreviewBase64 ? {
+        customImageBase64: customPreviewBase64,
+        customImageMimeType: 'image/jpeg',
+        customImageLabel: customLabel,
+      } : {}),
     },
   };
 }

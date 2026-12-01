@@ -1,8 +1,8 @@
 ---
 name: rdk-vision-workshop
 description: 在 Studio 按 180 分钟方案带学员完成 X5 + IMX415 点亮、Gamma 调优、RoboGO 异步训练、A/B/C 分流、实时检测和个人成果打包。
-version: 0.7.8
-trigger: 视觉 Workshop,视觉 Pipeline,相机与 BPU 工作坊,继续视觉任务,相机训练部署全流程,采集基线图,三张基线图,展示基线图,ISP 示例图,课程测试卡,示例图调 Gamma,本组离线标定,本组黑电平标定,本组 ISPStudio 标定,镜头阴影标定,色彩矩阵标定,白平衡标定,ispcal-lsc
+version: 0.8.0
+trigger: 视觉 Workshop,视觉 Pipeline,课堂工作台,打开工作台,相机与 BPU 工作坊,继续视觉任务,相机训练部署全流程,采集基线图,三张基线图,展示基线图,ISP 示例图,ISP 调参,自然语言调图,图片调优,提亮暗部,白平衡校正,去雾去灰,真机 ISP 联调,Bayer RAW 调参,课程测试卡,示例图调 Gamma,本组离线标定,本组黑电平标定,本组 ISPStudio 标定,镜头阴影标定,色彩矩阵标定,白平衡标定,ispcal-lsc
 risk: medium
 requires_board: false
 permissions: network
@@ -24,7 +24,15 @@ enabled: true
 
 学员要开场、继续 Workshop、接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_history_capacity` 表示当前实验操作记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
 
-学员用自然语言提出「用示例图调 ISP」「把偏色桌面/起雾仓库/暗光工作台/逆光通道救回来」「加点锐度看看效果和过锐白边」「帮我把本地这张图 `/path/to/photo.jpg` 提亮去灰并导出」，或未指定真机而想练习调参时，优先用 `vision_course_isp_example`。支持 7 套典型场景（`lowlight` / `backlight` / `warm_wb` / `hazy` / `macro_detail` / `colorchecker` / `chart`）及任意本地图片（`imagePath`），支持全部 7 项参数（`exposureEv`、`gamma`、`brightness`、`contrast`、`saturation`、`wbShift`、`sharpness`）、一键预设（`preset: "recommended"` 等）、目标描述 `goal` 和成图导出 `outputPath`；返回带 5 项量化指标与自动诊断告警的前后对照图，并自动实时同步到已打开的工作台「示例图练习」滑块与卷帘。仅传 `scene`/`gamma` 时走精确 Gamma 曲线（0.55–1.45 步长 0.05）。不要为离线图像模拟调用真机操作或将其称为实时设备回读。
+学员用自然语言提出调图需求——无论说纯人话（如「帮我把这张暗光图救亮但别过曝」「去黄还原中性白」「把右侧刚上传的图去雾提清晰」「再冷一点、锐度降一点」「撤销上一步」）、拖入聊天图片附件、指定本地 JPEG/PNG/10-bit Bayer RAW（`imagePath`），还是在 7 套典型场景中练习——都优先调用 `vision_course_isp_example`（纯 JS 零 Python 依赖，线性 RGB 域 10 参数：`exposureEv / shadows / highlights / gamma / brightness / contrast / saturation / wbShift / denoise / sharpness`）：
+- **纯人话自动诊断求解**：不猜参数，直接传 `action:"auto"`（或 `preset:"auto"`）与用户原话 `goal`，工具会执行 2-Pass 像素闭环诊断与防过曝/白平衡阻尼校验并同步到工作台；
+- **多轮增量微调 & 撤销**：用户追问「再冷一点、锐度降一点」时传 `inheritCurrent:true`（配 `delta` 或直接传相对目标 `goal`），不会冲掉上一轮已调好的其他参数；说「撤销/恢复上一版」时传 `action:"undo"`；想看右侧工作台当前图与参数时传 `action:"inspect"`；
+- **双向图源打通**：用户把图上传到了右侧工作台时传 `useWorkbenchImage:true`；用户把图片拖进聊天框发送时传 `useLatestAttachment:true`（或直接传附件绝对路径 `imagePath`）；支持直接读取 10/12-bit Bayer RAW（配 `rawWidth`/`rawHeight`/`bayerPattern`/`bitDepth`/`blackLevel`）。不要把离线模拟称为真机硬件回读。
+
+学员要求用自然语言直接调试**真实 X5 相机硬件 ISP**（如「帮我看看真实相机画面太暗偏黄怎么调」「一次性把曝光和白平衡都调好」）时：
+1. 先确认已调用 `vision_course_isp({action:"save"})` 保存期初快照（确保随时可一键恢复）；
+2. 先调用只读 `vision_course_isp({action:"auto_plan", goal:"..."})` 采一帧真实 X5 画面分析并产出经过硬件步进量化的多参数建议（不写板卡）；
+3. 经学员确认后调用 `vision_course_isp({action:"multi_apply", values:{exposureUs, gain, redGain, blueGain, brightness, contrast, saturation, hue}, goal:"..."})`，自动安全切手动 AE/AWB、批量下发、独立回读并拍调前/调后实拍计算客观指标提升，支持连续多轮微调；随后用 `vision_course_isp_status({trial})` 在聊天直接渲染真机调前/调后对比图；结束前按授权调用 `revert` 或 `restore` 恢复原状。
 
 课堂 Gamma 使用实验 ISP 工具。先 `vision_course_isp` 的 `save` 保存原始版本，再按已确认的学员观察目标执行 `gamma`。使用 `vision_course_isp_status` 查看实际应用、回读和前后图；学员记录保留或恢复理由。先 `revert` 取得恢复后新图，再用 `reload` 验证同一个候选。最后按课堂授权调用 `restore` 恢复并停流。候选不符合单模块要求时按失败回执说明缺项；恢复结果不明确时继续核对同一个原始快照。
 

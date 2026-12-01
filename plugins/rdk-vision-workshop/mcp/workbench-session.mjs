@@ -377,6 +377,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
         publishImage(mediaDir,asset,bytes,index===0?'调前实拍':'调后实拍')));
       const adjustment=trial===undefined?('第 '+roundNumber+' 轮 Gamma'+
         (item.curveChange?.changed?' · '+item.curveChange.changed+' 个曲线节点变化':'')):
+        item.kind==='multi'?(item.label+' · '+Object.entries(item.appliedValues??item.afterValues??{}).map(([k,v])=>`${k}=${v}`).join(' ')):
         item.label+' '+item.beforeValue+' → '+item.afterValue+(item.unit?' '+item.unit:'');
       const caption=adjustment+' · 板端独立回读 '+afterReadback.hash.slice(0,12);
       return {...status,__type:'studio_local_preview',ok:true,...before,
@@ -384,13 +385,31 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     } catch {
       return {...status,ispPreview:'preview_unavailable'};
     }
+  },async readPractice(includeImage=false) {
+    if(!existsSync(directory)) return null;
+    try {
+      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      if(!current) return null;
+      return await request(current.url,undefined,'/practice/state'+(includeImage?'?includeImage=1':''),2000);
+    } catch {
+      return null;
+    }
+  },async undoPractice() {
+    if(!existsSync(directory)) return {ok:false,error:'workbench_not_running'};
+    try {
+      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      if(!current) return {ok:false,error:'workbench_not_running'};
+      return await request(current.url,{},'/practice/undo',2000);
+    } catch(error) {
+      return {ok:false,error:error.message};
+    }
   },async syncPractice(payload) {
     if(!payload||!existsSync(directory)) return {synced:false};
     try {
       const current=await runningStation(registryFor(directory,await selectedStation(directory)));
       if(!current) return {synced:false};
-      await request(current.url,payload,'/practice/sync',2000);
-      return {synced:true,url:current.url};
+      const res=await request(current.url,payload,'/practice/sync',2500);
+      return {synced:true,url:current.url,practice:res?.practice};
     } catch {
       return {synced:false};
     }

@@ -58,13 +58,13 @@
         <div id="practice-scenes" class="button-row practice-scene-tabs" role="group" aria-label="选择示例场景"></div>
         <div class="practice-mode-bar">
           <div id="practice-mode-switch" class="isp-segmented" role="group" aria-label="练习模式">
-            <button id="practice-mode-lab" class="isp-seg-btn active" type="button" aria-pressed="true">全参数 ISP 实验室（7 项实时）</button>
+            <button id="practice-mode-lab" class="isp-seg-btn active" type="button" aria-pressed="true">全参数线性 ISP 实验室（10 项实时）</button>
             <button id="practice-mode-gamma" class="isp-seg-btn" type="button" aria-pressed="false">精确 Gamma（与对话一致）</button>
           </div>
-          <span id="practice-mode-tag" class="status-tag">前端 7 参数实时像素模拟 · 不写板卡</span>
+          <span id="practice-mode-tag" class="status-tag">线性 RGB 域 10 参数实时模拟 · 双向联动</span>
         </div>
         <p id="practice-diagnosis" class="isp-diagnosis-callout" hidden></p>
-        <p id="practice-desc" class="action-copy">选择不同典型 ISP 病灶场景，拖动 7 项实时滑块或一键对照本场景推荐调法；也可以切回精确 Gamma 模式与 Studio 对话同步练习。</p>
+        <p id="practice-desc" class="action-copy">选择典型 ISP 病灶场景或导入本地图，点「AI 自动诊断调优」或拖动 10 项线性 ISP 滑块（含 WDR 暗部/高光与 2DNR 降噪）；与 Studio 对话双向实时同步。</p>
         <p id="practice-meta" class="isp-demo-source" hidden></p>
         <div id="practice-gamma-controls" class="field practice-slider-field" hidden>
           <div class="field-inline-head">
@@ -78,6 +78,8 @@
           <div class="isp-lab-head">
             <div id="practice-lab-presets" class="button-row practice-presets" role="group" aria-label="多参数快捷预设"></div>
             <div class="isp-lab-actions">
+              <button id="practice-lab-auto" class="button primary" type="button">AI 自动诊断调优</button>
+              <button id="practice-lab-undo" class="button ghost" type="button" disabled>撤销上一步</button>
               <button id="practice-upload-btn" class="button ghost" type="button">导入本地图</button>
               <button id="practice-download-tuned" class="button ghost" type="button">下载调优图</button>
               <button id="practice-lab-reset" class="button ghost" type="button">全部重置</button>
@@ -86,13 +88,16 @@
           </div>
           <div class="isp-lab-layout">
             <div class="isp-lab-sliders">
-              <label class="isp-lab-slider"><span>曝光 EV <output id="lab-ev-val">0.0 EV</output></span><input id="lab-ev" type="range" min="-2" max="2" step="0.1" value="0"></label>
+              <label class="isp-lab-slider"><span>曝光 EV <output id="lab-ev-val">0.0 EV</output></span><input id="lab-ev" type="range" min="-2" max="2" step="0.05" value="0"></label>
+              <label class="isp-lab-slider"><span>暗部提亮 WDR <output id="lab-shadows-val">0</output></span><input id="lab-shadows" type="range" min="-100" max="100" step="2" value="0"></label>
+              <label class="isp-lab-slider"><span>高光保护 WDR <output id="lab-highlights-val">0</output></span><input id="lab-highlights" type="range" min="-100" max="100" step="2" value="0"></label>
               <label class="isp-lab-slider"><span>Gamma <output id="lab-gamma-val">1.00</output></span><input id="lab-gamma" type="range" min="0.55" max="1.45" step="0.05" value="1"></label>
-              <label class="isp-lab-slider"><span>亮度 <output id="lab-bright-val">0</output></span><input id="lab-bright" type="range" min="-60" max="60" step="2" value="0"></label>
+              <label class="isp-lab-slider"><span>亮度 <output id="lab-bright-val">0</output></span><input id="lab-bright" type="range" min="-60" max="60" step="1" value="0"></label>
               <label class="isp-lab-slider"><span>对比度 <output id="lab-contrast-val">1.00</output></span><input id="lab-contrast" type="range" min="0.5" max="1.8" step="0.05" value="1"></label>
               <label class="isp-lab-slider"><span>饱和度 <output id="lab-sat-val">1.00</output></span><input id="lab-sat" type="range" min="0" max="2" step="0.05" value="1"></label>
-              <label class="isp-lab-slider"><span>白平衡冷暖 <output id="lab-wb-val">0 中性</output></span><input id="lab-wb" type="range" min="-50" max="50" step="2" value="0"></label>
-              <label class="isp-lab-slider isp-lab-slider-wide"><span>锐度 USM（配合 2.5× 放大镜看刻度细节与过锐白边光晕） <output id="lab-sharp-val">0.00</output></span><input id="lab-sharp" type="range" min="0" max="2" step="0.05" value="0"></label>
+              <label class="isp-lab-slider"><span>白平衡冷暖 <output id="lab-wb-val">0 中性</output></span><input id="lab-wb" type="range" min="-50" max="50" step="1" value="0"></label>
+              <label class="isp-lab-slider"><span>2DNR 降噪 <output id="lab-denoise-val">0.00</output></span><input id="lab-denoise" type="range" min="0" max="1" step="0.05" value="0"></label>
+              <label class="isp-lab-slider"><span>锐度 USM <output id="lab-sharp-val">0.00</output></span><input id="lab-sharp" type="range" min="0" max="2" step="0.05" value="0"></label>
             </div>
             <div class="isp-curve-mini">
               <strong>实时响应曲线</strong>

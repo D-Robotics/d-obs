@@ -483,11 +483,23 @@ export function createIspPanel({key,$,element,button,openDialog,field,notify,get
         adjustment.restorationReadback?'已核对恢复':adjustment.after?'待取舍':'采集或验证未完成','status-tag'));
     card.append(title);
     const comparison=element('div','','comparison-images isp-pair');
-    for(const entry of learnerEntries(adjustment,['before','after'])) comparison.append(imageCard(entry,
-      numeric(entry.name==='before'?adjustment.beforeValue:adjustment.afterValue,adjustment.unit)));
+    for(const entry of learnerEntries(adjustment,['before','after'])) {
+      const valText=adjustment.kind==='multi'
+        ? (entry.name==='before'?'调前实拍':'联调后实拍')
+        : numeric(entry.name==='before'?adjustment.beforeValue:adjustment.afterValue,adjustment.unit);
+      comparison.append(imageCard(entry,valText));
+    }
     if(comparison.childElementCount) card.append(comparison);
-    if(adjustment.afterReadback) card.append(element('p','请求 '+numeric(adjustment.requested,adjustment.unit)+
-      ' · 独立回读 '+numeric(adjustment.beforeValue,adjustment.unit)+' → '+numeric(adjustment.afterValue,adjustment.unit),'isp-decision'));
+    if(adjustment.afterReadback) {
+      if(adjustment.kind==='multi') {
+        const vals=Object.entries(adjustment.afterValues??adjustment.appliedValues??{}).map(([k,v])=>`${k}=${v}`).join(' · ');
+        const deltaText=adjustment.metricsDelta?` · 均亮 ${adjustment.metricsDelta.meanLuma>=0?'+':''}${adjustment.metricsDelta.meanLuma} · 暗部 ${adjustment.metricsDelta.darkPct>=0?'+':''}${adjustment.metricsDelta.darkPct}% · 锐度 ${adjustment.metricsDelta.edgeSharpness>=0?'+':''}${adjustment.metricsDelta.edgeSharpness}`:'';
+        card.append(element('p','多参数独立回读：'+vals+deltaText,'isp-decision'));
+      } else {
+        card.append(element('p','请求 '+numeric(adjustment.requested,adjustment.unit)+
+          ' · 独立回读 '+numeric(adjustment.beforeValue,adjustment.unit)+' → '+numeric(adjustment.afterValue,adjustment.unit),'isp-decision'));
+      }
+    }
     const receipts=learnerEntries(adjustment,learnerReceipts);
     if(receipts.length) card.append(disclosure('learner-'+adjustment.number,'查看独立回读与哈希',receiptsList(receipts)));
     if(adjustment.goal) card.append(element('p','观察目标 · '+adjustment.goal,'isp-decision'));

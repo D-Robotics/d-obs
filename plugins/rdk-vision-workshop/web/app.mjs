@@ -8,7 +8,14 @@ import { createCapturePanel } from '/capture-panel.mjs';
 import { createPreflightPanel } from '/preflight-panel.mjs';
 import { createIspPanel } from '/isp-panel.mjs';
 import { renderIspDemo } from '/isp-demo.mjs';
-import { applyIspPipeline, createCompareStage, drawToneCurve } from '/image-compare.mjs';
+import { createCompareStage, drawToneCurve } from '/image-compare.mjs';
+import {
+  DEFAULT_ISP_PARAMS,
+  applyIspPipeline as runLinearIsp,
+  formatIspParamSummary,
+  normalizeIspParams,
+  solveAutoIsp,
+} from '/isp-engine.mjs';
 import { createBoardPanel } from '/board-panel.mjs';
 
 const $=id=>document.getElementById(id);
@@ -334,7 +341,7 @@ function renderEntryChoice() {
   $('entry-title').textContent=practiceReturnUrl?'ISP 图像调试实验室':
     stationActive===false?'当前页面不是活跃实验':
     stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
-  $('entry-summary').textContent=practiceReturnUrl?'可在 7 套典型 ISP 病灶与标板场景（或导入本地图）间自由切换，支持卷帘对比、2.5× 放大镜、实时直方图与 7 项 ISP 实时模拟，并与 AI 对话实时同步。':
+  $('entry-summary').textContent=practiceReturnUrl?'可在 7 套典型 ISP 病灶与标板场景（或导入本地图）间自由切换，支持 10 项线性 ISP 实时模拟、AI 自动诊断、卷帘对比、2.5× 放大镜与双向实时同步。':
     stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
     stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
     '本机已有另一份新建实验，可直接切换，或继续当前实验。';
@@ -1511,10 +1518,11 @@ if(practiceReturnUrl) {
   let sceneButtons=[];
   let practiceMode='lab'; // 'lab' | 'gamma'
 
-  // Live 7-parameter Canvas ISP Lab state (with USM sharpness & per-scene recommended cure)
+  // Live 10-parameter Linear-Light Canvas ISP Lab state (bit-exact with Node MCP engine + bidirectional sync)
   const labInputs={
-    exposureEv:$('lab-ev'),gamma:$('lab-gamma'),brightness:$('lab-bright'),
-    contrast:$('lab-contrast'),saturation:$('lab-sat'),wbShift:$('lab-wb'),
+    exposureEv:$('lab-ev'),shadows:$('lab-shadows'),highlights:$('lab-highlights'),
+    gamma:$('lab-gamma'),brightness:$('lab-bright'),contrast:$('lab-contrast'),
+    saturation:$('lab-sat'),wbShift:$('lab-wb'),denoise:$('lab-denoise'),
     sharpness:$('lab-sharp'),
   };
   const labCanvasBefore=document.createElement('canvas');
@@ -1523,50 +1531,92 @@ if(practiceReturnUrl) {
   let labOutputData=null;
   let labSceneLoadedId='';
   let labLoadSeq=0;
+  let suppressUiSync=false;
+  let uiSyncTimer=null;
 
-  const labParams=()=>({
+  const labParams=()=>normalizeIspParams({
     exposureEv:Number(labInputs.exposureEv.value),
+    shadows:Number(labInputs.shadows.value),
+    highlights:Number(labInputs.highlights.value),
     gamma:Number(labInputs.gamma.value),
     brightness:Number(labInputs.brightness.value),
     contrast:Number(labInputs.contrast.value),
     saturation:Number(labInputs.saturation.value),
     wbShift:Number(labInputs.wbShift.value),
+    denoise:Number(labInputs.denoise.value),
     sharpness:Number(labInputs.sharpness.value),
   });
-  const setLabParams=p=>{
-    labInputs.exposureEv.value=String(p.exposureEv??0);
-    labInputs.gamma.value=String(p.gamma??1);
-    labInputs.brightness.value=String(p.brightness??0);
-    labInputs.contrast.value=String(p.contrast??1);
-    labInputs.saturation.value=String(p.saturation??1);
-    labInputs.wbShift.value=String(p.wbShift??0);
-    labInputs.sharpness.value=String(p.sharpness??0);
+  const setLabParams=raw=>{
+    const p=normalizeIspParams(raw??{});
+    labInputs.exposureEv.value=String(p.exposureEv);
+    labInputs.shadows.value=String(p.shadows);
+    labInputs.highlights.value=String(p.highlights);
+    labInputs.gamma.value=String(p.gamma);
+    labInputs.brightness.value=String(p.brightness);
+    labInputs.contrast.value=String(p.contrast);
+    labInputs.saturation.value=String(p.saturation);
+    labInputs.wbShift.value=String(p.wbShift);
+    labInputs.denoise.value=String(p.denoise);
+    labInputs.sharpness.value=String(p.sharpness);
+  };
+  const updateUndoButton=canUndo=>{
+    const btn=$('practice-lab-undo');
+    if(btn) btn.disabled=!canUndo;
+  };
+  const pushPracticeUiState=(extra={})=>{
+    if(!key||suppressUiSync) return;
+    clearTimeout(uiSyncTimer);
+    uiSyncTimer=setTimeout(async()=>{
+      try {
+        const body={
+          source:'ui',
+          mode:practiceMode,
+          scene:currentScene.id,
+          ...(practiceMode==='gamma'?{gamma:Number(gamma.value)}:{params:labParams()}),
+          ...extra,
+        };
+        const res=await fetch('/practice/sync',{
+          method:'POST',
+          headers:{'Content-Type':'application/json','X-Workshop-Session':key},
+          body:JSON.stringify(body),
+        });
+        if(res.ok) {
+          const data=await res.json();
+          if(data?.practice) {
+            if(Number.isSafeInteger(data.practice.seq)) lastPracticeSeq=Math.max(lastPracticeSeq,data.practice.seq);
+            updateUndoButton(Boolean(data.practice.canUndo));
+          }
+        }
+      } catch {}
+    }, extra.customImageBase64?30:260);
   };
   const baseLabPresets=[
-    {label:'暗部救回',params:{exposureEv:0.7,gamma:0.70,brightness:4,contrast:1.10,saturation:1.10,wbShift:0,sharpness:0.35}},
-    {label:'去灰通透',params:{exposureEv:-0.1,gamma:1.20,brightness:-18,contrast:1.55,saturation:1.45,wbShift:-4,sharpness:0.50}},
-    {label:'冷色纠偏',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:-36,sharpness:0.25}},
-    {label:'细节锐化',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.15,saturation:1.25,wbShift:0,sharpness:1.10}},
-    {label:'过锐副作用',params:{exposureEv:0,gamma:1.00,brightness:0,contrast:1.20,saturation:1.30,wbShift:0,sharpness:2.00}},
+    {label:'暗部救回',params:{...DEFAULT_ISP_PARAMS,exposureEv:0.7,shadows:52,highlights:-25,gamma:0.72,brightness:2,contrast:1.10,saturation:1.12,denoise:0.30,sharpness:0.40}},
+    {label:'逆光 WDR',params:{...DEFAULT_ISP_PARAMS,exposureEv:-0.2,shadows:68,highlights:-75,gamma:0.80,contrast:1.10,saturation:1.12,denoise:0.20,sharpness:0.35}},
+    {label:'去灰通透',params:{...DEFAULT_ISP_PARAMS,exposureEv:-0.1,highlights:-10,gamma:1.20,brightness:-18,contrast:1.55,saturation:1.45,wbShift:-4,denoise:0.10,sharpness:0.50}},
+    {label:'冷色纠偏',params:{...DEFAULT_ISP_PARAMS,exposureEv:0.1,gamma:0.95,contrast:1.05,saturation:1.10,wbShift:-36,sharpness:0.25}},
+    {label:'细节锐化',params:{...DEFAULT_ISP_PARAMS,gamma:0.95,contrast:1.15,saturation:1.25,denoise:0.10,sharpness:1.10}},
+    {label:'过锐副作用',params:{...DEFAULT_ISP_PARAMS,gamma:1.00,contrast:1.20,saturation:1.30,sharpness:2.00}},
   ];
   let activeLabPresets=baseLabPresets;
   const syncLabPresets=p=>{
     const wrap=$('practice-lab-presets');
     for(const chip of wrap.querySelectorAll('button')) {
       const preset=activeLabPresets[Number(chip.dataset.presetIndex)];
-      const active=Boolean(preset)&&Object.entries(preset.params).every(([k,v])=>Math.abs((p[k]??0)-v)<1e-6);
+      const norm=preset?normalizeIspParams(preset.params):null;
+      const active=Boolean(norm)&&Object.entries(norm).every(([k,v])=>Math.abs((p[k]??0)-v)<1e-6);
       chip.className='button '+(active?'primary':'ghost');
       chip.setAttribute('aria-pressed',String(active));
     }
   };
   const renderLabPresetButtons=()=>{
     activeLabPresets=currentScene.recommendedLab
-      ? [{label:'本场景推荐调法',params:currentScene.recommendedLab},...baseLabPresets]
+      ? [{label:'本场景推荐调法',params:normalizeIspParams(currentScene.recommendedLab)},...baseLabPresets]
       : baseLabPresets;
     $('practice-lab-presets').replaceChildren(...activeLabPresets.map((preset,idx)=>{
       const chip=button(preset.label,()=>{
         setLabParams(preset.params);
-        renderLabFrame();
+        renderLabFrame(true);
       },'ghost');
       chip.dataset.presetIndex=String(idx);
       chip.setAttribute('aria-pressed','false');
@@ -1575,39 +1625,37 @@ if(practiceReturnUrl) {
     syncLabPresets(labParams());
   };
   const renderLabReadouts=p=>{
-    $('lab-ev-val').textContent=(p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+' EV';
+    $('lab-ev-val').textContent=(p.exposureEv>0?'+':'')+p.exposureEv.toFixed(2)+' EV';
+    $('lab-shadows-val').textContent=(p.shadows>0?'+':'')+String(p.shadows);
+    $('lab-highlights-val').textContent=(p.highlights>0?'+':'')+String(p.highlights);
     $('lab-gamma-val').textContent=p.gamma.toFixed(2);
     $('lab-bright-val').textContent=(p.brightness>0?'+':'')+String(p.brightness);
     $('lab-contrast-val').textContent=p.contrast.toFixed(2);
     $('lab-sat-val').textContent=p.saturation.toFixed(2);
     $('lab-wb-val').textContent=p.wbShift===0?'0 中性':(p.wbShift>0?'+'+p.wbShift+' 暖':String(p.wbShift)+' 冷');
+    $('lab-denoise-val').textContent=p.denoise.toFixed(2);
     $('lab-sharp-val').textContent=p.sharpness.toFixed(2);
     drawToneCurve($('practice-tone-curve'),p);
     syncLabPresets(p);
   };
-  const renderLabFrame=()=>{
+  const renderLabFrame=(syncMode=false)=>{
     const p=labParams();
     renderLabReadouts(p);
     if(!labSourceData||!labOutputData) return;
-    applyIspPipeline(labSourceData,labOutputData,p);
+    const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,p,4);
+    labOutputData.data.set(processed);
     labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
-    const summary=[];
-    if(p.exposureEv) summary.push((p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+'EV');
-    if(p.gamma!==1) summary.push('γ'+p.gamma.toFixed(2));
-    if(p.brightness) summary.push('亮'+(p.brightness>0?'+':'')+p.brightness);
-    if(p.contrast!==1) summary.push('对比'+p.contrast.toFixed(2));
-    if(p.saturation!==1) summary.push('饱和'+p.saturation.toFixed(2));
-    if(p.wbShift) summary.push('色温'+(p.wbShift>0?'+':'')+p.wbShift);
-    if(p.sharpness) summary.push('锐度'+p.sharpness.toFixed(2));
+    const summaryText=formatIspParamSummary(p);
     stage.setCanvases({
       beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
       beforeLabel:'基线 · 原始问题底图',
-      afterLabel:summary.length?'调优 · '+summary.join(' '):'调优 · 原始未调',
+      afterLabel:'调优 · '+summaryText,
       beforeMeta:currentScene.shortTitle,
-      afterMeta:'前端 7 参数实时像素模拟 · 不写板卡',
+      afterMeta:'线性 RGB 域 10 参数实时模拟 · 与对话同源',
     });
+    if(syncMode) pushPracticeUiState(syncMode==='drag'?{coalesce:true}:{});
   };
-  const loadLabImageUrl=(src,id)=>{
+  const loadLabImageUrl=(src,id,onLoaded)=>{
     const seq=++labLoadSeq;
     const img=new Image();
     img.onload=()=>{
@@ -1623,19 +1671,20 @@ if(practiceReturnUrl) {
       labSourceData=bctx.getImageData(0,0,w,h);
       labOutputData=bctx.createImageData(w,h);
       labSceneLoadedId=id;
-      if(practiceMode==='lab') renderLabFrame();
+      if(practiceMode==='lab') renderLabFrame(false);
+      if(onLoaded) onLoaded();
     };
     img.src=src;
   };
   const loadLabBase=scene=>loadLabImageUrl(scene.prefix+'gamma-20.'+scene.ext,scene.id);
   let customObjectUrl=null;
-  const selectCustomImage=(src,label,goalText='')=>{
+  const selectCustomImage=(src,label,goalText='',uploadToBackend=false)=>{
     currentScene={
-      id:'custom',title:label||'本地图片 · 7 参数 ISP 实验室',shortTitle:label||'本地图片',
-      source:'local_image_7param_browser_sim',badge:'本地图片 · 7 参数实时调优',
-      diagnosis:goalText?'当前调优目标：'+goalText:'已载入本地图片，可自由调节 7 项 ISP 参数、拖拽卷帘、开 2.5× 放大镜并导出调优成图。',
-      description:'本地图片在浏览器端实时处理，不上传云端、不写板卡。',
-      recommendedNote:'提示：可结合底部直方图的高光裁切（>248）、暗部（<16）与边缘锐度读数微调，满意后点「下载调优图」。',
+      id:'custom',title:label||'本地图片 · 10 参数线性 ISP 实验室',shortTitle:label||'本地图片',
+      source:'local_image_10param_browser_sim',badge:'本地图片 · 双向实时联动',
+      diagnosis:goalText?'当前调优目标：'+goalText:'已载入本地图片，可点「AI 自动诊断调优」或直接在左侧 Studio 对话里让 AI 帮你调这张图。',
+      description:'本地图片采用纯 JS 线性 RGB 域 10 参数实时处理，不上传云端、不写板卡。',
+      recommendedNote:'提示：上传后可在左侧对话直接说「帮我自动优化右边这张图」或「暗部再提一点、别过曝」。',
       placeholder:'记录本张本地图片的 ISP 调优目标与最终参数取舍。',
       captureSummary:label||'本地导入图片',
       ext:'jpg',prefix:'',
@@ -1652,11 +1701,41 @@ if(practiceReturnUrl) {
     for(const btn of sceneButtons) {btn.className='button ghost';btn.setAttribute('aria-pressed','false');}
     renderLabPresetButtons();
     setPracticeMode('lab');
-    loadLabImageUrl(src,'custom:'+Date.now());
+    loadLabImageUrl(src,'custom:'+Date.now(),()=>{
+      if(uploadToBackend) {
+        try {
+          const dataUrl=labCanvasBefore.toDataURL('image/jpeg',0.88);
+          const b64=dataUrl.split(',')[1];
+          if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:'image/jpeg',customImageLabel:label});
+        } catch {}
+      }
+    });
   };
 
   renderLabPresetButtons();
-  $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame();};
+  $('practice-lab-auto').onclick=()=>{
+    if(!labSourceData) return;
+    const solved=solveAutoIsp(labSourceData.data,labSourceData.width,labSourceData.height,'',4);
+    setLabParams(solved.params);
+    renderLabFrame(true);
+    const msg=[
+      `AI 自动诊断（${solved.iterations} 轮闭环）：${solved.diagnosedDefects.join('；')}`,
+      ...(solved.refinements.length?[`二轮校验：${solved.refinements.join('；')}`]:[]),
+    ].join(' · ');
+    $('practice-diagnosis').hidden=false;
+    $('practice-diagnosis').textContent=msg;
+    notify('已完成 2-Pass AI 自动诊断并应用 10 项线性 ISP 参数。');
+  };
+  $('practice-lab-undo').onclick=async()=>{
+    if(!key) return;
+    try {
+      const res=await fetch('/practice/undo',{method:'POST',headers:{'X-Workshop-Session':key}});
+      if(!res.ok) { notify('当前没有可撤销的上一版参数。'); return; }
+      const data=await res.json();
+      if(data?.practice) void applyRemotePractice(data.practice);
+    } catch { notify('撤销失败，请稍后重试。'); }
+  };
+  $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame(true);};
   $('practice-upload-btn').onclick=()=>$('practice-upload').click();
   $('practice-upload').onchange=event=>{
     const file=event.target.files?.[0];
@@ -1664,7 +1743,8 @@ if(practiceReturnUrl) {
     if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
     customObjectUrl=URL.createObjectURL(file);
     setLabParams({});
-    selectCustomImage(customObjectUrl,'本地图片 · '+file.name);
+    selectCustomImage(customObjectUrl,'本地图片 · '+file.name,'',true);
+    notify('已载入本地图并同步到工作台，现在可在左侧 Studio 对话直接让 AI 帮你调这张图。');
     event.target.value='';
   };
   $('practice-download-tuned').onclick=()=>{
@@ -1672,10 +1752,10 @@ if(practiceReturnUrl) {
     labCanvasAfter.toBlob(blob=>{
       if(!blob) return;
       download(blob,'ISP-调优成图-'+currentScene.id+'.jpg');
-      notify('已下载当前 7 参数调优成图。');
+      notify('已下载当前 10 参数线性 ISP 调优成图。');
     },'image/jpeg',0.92);
   };
-  for(const input of Object.values(labInputs)) input.oninput=renderLabFrame;
+  for(const input of Object.values(labInputs)) input.oninput=()=>renderLabFrame('drag');
 
   const setPracticeMode=nextMode=>{
     practiceMode=nextMode==='lab'?'lab':'gamma';
@@ -1772,7 +1852,7 @@ if(practiceReturnUrl) {
     renderLabPresetButtons();
     try {note.value=localStorage.getItem(draftKeyFor(scene.id))??'';} catch {note.value='';}
     loadLabBase(scene);
-    if(practiceMode==='lab') renderLabFrame();
+    if(practiceMode==='lab') renderLabFrame(resetToRecommended);
     else updateGamma();
   };
   gamma.oninput=updateGamma;
@@ -1806,36 +1886,43 @@ if(practiceReturnUrl) {
   async function applyRemotePractice(payload) {
     if(!payload||!Number.isSafeInteger(payload.seq)||payload.seq<=lastPracticeSeq) return;
     lastPracticeSeq=payload.seq;
-    if(payload.hasCustomImage) {
-      try {
-        const res=await fetch('/practice/custom-image?seq='+payload.seq,{headers:{'X-Workshop-Session':key}});
-        if(res.ok) {
-          const blob=await res.blob();
-          if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
-          customObjectUrl=URL.createObjectURL(blob);
-          setLabParams(payload.params??{});
-          selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'');
-          notify('已实时同步 AI 对话调参（本地图片）。');
-          return;
-        }
-      } catch {}
+    updateUndoButton(Boolean(payload.canUndo));
+    if(payload.source==='ui') return;
+    suppressUiSync=true;
+    try {
+      if(payload.hasCustomImage) {
+        try {
+          const res=await fetch('/practice/custom-image?seq='+payload.seq,{headers:{'X-Workshop-Session':key}});
+          if(res.ok) {
+            const blob=await res.blob();
+            if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
+            customObjectUrl=URL.createObjectURL(blob);
+            setLabParams(payload.params??{});
+            selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'',false);
+            notify(payload.source==='undo'?'已撤销到上一版本地图 ISP 参数。':'已实时同步 AI 对话调参（本地图片）。');
+            return;
+          }
+        } catch {}
+      }
+      const target=payload.scene?scenes.find(s=>s.id===payload.scene):null;
+      if(target) selectScene(target,false);
+      if(payload.mode==='gamma'&&Number.isFinite(payload.gamma)) {
+        gamma.value=payload.gamma.toFixed(2);
+        setPracticeMode('gamma');
+        updateGamma();
+      } else {
+        setLabParams(payload.params??{});
+        setPracticeMode('lab');
+        renderLabFrame(false);
+      }
+      if(payload.goal) {
+        $('practice-diagnosis').hidden=false;
+        $('practice-diagnosis').textContent='AI 对话调优目标：'+payload.goal+(target?.diagnosis?' · '+target.diagnosis:'');
+      }
+      notify(payload.source==='undo'?'已撤销到上一版 ISP 参数。':'已实时同步 AI 对话 ISP 参数。');
+    } finally {
+      suppressUiSync=false;
     }
-    const target=payload.scene?scenes.find(s=>s.id===payload.scene):null;
-    if(target) selectScene(target,false);
-    if(payload.mode==='gamma'&&Number.isFinite(payload.gamma)) {
-      gamma.value=payload.gamma.toFixed(2);
-      setPracticeMode('gamma');
-      updateGamma();
-    } else {
-      setLabParams(payload.params??{});
-      setPracticeMode('lab');
-      renderLabFrame();
-    }
-    if(payload.goal) {
-      $('practice-diagnosis').hidden=false;
-      $('practice-diagnosis').textContent='AI 对话调优目标：'+payload.goal+(target?.diagnosis?' · '+target.diagnosis:'');
-    }
-    notify('已实时同步 AI 对话 ISP 参数。');
   }
   async function connectPracticeEvents() {
     if(!key) return;
