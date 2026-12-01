@@ -224,7 +224,7 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   },
   'GET /api/ops/observability/events/:eventId': {
     tenantAccessible: false,
-    group: '运行链路', description: '按 UUID eventId 读取运维事件详情、低敏上下文和关联运行信息。',
+    group: '运行链路', description: '按 UUID eventId 读取运维事件详情、低敏上下文和关联运行信息；工具调用失败事件附 toolInvocation（同一调用的链路判定：是否实际执行、是否执行前被拦截、上报分类是否误判）。解释报错原因时以 toolInvocation 为准。',
   },
   'GET /api/ops/observability/objects': {
     tenantAccessible: false,

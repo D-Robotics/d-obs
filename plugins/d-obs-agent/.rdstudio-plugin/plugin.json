@@ -1,0 +1,12 @@
+{
+  "name": "d-obs-agent",
+  "displayName": "可观测平台查询助手",
+  "version": "0.1.1",
+  "description": "通过中文对话查询 d-obs 的指标、日志、链路、告警、设备与模型池。复用平台 AI 助手和现有身份权限，业务数据只读。",
+  "author": { "name": "D-Robotics" },
+  "category": "development",
+  "tags": ["observability", "d-obs", "查询", "日志", "模型池"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.studio.json",
+  "defaultEnabled": false
+}

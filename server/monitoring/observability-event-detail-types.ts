@@ -1,4 +1,5 @@
 import type { StudioDeploymentEnvironment } from '../../shared/studio-observability.js';
+import type { OpsEventToolInvocation } from './observability-event-tool-invocation.js';
 
 export interface OpsEventContextSummary {
   user: { displayName: string | null; ref: string } | null;
@@ -24,6 +25,8 @@ export interface OpsEventDetail {
     environment: StudioDeploymentEnvironment | null;
   };
   context: OpsEventContextSummary;
+  /** Execution fact of the same tool call for agent-tool/tool_call error events. */
+  toolInvocation?: OpsEventToolInvocation | null;
   run: {
     ref: string;
     outcome: string;

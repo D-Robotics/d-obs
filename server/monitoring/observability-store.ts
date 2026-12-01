@@ -11,6 +11,7 @@ import {
   sanitizeOpsSummary,
 } from './ops-event-store.js';
 import { validTenantId } from './tenant-store.js';
+import { isToolCallFailureEvent, loadOpsEventToolInvocation } from './observability-event-tool-invocation.js';
 import { loadAlertConfig } from './alert-config.js';
 import { resolveAlertRuleObjectTarget } from './observability-object-registry.js';
 import os from 'node:os';
@@ -1629,6 +1630,23 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
   const context = eventContextFromRow(
     hasJoinedRun ? row : { ...row, context_run_id: null },
   );
+  const eventMetadata = safeMetadata(row.metadata);
+  // Only correlate spans of a run that passed the scoped run join above.
+  const toolInvocation =
+    hasJoinedRun &&
+    isToolCallFailureEvent({
+      component: row.component,
+      eventCode: row.event_code,
+      outcome: row.outcome,
+    })
+      ? await loadOpsEventToolInvocation(p, {
+          runId: String(row.context_run_id ?? ''),
+          toolName: String(eventMetadata.tool_name ?? ''),
+          recordedCategory:
+            typeof eventMetadata.failure_category === 'string' ? eventMetadata.failure_category : null,
+          occurredAt: iso(row.occurred_at),
+        })
+      : null;
   return {
     event: {
       id: text(row.id, 64),
@@ -1638,10 +1656,11 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
       outcome: text(row.outcome, 32),
       severity: text(row.severity_hint, 24),
       summary: text(row.safe_summary, 500),
-      metadata: safeMetadata(row.metadata),
+      metadata: eventMetadata,
       environment: normalizeEventEnvironment(row.event_environment),
     },
     context,
+    toolInvocation,
     run: runRef && hasJoinedRun
       ? {
           ref: runRef,

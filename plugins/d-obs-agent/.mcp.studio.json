@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "d-obs-agent": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["mcp/bridge.mjs"],
+      "requestTimeoutMs": 270000,
+      "permissions": {
+        "default": "deny",
+        "tools": {
+          "dobs_status": "readonly",
+          "dobs_ask": "readonly",
+          "dobs_capabilities": "readonly",
+          "dobs_query": "readonly",
+          "dobs_tasks": "readonly"
+        }
+      }
+    }
+  }
+}
