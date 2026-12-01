@@ -1688,7 +1688,7 @@ if(practiceReturnUrl) {
     $('practice-lab-controls').hidden=!isLab;
     $('practice-mode-tag').textContent=isLab?'前端 7 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
     if(isLab) {
-      if(labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
+      if(currentScene.id!=='custom'&&labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
       else renderLabFrame();
     } else {
       updateGamma();
