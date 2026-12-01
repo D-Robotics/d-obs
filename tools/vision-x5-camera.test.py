@@ -478,6 +478,36 @@ class CameraTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid_gain_quantization_policy'):
             native.validate_config({**self.config, 'analogGainQuantization': {'log2Steps': 0, 'evidenceRef': 'q5'}})
 
+    def test_auto_locked_controls_and_line_period_validation(self):
+        import ctypes
+        period = ctypes.c_float(1 / 81000).value * 1e6
+        snapped_exp = ctypes.c_float(ctypes.c_float(period / 1e6).value * 1000).value * 1e6
+        snapped_gain = ctypes.c_float(2.0 ** (51 / 32.0)).value
+        snapped_awb = ctypes.c_float(1638 / 1024.0).value
+        controls = {
+            'autoExposure': {'value': True, 'writable': True, 'active': True},
+            'exposureUs': {'value': snapped_exp, 'min': 98.0, 'max': 31000.0, 'writable': False, 'active': False, 'nativePrecision': 'seconds-float32-us', 'nativeLinePeriodUs': period},
+            'gain': {'value': 1.0, 'min': 1.0, 'max': 250.6, 'writable': False, 'active': False, 'nativePrecision': 'float32', 'nativeLog2GainSteps': 32},
+            'autoWhiteBalance': {'value': True, 'writable': True, 'active': True},
+            'blueGain': {'value': 2.5, 'min': 1.0, 'max': 3.996, 'writable': False, 'active': False, 'nativePrecision': 'float32', 'nativeFixedScale': 1024},
+            'autoColorProcessing': {'value': True, 'writable': True, 'active': True},
+            'brightness': {'value': 0.0, 'min': -127.0, 'max': 127.0, 'writable': False, 'active': False, 'nativeName': 'hbn_isp_cproc_attr_t.manual_attr.bright'},
+        }
+        with self.assertRaisesRegex(ValueError, 'manual_isp_control_inactive'):
+            self.camera.validate_values({'gain': snapped_gain}, controls)
+        with self.assertRaisesRegex(ValueError, 'manual_isp_control_inactive'):
+            self.camera.validate_values({'brightness': 15.0}, controls)
+        with self.assertRaisesRegex(ValueError, 'isp_control_float32_required'):
+            self.camera.validate_values({'autoExposure': False, 'exposureUs': ctypes.c_float(0.012345).value * 1e6}, controls)
+        self.camera.validate_values({
+            'autoExposure': False, 'exposureUs': snapped_exp, 'gain': snapped_gain,
+            'autoWhiteBalance': False, 'blueGain': snapped_awb,
+            'autoColorProcessing': False, 'brightness': 15.0,
+        }, controls)
+        unqualified = {**controls, 'gain': {**controls['gain'], 'qualificationRequired': 'exposure_mode_readback_unavailable_in_public_sdk_docs'}}
+        with self.assertRaisesRegex(ValueError, 'unsupported_isp_control'):
+            self.camera.validate_values({'autoExposure': False, 'gain': snapped_gain}, unqualified)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

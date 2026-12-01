@@ -4,7 +4,7 @@ import { quantizeVisionNumericValue, type VisionNumericPrecision } from './visio
 
 export const VISION_DEVICE_OPERATIONS = ['probe', 'pipeline_validate', 'bringup', 'capture_raw', 'process_raw', 'apply_tuning', 'preview_start', 'preview_stop', 'preview_frame', 'capture_frame', 'controls_get', 'controls_set', 'restore_tuning', 'tuning_get', 'tuning_load', 'tuning_export', 'calibration_apply'] as const;
 export type VisionDeviceOperation = typeof VISION_DEVICE_OPERATIONS[number];
-export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision; nativeFixedScale?: number; nativeLog2GainSteps?: number } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string };
+export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; qualificationRequired?: string; boundsSource?: 'operator-policy'; evidenceRef?: string } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string; qualificationRequired?: string };
 export type VisionCameraControls = Record<string, VisionCameraControl>;
 const CONTROL_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const unsafeControl = (): never => { throw new VisionWorkshopError('vision_camera_controls_invalid', 'Camera controls must contain actual bounded values and supported ranges', 502); };
@@ -15,8 +15,15 @@ export function validateVisionCameraControls(input: unknown): VisionCameraContro
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
     if (!CONTROL_KEY.test(key) || ['constructor', 'prototype', '__proto__'].includes(key) || !value || typeof value !== 'object' || Array.isArray(value)) unsafeControl();
     const row = value as Record<string, unknown>;
-    if (Object.keys(row).some(field => !['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit', 'nativePrecision', 'nativeFixedScale', 'nativeLog2GainSteps'].includes(field)) || typeof row.writable !== 'boolean' || row.active !== undefined && typeof row.active !== 'boolean') unsafeControl();
+    if (Object.keys(row).some(field => !['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit', 'nativePrecision', 'nativeLinePeriodUs', 'nativeFixedScale', 'nativeLog2GainSteps', 'qualificationRequired', 'boundsSource', 'evidenceRef'].includes(field)) || typeof row.writable !== 'boolean' || row.active !== undefined && typeof row.active !== 'boolean') unsafeControl();
+    if (row.boundsSource !== undefined || row.evidenceRef !== undefined) {
+      if (typeof row.value !== 'number' || row.boundsSource !== 'operator-policy' ||
+          typeof row.evidenceRef !== 'string' || !row.evidenceRef.trim() ||
+          row.evidenceRef.length > 300 || /[\x00-\x1f\x7f]/.test(row.evidenceRef)) unsafeControl();
+    }
+    if (row.qualificationRequired !== undefined && (row.writable !== false || typeof row.qualificationRequired !== 'string' || !/^[a-z][a-z0-9_]{0,159}$/.test(row.qualificationRequired))) unsafeControl();
     if (row.nativePrecision !== undefined && (typeof row.value === 'boolean' || !['float32', 'seconds-float32-us'].includes(row.nativePrecision as string))) unsafeControl();
+    if (row.nativeLinePeriodUs !== undefined && (row.nativePrecision !== 'seconds-float32-us' || typeof row.nativeLinePeriodUs !== 'number' || !Number.isFinite(row.nativeLinePeriodUs) || row.nativeLinePeriodUs <= 0 || row.nativeLinePeriodUs > (row.max as number))) unsafeControl();
     if (row.nativeFixedScale !== undefined && (row.nativePrecision !== 'float32' || typeof row.nativeFixedScale !== 'number' || !Number.isSafeInteger(row.nativeFixedScale) || row.nativeFixedScale < 1 || row.nativeFixedScale > 65536)) unsafeControl();
     if (row.nativeLog2GainSteps !== undefined && (row.nativePrecision !== 'float32' || typeof row.nativeLog2GainSteps !== 'number' || !Number.isSafeInteger(row.nativeLog2GainSteps) || row.nativeLog2GainSteps < 1 || row.nativeLog2GainSteps > 1024 || typeof row.min !== 'number' || row.min <= 0)) unsafeControl();
     if (row.nativeFixedScale !== undefined && row.nativeLog2GainSteps !== undefined) unsafeControl();
@@ -38,7 +45,15 @@ export function validateVisionControlValues(input: unknown, controls?: VisionCam
     const fallback = control?.nativeName === 'hbn_isp_cproc_attr_t.manual_attr.' + (key === 'brightness' ? 'bright' : key)
       && ['brightness', 'contrast', 'saturation', 'hue'].includes(key) ? 'float32' : undefined;
     let value = typeof requested === 'number' ? quantizeVisionNumericValue(requested, precision ?? fallback) : requested;
-    if (typeof requested === 'number' && control && 'nativeFixedScale' in control && control.nativeFixedScale !== undefined) {
+    if (typeof requested === 'number' && control && 'nativeLinePeriodUs' in control && control.nativeLinePeriodUs !== undefined) {
+      const period = control.nativeLinePeriodUs;
+      const lineSec = Math.fround(period / 1e6);
+      const lines = Math.round(requested / period);
+      let snapped = Math.fround(lineSec * lines) * 1e6;
+      if (requested <= control.max && snapped > control.max) snapped = Math.fround(lineSec * (lines - 1)) * 1e6;
+      if (requested >= control.min && snapped < control.min) snapped = Math.fround(lineSec * (lines + 1)) * 1e6;
+      value = snapped;
+    } else if (typeof requested === 'number' && control && 'nativeFixedScale' in control && control.nativeFixedScale !== undefined) {
       const scale = control.nativeFixedScale;
       const idx = Math.round(requested * scale);
       let snapped = Math.fround(idx / scale);
@@ -56,10 +71,22 @@ export function validateVisionControlValues(input: unknown, controls?: VisionCam
     if (!CONTROL_KEY.test(key) || ['constructor', 'prototype', '__proto__'].includes(key) || !(typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value))) throw new VisionWorkshopError('vision_camera_controls_request_invalid', 'Supply supported finite camera control values');
     if (controls) {
       const control = controls[key];
-      if (!control?.writable || typeof control.value !== typeof value) throw new VisionWorkshopError('vision_camera_control_unavailable', 'Camera control is unsupported or read-only: ' + key, 409);
+      const automaticSwitch =
+        key === 'exposureUs' || key === 'gain' ? 'autoExposure'
+        : key === 'whiteBalanceTemperature' || key === 'redGain' || key === 'blueGain' ? 'autoWhiteBalance'
+        : key === 'brightness' || key === 'contrast' || key === 'saturation' || key === 'hue' ? 'autoColorProcessing'
+        : undefined;
+      const autoSwitchControl = automaticSwitch ? controls[automaticSwitch] : undefined;
+      const unlockedInRequest = Boolean(automaticSwitch && (input as Record<string, unknown>)[automaticSwitch] === false && autoSwitchControl?.writable);
+      const lockedOnlyByAutoMode = Boolean(
+        typeof value === 'number' && control && typeof control.value === 'number'
+        && !control.qualificationRequired
+        && control.active === false
+        && autoSwitchControl?.writable && autoSwitchControl.value === true
+      );
+      if (!control || typeof control.value !== typeof value || (!control.writable && !lockedOnlyByAutoMode)) throw new VisionWorkshopError('vision_camera_control_unavailable', 'Camera control is unsupported or read-only: ' + key, 409);
       if (typeof requested === 'number' && 'min' in control && (requested < control.min || requested > control.max)) throw new VisionWorkshopError('vision_camera_control_out_of_range', 'Camera control is outside its supported range or step: ' + key, 409);
-      const automaticSwitch = key === 'exposureUs' ? 'autoExposure' : key === 'whiteBalanceTemperature' ? 'autoWhiteBalance' : undefined;
-      if (typeof value === 'number' && control.active === false && !(automaticSwitch && (input as Record<string, unknown>)[automaticSwitch] === false && controls[automaticSwitch]?.writable)) throw new VisionWorkshopError('vision_camera_control_inactive', 'Disable the corresponding automatic mode before changing this control: ' + key, 409);
+      if (typeof value === 'number' && control.active === false && !unlockedInRequest) throw new VisionWorkshopError('vision_camera_control_inactive', automaticSwitch ? `Disable the corresponding automatic mode (${automaticSwitch}=false) before changing this control: ${key}` : 'Disable the corresponding automatic mode before changing this control: ' + key, 409);
       if (typeof value === 'number' && 'min' in control && (value < control.min || value > control.max || control.step !== undefined && Math.abs((value - control.min) / control.step - Math.round((value - control.min) / control.step)) > 1e-6)) throw new VisionWorkshopError('vision_camera_control_out_of_range', 'Camera control is outside its supported range or step: ' + key, 409);
     }
     values[key] = value as number | boolean;
@@ -151,9 +178,11 @@ export class VisionDeviceRegistry {
     try {
       const jobId = randomUUID();
       let requestedControls: Record<string, number | boolean> | undefined;
+      let rawControlValues: Record<string, unknown> | undefined;
       if (operation === 'controls_set') {
         if (!adapter.profile.operations.includes('controls_get')) throw new VisionWorkshopError('vision_camera_control_unavailable', 'Read supported camera controls before setting values', 409);
         const before = await adapter.execute('controls_get', { ...context, jobId: randomUUID() }, {});
+        rawControlValues = inputs.values && typeof inputs.values === 'object' && !Array.isArray(inputs.values) ? inputs.values as Record<string, unknown> : undefined;
         requestedControls = validateVisionControlValues(inputs.values, validateVisionCameraControls(before.controls));
         inputs = { values: requestedControls };
       }
@@ -161,9 +190,21 @@ export class VisionDeviceRegistry {
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw new VisionWorkshopError('vision_device_invalid_result', 'Device adapter returned an invalid result', 502);
       if (operation === 'controls_get' || operation === 'controls_set') {
         result.controls = validateVisionCameraControls(result.controls);
-        if (requestedControls) for (const [key, expected] of Object.entries(requestedControls)) {
-          const actual = (result.controls as VisionCameraControls)[key];
-          if (!actual || typeof actual.value !== typeof expected || (typeof expected === 'boolean' ? actual.value !== expected : typeof actual.value !== 'number' || actual.active === false || Math.abs(actual.value - expected) > Math.max(1e-8, 'step' in actual ? (actual.step ?? 0) / 2 : 0))) throw new VisionWorkshopError('vision_camera_control_readback_mismatch', 'Camera control readback does not match requested value: ' + key, 502);
+        if (requestedControls) {
+          for (const [key, expected] of Object.entries(requestedControls)) {
+            const actual = (result.controls as VisionCameraControls)[key];
+            if (!actual || typeof actual.value !== typeof expected || (typeof expected === 'boolean' ? actual.value !== expected : typeof actual.value !== 'number' || actual.active === false || Math.abs(actual.value - expected) > Math.max(1e-8, 'step' in actual ? (actual.step ?? 0) / 2 : 0))) throw new VisionWorkshopError('vision_camera_control_readback_mismatch', 'Camera control readback does not match requested value: ' + key, 502);
+          }
+          if (rawControlValues) {
+            const quantized: Record<string, { requested: number; applied: number }> = {};
+            for (const [key, applied] of Object.entries(requestedControls)) {
+              const requested = rawControlValues[key];
+              if (typeof requested === 'number' && typeof applied === 'number' && requested !== applied) {
+                quantized[key] = { requested, applied };
+              }
+            }
+            if (Object.keys(quantized).length) result.quantized = quantized;
+          }
         }
       }
       if (operation === 'preview_start' && (result.running !== true || ![result.width, result.height].every(value => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 16384) || result.fps !== undefined && (typeof result.fps !== 'number' || !Number.isFinite(result.fps) || result.fps <= 0 || result.fps > 1000))) throw new VisionWorkshopError('vision_device_invalid_receipt', 'Preview start requires actual dimensions and running state', 502);

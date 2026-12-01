@@ -124,6 +124,9 @@ class NativeBackend:
                 self.lib.x5w_awb_limits_set.restype = ctypes.c_int
                 self.lib.x5w_control_quantize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_double, ctypes.POINTER(ctypes.c_double)]
                 self.lib.x5w_control_quantize.restype = ctypes.c_int
+                if hasattr(self.lib, 'x5w_exposure_line_period_us'):
+                    self.lib.x5w_exposure_line_period_us.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double)]
+                    self.lib.x5w_exposure_line_period_us.restype = ctypes.c_int
                 self.lib.x5w_replay_cleanup.argtypes = [ctypes.c_void_p]
                 self.lib.x5w_replay_cleanup.restype = ctypes.c_int
                 self.lib.x5w_replay.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 5 + [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(FrameInfo)]
@@ -205,6 +208,12 @@ class NativeBackend:
                 row.update(min=low.value, max=high.value)
                 if self.abi == 2 and key in (1, 2, 4, 5):
                     row['nativePrecision'] = 'seconds-float32-us' if key == 1 else 'float32'
+                    if key == 1 and hasattr(self.lib, 'x5w_exposure_line_period_us'):
+                        period = ctypes.c_double()
+                        if self.lib.x5w_exposure_line_period_us(self.ctx, ctypes.byref(period)) == 0:
+                            if not math.isfinite(period.value) or period.value <= 0:
+                                raise NativeError('isp_invalid_descriptor')
+                            row['nativeLinePeriodUs'] = period.value
                     if key == 2 and self.config.get('analogGainQuantization'):
                         row['nativeLog2GainSteps'] = self.config['analogGainQuantization']['log2Steps']
                     if key in (4, 5):
@@ -450,12 +459,21 @@ class Camera:
                 raise ValueError("complete_isp_snapshot_required")
         for key, value in values.items():
             row = controls[key]
-            if not row["writable"] or type(value) is bool and type(row["value"]) is not bool or type(value) is not bool and (type(value) not in (int, float) or type(row["value"]) is bool or not math.isfinite(value)):
+            switch = "autoExposure" if key in ("exposureUs", "gain") else "autoWhiteBalance" if key in ("redGain", "blueGain") else "autoColorProcessing" if key in ("brightness", "contrast", "saturation", "hue") else None
+            auto_row = controls.get(switch) if switch else None
+            locked_only_by_auto = bool(
+                switch and type(row["value"]) is not bool and not row.get("qualificationRequired")
+                and row.get("active") is False and auto_row and auto_row.get("writable") and auto_row.get("value") is True
+            )
+            if (not row["writable"] and not locked_only_by_auto) or type(value) is bool and type(row["value"]) is not bool or type(value) is not bool and (type(value) not in (int, float) or type(row["value"]) is bool or not math.isfinite(value)):
                 raise ValueError("unsupported_isp_control")
             if type(value) is not bool:
                 precision=row.get('nativePrecision')
                 quantized=ctypes.c_float(value/1e6).value*1e6 if precision=='seconds-float32-us' else ctypes.c_float(value).value if precision=='float32' or row.get("nativeName", "").startswith("hbn_isp_cproc_attr_t.manual_attr.") else value
-                if precision == 'float32' and row.get('nativeFixedScale'):
+                if precision == 'seconds-float32-us' and row.get('nativeLinePeriodUs'):
+                    period = row['nativeLinePeriodUs']
+                    quantized = ctypes.c_float(ctypes.c_float(period/1e6).value * math.floor(value/period + .5)).value * 1e6
+                elif precision == 'float32' and row.get('nativeFixedScale'):
                     scale = row['nativeFixedScale']
                     quantized = ctypes.c_float(math.floor(value * scale + .5) / scale).value
                 elif precision == 'float32' and row.get('nativeLog2GainSteps'):
@@ -465,7 +483,6 @@ class Camera:
                     quantized = ctypes.c_float(math.pow(2.0, math.floor(math.log2(value) * steps + .5) / steps)).value
                 if quantized != value:
                     raise ValueError("isp_control_float32_required")
-                switch = "autoExposure" if key in ("exposureUs", "gain") else "autoWhiteBalance" if key in ("redGain", "blueGain") else None
                 if not row.get("active", True) and not (switch and (values.get(switch) is False or complete and values.get(switch) is True)):
                     raise ValueError("manual_isp_control_inactive")
                 if not row["min"] <= value <= row["max"] or row.get("step", 0) > 0 and abs((value - row["min"]) / row["step"] - round((value - row["min"]) / row["step"])) > 1e-5:

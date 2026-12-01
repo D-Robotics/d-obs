@@ -74,7 +74,11 @@ export function checkedLearnerValue(option, expected, requested) {
   }
   let normalized;
   if(Number.isFinite(linePeriod)&&linePeriod>0) {
-    normalized=Math.fround(Math.fround(linePeriod/1e6)*Math.round(requested/linePeriod))*1e6;
+    const lineSec=Math.fround(linePeriod/1e6);
+    const lines=Math.round(requested/linePeriod);
+    normalized=Math.fround(lineSec*lines)*1e6;
+    if(normalized>max) normalized=Math.fround(lineSec*(lines-1))*1e6;
+    if(normalized<min) normalized=Math.fround(lineSec*(lines+1))*1e6;
   } else if(Number.isSafeInteger(fixedScale)&&fixedScale>=1) {
     const idx=Math.round(requested*fixedScale);
     normalized=Math.fround(idx/fixedScale);

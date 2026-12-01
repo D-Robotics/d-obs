@@ -83,3 +83,53 @@ test('fixed-scale AWB gains and log2-stepped analog gain quantize idempotently w
     blueGain: { value: 1, min: 1, max: 4, writable: true, nativePrecision: 'float32', nativeFixedScale: 1024, nativeLog2GainSteps: 32 },
   }), { code: 'vision_camera_controls_invalid' });
 });
+
+test('actual SDK line period quantizes idempotently within bounds and accepts live X5 descriptor fields', () => {
+  const period = 12.345679351710714;
+  const controls = validateVisionCameraControls({
+    autoExposure: { value: true, writable: true, active: true },
+    exposureUs: { value: 30000.001192092896, min: 98.76543481368572, max: 30000.001192092896, writable: false, active: false, nativePrecision: 'seconds-float32-us', nativeLinePeriodUs: period },
+    gain: { value: 1, min: 1, max: 250.5144500732422, writable: false, active: false, nativePrecision: 'float32', nativeLog2GainSteps: 32 },
+    autoWhiteBalance: { value: true, writable: true, active: true },
+    redGain: { value: 1.8, min: 1, max: 3.995999813079834, writable: false, active: false, nativePrecision: 'float32', boundsSource: 'operator-policy', evidenceRef: 'libvpf', nativeFixedScale: 1024 },
+    blueGain: { value: 2.5, min: 1, max: 3.995999813079834, writable: false, active: false, nativePrecision: 'float32', boundsSource: 'operator-policy', evidenceRef: 'libvpf', nativeFixedScale: 1024 },
+    autoColorProcessing: { value: true, writable: true, active: true },
+    brightness: { value: 0, min: -127, max: 127, writable: false, active: false, nativeName: 'hbn_isp_cproc_attr_t.manual_attr.bright' },
+    contrast: { value: 1, min: 0, max: 1.9989999532699585, writable: false, active: false, nativeName: 'hbn_isp_cproc_attr_t.manual_attr.contrast' },
+  });
+  // Missing auto switch gives actionable inactive error instead of misleading read-only
+  assert.throws(() => validateVisionControlValues({ gain: 3 }, controls), { code: 'vision_camera_control_inactive', message: /autoExposure=false/ });
+  assert.throws(() => validateVisionControlValues({ blueGain: 1.6 }, controls), { code: 'vision_camera_control_inactive', message: /autoWhiteBalance=false/ });
+  assert.throws(() => validateVisionControlValues({ brightness: 15 }, controls), { code: 'vision_camera_control_inactive', message: /autoColorProcessing=false/ });
+  // One-call disable + manual write succeeds and quantizes all three domains within bounds
+  const unlocked = validateVisionControlValues({
+    autoExposure: false, exposureUs: 12345, gain: 3,
+    autoWhiteBalance: false, redGain: 2.1, blueGain: 1.6,
+    autoColorProcessing: false, brightness: 15, contrast: 1.25,
+  }, controls);
+  assert.equal(unlocked.autoExposure, false);
+  assert.equal(unlocked.exposureUs, Math.fround(Math.fround(period / 1e6) * Math.round(12345 / period)) * 1e6);
+  assert.equal(unlocked.gain, Math.fround(Math.pow(2, 51 / 32)));
+  assert.equal(unlocked.redGain, 2150 / 1024);
+  assert.equal(unlocked.blueGain, 1638 / 1024);
+  assert.equal(unlocked.brightness, 15);
+  assert.equal(unlocked.contrast, 1.25);
+  // Boundary clamp on non-aligned max never rounds past max
+  const nonAlignedMax = validateVisionCameraControls({
+    exposureUs: { value: 20000.001415610313, min: 98.76543481368572, max: 31000, writable: true, nativePrecision: 'seconds-float32-us', nativeLinePeriodUs: period },
+  });
+  const boundaryMax = validateVisionControlValues({ exposureUs: 31000 }, nonAlignedMax);
+  assert.ok((boundaryMax.exposureUs as number) <= 31000 && (boundaryMax.exposureUs as number) >= 31000 - period);
+  assert.deepEqual(validateVisionControlValues(boundaryMax, nonAlignedMax), boundaryMax);
+  // Qualification guard or genuinely read-only control remains fail-closed
+  const unqualified = validateVisionCameraControls({
+    autoExposure: { value: true, writable: true, active: true },
+    gain: { value: 1, min: 1, max: 64, writable: false, active: false, qualificationRequired: 'exposure_mode_readback_unavailable_in_public_sdk_docs' },
+  });
+  assert.throws(() => validateVisionControlValues({ autoExposure: false, gain: 2 }, unqualified), { code: 'vision_camera_control_unavailable' });
+  const stillReadOnlyInManual = validateVisionCameraControls({
+    autoExposure: { value: false, writable: true, active: true },
+    gain: { value: 1, min: 1, max: 64, writable: false, active: false },
+  });
+  assert.throws(() => validateVisionControlValues({ autoExposure: false, gain: 2 }, stillReadOnlyInManual), { code: 'vision_camera_control_unavailable' });
+});

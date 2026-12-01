@@ -117,3 +117,31 @@ test('inactive manual controls require an explicit writable automatic-mode switc
   remainsInactive = true;
   await assert.rejects(registry.execute(camera.id, 'controls_set', context, { values: { exposureUs: 1200, autoExposure: false } }), /readback does not match/);
 });
+
+test('controls_set exposes requested vs applied quantization details when hardware snapping adjusts numeric values', async () => {
+  const state: Record<string, any> = {
+    autoExposure: { value: true, writable: true, active: true },
+    gain: { value: 1, min: 1, max: 250.5, writable: false, active: false, nativePrecision: 'float32', nativeLog2GainSteps: 32 },
+    autoWhiteBalance: { value: true, writable: true, active: true },
+    blueGain: { value: 2.0, min: 1, max: 3.996, writable: false, active: false, nativePrecision: 'float32', nativeFixedScale: 1024 },
+  };
+  const camera = { ...profile, id: 'quantized-receipt-fixture', operations: ['controls_get', 'controls_set'] as const };
+  const registry = new VisionDeviceRegistry([{ profile: { ...camera, operations: [...camera.operations] }, execute: async (operation, _context, inputs) => {
+    if (operation === 'controls_get') return { controls: structuredClone(state) };
+    const values = inputs.values as Record<string, number | boolean>;
+    if (values.autoExposure === false) { state.autoExposure.value = false; state.gain.writable = true; state.gain.active = true; }
+    if (values.autoWhiteBalance === false) { state.autoWhiteBalance.value = false; state.blueGain.writable = true; state.blueGain.active = true; }
+    if (typeof values.gain === 'number') state.gain.value = values.gain;
+    if (typeof values.blueGain === 'number') state.blueGain.value = values.blueGain;
+    return { controls: structuredClone(state) };
+  } }]);
+  const res = await registry.execute(camera.id, 'controls_set', context, { values: { autoExposure: false, gain: 3, autoWhiteBalance: false, blueGain: 1.6 } });
+  const expectedGain = Math.fround(Math.pow(2, 51 / 32));
+  const expectedBlue = 1638 / 1024;
+  assert.deepEqual(res.result.quantized, {
+    gain: { requested: 3, applied: expectedGain },
+    blueGain: { requested: 1.6, applied: expectedBlue },
+  });
+  const exact = await registry.execute(camera.id, 'controls_set', context, { values: { gain: expectedGain, blueGain: expectedBlue } });
+  assert.equal(exact.result.quantized, undefined);
+});
