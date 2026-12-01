@@ -4,41 +4,41 @@
     {
       "id": "exposure",
       "title": "曝光",
-      "context": "固定手动增益（1.00×）与手动白平衡/CPROC，仅调整曝光时间（7.5 ms → 30.0 ms）。",
-      "observation": "对比暗部顶棚纹理、管线层次与高光灯带边缘。曝光时间成倍拉长会直接提升暗部信噪比，但高光灯带边缘也会更早进入饱和裁切。",
+      "context": "固定手动增益（1.22×）与手动白平衡/CPROC，仅调整曝光时间（7.5 ms → 30.0 ms）。",
+      "observation": "对比中央水杯文字图案、底部书页纹理、左侧深色背包与顶棚灯带。拉长曝光时间可显著提亮暗部主体并降低噪点，但顶棚灯带高光也会更早饱和。",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 AE 归档",
-      "runId": "a2b3db6a-3b7e-4286-9c12-7f9df1ddffa7",
+      "source": "实机桌面实景受控单变量 AE 归档",
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f",
       "date": "2026-12-01",
       "before": {
         "image": "exposure-before.jpg",
-        "imageSha256": "6b8db323904df42bf76a6e1a02064026de25267ea44756df43f414dd67748a07",
-        "sourceImageSha256": "53b123b707fef18a2ddfe148d516d1ad888c78b5cec17cdf3bf3b4f2e58a02eb",
+        "imageSha256": "0b957e0db409ffb78a3f2b52ebe986d1e9f86e576fe7d85e5481e52e6a92d9cf",
+        "sourceImageSha256": "359b3f7b23c9c349568049fb2205358db545d16e64c8f7ebb2c4c048c884ebc0",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "7.5 ms",
-        "frameId": "6331ed36-1d60-49fe-9fda-2d7ad902418e",
-        "readbackHash": "201e8484f57e04a88240029b46b1bb5a52ce2defeecd2976ef0362f14cd0ab22",
+        "frameId": "4c8936d6-3783-460b-ab4e-6bdcd05c39ab",
+        "readbackHash": "e9d2010c8138b8e3f421dddeb02d120876335d22c66b974980b9662aea89ec62",
         "field": "exposureUs",
         "actualValue": 7493.8274919986725
       },
       "after": {
         "image": "exposure-after.jpg",
-        "imageSha256": "4e7310cd8ae8718fd6b0bc0aee97a14240a5b02a8244531dd15daa6c1ed9f855",
-        "sourceImageSha256": "5232bbde127debb4268bfb807e466a848eef9478ba4936c7665ec2c76ad4ca50",
+        "imageSha256": "64d376d2098cb3a1c803dd6c8676a522ad0fb7f8064c29f45db1754674a7afeb",
+        "sourceImageSha256": "229c3683a353d7580c04eb1abd367098cac79d3f2229c84a1daf25ab868c9215",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "30.0 ms",
-        "frameId": "eb0812e0-fffd-4bbd-a770-f869679c4915",
-        "readbackHash": "60cd50ef02182565e0f5fd28fd3b8dde64a999ca9e56cf91c6089d315d5ea5f5",
+        "frameId": "32e9d70f-9390-49f0-9047-57fd430b6579",
+        "readbackHash": "0eb7258eeaf415ff0c8ab92e122c35e8088c2021fa647c6b3dbb73670ea106f2",
         "field": "exposureUs",
         "actualValue": 30000.001192092896
       }
@@ -46,43 +46,43 @@
     {
       "id": "gain",
       "title": "增益",
-      "context": "固定手动曝光（7.5 ms）与手动白平衡/CPROC，仅调整模拟增益（1.00× → 6.00×）。",
-      "observation": "打开 2.5× 放大镜观察暗处颗粒与背景纹理。拉高增益虽能在短曝光下迅速提亮画面，但也会同步放大传感器暗部噪点。",
+      "context": "固定短曝光（7.5 ms）与手动白平衡/CPROC，仅调整模拟增益（1.00× → 8.00×）。",
+      "observation": "打开 2.5× 放大镜对准水杯磨砂表面与背景暗区。高增益虽能把暗画面快速提亮，但会同步引入明显的传感器颗粒噪点。",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 Gain 归档",
-      "runId": "a2b3db6a-3b7e-4286-9c12-7f9df1ddffa7",
+      "source": "实机桌面实景受控单变量 Gain 归档",
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f",
       "date": "2026-12-01",
       "before": {
         "image": "gain-before.jpg",
-        "imageSha256": "bab6fc84cf6389148f0cab5750078304bff4940545efc93d90e3083b89e918f8",
-        "sourceImageSha256": "98cdb7250ce8796e94e737b9daa5142d8fdba476b6ac40b0fa51befb51f50b8d",
+        "imageSha256": "9745e52e8fe078eb60434b89958bf3db44ceca29d33d75e57357dbf95022e6f8",
+        "sourceImageSha256": "20d79c565f615591c45f57510c47910b238e1c2337e21247ccfe5e4d302029c8",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "1.00 ×",
-        "frameId": "7371b7f5-364c-4b17-bfb4-ca3a72c0d0c6",
-        "readbackHash": "201e8484f57e04a88240029b46b1bb5a52ce2defeecd2976ef0362f14cd0ab22",
+        "frameId": "efc410a7-cf7a-49aa-85d5-3d0617027649",
+        "readbackHash": "873eb050d0544bdabdc89b563c463b9199127ed0348fcf71284ca56f24c8f533",
         "field": "gain",
         "actualValue": 1
       },
       "after": {
         "image": "gain-after.jpg",
-        "imageSha256": "967aca80a37e8af6eaa41d09644f61d5301ce5662f7ecae94c1db41777f2606f",
-        "sourceImageSha256": "f2b1b4fd9c5a6d7278ed7e0caea72238b419565a549a11cd13653a1828575f88",
+        "imageSha256": "5aade47580d473c0b7908973799a7ace677f9ea6f52fee0b04f79ebc520005ea",
+        "sourceImageSha256": "399857b8cbaf868fbe82a1d11bceaec1b4bd632f4881acefd35a5c29415f777a",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
-        "value": "6.04 ×",
-        "frameId": "20780806-57bf-4c03-a4a6-2458ca60d10c",
-        "readbackHash": "b2da5e8484ca8b5dffe8fac711577879e9efc26a44d4adb6f982e70da38c321f",
+        "value": "8.00 ×",
+        "frameId": "65ed1891-c503-4f46-9a14-c2f656f81a37",
+        "readbackHash": "5bc3c747a677fab81d7b3687ab5aeb93ef5dd67ccf5f476494288f7fbf0b4850",
         "field": "gain",
-        "actualValue": 6.036657810211182
+        "actualValue": 8
       }
     },
     {
@@ -181,82 +181,82 @@
       "id": "white-balance",
       "title": "白平衡",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 AWB 归档",
+      "source": "实机桌面实景受控单变量 AWB 归档",
       "date": "2026-12-01",
-      "context": "固定手动曝光、固定红通道增益（1.85×）与 CPROC，仅调整 AWB 蓝通道增益（3.50× → 1.35×）。",
-      "observation": "观察整幅画面从冷蓝转向暖黄以及下方 RGB 直方图中蓝曲线的明显左移。白平衡本质是调节红/蓝通道增益比，使中性灰与白色恢复三通道平衡。",
+      "context": "固定手动曝光与固定红通道增益（1.86×），仅调整 AWB 蓝通道增益（3.40× → 1.35×）。",
+      "observation": "紧盯米白水杯和底部白纸书页从偏冷蓝变为偏暖黄，并观察下方 RGB 直方图中蓝曲线的整段左移。",
       "before": {
         "image": "white-balance-before.jpg",
-        "imageSha256": "e6fa2220af2d462c5ca8baef21f33a75943ceb05a5541e18a5465d68792a9d56",
-        "sourceImageSha256": "23d2f38b633264dd3beafc6bcb3a1620d9621f19826cec8817f2bb30bc60d551",
+        "imageSha256": "1749dde3a72087baab76411f1c1c0b18ac93c7f4a2c6f3e3e2999a1c09a7137f",
+        "sourceImageSha256": "b8cc55518c45c61c37f0d23f4f2dd283d583b1963ee7ca511357a507f0f2835d",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
-        "value": "3.50 ×",
-        "frameId": "50024894-1044-4fda-8a32-88f8fe789019",
-        "readbackHash": "e6e6e6fba6e09cff24563b5383640e16d7b941bd811f943327676dba7acf0af0",
+        "value": "3.40 ×",
+        "frameId": "fcdfed84-f95b-414d-bdeb-98f2ce09e211",
+        "readbackHash": "bacfb17c41c8b2890924d9e2e98db1a88d13dff3ce666f004a90c19e47afc16d",
         "field": "AWB 蓝通道增益",
-        "actualValue": 3.5
+        "actualValue": 3.400390625
       },
       "after": {
         "image": "white-balance-after.jpg",
-        "imageSha256": "d72cd6732b5a452621148b09a6a015612073717623a583fca05afbf92228740d",
-        "sourceImageSha256": "4fa465a0743c532573c1533c696b7dcb84d193b7352c1f7169a79250a9d85a70",
+        "imageSha256": "2fbe1b4135c2ba39bb8dd8a385d88bb048231d1de68def458836a10a2ae78895",
+        "sourceImageSha256": "93e53a4407be684141af2837af0acb7f97164e29dad1d13ea39c8518b346e531",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "1.35 ×",
-        "frameId": "260f2ebd-f596-4392-a0a9-ffe4790d084c",
-        "readbackHash": "f9081d1dc25a4c2a63d6962fff439a2d020c4402a56a3cbf35e3c2255cf3ec1c",
+        "frameId": "d2404d05-1878-4f45-a191-4ad8e5bf3401",
+        "readbackHash": "b1addc52ce77484fde550c3c51deabc9fe0a63812aeef37453923eb013fbc833",
         "field": "AWB 蓝通道增益",
         "actualValue": 1.349609375
       },
-      "runId": "a2b3db6a-3b7e-4286-9c12-7f9df1ddffa7"
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f"
     },
     {
       "id": "brightness",
       "title": "亮度",
-      "context": "固定手动曝光（30.0 ms / 1.07×）与手动白平衡，仅调整 CPROC 亮度偏移。",
-      "observation": "看整体暗部抬升与高光余量。直接加亮度会线性平移整幅像素，暗部变亮的同时也要留意黑位是否发灰、亮部是否提前裁切。",
+      "context": "固定手动曝光（30.0 ms / 1.22×）与手动白平衡，仅调整 CPROC 亮度偏移（-30 → +45）。",
+      "observation": "亮度是对整幅像素做线性加减偏移：-30 压暗暗部背包与书页，+45 抬亮暗部的同时会让黑位发灰、亮部高光裁切占比明显增加。",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 CPROC 归档",
-      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "source": "实机桌面实景受控单变量 CPROC 归档",
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f",
       "date": "2026-12-01",
       "before": {
         "image": "brightness-before.jpg",
-        "imageSha256": "1c955a38e6227734bf11d657c53decd0a6f8c5473aa6942b342eae279bf8a89a",
-        "sourceImageSha256": "620843f79cdeb3657c34a2f4a57feb504b675289f0d9e995b3fb25b7f2d32d80",
+        "imageSha256": "3e52c68df60bf511aa5cfdaea01073fca491c63214c54d2b389d87b10da12214",
+        "sourceImageSha256": "95a7af2a76dcce31aafa68ef7e448486e97992bb994cfcb8f4a89abbee61428a",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
-        "value": "0",
-        "frameId": "2708c19a-d88b-4160-80f5-edf808c3603b",
-        "readbackHash": "6d7bca5af6883cb2d43f2b03d47177a34fdd414c37c7bc39bca4b49183243bf3",
+        "value": "-30",
+        "frameId": "8a53b14a-decc-4054-9237-8d1b9576f38a",
+        "readbackHash": "6432a49c6a78751a687c0c5b15810457c161c51c4e15fb2f6d11c8d3478683f1",
         "field": "brightness",
-        "actualValue": 0
+        "actualValue": -30
       },
       "after": {
         "image": "brightness-after.jpg",
-        "imageSha256": "408dccc72dfa827f2e82f5fd05ee4ff109bd3a1f273d8653d9d2da4c93792d0f",
-        "sourceImageSha256": "f51042ec7529e21d74b24f7f3d030c89c7aa5fd3616616b6448a391f1d914189",
+        "imageSha256": "6058cba14031c8199ed17278255a8ecf0ea2356a2d19b4f87a05c1e442bd5d2d",
+        "sourceImageSha256": "94c04ed058953030581b9614a717aacf2f225440183f05ffe7f6af73c6658dd0",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "+45",
-        "frameId": "69d16e20-3f08-404f-8480-33131c117482",
-        "readbackHash": "19da5976ffa5d52728a3379ae48eff770dfa7a008f117e4cf14bd52119510043",
+        "frameId": "19358f62-d9ce-4fbf-ae1e-e7fa3092948b",
+        "readbackHash": "e7cdfe9ddafbc09e0aec116e0cfac333aa29c7a76e4e167f972cc3742f1d2c4f",
         "field": "brightness",
         "actualValue": 45
       }
@@ -264,83 +264,83 @@
     {
       "id": "saturation",
       "title": "饱和度",
-      "context": "固定手动曝光与手动白平衡，仅调整 CPROC 色彩饱和度（0.30 → 1.85）。",
-      "observation": "对比前景物体暖色调与顶棚光晕色彩浓度。亮度均值几乎不变（99.8 vs 101.0），饱和度过低偏灰、过高容易出现色彩溢出。",
+      "context": "固定手动曝光（30.0 ms / 1.22×）与手动白平衡，仅调整 CPROC 色彩饱和度（0.20 → 1.90）。",
+      "observation": "对比右侧淡黄圆点杯、绿色安全出口灯、绿植与米色水杯：亮度均值几乎不变，但色彩从近乎黑白灰变为浓郁高饱和，过高时容易出现色彩溢出。",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 CPROC 归档",
-      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "source": "实机桌面实景受控单变量 CPROC 归档",
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f",
       "date": "2026-12-01",
       "before": {
         "image": "saturation-before.jpg",
-        "imageSha256": "adac77cb70163f7bd350d1380f64a0fdacec8bc379f6573872f5f97570ad9c06",
-        "sourceImageSha256": "9d6816b9bf0ebb73f73f78cc4e563b1dd7d4bfc627a19a0c20874b4ba868edbe",
+        "imageSha256": "9764627be9c0c0b1861776d4df54cdd639ca22851f97cc26e8d5c508f223824a",
+        "sourceImageSha256": "f9cbd19293053b97f9e8af5945c6d2f53fdfb216097d43022b8319e5be6503f1",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
-        "value": "0.30",
-        "frameId": "5e8f2f64-7e95-4369-bad9-5ab30c16d86b",
-        "readbackHash": "ddfe592ea820677849c3b590d4083b7ea6f7b44dd0cfe2ad7fa953c1f454e03b",
+        "value": "0.20",
+        "frameId": "5766fcf8-1c6f-4113-aba7-044d14622992",
+        "readbackHash": "180a0ab3d536a8ab5517d4da948955dd79edc51baee14155647c0a9b1efaa56e",
         "field": "saturation",
-        "actualValue": 0.30000001192092896
+        "actualValue": 0.203125
       },
       "after": {
         "image": "saturation-after.jpg",
-        "imageSha256": "f35b41d32a82cb41e03d6f4eb34a970d5af2740e866c70ec0870f193d94cfe93",
-        "sourceImageSha256": "af67c003ffa1cbb23bcdeb30aa41e8f902daccc893751e1a2a7dbdc131d0bb61",
+        "imageSha256": "abda7211b4c940b0276d2e62956f4b864a88ee19db8455c581c9f30d0247f0ab",
+        "sourceImageSha256": "3ffb326e17e47c4f22bfcf910bef39c46c5eb860c6d92d0aa824f726c9705118",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
-        "value": "1.85",
-        "frameId": "d484f007-3fa5-4481-abb8-b364b29480e9",
-        "readbackHash": "251848733206a584bbfcd2b220534e450bdf4cf42b695bb3e64f6aa6934ea151",
+        "value": "1.90",
+        "frameId": "140b367a-1d3e-470d-9baf-0a8603e2fa1d",
+        "readbackHash": "01cc40c24f9bb34927eb692673bb2aef4e1e99a5f5ef568a7438e20e82769bad",
         "field": "saturation",
-        "actualValue": 1.850000023841858
+        "actualValue": 1.8984375
       }
     },
     {
       "id": "hue",
       "title": "色调",
       "context": "固定手动曝光、手动白平衡与其他 CPROC 参数，仅旋转 CPROC 色调相位（0° → +45°）。",
-      "observation": "对比整幅画面色相偏移（前景物体与冷色调暗区色相整体旋转）。色调用于校正轻微色相偏转，日常调试通常微调 ±5°～15°。",
+      "observation": "对比右侧黄杯、水杯本体、绿色标识与蓝灰背包的整幅色相偏转。色调用于校正轻微色相偏转，日常调试通常微调 ±5°～15°。",
       "device": "RDK X5 · Sony IMX415",
-      "source": "实机受控单变量 CPROC 归档",
-      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "source": "实机桌面实景受控单变量 CPROC 归档",
+      "runId": "9ee6b2f3-f239-4ab9-a454-de7710a22d3f",
       "date": "2026-12-01",
       "before": {
         "image": "hue-before.jpg",
-        "imageSha256": "dffb022be35dbda6bb96438be22d8c58671744a673a778b2154eddff90dced01",
-        "sourceImageSha256": "9136d781919949442d600618f2c5e9c0bb91a17d0deb9d4ba390dfd24e009b69",
+        "imageSha256": "1a6cb15977be32f4cbe321d8cae91f5570ef79f33988342b1cc3afd8f92605a7",
+        "sourceImageSha256": "32f1e475befe5956a81504589d39015f9c90092c9d471a6cd9d78a4d322531c1",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "0°",
-        "frameId": "bc5d69cf-aa60-4af4-85b1-be191e9734b9",
-        "readbackHash": "b8b4ee9ee997f19afcc509cc6e8cc2c421ddf2673cd59fd9b6129474addd0ad7",
+        "frameId": "4a721679-018e-446b-b1ba-ccd120b513aa",
+        "readbackHash": "0eb7258eeaf415ff0c8ab92e122c35e8088c2021fa647c6b3dbb73670ea106f2",
         "field": "hue",
         "actualValue": 0
       },
       "after": {
         "image": "hue-after.jpg",
-        "imageSha256": "7dd637c352220ad97ae43bbff4d49927eac10ae2f5056c4a2ba863b3cf6a6fad",
-        "sourceImageSha256": "2514cf70c98235637f938a08210fc7046745104e1fc528e1ff1d6879b64ff303",
+        "imageSha256": "eeab2cd8ce07eac176106dacfe86b030b5805a6e605625f9170d719d6d42a20f",
+        "sourceImageSha256": "a9ecd9e37d12711dc6b80ec0d80ef5a57ae36b31fc4c101a707c2cbbd6469be2",
         "sourceCrop": [
-          0,
-          0,
-          3360,
-          1890
+          160,
+          180,
+          3520,
+          2070
         ],
         "value": "+45°",
-        "frameId": "7bfe674d-d441-4a40-9ec8-782d7daf8bd0",
-        "readbackHash": "a42699d2087340b6bcdfe9bb22b6d90cba425187f287f459b66d55bfc1115cae",
+        "frameId": "b9a1d863-0067-4d05-946c-dc8d4f157f32",
+        "readbackHash": "3272ccfe29bb8edbcfb6ea76ac74050b9338b7aa71749ea53903cc5d8496fc24",
         "field": "hue",
         "actualValue": 45
       }
