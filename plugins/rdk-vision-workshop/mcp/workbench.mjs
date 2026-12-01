@@ -75,6 +75,7 @@ const routes = new Map([
   ['/preflight-panel.mjs', ['text/javascript', '../web/preflight-panel.mjs']],
   ['/isp-panel.mjs', ['text/javascript', '../web/isp-panel.mjs']],
   ['/isp-demo.mjs', ['text/javascript', '../web/isp-demo.mjs']],
+  ['/image-compare.mjs', ['text/javascript', '../web/image-compare.mjs']],
   ['/isp-demo/manifest.json', ['application/json', '../web/isp-demo/manifest.json']],
   ['/board-panel.mjs', ['text/javascript', '../web/board-panel.mjs']],
   ['/zip.mjs', ['text/javascript', '../web/zip.mjs']],

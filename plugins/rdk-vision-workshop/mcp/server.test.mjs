@@ -499,14 +499,19 @@ test('classroom Gamma example previews the same chart without opening a camera s
   assert.equal(preview.readUInt32BE(20),600);
   assert.equal((await call({gamma:0.83})).isError,true);
   assert.equal((await call({gamma:1.5})).isError,true);
-  // Multi-scene real X5 base captures (lowlight / bright / color) publish crisp JPEG previews
-  assert.deepEqual(status.availableScenes.map(item=>item.id),['chart','lowlight','bright','color']);
-  for(const [scene,gamma] of [['lowlight',0.75],['bright',1.3],['color',0.85]]) {
+  // Multi-scene ColorChecker + real X5 base captures publish crisp JPEG previews
+  assert.deepEqual(status.availableScenes.map(item=>item.id),['chart','colorchecker','lowlight','bright','color']);
+  for(const [scene,gamma,expectedSource] of [
+    ['colorchecker',0.8,'synthetic_studio_colorchecker'],
+    ['lowlight',0.75,'x5_imx415_real_capture_offline_gamma'],
+    ['bright',1.3,'x5_imx415_real_capture_offline_gamma'],
+    ['color',0.85,'x5_imx415_real_capture_offline_gamma'],
+  ]) {
     const res=await call({scene,gamma});
     assert.equal(res.isError,false);
     const meta=JSON.parse(res.content[0].text);
     assert.equal(meta.scene,scene);
-    assert.equal(meta.source,'x5_imx415_real_capture_offline_gamma');
+    assert.equal(meta.source,expectedSource);
     assert.equal(meta.deviceUsed,false);
     assert.equal(meta.gamma,gamma);
     assert.equal(res.content[1].mimeType,'image/jpeg');

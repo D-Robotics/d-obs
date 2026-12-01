@@ -8,6 +8,7 @@ import { createCapturePanel } from '/capture-panel.mjs';
 import { createPreflightPanel } from '/preflight-panel.mjs';
 import { createIspPanel } from '/isp-panel.mjs';
 import { renderIspDemo } from '/isp-demo.mjs';
+import { applyIspPipeline, createCompareStage, drawToneCurve } from '/image-compare.mjs';
 import { createBoardPanel } from '/board-panel.mjs';
 
 const $=id=>document.getElementById(id);
@@ -180,6 +181,7 @@ function showPanel(id, focusId=id) {
   target.scrollIntoView({block:'start'});
 }
 
+let modalStage=null;
 function compareFrames(frames) {
   const controls=['frame-scale','frame-x','frame-y'].map($);
   [controls[0].value,controls[1].value,controls[2].value]=['1','50','50'];
@@ -201,7 +203,42 @@ function compareFrames(frames) {
   };
   for(const control of controls) control.oninput=zoom;
   zoom();
+
+  const modeBar=$('frame-dialog-mode');
+  const stageWrap=$('frame-dialog-stage');
+  const zoomImages=$('frame-dialog-images');
+  const zoomControls=$('frame-dialog-controls');
+  const setModalMode=next=>{
+    const curtain=next==='curtain'&&frames.length===2;
+    stageWrap.hidden=!curtain;
+    zoomImages.hidden=curtain;
+    zoomControls.hidden=curtain;
+    $('frame-mode-curtain').className='isp-seg-btn'+(curtain?' active':'');
+    $('frame-mode-curtain').setAttribute('aria-pressed',String(curtain));
+    $('frame-mode-zoom').className='isp-seg-btn'+(!curtain?' active':'');
+    $('frame-mode-zoom').setAttribute('aria-pressed',String(!curtain));
+  };
+  if(frames.length===2) {
+    modeBar.hidden=false;
+    if(!modalStage) {
+      modalStage=createCompareStage({element,button,defaultMode:'split',showHistogram:true,showLoupe:true});
+      stageWrap.replaceChildren(modalStage.root);
+    }
+    modalStage.setImages({
+      beforeSrc:frames[0].src,afterSrc:frames[1].src,
+      beforeLabel:frames[0].label,afterLabel:frames[1].label,
+      beforeAlt:frames[0].label,afterAlt:frames[1].label,
+    });
+    modalStage.setPosition(50);
+    $('frame-mode-curtain').onclick=()=>setModalMode('curtain');
+    $('frame-mode-zoom').onclick=()=>setModalMode('zoom');
+    setModalMode('curtain');
+  } else {
+    modeBar.hidden=true;
+    setModalMode('zoom');
+  }
   $('frame-dialog').showModal();
+  if(frames.length===2&&modalStage) requestAnimationFrame(()=>modalStage.refreshScope());
 }
 
 const pageParams=new URLSearchParams(location.search);
@@ -297,7 +334,7 @@ function renderEntryChoice() {
   $('entry-title').textContent=practiceReturnUrl?'Gamma 示例图练习':
     stationActive===false?'当前页面不是活跃实验':
     stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
-  $('entry-summary').textContent=practiceReturnUrl?'可在合成测试卡与 3 套 X5 实拍场景间自由切换调整 Gamma，观察记录可单独下载。':
+  $('entry-summary').textContent=practiceReturnUrl?'可在 5 套参考卡与 X5 实拍场景间自由切换，支持卷帘对比、2.5× 放大镜、实时直方图与 6 项 ISP 实时模拟。':
     stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
     stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
     '本机已有另一份新建实验，可直接切换，或继续当前实验。';
@@ -1458,10 +1495,13 @@ if(practiceReturnUrl) {
   $('practice-content').hidden=false;
   const gamma=$('practice-gamma'), note=$('practice-observation');
   const scenesWrap=$('practice-scenes'), presetsWrap=$('practice-presets');
+  const stage=createCompareStage({element,button,defaultMode:'split',showHistogram:true,showLoupe:true});
+  $('practice-stage').replaceChildren(stage.root);
+
   const fallbackScene={
     id:'chart',title:'课堂合成测试卡 · Gamma 练习',shortTitle:'合成测试卡（默认）',
     source:'synthetic_course_chart',badge:'合成测试卡 · 无需相机',
-    description:'拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「换一张暗光示例图」。',
+    description:'拖动滑块与卷帘对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「看 24 色卡示例」。',
     placeholder:'例如：Gamma 0.80 下左侧暗部笔画更清楚，同时右上高光阶梯依然可分辨。',
     recommendedGamma:0.80,captureSummary:'课堂标准合成测试卡（暗部文字 + 灰阶阶梯 + 细纹）',
     ext:'png',prefix:'/isp-example/',
@@ -1469,17 +1509,132 @@ if(practiceReturnUrl) {
   let scenes=[fallbackScene];
   let currentScene=fallbackScene;
   let sceneButtons=[];
+  let practiceMode='gamma'; // 'gamma' | 'lab'
+
+  // Live 6-parameter Canvas ISP Lab state
+  const labInputs={
+    exposureEv:$('lab-ev'),gamma:$('lab-gamma'),brightness:$('lab-bright'),
+    contrast:$('lab-contrast'),saturation:$('lab-sat'),wbShift:$('lab-wb'),
+  };
+  const labCanvasBefore=document.createElement('canvas');
+  const labCanvasAfter=document.createElement('canvas');
+  let labSourceData=null;
+  let labOutputData=null;
+  let labSceneLoadedId='';
+  let labLoadSeq=0;
+
+  const labParams=()=>({
+    exposureEv:Number(labInputs.exposureEv.value),
+    gamma:Number(labInputs.gamma.value),
+    brightness:Number(labInputs.brightness.value),
+    contrast:Number(labInputs.contrast.value),
+    saturation:Number(labInputs.saturation.value),
+    wbShift:Number(labInputs.wbShift.value),
+  });
+  const setLabParams=p=>{
+    labInputs.exposureEv.value=String(p.exposureEv??0);
+    labInputs.gamma.value=String(p.gamma??1);
+    labInputs.brightness.value=String(p.brightness??0);
+    labInputs.contrast.value=String(p.contrast??1);
+    labInputs.saturation.value=String(p.saturation??1);
+    labInputs.wbShift.value=String(p.wbShift??0);
+  };
+  const renderLabReadouts=p=>{
+    $('lab-ev-val').textContent=(p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+' EV';
+    $('lab-gamma-val').textContent=p.gamma.toFixed(2);
+    $('lab-bright-val').textContent=(p.brightness>0?'+':'')+String(p.brightness);
+    $('lab-contrast-val').textContent=p.contrast.toFixed(2);
+    $('lab-sat-val').textContent=p.saturation.toFixed(2);
+    $('lab-wb-val').textContent=p.wbShift===0?'0 中性':(p.wbShift>0?'+'+p.wbShift+' 暖':String(p.wbShift)+' 冷');
+    drawToneCurve($('practice-tone-curve'),p);
+  };
+  const renderLabFrame=()=>{
+    const p=labParams();
+    renderLabReadouts(p);
+    if(!labSourceData||!labOutputData) return;
+    applyIspPipeline(labSourceData,labOutputData,p);
+    labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
+    const summary=[];
+    if(p.exposureEv) summary.push((p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+'EV');
+    if(p.gamma!==1) summary.push('γ'+p.gamma.toFixed(2));
+    if(p.brightness) summary.push('亮'+(p.brightness>0?'+':'')+p.brightness);
+    if(p.contrast!==1) summary.push('对比'+p.contrast.toFixed(2));
+    if(p.saturation!==1) summary.push('饱和'+p.saturation.toFixed(2));
+    if(p.wbShift) summary.push('色温'+(p.wbShift>0?'+':'')+p.wbShift);
+    stage.setCanvases({
+      beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
+      beforeLabel:'基线 · 原始底图',
+      afterLabel:summary.length?'模拟 · '+summary.join(' '):'模拟 · 原始未调',
+      beforeMeta:currentScene.shortTitle,
+      afterMeta:'前端实时 6 参数像素模拟 · 不写板卡',
+    });
+  };
+  const loadLabBase=scene=>{
+    const seq=++labLoadSeq;
+    const img=new Image();
+    img.onload=()=>{
+      if(seq!==labLoadSeq) return;
+      labCanvasBefore.width=img.naturalWidth;labCanvasBefore.height=img.naturalHeight;
+      labCanvasAfter.width=img.naturalWidth;labCanvasAfter.height=img.naturalHeight;
+      const bctx=labCanvasBefore.getContext('2d',{willReadFrequently:true});
+      bctx.drawImage(img,0,0);
+      labSourceData=bctx.getImageData(0,0,img.naturalWidth,img.naturalHeight);
+      labOutputData=bctx.createImageData(img.naturalWidth,img.naturalHeight);
+      labSceneLoadedId=scene.id;
+      if(practiceMode==='lab') renderLabFrame();
+    };
+    img.src=scene.prefix+'gamma-20.'+scene.ext;
+  };
+
+  const labPresetList=[
+    {label:'暗部救回',params:{exposureEv:0.6,gamma:0.75,brightness:8,contrast:1.05,saturation:1.10,wbShift:0}},
+    {label:'高光压实',params:{exposureEv:-0.5,gamma:1.25,brightness:-6,contrast:1.15,saturation:1.05,wbShift:0}},
+    {label:'鲜明通透',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.20,saturation:1.45,wbShift:4}},
+    {label:'暖调平衡',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:18}},
+    {label:'冷色清新',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.15,wbShift:-18}},
+  ];
+  $('practice-lab-presets').replaceChildren(...labPresetList.map(preset=>button(preset.label,()=>{
+    setLabParams(preset.params);
+    renderLabFrame();
+  },'ghost')));
+  $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame();};
+  for(const input of Object.values(labInputs)) input.oninput=renderLabFrame;
+
+  const setPracticeMode=nextMode=>{
+    practiceMode=nextMode==='lab'?'lab':'gamma';
+    const isLab=practiceMode==='lab';
+    $('practice-mode-gamma').className='isp-seg-btn'+(!isLab?' active':'');
+    $('practice-mode-gamma').setAttribute('aria-pressed',String(!isLab));
+    $('practice-mode-lab').className='isp-seg-btn'+(isLab?' active':'');
+    $('practice-mode-lab').setAttribute('aria-pressed',String(isLab));
+    $('practice-gamma-controls').hidden=isLab;
+    $('practice-lab-controls').hidden=!isLab;
+    $('practice-mode-tag').textContent=isLab?'前端实时像素模拟 · 不写板卡':'离线曲线预渲染 · 与对话一致';
+    if(isLab) {
+      if(labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
+      else renderLabFrame();
+    } else {
+      updateGamma();
+    }
+  };
+  $('practice-mode-gamma').onclick=()=>setPracticeMode('gamma');
+  $('practice-mode-lab').onclick=()=>setPracticeMode('lab');
+
   const draftKeyFor=id=>storageKey+':observation:course-gamma'+(id==='chart'?'':':'+id);
-  const update=()=>{
+  const updateGamma=()=>{
     const value=Number(gamma.value);
     const idx=Math.round(value*20);
     $('practice-gamma-value').value=value.toFixed(2);
-    $('practice-baseline').src=currentScene.prefix+'gamma-20.'+currentScene.ext;
-    $('practice-baseline').alt=currentScene.shortTitle+' · 基线';
-    $('practice-baseline-caption').textContent='基线 · Gamma 1.00（'+currentScene.shortTitle+'）';
-    $('practice-candidate-caption').textContent='候选 · Gamma '+value.toFixed(2);
-    $('practice-candidate').src=currentScene.prefix+'gamma-'+idx+'.'+currentScene.ext;
-    $('practice-candidate').alt=currentScene.shortTitle+' · Gamma '+value.toFixed(2);
+    stage.setImages({
+      beforeSrc:currentScene.prefix+'gamma-20.'+currentScene.ext,
+      afterSrc:currentScene.prefix+'gamma-'+idx+'.'+currentScene.ext,
+      beforeLabel:'基线 · Gamma 1.00',
+      afterLabel:'候选 · Gamma '+value.toFixed(2),
+      beforeMeta:currentScene.shortTitle,
+      afterMeta:currentScene.readbackHash?'回读 '+currentScene.readbackHash.slice(0,12):'离线曲线模拟',
+      beforeAlt:currentScene.shortTitle+' · 基线',
+      afterAlt:currentScene.shortTitle+' · Gamma '+value.toFixed(2),
+    });
     for(const chip of presetsWrap.querySelectorAll('button')) {
       const active=Math.abs(Number(chip.dataset.gamma)-value)<1e-6;
       chip.className='button '+(active?'primary':'ghost');
@@ -1499,7 +1654,7 @@ if(practiceReturnUrl) {
       values.sort((a,b)=>a.g-b.g);
     }
     presetsWrap.replaceChildren(...values.map(item=>{
-      const btn=button(item.label,()=>{gamma.value=item.g.toFixed(2);update();},'ghost');
+      const btn=button(item.label,()=>{gamma.value=item.g.toFixed(2);updateGamma();},'ghost');
       btn.dataset.gamma=item.g.toFixed(2);
       return btn;
     }));
@@ -1527,9 +1682,11 @@ if(practiceReturnUrl) {
     }
     renderPresets();
     try {note.value=localStorage.getItem(draftKeyFor(scene.id))??'';} catch {note.value='';}
-    update();
+    loadLabBase(scene);
+    if(practiceMode==='lab') renderLabFrame();
+    else updateGamma();
   };
-  gamma.oninput=update;
+  gamma.oninput=updateGamma;
   note.oninput=()=>{
     try {localStorage.setItem(draftKeyFor(currentScene.id),note.value);} catch {}
   };
@@ -1537,20 +1694,26 @@ if(practiceReturnUrl) {
   $('practice-note').onsubmit=event=>{
     event.preventDefault();
     if(!note.value.trim()) {note.focus();return;}
+    const scope=stage.getStats();
+    const compactStats=s=>s?{meanLuma:Number(s.meanLuma.toFixed(2)),darkPct:Number(s.darkPct.toFixed(2)),clipPct:Number(s.clipPct.toFixed(2)),meanSat:Number(s.meanSat.toFixed(2))}:undefined;
     const record={
       schema:'rdk.isp-example-observation.v1',
+      mode:practiceMode,
       scene:currentScene.id,
       sceneTitle:currentScene.title,
-      source:currentScene.source,
-      parameter:'gamma',
+      source:practiceMode==='lab'?currentScene.source+'_6param_browser_sim':currentScene.source,
+      parameter:practiceMode==='lab'?'multi_isp_lab':'gamma',
       baseline:1,
-      gamma:Number(gamma.value),
+      gamma:practiceMode==='lab'?labParams().gamma:Number(gamma.value),
+      ...(practiceMode==='lab'?{labParameters:labParams()}:{}),
+      ...(scope.before&&scope.after?{histogramSummary:{before:compactStats(scope.before),after:compactStats(scope.after)}}:{}),
       observation:note.value.trim(),
       ...(currentScene.device?{device:currentScene.device,date:currentScene.date,frameId:currentScene.frameId,sourceImageSha256:currentScene.sourceImageSha256,readbackHash:currentScene.readbackHash}:{}),
       exportedAt:new Date().toISOString(),
     };
     download(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}),'ISP-示例图观察记录-'+currentScene.id+'.json');
   };
+  renderLabReadouts(labParams());
   selectScene(fallbackScene,false);
   fetch('/isp-example/scenes.json').then(r=>r.ok?r.json():null).then(data=>{
     if(!Array.isArray(data?.scenes)||!data.scenes.length) return;

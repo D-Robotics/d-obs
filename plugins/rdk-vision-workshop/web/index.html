@@ -56,9 +56,16 @@
           <span id="practice-badge" class="status-tag ok">无需连接相机</span>
         </div>
         <div id="practice-scenes" class="button-row practice-scene-tabs" role="group" aria-label="选择示例场景"></div>
-        <p id="practice-desc" class="action-copy">拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「换一张暗光示例图」。</p>
+        <div class="practice-mode-bar">
+          <div id="practice-mode-switch" class="isp-segmented" role="group" aria-label="练习模式">
+            <button id="practice-mode-gamma" class="isp-seg-btn active" type="button" aria-pressed="true">精确 Gamma（与对话一致）</button>
+            <button id="practice-mode-lab" class="isp-seg-btn" type="button" aria-pressed="false">全参数 ISP 实验室（6 项实时）</button>
+          </div>
+          <span id="practice-mode-tag" class="status-tag">离线曲线预渲染 · 不写板卡</span>
+        </div>
+        <p id="practice-desc" class="action-copy">拖动滑块与卷帘对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「看 24 色卡示例」。</p>
         <p id="practice-meta" class="isp-demo-source" hidden></p>
-        <div class="field practice-slider-field">
+        <div id="practice-gamma-controls" class="field practice-slider-field">
           <div class="field-inline-head">
             <label for="practice-gamma">候选 Gamma 系数</label>
             <output id="practice-gamma-value" for="practice-gamma" class="slider-readout">1.00</output>
@@ -66,16 +73,28 @@
           <input id="practice-gamma" type="range" min="0.55" max="1.45" step="0.05" value="1">
           <div id="practice-presets" class="button-row practice-presets" role="group" aria-label="常用 Gamma 快捷值"></div>
         </div>
-        <div class="comparison-images">
-          <figure class="comparison-frame">
-            <img id="practice-baseline" src="/isp-example/gamma-20.png" alt="基线示例图">
-            <figcaption id="practice-baseline-caption">基线 · Gamma 1.00</figcaption>
-          </figure>
-          <figure class="comparison-frame">
-            <img id="practice-candidate" src="/isp-example/gamma-20.png" alt="应用候选 Gamma 的示例图">
-            <figcaption id="practice-candidate-caption">候选 · Gamma 1.00</figcaption>
-          </figure>
+        <div id="practice-lab-controls" class="isp-lab-panel" hidden>
+          <div class="isp-lab-head">
+            <div id="practice-lab-presets" class="button-row practice-presets" role="group" aria-label="多参数快捷预设"></div>
+            <button id="practice-lab-reset" class="button ghost" type="button">全部重置</button>
+          </div>
+          <div class="isp-lab-layout">
+            <div class="isp-lab-sliders">
+              <label class="isp-lab-slider"><span>曝光 EV <output id="lab-ev-val">0.0 EV</output></span><input id="lab-ev" type="range" min="-2" max="2" step="0.1" value="0"></label>
+              <label class="isp-lab-slider"><span>Gamma <output id="lab-gamma-val">1.00</output></span><input id="lab-gamma" type="range" min="0.55" max="1.45" step="0.05" value="1"></label>
+              <label class="isp-lab-slider"><span>亮度 <output id="lab-bright-val">0</output></span><input id="lab-bright" type="range" min="-60" max="60" step="2" value="0"></label>
+              <label class="isp-lab-slider"><span>对比度 <output id="lab-contrast-val">1.00</output></span><input id="lab-contrast" type="range" min="0.5" max="1.8" step="0.05" value="1"></label>
+              <label class="isp-lab-slider"><span>饱和度 <output id="lab-sat-val">1.00</output></span><input id="lab-sat" type="range" min="0" max="2" step="0.05" value="1"></label>
+              <label class="isp-lab-slider"><span>白平衡冷暖 <output id="lab-wb-val">0</output></span><input id="lab-wb" type="range" min="-40" max="40" step="2" value="0"></label>
+            </div>
+            <div class="isp-curve-mini">
+              <strong>实时响应曲线</strong>
+              <canvas id="practice-tone-curve" width="156" height="104" aria-label="实时色调响应曲线"></canvas>
+              <small>虚线为线性基线，蓝线为当前响应</small>
+            </div>
+          </div>
         </div>
+        <div id="practice-stage" class="practice-stage"></div>
       </section>
       <form id="practice-note" class="box practice-note-card">
         <label class="field">你的观察与取舍理由<textarea id="practice-observation" required maxlength="300" placeholder="例如：Gamma 0.80 下左侧暗部笔画更清楚，同时右上高光阶梯依然可分辨。"></textarea></label>
@@ -478,9 +497,19 @@
   </main>
   <dialog id="dialog"><form id="dialog-form"><h2 id="dialog-title"></h2><div id="dialog-fields"></div><div class="button-row"><button class="button primary" id="dialog-save" type="submit">保存</button><button class="button ghost" id="dialog-close" type="button">取消</button></div></form></dialog>
   <dialog id="frame-dialog" class="frame-dialog" aria-labelledby="frame-dialog-title">
-    <div class="action-head"><h2 id="frame-dialog-title">同一区域对照</h2><form method="dialog"><button class="button ghost">关闭</button></form></div>
+    <div class="action-head">
+      <h2 id="frame-dialog-title">同一区域对照</h2>
+      <div class="button-row" style="margin-top:0">
+        <div id="frame-dialog-mode" class="isp-segmented" role="group" aria-label="弹窗对比模式" hidden>
+          <button id="frame-mode-curtain" class="isp-seg-btn active" type="button" aria-pressed="true">卷帘 + 直方图</button>
+          <button id="frame-mode-zoom" class="isp-seg-btn" type="button" aria-pressed="false">并排同步缩放</button>
+        </div>
+        <form method="dialog"><button class="button ghost">关闭</button></form>
+      </div>
+    </div>
+    <div id="frame-dialog-stage" hidden></div>
     <div id="frame-dialog-images" class="comparison-images"></div>
-    <div class="frame-controls">
+    <div id="frame-dialog-controls" class="frame-controls">
       <label>放大 <output id="frame-scale-value" for="frame-scale">1×</output><input id="frame-scale" type="range" min="1" max="4" step="0.25" value="1"></label>
       <label>观察位置 · 左右<input id="frame-x" type="range" min="0" max="100" value="50"></label>
       <label>观察位置 · 上下<input id="frame-y" type="range" min="0" max="100" value="50"></label>

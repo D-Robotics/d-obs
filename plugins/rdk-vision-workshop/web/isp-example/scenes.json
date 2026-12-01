@@ -17,6 +17,21 @@
       "prefix": "/isp-example/"
     },
     {
+      "id": "colorchecker",
+      "title": "24 色卡与分辨率 · 综合参考卡",
+      "shortTitle": "24 色卡综合（高清）",
+      "source": "synthetic_studio_colorchecker",
+      "badge": "综合测试卡 · 24 色卡 + 锐度",
+      "description": "包含标准 24 色卡（Macbeth sRGB）、暗部细节区、高光保护阶梯、西门子星分辨率与平滑渐变，最适合直观练习 Gamma、曝光、亮度、对比度、饱和度与白平衡。",
+      "observation": "同时观察 24 色块饱和度与偏色、右上暗部微光文字、高光 212–252 阶梯是否裁切，以及西门子星与中文笔画边缘锐度。",
+      "placeholder": "例如：暗部区 L=18–36 笔画清晰可辨，高光 247 阶梯未融合，24 色卡肤色与中性灰保持自然无偏色。",
+      "recommendedGamma": 0.8,
+      "captureSummary": "高清 16:9 综合参考卡 · Macbeth 24 色卡 + 21 阶灰阶 + 西门子星 + 中文清晰度",
+      "mimeType": "image/jpeg",
+      "ext": "jpg",
+      "prefix": "/isp-example/colorchecker/"
+    },
+    {
       "id": "lowlight",
       "title": "X5 暗部提亮 · 低曝光实拍",
       "shortTitle": "暗部提亮（X5 实拍）",

@@ -248,8 +248,10 @@ test('corrupt workbench state is backed up cleanly, charset JSON is accepted, an
   const scenesRes=await fetch(new URL('/isp-example/scenes.json',base));
   assert.equal(scenesRes.status,200);
   const scenesData=await scenesRes.json();
-  assert.deepEqual(scenesData.scenes.map(s=>s.id),['chart','lowlight','bright','color']);
-  for(const scene of ['lowlight','bright','color']) {
+  assert.deepEqual(scenesData.scenes.map(s=>s.id),['chart','colorchecker','lowlight','bright','color']);
+  const cmpJs=await fetch(new URL('/image-compare.mjs',base));
+  assert.equal(cmpJs.status,200);
+  for(const scene of ['colorchecker','lowlight','bright','color']) {
     const jpg=await fetch(new URL(`/isp-example/${scene}/gamma-15.jpg`,base));
     assert.equal(jpg.status,200);
     assert.equal(jpg.headers.get('content-type'),'image/jpeg');
