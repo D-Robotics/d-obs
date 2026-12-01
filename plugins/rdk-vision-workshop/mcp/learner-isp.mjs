@@ -56,8 +56,9 @@ export function learnerOptions(config, controls, {nativeSharpness, rules=[]}={})
 }
 
 export function publicLearnerOptions(options) {
-  return options.map(({id,label,group,unit,value,min,max,step,linePeriod,disabled})=>
-    ({id,label,group,unit,value,min,max,step,linePeriod,disabled}));
+  return options.map(({id,label,group,unit,value,min,max,step,linePeriod,fixedScale,log2GainSteps,disabled})=>
+    ({id,label,group,unit,value,min,max,step,linePeriod,
+      ...(fixedScale?{fixedScale}:{}),...(log2GainSteps?{log2GainSteps}:{}),disabled}));
 }
 
 export function readValue(config,location) {

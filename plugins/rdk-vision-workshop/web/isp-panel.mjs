@@ -413,7 +413,10 @@ export function createIspPanel({key,$,element,button,openDialog,field,notify,get
   const observation={
     曝光:'观察亮部层次和暗部可见度。',
     增益:'观察暗部亮度，同时检查颗粒是否增加。',
+    亮度:'观察暗部是否抬升，同时留意黑位是否发灰、亮部是否过曝。',
     对比度:'观察明暗是否更分明，同时检查两端细节。',
+    饱和度:'观察彩色物体浓度是否自然，同时留意高饱和区域是否溢出。',
+    色调:'观察整体色相是否偏转，微调校正偏色后再核对中性灰。',
     锐度:'放大同一条边缘，检查笔画和光晕。',
     白平衡:'观察中性白或灰是否偏色。',
   };
@@ -461,14 +464,14 @@ export function createIspPanel({key,$,element,button,openDialog,field,notify,get
     } finally {control.disabled=false;}
   }
   function openLearnerTrial(option) {
-    const {id,label,group,value,min,max,step,linePeriod,unit}=option;
+    const {id,label,group,value,min,max,step,linePeriod,fixedScale,log2GainSteps,unit}=option;
     const inputField=field('value','本轮候选值',{type:'number',value});
     const input=inputField.querySelector('input');
     input.min=min;input.max=max;input.step=step??'any';
+    const alignHint=linePeriod?' · 按相机行周期对齐':log2GainSteps?' · 按模拟增益步进对齐':fixedScale?' · 按 AWB 定点步进对齐':step?' · 步进 '+numeric(step,unit):'';
     openDialog('试调'+label,[
-      element('p','当前 '+numeric(value,unit)+' · 可用范围 '+numeric(min,unit)+' 至 '+numeric(max,unit)+
-        (linePeriod?' · 按相机行周期对齐':step?' · 步进 '+numeric(step,unit):'')),
-      element('p','固定机位和光照。'+observation[group]),
+      element('p','当前 '+numeric(value,unit)+' · 可用范围 '+numeric(min,unit)+' 至 '+numeric(max,unit)+alignHint),
+      element('p','固定机位和光照。'+(observation[group]??'观察目标区域与亮暗部细节变化。')),
       inputField,
     ],({value:candidate})=>start({action:'learner_apply',field:id,expected:value,value:Number(candidate)}),'采集调前图并应用');
   }

@@ -61,10 +61,11 @@ def add_calibration_demo(entries, course):
 def add_isp_example(entries, course):
     entries.pop('mcp/isp-example.mjs', None)
     add_file(entries, course, 'mcp/isp-example.mjs')
-    for path in sorted((course / 'web/isp-example').glob('*.png')):
-        rel = path.relative_to(course).as_posix()
-        entries.pop(rel, None)
-        add_file(entries, course, rel)
+    for path in sorted((course / 'web/isp-example').rglob('*')):
+        if path.is_file() and path.suffix in ('.png', '.jpg', '.json'):
+            rel = path.relative_to(course).as_posix()
+            entries.pop(rel, None)
+            add_file(entries, course, rel)
     settings = json.loads(entries['.mcp.json'])
     permissions = settings['mcpServers'][COURSE_ID].setdefault('permissions', {'default': 'deny', 'tools': {}})
     permissions['tools']['vision_course_isp_example'] = 'readonly'
@@ -125,12 +126,12 @@ def package(camera, course, out):
     for folder, suffixes in [('mcp', {'.mjs'}), ('web', {'.html', '.css', '.mjs'}), ('device', {'.md', '.py'}),
                              (course_skill, {'.md', '.json'})]:
         add_tree(entries, course, folder, suffixes)
-    add_tree(entries, course, 'web/isp-example', {'.png'})
+    add_tree(entries, course, 'web/isp-example', {'.png', '.jpg', '.json'})
     add_calibration_demo(entries, course)
     demo = 'web/isp-demo'
     add_tree(entries, course, demo, {'.json', '.jpg'})
     samples = load(course / demo / 'manifest.json')['samples']
-    if {item['id'] for item in samples} != {'exposure', 'gain', 'contrast', 'sharpness', 'white-balance'}:
+    if not {'exposure', 'gain', 'contrast', 'sharpness', 'white-balance'}.issubset({item['id'] for item in samples}):
         raise ValueError('Expected one example per instructor parameter')
     for sample in samples:
         for phase in ('before', 'after'):

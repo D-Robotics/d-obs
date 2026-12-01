@@ -321,7 +321,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     onPhase('learner_apply',undefined,true);
     const {result,deviceRun}=await (candidate
       ? device(experiment,'apply_tuning',{candidateId:candidate.id})
-      : device(experiment,'controls_set',{values:{[option.id]:value}}));
+      : device(experiment,'controls_set',{values:{[option.id]:normalized}}));
     onPhase('learner_verify',{writeReceipt:deviceRun.id});
     const afterReadback=await ispReadback(experiment);
     if(candidate&&(result.appliedHash!==candidate.hash||result.readbackHash!==candidate.hash||afterReadback.hash!==candidate.hash)||
