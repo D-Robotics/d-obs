@@ -58,14 +58,15 @@
         <div id="practice-scenes" class="button-row practice-scene-tabs" role="group" aria-label="选择示例场景"></div>
         <div class="practice-mode-bar">
           <div id="practice-mode-switch" class="isp-segmented" role="group" aria-label="练习模式">
-            <button id="practice-mode-gamma" class="isp-seg-btn active" type="button" aria-pressed="true">精确 Gamma（与对话一致）</button>
-            <button id="practice-mode-lab" class="isp-seg-btn" type="button" aria-pressed="false">全参数 ISP 实验室（6 项实时）</button>
+            <button id="practice-mode-lab" class="isp-seg-btn active" type="button" aria-pressed="true">全参数 ISP 实验室（7 项实时）</button>
+            <button id="practice-mode-gamma" class="isp-seg-btn" type="button" aria-pressed="false">精确 Gamma（与对话一致）</button>
           </div>
-          <span id="practice-mode-tag" class="status-tag">离线曲线预渲染 · 不写板卡</span>
+          <span id="practice-mode-tag" class="status-tag">前端 7 参数实时像素模拟 · 不写板卡</span>
         </div>
-        <p id="practice-desc" class="action-copy">拖动滑块与卷帘对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「看 24 色卡示例」。</p>
+        <p id="practice-diagnosis" class="isp-diagnosis-callout" hidden></p>
+        <p id="practice-desc" class="action-copy">选择不同典型 ISP 病灶场景，拖动 7 项实时滑块或一键对照本场景推荐调法；也可以切回精确 Gamma 模式与 Studio 对话同步练习。</p>
         <p id="practice-meta" class="isp-demo-source" hidden></p>
-        <div id="practice-gamma-controls" class="field practice-slider-field">
+        <div id="practice-gamma-controls" class="field practice-slider-field" hidden>
           <div class="field-inline-head">
             <label for="practice-gamma">候选 Gamma 系数</label>
             <output id="practice-gamma-value" for="practice-gamma" class="slider-readout">1.00</output>
@@ -73,7 +74,7 @@
           <input id="practice-gamma" type="range" min="0.55" max="1.45" step="0.05" value="1">
           <div id="practice-presets" class="button-row practice-presets" role="group" aria-label="常用 Gamma 快捷值"></div>
         </div>
-        <div id="practice-lab-controls" class="isp-lab-panel" hidden>
+        <div id="practice-lab-controls" class="isp-lab-panel">
           <div class="isp-lab-head">
             <div id="practice-lab-presets" class="button-row practice-presets" role="group" aria-label="多参数快捷预设"></div>
             <button id="practice-lab-reset" class="button ghost" type="button">全部重置</button>
@@ -85,7 +86,8 @@
               <label class="isp-lab-slider"><span>亮度 <output id="lab-bright-val">0</output></span><input id="lab-bright" type="range" min="-60" max="60" step="2" value="0"></label>
               <label class="isp-lab-slider"><span>对比度 <output id="lab-contrast-val">1.00</output></span><input id="lab-contrast" type="range" min="0.5" max="1.8" step="0.05" value="1"></label>
               <label class="isp-lab-slider"><span>饱和度 <output id="lab-sat-val">1.00</output></span><input id="lab-sat" type="range" min="0" max="2" step="0.05" value="1"></label>
-              <label class="isp-lab-slider"><span>白平衡冷暖 <output id="lab-wb-val">0</output></span><input id="lab-wb" type="range" min="-40" max="40" step="2" value="0"></label>
+              <label class="isp-lab-slider"><span>白平衡冷暖 <output id="lab-wb-val">0 中性</output></span><input id="lab-wb" type="range" min="-50" max="50" step="2" value="0"></label>
+              <label class="isp-lab-slider isp-lab-slider-wide"><span>锐度 USM（配合 2.5× 放大镜看刻度细节与过锐白边光晕） <output id="lab-sharp-val">0.00</output></span><input id="lab-sharp" type="range" min="0" max="2" step="0.05" value="0"></label>
             </div>
             <div class="isp-curve-mini">
               <strong>实时响应曲线</strong>
@@ -93,6 +95,7 @@
               <small>虚线线性基线 · 蓝线当前响应</small>
             </div>
           </div>
+          <p id="practice-lab-tip" class="isp-lab-tip" hidden></p>
         </div>
         <div id="practice-stage" class="practice-stage"></div>
       </section>

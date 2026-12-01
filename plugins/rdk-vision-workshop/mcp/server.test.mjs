@@ -499,13 +499,15 @@ test('classroom Gamma example previews the same chart without opening a camera s
   assert.equal(preview.readUInt32BE(20),600);
   assert.equal((await call({gamma:0.83})).isError,true);
   assert.equal((await call({gamma:1.5})).isError,true);
-  // Multi-scene ColorChecker + real X5 base captures publish crisp JPEG previews
-  assert.deepEqual(status.availableScenes.map(item=>item.id),['chart','colorchecker','lowlight','bright','color']);
+  // Multi-scene representative ISP teaching suite + 24-ColorChecker publish crisp JPEG previews
+  assert.deepEqual(status.availableScenes.map(item=>item.id),['lowlight','backlight','warm_wb','hazy','macro_detail','colorchecker','chart']);
   for(const [scene,gamma,expectedSource] of [
+    ['lowlight',0.7,'isp_teaching_reference_scene'],
+    ['backlight',0.7,'isp_teaching_reference_scene'],
+    ['warm_wb',0.95,'isp_teaching_reference_scene'],
+    ['hazy',1.25,'isp_teaching_reference_scene'],
+    ['macro_detail',0.95,'isp_teaching_reference_scene'],
     ['colorchecker',0.8,'synthetic_studio_colorchecker'],
-    ['lowlight',0.75,'x5_imx415_real_capture_offline_gamma'],
-    ['bright',1.3,'x5_imx415_real_capture_offline_gamma'],
-    ['color',0.85,'x5_imx415_real_capture_offline_gamma'],
   ]) {
     const res=await call({scene,gamma});
     assert.equal(res.isError,false);

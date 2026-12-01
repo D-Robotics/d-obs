@@ -1509,12 +1509,13 @@ if(practiceReturnUrl) {
   let scenes=[fallbackScene];
   let currentScene=fallbackScene;
   let sceneButtons=[];
-  let practiceMode='gamma'; // 'gamma' | 'lab'
+  let practiceMode='lab'; // 'lab' | 'gamma'
 
-  // Live 6-parameter Canvas ISP Lab state
+  // Live 7-parameter Canvas ISP Lab state (with USM sharpness & per-scene recommended cure)
   const labInputs={
     exposureEv:$('lab-ev'),gamma:$('lab-gamma'),brightness:$('lab-bright'),
     contrast:$('lab-contrast'),saturation:$('lab-sat'),wbShift:$('lab-wb'),
+    sharpness:$('lab-sharp'),
   };
   const labCanvasBefore=document.createElement('canvas');
   const labCanvasAfter=document.createElement('canvas');
@@ -1530,6 +1531,7 @@ if(practiceReturnUrl) {
     contrast:Number(labInputs.contrast.value),
     saturation:Number(labInputs.saturation.value),
     wbShift:Number(labInputs.wbShift.value),
+    sharpness:Number(labInputs.sharpness.value),
   });
   const setLabParams=p=>{
     labInputs.exposureEv.value=String(p.exposureEv??0);
@@ -1538,22 +1540,39 @@ if(practiceReturnUrl) {
     labInputs.contrast.value=String(p.contrast??1);
     labInputs.saturation.value=String(p.saturation??1);
     labInputs.wbShift.value=String(p.wbShift??0);
+    labInputs.sharpness.value=String(p.sharpness??0);
   };
-  const labPresetList=[
-    {label:'暗部救回',params:{exposureEv:0.6,gamma:0.75,brightness:8,contrast:1.05,saturation:1.10,wbShift:0}},
-    {label:'高光压实',params:{exposureEv:-0.5,gamma:1.25,brightness:-6,contrast:1.15,saturation:1.05,wbShift:0}},
-    {label:'鲜明通透',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.20,saturation:1.45,wbShift:4}},
-    {label:'暖调平衡',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:18}},
-    {label:'冷色清新',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.05,saturation:1.15,wbShift:-18}},
+  const baseLabPresets=[
+    {label:'暗部救回',params:{exposureEv:0.7,gamma:0.70,brightness:4,contrast:1.08,saturation:1.12,wbShift:0,sharpness:0.35}},
+    {label:'去灰通透',params:{exposureEv:-0.1,gamma:1.20,brightness:-18,contrast:1.55,saturation:1.45,wbShift:-4,sharpness:0.50}},
+    {label:'冷色纠偏',params:{exposureEv:0.1,gamma:0.95,brightness:0,contrast:1.05,saturation:1.10,wbShift:-36,sharpness:0.25}},
+    {label:'细节锐化',params:{exposureEv:0,gamma:0.95,brightness:0,contrast:1.15,saturation:1.25,wbShift:0,sharpness:1.10}},
+    {label:'过锐副作用',params:{exposureEv:0,gamma:1.00,brightness:0,contrast:1.20,saturation:1.30,wbShift:0,sharpness:2.00}},
   ];
+  let activeLabPresets=baseLabPresets;
   const syncLabPresets=p=>{
     const wrap=$('practice-lab-presets');
     for(const chip of wrap.querySelectorAll('button')) {
-      const preset=labPresetList[Number(chip.dataset.presetIndex)];
+      const preset=activeLabPresets[Number(chip.dataset.presetIndex)];
       const active=Boolean(preset)&&Object.entries(preset.params).every(([k,v])=>Math.abs((p[k]??0)-v)<1e-6);
       chip.className='button '+(active?'primary':'ghost');
       chip.setAttribute('aria-pressed',String(active));
     }
+  };
+  const renderLabPresetButtons=()=>{
+    activeLabPresets=currentScene.recommendedLab
+      ? [{label:'本场景推荐调法',params:currentScene.recommendedLab},...baseLabPresets]
+      : baseLabPresets;
+    $('practice-lab-presets').replaceChildren(...activeLabPresets.map((preset,idx)=>{
+      const chip=button(preset.label,()=>{
+        setLabParams(preset.params);
+        renderLabFrame();
+      },'ghost');
+      chip.dataset.presetIndex=String(idx);
+      chip.setAttribute('aria-pressed','false');
+      return chip;
+    }));
+    syncLabPresets(labParams());
   };
   const renderLabReadouts=p=>{
     $('lab-ev-val').textContent=(p.exposureEv>0?'+':'')+p.exposureEv.toFixed(1)+' EV';
@@ -1562,6 +1581,7 @@ if(practiceReturnUrl) {
     $('lab-contrast-val').textContent=p.contrast.toFixed(2);
     $('lab-sat-val').textContent=p.saturation.toFixed(2);
     $('lab-wb-val').textContent=p.wbShift===0?'0 中性':(p.wbShift>0?'+'+p.wbShift+' 暖':String(p.wbShift)+' 冷');
+    $('lab-sharp-val').textContent=p.sharpness.toFixed(2);
     drawToneCurve($('practice-tone-curve'),p);
     syncLabPresets(p);
   };
@@ -1578,12 +1598,13 @@ if(practiceReturnUrl) {
     if(p.contrast!==1) summary.push('对比'+p.contrast.toFixed(2));
     if(p.saturation!==1) summary.push('饱和'+p.saturation.toFixed(2));
     if(p.wbShift) summary.push('色温'+(p.wbShift>0?'+':'')+p.wbShift);
+    if(p.sharpness) summary.push('锐度'+p.sharpness.toFixed(2));
     stage.setCanvases({
       beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
-      beforeLabel:'基线 · 原始底图',
-      afterLabel:summary.length?'模拟 · '+summary.join(' '):'模拟 · 原始未调',
+      beforeLabel:'基线 · 原始问题底图',
+      afterLabel:summary.length?'调优 · '+summary.join(' '):'调优 · 原始未调',
       beforeMeta:currentScene.shortTitle,
-      afterMeta:'前端实时 6 参数像素模拟 · 不写板卡',
+      afterMeta:'前端 7 参数实时像素模拟 · 不写板卡',
     });
   };
   const loadLabBase=scene=>{
@@ -1603,15 +1624,7 @@ if(practiceReturnUrl) {
     img.src=scene.prefix+'gamma-20.'+scene.ext;
   };
 
-  $('practice-lab-presets').replaceChildren(...labPresetList.map((preset,idx)=>{
-    const chip=button(preset.label,()=>{
-      setLabParams(preset.params);
-      renderLabFrame();
-    },'ghost');
-    chip.dataset.presetIndex=String(idx);
-    chip.setAttribute('aria-pressed','false');
-    return chip;
-  }));
+  renderLabPresetButtons();
   $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame();};
   for(const input of Object.values(labInputs)) input.oninput=renderLabFrame;
 
@@ -1624,7 +1637,7 @@ if(practiceReturnUrl) {
     $('practice-mode-lab').setAttribute('aria-pressed',String(isLab));
     $('practice-gamma-controls').hidden=isLab;
     $('practice-lab-controls').hidden=!isLab;
-    $('practice-mode-tag').textContent=isLab?'前端实时像素模拟 · 不写板卡':'离线曲线预渲染 · 与对话一致';
+    $('practice-mode-tag').textContent=isLab?'前端 7 参数实时像素模拟 · 不写板卡':'离线曲线预渲染 · 与对话一致';
     if(isLab) {
       if(labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
       else renderLabFrame();
@@ -1679,6 +1692,12 @@ if(practiceReturnUrl) {
     $('example-title').textContent=scene.title;
     $('practice-badge').textContent=scene.badge||'无需连接相机';
     $('practice-desc').textContent=scene.description;
+    const diag=$('practice-diagnosis');
+    if(scene.diagnosis) {diag.hidden=false;diag.textContent=scene.diagnosis;}
+    else {diag.hidden=true;diag.textContent='';}
+    const tip=$('practice-lab-tip');
+    if(scene.recommendedNote) {tip.hidden=false;tip.textContent=scene.recommendedNote;}
+    else {tip.hidden=true;tip.textContent='';}
     note.placeholder=scene.placeholder||fallbackScene.placeholder;
     const meta=$('practice-meta');
     if(scene.captureSummary) {
@@ -1695,7 +1714,13 @@ if(practiceReturnUrl) {
     if(resetToRecommended&&Number.isFinite(scene.recommendedGamma)) {
       gamma.value=scene.recommendedGamma.toFixed(2);
     }
+    if(scene.recommendedLab) {
+      setLabParams(resetToRecommended?scene.recommendedLab:{});
+    } else {
+      setLabParams({});
+    }
     renderPresets();
+    renderLabPresetButtons();
     try {note.value=localStorage.getItem(draftKeyFor(scene.id))??'';} catch {note.value='';}
     loadLabBase(scene);
     if(practiceMode==='lab') renderLabFrame();
@@ -1710,13 +1735,13 @@ if(practiceReturnUrl) {
     event.preventDefault();
     if(!note.value.trim()) {note.focus();return;}
     const scope=stage.getStats();
-    const compactStats=s=>s?{meanLuma:Number(s.meanLuma.toFixed(2)),darkPct:Number(s.darkPct.toFixed(2)),clipPct:Number(s.clipPct.toFixed(2)),meanSat:Number(s.meanSat.toFixed(2))}:undefined;
+    const compactStats=s=>s?{meanLuma:Number(s.meanLuma.toFixed(2)),darkPct:Number(s.darkPct.toFixed(2)),clipPct:Number(s.clipPct.toFixed(2)),meanSat:Number(s.meanSat.toFixed(2)),edgeSharpness:Number(s.edgeSharpness.toFixed(2))}:undefined;
     const record={
       schema:'rdk.isp-example-observation.v1',
       mode:practiceMode,
       scene:currentScene.id,
       sceneTitle:currentScene.title,
-      source:practiceMode==='lab'?currentScene.source+'_6param_browser_sim':currentScene.source,
+      source:practiceMode==='lab'?currentScene.source+'_7param_browser_sim':currentScene.source,
       parameter:practiceMode==='lab'?'multi_isp_lab':'gamma',
       baseline:1,
       gamma:practiceMode==='lab'?labParams().gamma:Number(gamma.value),
@@ -1735,7 +1760,7 @@ if(practiceReturnUrl) {
     scenes=data.scenes;
     sceneButtons=scenes.map(scene=>button(scene.shortTitle,()=>selectScene(scene,true),'ghost'));
     scenesWrap.replaceChildren(...sceneButtons);
-    selectScene(scenes[0],false);
+    selectScene(scenes[0],true);
   }).catch(()=>{});
 }
 setupCalibrationExercise({$,element,openWorkbench:()=>openCalibrationPanel('calibration-workbench')});

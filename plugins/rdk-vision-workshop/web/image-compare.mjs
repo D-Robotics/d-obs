@@ -1,5 +1,5 @@
 // Zero-dependency interactive ISP image comparison, split-curtain, 2.5x loupe,
-// live dual RGB/luminance histogram scope, and 6-parameter real-time ISP lab.
+// live dual RGB/luminance histogram scope, and 7-parameter real-time ISP lab (with USM sharpness).
 
 const SCOPE_W = 240;
 const SCOPE_H = 135;
@@ -21,15 +21,18 @@ function sampleSource(source) {
   const bHist = new Uint32Array(256);
   const yHist = new Uint32Array(256);
   const pixels = SCOPE_W * SCOPE_H;
+  const yPlane = new Float32Array(pixels);
   let ySum = 0;
   let sSum = 0;
   let darkCount = 0;
   let clipCount = 0;
-  for (let i = 0; i < data.length; i += 4) {
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
-    const y = Math.min(255, Math.round(0.299 * r + 0.587 * g + 0.114 * b));
+    const yF = 0.299 * r + 0.587 * g + 0.114 * b;
+    yPlane[p] = yF;
+    const y = Math.min(255, Math.round(yF));
     rHist[r]++;
     gHist[g]++;
     bHist[b]++;
@@ -41,12 +44,23 @@ function sampleSource(source) {
     const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
     sSum += mx > 0 ? ((mx - mn) / mx) * 255 : 0;
   }
+  let gradSum = 0;
+  for (let row = 0; row < SCOPE_H - 1; row++) {
+    const base = row * SCOPE_W;
+    for (let col = 0; col < SCOPE_W - 1; col++) {
+      const idx = base + col;
+      const cur = yPlane[idx];
+      gradSum += Math.abs(yPlane[idx + 1] - cur) + Math.abs(yPlane[idx + SCOPE_W] - cur);
+    }
+  }
+  const edgeSharpness = gradSum / (2 * (SCOPE_W - 1) * (SCOPE_H - 1));
   return {
     rHist, gHist, bHist, yHist,
     meanLuma: ySum / pixels,
     darkPct: (darkCount / pixels) * 100,
     clipPct: (clipCount / pixels) * 100,
     meanSat: sSum / pixels,
+    edgeSharpness,
   };
 }
 
@@ -158,6 +172,8 @@ function renderHistogramCanvas(canvas, beforeStats, afterStats) {
   ctx.restore();
 }
 
+let reusableLumaBuf = null;
+
 export function applyIspPipeline(srcData, dstData, params) {
   const {
     exposureEv = 0,
@@ -166,11 +182,12 @@ export function applyIspPipeline(srcData, dstData, params) {
     contrast = 1,
     saturation = 1,
     wbShift = 0,
+    sharpness = 0,
   } = params;
 
   const expMul = Math.pow(2, exposureEv);
-  const rWb = wbShift >= 0 ? 1 + (wbShift / 100) * 0.65 : 1 + (wbShift / 100) * 0.45;
-  const bWb = wbShift <= 0 ? 1 + (-wbShift / 100) * 0.65 : 1 - (wbShift / 100) * 0.45;
+  const rWb = wbShift >= 0 ? 1 + (wbShift / 100) * 0.78 : 1 + (wbShift / 100) * 0.55;
+  const bWb = wbShift <= 0 ? 1 + (-wbShift / 100) * 0.95 : 1 - (wbShift / 100) * 0.55;
   const brightOff = brightness / 255;
 
   const lutR = new Uint8Array(256);
@@ -189,8 +206,15 @@ export function applyIspPipeline(srcData, dstData, params) {
 
   const s = srcData.data;
   const d = dstData.data;
+  const w = srcData.width;
+  const h = srcData.height;
+  const totalPixels = w * h;
   const useSat = Math.abs(saturation - 1) > 1e-4;
-  for (let i = 0; i < s.length; i += 4) {
+  const useSharp = sharpness > 1e-4 && w > 2 && h > 2;
+  if (useSharp && (!reusableLumaBuf || reusableLumaBuf.length !== totalPixels)) {
+    reusableLumaBuf = new Float32Array(totalPixels);
+  }
+  for (let i = 0, p = 0; i < s.length; i += 4, p++) {
     let r = lutR[s[i]];
     let g = lutG[s[i + 1]];
     let b = lutB[s[i + 2]];
@@ -204,6 +228,35 @@ export function applyIspPipeline(srcData, dstData, params) {
     d[i + 1] = g;
     d[i + 2] = b;
     d[i + 3] = 255;
+    if (useSharp) reusableLumaBuf[p] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  if (useSharp) {
+    const amount = sharpness * 1.45;
+    const y = reusableLumaBuf;
+    for (let row = 1; row < h - 1; row++) {
+      const rOff = row * w;
+      const up = rOff - w;
+      const dn = rOff + w;
+      for (let col = 1; col < w - 1; col++) {
+        const idx = rOff + col;
+        const blur = (
+          y[up + col - 1] + 2 * y[up + col] + y[up + col + 1] +
+          2 * y[idx - 1] + 4 * y[idx] + 2 * y[idx + 1] +
+          y[dn + col - 1] + 2 * y[dn + col] + y[dn + col + 1]
+        ) * 0.0625;
+        const delta = Math.round((y[idx] - blur) * amount);
+        if (delta !== 0) {
+          const px = idx << 2;
+          let r = d[px] + delta;
+          let g = d[px + 1] + delta;
+          let b = d[px + 2] + delta;
+          d[px] = r < 0 ? 0 : r > 255 ? 255 : r;
+          d[px + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          d[px + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        }
+      }
+    }
   }
 }
 
@@ -266,8 +319,8 @@ export function drawToneCurve(canvas, params) {
   };
 
   if (Math.abs(wbShift) > 1) {
-    const rWb = wbShift >= 0 ? 1 + (wbShift / 100) * 0.65 : 1 + (wbShift / 100) * 0.45;
-    const bWb = wbShift <= 0 ? 1 + (-wbShift / 100) * 0.65 : 1 - (wbShift / 100) * 0.45;
+    const rWb = wbShift >= 0 ? 1 + (wbShift / 100) * 0.78 : 1 + (wbShift / 100) * 0.55;
+    const bWb = wbShift <= 0 ? 1 + (-wbShift / 100) * 0.95 : 1 - (wbShift / 100) * 0.55;
     plot(expMul * rWb, 'rgba(248, 113, 113, 0.72)', 1.3);
     plot(expMul * bWb, 'rgba(96, 165, 250, 0.78)', 1.3);
   }
@@ -483,6 +536,7 @@ export function createCompareStage({
         metricPill('暗部 (<16)', formatDelta(bStats.darkPct, aStats.darkPct, 1, '%')),
         metricPill('高光裁切 (>248)', formatDelta(bStats.clipPct, aStats.clipPct, 1, '%')),
         metricPill('平均饱和度', formatDelta(bStats.meanSat, aStats.meanSat, 1)),
+        metricPill('边缘锐度', formatDelta(bStats.edgeSharpness, aStats.edgeSharpness, 1)),
       );
     }
     return lastStats;
