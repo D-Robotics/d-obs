@@ -1,0 +1,98 @@
+{
+  "schema": "rdk.isp-example-scenes.v1",
+  "scenes": [
+    {
+      "id": "chart",
+      "title": "课堂合成测试卡 · Gamma 练习",
+      "shortTitle": "合成测试卡（默认）",
+      "source": "synthetic_course_chart",
+      "badge": "合成测试卡 · 无需相机",
+      "description": "拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」。",
+      "observation": "比较暗部笔画、背景细纹和亮部阶梯。",
+      "placeholder": "例如：Gamma 0.80 下左侧暗部笔画更清楚，同时右上高光阶梯依然可分辨。",
+      "recommendedGamma": 0.8,
+      "captureSummary": "课堂标准合成测试卡（暗部文字 + 灰阶阶梯 + 细纹）",
+      "mimeType": "image/png",
+      "ext": "png",
+      "prefix": "/isp-example/"
+    },
+    {
+      "id": "lowlight",
+      "title": "X5 暗部提亮 · 低曝光实拍",
+      "shortTitle": "暗部提亮（X5 实拍）",
+      "source": "x5_imx415_real_capture_offline_gamma",
+      "badge": "X5 实拍底图 · 离线 Gamma",
+      "description": "以物理 RDK X5 + IMX415 低曝光（7.49 ms / 1.0×）实拍帧为底图，练习拉低 Gamma（如 0.65–0.80）提亮顶棚与管道暗部细节，同时避免灯带边缘过曝。",
+      "observation": "观察左上顶棚暗区与管线层次，以及右侧灯带高光边缘。拉低 Gamma（<1.00）可明显提亮暗部，同时注意暗区颗粒变化。",
+      "placeholder": "例如：Gamma 0.70 下左上暗部管道和顶棚纹理明显浮现，灯带边缘高光仍保持清晰。",
+      "recommendedGamma": 0.75,
+      "captureSummary": "RDK X5 · Sony IMX415 · 手动曝光 7.49 ms · 增益 1.0×（暗部欠曝场景）",
+      "device": "RDK X5 · Sony IMX415",
+      "date": "2026-12-01",
+      "frameId": "45a8a633-b29d-4967-a126-6c8ffe7f9bf7",
+      "sourceImageSha256": "209159fd10f4d303032d2efede9b4bc03a567560541f97fbf01bdae789527f24",
+      "readbackHash": "982ea647d8f03a6e507a34afb803afe3cc97d30d7e01c25db300cfadbb221abc",
+      "sourceCrop": [
+        0,
+        0,
+        3360,
+        1890
+      ],
+      "mimeType": "image/jpeg",
+      "ext": "jpg",
+      "prefix": "/isp-example/lowlight/"
+    },
+    {
+      "id": "bright",
+      "title": "X5 强光压暗 · 高曝光实拍",
+      "shortTitle": "强光压暗（X5 实拍）",
+      "source": "x5_imx415_real_capture_offline_gamma",
+      "badge": "X5 实拍底图 · 离线 Gamma",
+      "description": "以物理 RDK X5 + IMX415 高增益偏亮（30.0 ms / 2.77×）实拍帧为底图，练习调高 Gamma（如 1.20–1.40）压实中间调反差与物体立体层次。",
+      "observation": "观察前景浅色物体表面与背景墙面反差。调高 Gamma（>1.00）能压暗泛白中间调、增强立体层次，同时留意暗角是否变闷。",
+      "placeholder": "例如：Gamma 1.30 下前景与背景不再发灰发白，顶棚与灯具交界层次更扎实。",
+      "recommendedGamma": 1.3,
+      "captureSummary": "RDK X5 · Sony IMX415 · 手动曝光 30.0 ms · 增益 2.77×（高光偏亮场景）",
+      "device": "RDK X5 · Sony IMX415",
+      "date": "2026-12-01",
+      "frameId": "6d2020cd-0225-479e-85fa-ef547c5a52a9",
+      "sourceImageSha256": "c9aa543a0db65c36a88d0f1fe830dba53cf6d986255edcca7c5f8f7af5c5501c",
+      "readbackHash": "06b820cea14275f7de8d3a533347e0e9815da678293550c40a88f7ea544b358a",
+      "sourceCrop": [
+        0,
+        0,
+        3360,
+        1890
+      ],
+      "mimeType": "image/jpeg",
+      "ext": "jpg",
+      "prefix": "/isp-example/bright/"
+    },
+    {
+      "id": "color",
+      "title": "X5 室内高反差 · 自动曝光实拍",
+      "shortTitle": "高反差室内（X5 实拍）",
+      "source": "x5_imx415_real_capture_offline_gamma",
+      "badge": "X5 实拍底图 · 离线 Gamma",
+      "description": "以物理 RDK X5 + IMX415 自动曝光标准实拍（30.0 ms / 1.07×）为底图，同时包含强灯带高光与暗部顶棚，适合体验双向 Gamma 取舍。",
+      "observation": "同时对比强光源灯带、前景暖色物体和背景暗部。感受 Gamma <1 提暗与 Gamma >1 压实对比度之间的权衡。",
+      "placeholder": "例如：Gamma 0.85 兼顾暗部管道细节与前景柔和过渡，继续压低到 0.60 则整体偏灰。",
+      "recommendedGamma": 0.85,
+      "captureSummary": "RDK X5 · Sony IMX415 · 自动曝光 30.0 ms · 增益 1.07×（室内高反差场景）",
+      "device": "RDK X5 · Sony IMX415",
+      "date": "2026-12-01",
+      "frameId": "e46e79ce-03c5-41e3-898e-0bc9ec6e94fa",
+      "sourceImageSha256": "64706e7ae3f4dd5cf1d65ae7d21f2c40f1dc8b2b8d516a8220769360b8ca919e",
+      "readbackHash": "31a3b41ce59052a76f4b6ec8095220bf88858aab1d280e6e0996ff910e520f07",
+      "sourceCrop": [
+        0,
+        0,
+        3360,
+        1890
+      ],
+      "mimeType": "image/jpeg",
+      "ext": "jpg",
+      "prefix": "/isp-example/color/"
+    }
+  ]
+}

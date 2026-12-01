@@ -53,23 +53,26 @@
       <section class="box practice-card" aria-labelledby="example-title">
         <div class="action-head">
           <h2 id="example-title">课堂合成测试卡 · Gamma 练习</h2>
-          <span class="status-tag ok">无需连接相机</span>
+          <span id="practice-badge" class="status-tag ok">无需连接相机</span>
         </div>
-        <p class="action-copy">拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」。</p>
+        <div id="practice-scenes" class="button-row practice-scene-tabs" role="group" aria-label="选择示例场景"></div>
+        <p id="practice-desc" class="action-copy">拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「换一张暗光示例图」。</p>
+        <p id="practice-meta" class="isp-demo-source" hidden></p>
         <div class="field practice-slider-field">
           <div class="field-inline-head">
             <label for="practice-gamma">候选 Gamma 系数</label>
             <output id="practice-gamma-value" for="practice-gamma" class="slider-readout">1.00</output>
           </div>
           <input id="practice-gamma" type="range" min="0.55" max="1.45" step="0.05" value="1">
+          <div id="practice-presets" class="button-row practice-presets" role="group" aria-label="常用 Gamma 快捷值"></div>
         </div>
         <div class="comparison-images">
           <figure class="comparison-frame">
-            <img src="/isp-example/gamma-20.png" alt="基线合成测试卡">
-            <figcaption>基线 · Gamma 1.00</figcaption>
+            <img id="practice-baseline" src="/isp-example/gamma-20.png" alt="基线示例图">
+            <figcaption id="practice-baseline-caption">基线 · Gamma 1.00</figcaption>
           </figure>
           <figure class="comparison-frame">
-            <img id="practice-candidate" src="/isp-example/gamma-20.png" alt="应用候选 Gamma 的合成测试卡">
+            <img id="practice-candidate" src="/isp-example/gamma-20.png" alt="应用候选 Gamma 的示例图">
             <figcaption id="practice-candidate-caption">候选 · Gamma 1.00</figcaption>
           </figure>
         </div>
@@ -421,10 +424,10 @@
             </details>
           </div>
         </details>
-        <details id="isp-demo" class="box isp-demo" data-tool-label="讲师五项演示" aria-labelledby="isp-demo-title">
-          <summary id="isp-demo-title">讲师演示 · 现场调曝光与五项实拍</summary>
+        <details id="isp-demo" class="box isp-demo" data-tool-label="讲师八项演示" aria-labelledby="isp-demo-title">
+          <summary id="isp-demo-title">讲师演示 · 现场调曝光与八项实拍</summary>
           <section id="isp-live-exposure" class="isp-round isp-live" aria-label="现场曝光对照"></section>
-          <h3 class="isp-demo-archive">五项归档对照</h3>
+          <h3 class="isp-demo-archive">八项归档对照</h3>
           <div id="isp-demo-tabs" class="button-row" role="group" aria-label="演示参数"></div>
           <div id="isp-demo-panel" aria-live="polite"></div>
         </details>

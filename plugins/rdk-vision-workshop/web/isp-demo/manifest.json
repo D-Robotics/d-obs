@@ -196,6 +196,132 @@
         "sdkTimestampNs": "9109154186000",
         "readbackHash": "269f26d9f27453a679469b111de69d84e110238f17c192d0c463373cf559f7ad"
       }
+    },
+    {
+      "id": "brightness",
+      "title": "亮度",
+      "context": "固定手动曝光（30.0 ms / 1.07×）与手动白平衡，仅调整 CPROC 亮度偏移。",
+      "observation": "看整体暗部抬升与高光余量。直接加亮度会线性平移整幅像素，暗部变亮的同时也要留意黑位是否发灰、亮部是否提前裁切。",
+      "device": "RDK X5 · Sony IMX415",
+      "source": "实机受控单变量 CPROC 归档",
+      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "date": "2026-12-01",
+      "before": {
+        "image": "brightness-before.jpg",
+        "imageSha256": "1c955a38e6227734bf11d657c53decd0a6f8c5473aa6942b342eae279bf8a89a",
+        "sourceImageSha256": "620843f79cdeb3657c34a2f4a57feb504b675289f0d9e995b3fb25b7f2d32d80",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "0",
+        "frameId": "2708c19a-d88b-4160-80f5-edf808c3603b",
+        "readbackHash": "6d7bca5af6883cb2d43f2b03d47177a34fdd414c37c7bc39bca4b49183243bf3",
+        "field": "brightness",
+        "actualValue": 0
+      },
+      "after": {
+        "image": "brightness-after.jpg",
+        "imageSha256": "408dccc72dfa827f2e82f5fd05ee4ff109bd3a1f273d8653d9d2da4c93792d0f",
+        "sourceImageSha256": "f51042ec7529e21d74b24f7f3d030c89c7aa5fd3616616b6448a391f1d914189",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "+45",
+        "frameId": "69d16e20-3f08-404f-8480-33131c117482",
+        "readbackHash": "19da5976ffa5d52728a3379ae48eff770dfa7a008f117e4cf14bd52119510043",
+        "field": "brightness",
+        "actualValue": 45
+      }
+    },
+    {
+      "id": "saturation",
+      "title": "饱和度",
+      "context": "固定手动曝光与手动白平衡，仅调整 CPROC 色彩饱和度（0.30 → 1.85）。",
+      "observation": "对比前景物体暖色调与顶棚光晕色彩浓度。亮度均值几乎不变（99.8 vs 101.0），饱和度过低偏灰、过高容易出现色彩溢出。",
+      "device": "RDK X5 · Sony IMX415",
+      "source": "实机受控单变量 CPROC 归档",
+      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "date": "2026-12-01",
+      "before": {
+        "image": "saturation-before.jpg",
+        "imageSha256": "adac77cb70163f7bd350d1380f64a0fdacec8bc379f6573872f5f97570ad9c06",
+        "sourceImageSha256": "9d6816b9bf0ebb73f73f78cc4e563b1dd7d4bfc627a19a0c20874b4ba868edbe",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "0.30",
+        "frameId": "5e8f2f64-7e95-4369-bad9-5ab30c16d86b",
+        "readbackHash": "ddfe592ea820677849c3b590d4083b7ea6f7b44dd0cfe2ad7fa953c1f454e03b",
+        "field": "saturation",
+        "actualValue": 0.30000001192092896
+      },
+      "after": {
+        "image": "saturation-after.jpg",
+        "imageSha256": "f35b41d32a82cb41e03d6f4eb34a970d5af2740e866c70ec0870f193d94cfe93",
+        "sourceImageSha256": "af67c003ffa1cbb23bcdeb30aa41e8f902daccc893751e1a2a7dbdc131d0bb61",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "1.85",
+        "frameId": "d484f007-3fa5-4481-abb8-b364b29480e9",
+        "readbackHash": "251848733206a584bbfcd2b220534e450bdf4cf42b695bb3e64f6aa6934ea151",
+        "field": "saturation",
+        "actualValue": 1.850000023841858
+      }
+    },
+    {
+      "id": "hue",
+      "title": "色调",
+      "context": "固定手动曝光、手动白平衡与其他 CPROC 参数，仅旋转 CPROC 色调相位（0° → +45°）。",
+      "observation": "对比整幅画面色相偏移（前景物体与冷色调暗区色相整体旋转）。色调用于校正轻微色相偏转，日常调试通常微调 ±5°～15°。",
+      "device": "RDK X5 · Sony IMX415",
+      "source": "实机受控单变量 CPROC 归档",
+      "runId": "0ab95937-5e31-4124-b5dc-e265b863b605",
+      "date": "2026-12-01",
+      "before": {
+        "image": "hue-before.jpg",
+        "imageSha256": "dffb022be35dbda6bb96438be22d8c58671744a673a778b2154eddff90dced01",
+        "sourceImageSha256": "9136d781919949442d600618f2c5e9c0bb91a17d0deb9d4ba390dfd24e009b69",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "0°",
+        "frameId": "bc5d69cf-aa60-4af4-85b1-be191e9734b9",
+        "readbackHash": "b8b4ee9ee997f19afcc509cc6e8cc2c421ddf2673cd59fd9b6129474addd0ad7",
+        "field": "hue",
+        "actualValue": 0
+      },
+      "after": {
+        "image": "hue-after.jpg",
+        "imageSha256": "7dd637c352220ad97ae43bbff4d49927eac10ae2f5056c4a2ba863b3cf6a6fad",
+        "sourceImageSha256": "2514cf70c98235637f938a08210fc7046745104e1fc528e1ff1d6879b64ff303",
+        "sourceCrop": [
+          0,
+          0,
+          3360,
+          1890
+        ],
+        "value": "+45°",
+        "frameId": "7bfe674d-d441-4a40-9ec8-782d7daf8bd0",
+        "readbackHash": "a42699d2087340b6bcdfe9bb22b6d90cba425187f287f459b66d55bfc1115cae",
+        "field": "hue",
+        "actualValue": 45
+      }
     }
   ]
 }

@@ -297,7 +297,7 @@ function renderEntryChoice() {
   $('entry-title').textContent=practiceReturnUrl?'Gamma 示例图练习':
     stationActive===false?'当前页面不是活跃实验':
     stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
-  $('entry-summary').textContent=practiceReturnUrl?'使用同一张合成测试卡自由调整 Gamma，观察记录可单独下载。':
+  $('entry-summary').textContent=practiceReturnUrl?'可在合成测试卡与 3 套 X5 实拍场景间自由切换调整 Gamma，观察记录可单独下载。':
     stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
     stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
     '本机已有另一份新建实验，可直接切换，或继续当前实验。';
@@ -1457,27 +1457,108 @@ if(practiceReturnUrl) {
   document.body.classList.add('is-practice');
   $('practice-content').hidden=false;
   const gamma=$('practice-gamma'), note=$('practice-observation');
-  const draftKey=storageKey+':observation:course-gamma';
+  const scenesWrap=$('practice-scenes'), presetsWrap=$('practice-presets');
+  const fallbackScene={
+    id:'chart',title:'课堂合成测试卡 · Gamma 练习',shortTitle:'合成测试卡（默认）',
+    source:'synthetic_course_chart',badge:'合成测试卡 · 无需相机',
+    description:'拖动滑块对比不同 Gamma（0.55–1.45）对暗部笔画、背景细纹与亮部阶梯的影响；也可以在 Studio 对话里说「把课程示例图的 Gamma 调到 0.80」或「换一张暗光示例图」。',
+    placeholder:'例如：Gamma 0.80 下左侧暗部笔画更清楚，同时右上高光阶梯依然可分辨。',
+    recommendedGamma:0.80,captureSummary:'课堂标准合成测试卡（暗部文字 + 灰阶阶梯 + 细纹）',
+    ext:'png',prefix:'/isp-example/',
+  };
+  let scenes=[fallbackScene];
+  let currentScene=fallbackScene;
+  let sceneButtons=[];
+  const draftKeyFor=id=>storageKey+':observation:course-gamma'+(id==='chart'?'':':'+id);
   const update=()=>{
     const value=Number(gamma.value);
+    const idx=Math.round(value*20);
     $('practice-gamma-value').value=value.toFixed(2);
+    $('practice-baseline').src=currentScene.prefix+'gamma-20.'+currentScene.ext;
+    $('practice-baseline').alt=currentScene.shortTitle+' · 基线';
+    $('practice-baseline-caption').textContent='基线 · Gamma 1.00（'+currentScene.shortTitle+'）';
     $('practice-candidate-caption').textContent='候选 · Gamma '+value.toFixed(2);
-    $('practice-candidate').src='/isp-example/gamma-'+Math.round(value*20)+'.png';
+    $('practice-candidate').src=currentScene.prefix+'gamma-'+idx+'.'+currentScene.ext;
+    $('practice-candidate').alt=currentScene.shortTitle+' · Gamma '+value.toFixed(2);
+    for(const chip of presetsWrap.querySelectorAll('button')) {
+      const active=Math.abs(Number(chip.dataset.gamma)-value)<1e-6;
+      chip.className='button '+(active?'primary':'ghost');
+      chip.setAttribute('aria-pressed',String(active));
+    }
+  };
+  const renderPresets=()=>{
+    const values=[
+      {g:0.70,label:'0.70 提暗'},
+      {g:0.85,label:'0.85 柔亮'},
+      {g:1.00,label:'1.00 基线'},
+      {g:1.20,label:'1.20 压实'},
+      {g:1.35,label:'1.35 高反差'},
+    ];
+    if(currentScene.recommendedGamma&&!values.some(item=>Math.abs(item.g-currentScene.recommendedGamma)<1e-6)) {
+      values.push({g:currentScene.recommendedGamma,label:currentScene.recommendedGamma.toFixed(2)+' 推荐'});
+      values.sort((a,b)=>a.g-b.g);
+    }
+    presetsWrap.replaceChildren(...values.map(item=>{
+      const btn=button(item.label,()=>{gamma.value=item.g.toFixed(2);update();},'ghost');
+      btn.dataset.gamma=item.g.toFixed(2);
+      return btn;
+    }));
+  };
+  const selectScene=(scene,resetToRecommended=false)=>{
+    currentScene=scene;
+    $('example-title').textContent=scene.title;
+    $('practice-badge').textContent=scene.badge||'无需连接相机';
+    $('practice-desc').textContent=scene.description;
+    note.placeholder=scene.placeholder||fallbackScene.placeholder;
+    const meta=$('practice-meta');
+    if(scene.captureSummary) {
+      meta.hidden=false;
+      meta.textContent=scene.captureSummary+(scene.readbackHash?' · 回读 '+scene.readbackHash.slice(0,12):'');
+    } else {
+      meta.hidden=true;
+    }
+    for(const [i,btn] of sceneButtons.entries()) {
+      const active=scenes[i]?.id===scene.id;
+      btn.className='button '+(active?'primary':'ghost');
+      btn.setAttribute('aria-pressed',String(active));
+    }
+    if(resetToRecommended&&Number.isFinite(scene.recommendedGamma)) {
+      gamma.value=scene.recommendedGamma.toFixed(2);
+    }
+    renderPresets();
+    try {note.value=localStorage.getItem(draftKeyFor(scene.id))??'';} catch {note.value='';}
+    update();
   };
   gamma.oninput=update;
-  update();
-  try {note.value=localStorage.getItem(draftKey)??'';} catch {}
   note.oninput=()=>{
-    try {localStorage.setItem(draftKey,note.value);} catch {}
+    try {localStorage.setItem(draftKeyFor(currentScene.id),note.value);} catch {}
   };
   $('practice-export').disabled=false;
   $('practice-note').onsubmit=event=>{
     event.preventDefault();
     if(!note.value.trim()) {note.focus();return;}
-    const record={schema:'rdk.isp-example-observation.v1',source:'synthetic_course_chart',
-      parameter:'gamma',baseline:1,gamma:Number(gamma.value),observation:note.value.trim(),exportedAt:new Date().toISOString()};
-    download(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}),'ISP-示例图观察记录.json');
+    const record={
+      schema:'rdk.isp-example-observation.v1',
+      scene:currentScene.id,
+      sceneTitle:currentScene.title,
+      source:currentScene.source,
+      parameter:'gamma',
+      baseline:1,
+      gamma:Number(gamma.value),
+      observation:note.value.trim(),
+      ...(currentScene.device?{device:currentScene.device,date:currentScene.date,frameId:currentScene.frameId,sourceImageSha256:currentScene.sourceImageSha256,readbackHash:currentScene.readbackHash}:{}),
+      exportedAt:new Date().toISOString(),
+    };
+    download(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}),'ISP-示例图观察记录-'+currentScene.id+'.json');
   };
+  selectScene(fallbackScene,false);
+  fetch('/isp-example/scenes.json').then(r=>r.ok?r.json():null).then(data=>{
+    if(!Array.isArray(data?.scenes)||!data.scenes.length) return;
+    scenes=data.scenes;
+    sceneButtons=scenes.map(scene=>button(scene.shortTitle,()=>selectScene(scene,true),'ghost'));
+    scenesWrap.replaceChildren(...sceneButtons);
+    selectScene(scenes[0],false);
+  }).catch(()=>{});
 }
 setupCalibrationExercise({$,element,openWorkbench:()=>openCalibrationPanel('calibration-workbench')});
 void renderIspDemo({$,element,button});

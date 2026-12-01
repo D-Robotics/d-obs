@@ -81,15 +81,20 @@ const routes = new Map([
   ['/guide.mjs', ['text/javascript', './guide.mjs']],
   ['/steps.mjs', ['text/javascript', './steps.mjs']],
 ]);
-for(const name of ['exposure','gain','contrast','sharpness','white-balance']) {
+const demoManifest=JSON.parse(readFileSync(new URL('../web/isp-demo/manifest.json',import.meta.url),'utf8'));
+for(const sample of demoManifest.samples) {
   for(const phase of ['before','after']) {
-    const asset='/isp-demo/'+name+'-'+phase+'.jpg';
-    routes.set(asset,['image/jpeg','../web'+asset]);
+    const file=sample[phase]?.image;
+    if(file) routes.set('/isp-demo/'+file,['image/jpeg','../web/isp-demo/'+file]);
   }
 }
-for(let index=11;index<=29;index++) {
-  const asset='/isp-example/gamma-'+index+'.png';
-  routes.set(asset,['image/png','../web'+asset]);
+routes.set('/isp-example/scenes.json',['application/json','../web/isp-example/scenes.json']);
+const exampleScenes=JSON.parse(readFileSync(new URL('../web/isp-example/scenes.json',import.meta.url),'utf8')).scenes;
+for(const scene of exampleScenes) {
+  for(let index=11;index<=29;index++) {
+    const asset=scene.prefix+'gamma-'+index+'.'+scene.ext;
+    routes.set(asset,[scene.mimeType,'../web'+asset]);
+  }
 }
 for(const [name,type] of [['result.json','application/json'],['preview.png','image/png'],
   ['static-calibrations.json','application/json'],['exercise.json','application/json'],

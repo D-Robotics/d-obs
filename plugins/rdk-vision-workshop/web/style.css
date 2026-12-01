@@ -139,6 +139,9 @@ a.button{text-decoration:none}
 .slider-readout{font-family:"IBM Plex Mono",monospace;font-size:15px;font-weight:700;color:var(--blue);font-variant-numeric:tabular-nums}
 .practice-slider-field{margin:10px 0 12px}
 .practice-slider-field input[type="range"]{padding:0;border:0;background:transparent;accent-color:var(--blue)}
+.practice-scene-tabs{margin:10px 0 8px;flex-wrap:wrap;gap:6px}
+.practice-presets{margin-top:8px;flex-wrap:wrap;gap:6px}
+.practice-presets .button{padding:4px 10px;font-size:12px}
 
 /* Milestones: static neutral timeline info cards (not clickable tabs) */
 .milestones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0;gap:8px}

@@ -24,7 +24,7 @@ enabled: true
 
 学员要开场、继续 Workshop、接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_history_capacity` 表示当前实验操作记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
 
-学员说「用示例图调 ISP」「给我看课程测试卡」，或未指定相机而想练习调参时，优先用 `vision_course_isp_example`。空参数显示合成测试卡；传 `gamma` 返回基线和候选图。示例范围 0.55–1.45，步长 0.05，仅改 Gamma。比较暗部笔画、细纹和亮部阶梯。不要为示例调用真机操作或把合成图称为设备回读。工作台「练习 ISP 示例图」可打开同款测试卡。
+学员说「用示例图调 ISP」「给我看课程测试卡」「换一张示例图」，或未指定相机而想练习调参时，优先用 `vision_course_isp_example`。支持 4 套场景：`chart`（默认合成测试卡）、`lowlight`（X5 低曝光暗部实拍）、`bright`（X5 高曝光亮部实拍）、`color`（X5 室内高反差自动实拍）；传 `scene` 切换场景，传 `gamma` 返回同一张图的调前调后对照。示例范围 0.55–1.45，步长 0.05，仅改 Gamma。不要为示例调用真机操作或把离线 Gamma 模拟称为实时设备回读。工作台「示例图练习」可切换全部 4 套场景并导出观察记录。
 
 课堂 Gamma 使用实验 ISP 工具。先 `vision_course_isp` 的 `save` 保存原始版本，再按已确认的学员观察目标执行 `gamma`。使用 `vision_course_isp_status` 查看实际应用、回读和前后图；学员记录保留或恢复理由。先 `revert` 取得恢复后新图，再用 `reload` 验证同一个候选。最后按课堂授权调用 `restore` 恢复并停流。候选不符合单模块要求时按失败回执说明缺项；恢复结果不明确时继续核对同一个原始快照。
 

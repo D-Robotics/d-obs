@@ -245,6 +245,25 @@ test('corrupt workbench state is backed up cleanly, charset JSON is accepted, an
   assert.equal((await res.json()).resume.elapsedMinutes,12);
   const png=await fetch(new URL('/isp-example/gamma-20.png',base));
   assert.equal(png.headers.get('content-type'),'image/png');
+  const scenesRes=await fetch(new URL('/isp-example/scenes.json',base));
+  assert.equal(scenesRes.status,200);
+  const scenesData=await scenesRes.json();
+  assert.deepEqual(scenesData.scenes.map(s=>s.id),['chart','lowlight','bright','color']);
+  for(const scene of ['lowlight','bright','color']) {
+    const jpg=await fetch(new URL(`/isp-example/${scene}/gamma-15.jpg`,base));
+    assert.equal(jpg.status,200);
+    assert.equal(jpg.headers.get('content-type'),'image/jpeg');
+  }
+  const demoManifestRes=await fetch(new URL('/isp-demo/manifest.json',base));
+  const demoManifest=await demoManifestRes.json();
+  assert.equal(demoManifest.samples.length,8);
+  for(const id of ['brightness','saturation','hue']) {
+    for(const phase of ['before','after']) {
+      const imgRes=await fetch(new URL(`/isp-demo/${id}-${phase}.jpg`,base));
+      assert.equal(imgRes.status,200);
+      assert.equal(imgRes.headers.get('content-type'),'image/jpeg');
+    }
+  }
 });
 
 test('workbench SSE /events, /health, /session/focus, and bidirectional UI events work and retire cleanly',async t=>{

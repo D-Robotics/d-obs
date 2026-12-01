@@ -499,5 +499,25 @@ test('classroom Gamma example previews the same chart without opening a camera s
   assert.equal(preview.readUInt32BE(20),600);
   assert.equal((await call({gamma:0.83})).isError,true);
   assert.equal((await call({gamma:1.5})).isError,true);
+  // Multi-scene real X5 base captures (lowlight / bright / color) publish crisp JPEG previews
+  assert.deepEqual(status.availableScenes.map(item=>item.id),['chart','lowlight','bright','color']);
+  for(const [scene,gamma] of [['lowlight',0.75],['bright',1.3],['color',0.85]]) {
+    const res=await call({scene,gamma});
+    assert.equal(res.isError,false);
+    const meta=JSON.parse(res.content[0].text);
+    assert.equal(meta.scene,scene);
+    assert.equal(meta.source,'x5_imx415_real_capture_offline_gamma');
+    assert.equal(meta.deviceUsed,false);
+    assert.equal(meta.gamma,gamma);
+    assert.equal(res.content[1].mimeType,'image/jpeg');
+    assert.equal(res.content[2].mimeType,'image/jpeg');
+    const studioScene=JSON.parse((await call({scene,gamma},mediaDir)).content[0].text);
+    assert.equal(studioScene.__type,'studio_local_preview');
+    assert.match(studioScene.imageUrl,/\.jpg$/);
+    const published=await readFile(join(mediaDir,studioScene.imageUrl.split('/').at(-1)));
+    assert.equal(published[0],0xff);
+    assert.equal(published[1],0xd8);
+  }
+  assert.equal((await call({scene:'unknown'})).isError,true);
   await assert.rejects(readFile(join(directory,'session')), {code:'ENOENT'});
 });
