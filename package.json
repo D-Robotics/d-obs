@@ -21,6 +21,8 @@
     "worker": "tsx server/monitoring/studio-alert-worker.ts",
     "worker:check-config": "tsx server/monitoring/studio-alert-worker.ts --check-config",
     "ops:alert-config-sync": "tsx tools/sync-alert-config.mts",
+    "vision:package": "tsx tools/package-vision-distribution.mts package",
+    "vision:verify": "tsx tools/package-vision-distribution.mts verify",
     "doctor": "node tools/d-obs-doctor.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import tsx --test \"server/**/*.test.ts\"",
