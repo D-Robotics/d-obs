@@ -245,11 +245,23 @@ export interface GovernanceReadyzObservation {
   resolveAfter: number;
 }
 
+export function resolveDobsReadyzUrl(fallbackUrl?: string): string {
+  const explicit = String(process.env.RDK_OBS_READYZ_URL ?? '').trim();
+  if (explicit) return explicit;
+  const port = String(process.env.PORT ?? '').trim();
+  if (/^\d+$/.test(port)) {
+    const host = String(process.env.RDK_OBSERVABILITY_HOST ?? '').trim() || '127.0.0.1';
+    const safeHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+    return `http://${safeHost}:${port}/readyz`;
+  }
+  return new URL('/readyz', fallbackUrl || 'http://127.0.0.1:47110/healthz').toString();
+}
+
 export async function collectTelemetryGovernanceHealthObservation(
-  internalHealthUrl: string,
+  readyzOrBaseUrl: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<GovernanceReadyzObservation> {
-  const readyzUrl = new URL('/readyz', internalHealthUrl).toString();
+  const readyzUrl = new URL('/readyz', readyzOrBaseUrl).toString();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5_000);
   try {

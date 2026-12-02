@@ -898,6 +898,7 @@ async function main(): Promise<void> {
     }
   }
   if (!report.ok) process.exit(1);
+  process.exit(0);
 }
 
 const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

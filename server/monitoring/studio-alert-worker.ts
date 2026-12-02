@@ -29,7 +29,10 @@ import { collectServiceLevelBurnObservation } from './studio-alert-slo.js';
 import { scanRecentMetricAnomalies } from '../observability/metric-anomalies.js';
 import { queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
-import { collectTelemetryGovernanceHealthObservation } from './alert-signal-hygiene.js';
+import {
+  collectTelemetryGovernanceHealthObservation,
+  resolveDobsReadyzUrl,
+} from './alert-signal-hygiene.js';
 import { evaluateStrategies } from './alert-strategy-engine.js';
 import { flushSelfLogs, installSelfProcessGuards, recordSelfLog } from '../observability/self-log-reporter.js';
 import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry.js';
@@ -1399,7 +1402,7 @@ async function runWorkerCycle(): Promise<void> {
     collectSshSecurityObservations(config),
     collectPostgresLogObservation(config),
     collectGatewayTargetObservation(config),
-    collectTelemetryGovernanceHealthObservation(internalUrl),
+    collectTelemetryGovernanceHealthObservation(resolveDobsReadyzUrl(internalUrl)),
   ]);
   observations.push(
     ruleObservation(config, {
