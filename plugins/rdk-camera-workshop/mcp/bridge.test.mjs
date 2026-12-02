@@ -12,6 +12,7 @@ const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
 test('stdio bridge negotiates the MCP version used by older Studio clients', async () => {
   const { responses } = await run([rpc(1, 'initialize', { protocolVersion: '2024-11-05' })], '/missing-camera-bridge-config');
   assert.equal(responses[0].result.protocolVersion, '2024-11-05');
+  assert.equal(responses[0].result.serverInfo.version, '1.3.0');
 });
 const endpoint = '/dobs/api/ops/vision-workshop/mcp';
 const secret = 'fixture-camera-private-credential-never-printed';

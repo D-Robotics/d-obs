@@ -58,3 +58,25 @@ test('plugin package list degrades per entry when a declared package file is mis
   assert.equal((await fetch(base + '/studio/download')).status, 200);
   assert.equal((await fetch(base + '/platform/download')).status, 404);
 });
+
+test('plugin package manifest accepts prerelease semver versions such as rc builds', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vision-prerelease-packages-'));
+  const studioBytes = Buffer.from('studio rc zip bytes');
+  const studio = { kind: 'studio', name: 'RDK Camera AI · Studio', version: '1.5.9-rc.26', bytes: studioBytes.length, sha256: createHash('sha256').update(studioBytes).digest('hex'), requirements: ['RDK Studio'] };
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ schema: 'rdk.vision-plugin-packages.v1', packages: [studio] }));
+  await writeFile(join(dir, 'studio.zip'), studioBytes);
+  const app = express(); const router = express.Router();
+  registerVisionPluginPackageRoutes(router, { packageDir: dir, access: (_req, _res, next) => next(), owner: () => 'alice' });
+  app.use('/dobs', router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port + '/dobs' + VISION_WORKSHOP_API + '/plugin-packages';
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); });
+  const metadata = await (await fetch(base)).json() as { packages: Array<{ kind: string; version: string }> };
+  assert.deepEqual(metadata.packages.map(entry => [entry.kind, entry.version]), [['studio', '1.5.9-rc.26']]);
+  const res = await fetch(base + '/studio/download');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition') ?? '', /rdk-camera-workshop-studio-1\.5\.9-rc\.26\.zip/);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), studioBytes);
+});

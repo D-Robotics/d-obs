@@ -9,7 +9,7 @@ import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
 const filenames = { platform: 'platform.zip', studio: 'studio.zip' } as const;
 const packageSchema = z.object({
   kind: z.enum(['platform', 'studio']), name: z.string().min(1).max(120),
-  version: z.string().regex(/^\d+\.\d+\.\d+$/), bytes: z.number().int().positive().max(32 * 1024 * 1024),
+  version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/), bytes: z.number().int().positive().max(32 * 1024 * 1024),
   sha256: z.string().regex(/^[a-f0-9]{64}$/), requirements: z.array(z.string().min(1).max(300)).max(10),
 }).strict();
 const manifestSchema = z.object({ schema: z.literal('rdk.vision-plugin-packages.v1'), packages: z.array(packageSchema).min(1).max(2) }).strict();
