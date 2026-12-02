@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cameraIdPattern } from './steps.mjs';
@@ -37,7 +37,8 @@ function readbackDetails(receipt, experiment) {
 
 async function readPrivate(file,limit) {
   if (typeof file!=='string'||!path.isAbsolute(file)) throw new Error('camera_configuration_invalid');
-  const handle=await open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  const resolved=await realpath(file);
+  const handle=await open(resolved,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
   try {
     const stat=await handle.stat();
     if(!stat.isFile()||stat.size>limit||process.platform!=='win32'&&((stat.mode&0o777)!==0o600||stat.uid!==process.getuid())) {
@@ -69,7 +70,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
   async function fetchArchive(suffix,{body,limit=maxBytes}={}) {
     let result;
     try {
-      const config=JSON.parse(await readPrivate(configFile,32768));
+      const config=JSON.parse(await readPrivate(configFile,65536));
       const url=new URL(config.url);
       if(url.username||url.password||url.search||url.hash||!url.pathname.endsWith(mcpSuffix)||
           !(url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname))||
@@ -79,7 +80,9 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
         throw error;
       })).trim();
       if(!secret||/[\u0000-\u001f\u007f]/u.test(secret)) throw new Error('camera_configuration_invalid');
+      const configuredTimeout=Number.isSafeInteger(config.timeoutMs)&&config.timeoutMs>=1&&config.timeoutMs<=300000?config.timeoutMs:undefined;
       result={url:url.origin+url.pathname.slice(0,-mcpSuffix.length)+restSuffix,
+        timeoutMs:configuredTimeout,
         headers:{[config.auth.type==='admin'?'x-admin-token':'x-rdk-sso-session']:secret}};
     } catch(error) {
       if(error.message==='camera_credential_missing') throw error;
@@ -87,22 +90,23 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     }
     let response;
     const headers={...result.headers,...(body===undefined?{}:{'content-type':'application/json','x-rdk-ops-action':'observability'})};
+    const timeoutMs=result.timeoutMs??(body===undefined?15000:120000);
     try { response=await fetch(result.url+suffix,{headers,redirect:'error',
       ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
-      signal:AbortSignal.timeout(body===undefined?15000:120000)}); }
+      signal:AbortSignal.timeout(timeoutMs)}); }
     catch { throw new Error(body===undefined?'camera_service_unreachable':'camera_capture_unconfirmed'); }
     if(!response.ok) {
       if(response.status===401||response.status===403) {
         await response.body?.cancel();
         throw new Error('camera_auth_required');
       }
-      if(body!==undefined&&response.headers.get('content-type')?.startsWith('application/json')) {
+      if(response.headers.get('content-type')?.startsWith('application/json')) {
         const bytes=await responseBytes(response,256*1024);
         let receipt;
         try {receipt=JSON.parse(bytes.toString('utf8'));} catch {}
         if(receipt?.error==='quota_exceeded') throw new Error('camera_archive_quota_full');
         if(/^vision_[a-z0-9_]{1,90}$/.test(receipt?.error)) throw new Error(receipt.error);
-        throw new Error('camera_service_error');
+        throw new Error(response.status===404?'camera_archive_missing':'camera_service_error');
       }
       await response.body?.cancel();
       throw new Error(response.status===404?'camera_archive_missing':'camera_service_error');
@@ -122,7 +126,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     } catch { throw new Error('camera_response_invalid'); }
   }
   async function list() {
-    const {experiments}=await json('/experiments?view=index&limit=30');
+    const {experiments}=await json('/experiments?view=index&limit=100');
     if(!Array.isArray(experiments)) throw new Error('camera_response_invalid');
     return experiments.filter(exp=>cameraId.test(exp?.id)&&typeof exp.title==='string').map(exp=>({id:exp.id,title:exp.title,sensorModel:exp.sensorModel,updatedAt:exp.updatedAt}));
   }
@@ -226,7 +230,9 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     // able to complete using the SDK getter returned by restore_tuning.
     const ordinary=async operation=>{
       try { return await operation(); }
-      catch (error) { if(error.message!=='vision_device_history_capacity') throw error; }
+      catch (error) {
+        if(!['vision_device_history_capacity','vision_device_archive_capacity'].includes(error.message)) throw error;
+      }
     };
     const probe=await ordinary(()=>device(experiment,'probe',{}));
     const facts=probe?.result?.facts;
@@ -282,14 +288,22 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     if(result.evidence?.writeOutcome==='unconfirmed') throw new Error('camera_recovery_required');
     return result.controls;
   }
+  async function ensureStreaming(experiment) {
+    try {
+      const {result}=await device(experiment,'pipeline_validate',{});
+      if(result.passed!==true) throw new Error('camera_isp_stream_required');
+    } catch(error) {
+      if(error.message==='vision_device_checks_failed') throw new Error('camera_isp_stream_required');
+      throw error;
+    }
+  }
   async function learnerSetup(binding,original) {
     const experiment=await experimentArchive(binding);
     if(experiment.targetId!==original.adapterId||experiment.baseline?.id!==original.baselineId||
         experiment.baseline.hash!==original.hash) throw new Error('camera_isp_snapshot_changed');
     // The X5 probe creates a new SDK snapshot while streaming. Use the
     // current-frame check so validation preserves the saved tuning anchor.
-    const {result}=await device(experiment,'pipeline_validate',{});
-    if(result.passed!==true) throw new Error('camera_isp_stream_required');
+    await ensureStreaming(experiment);
     const beforeReadback=await ispReadback(experiment);
     if(beforeReadback.hash!==original.hash) throw new Error('camera_isp_snapshot_changed');
     const controls=await controlsReadback(experiment);
@@ -348,9 +362,8 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
         experiment.baseline?.id!==original.baselineId||experiment.baseline.hash!==original.hash) {
       throw new Error('camera_isp_snapshot_changed');
     }
-    const {result}=await device(experiment,'probe',{});
-    if(result.facts?.cleanupRequired===true||result.facts?.writeOutcome==='unconfirmed') throw new Error('camera_recovery_required');
-    if(result.facts?.streaming!==true) throw new Error('camera_isp_stream_required');
+    // Use pipeline_validate instead of probe so X5 does not rotate snapshotId while streaming.
+    await ensureStreaming(experiment);
     if((await ispReadback(experiment)).hash!==original.hash) throw new Error('camera_isp_snapshot_changed');
     const readControls=()=>controlsReadback(experiment);
     const controls=await readControls();
@@ -375,7 +388,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     }
     const line=time.nativeLinePeriodUs;
     const lines=Math.max(Math.ceil(time.min/line-1e-5),Math.round(time.value/line/2));
-    const targetUs=Math.fround(lines*line/1e6)*1e6;
+    const targetUs=Math.fround(Math.fround(line/1e6)*lines)*1e6;
     if(targetUs<time.min||targetUs>time.max||targetUs>=time.value) throw new Error('camera_exposure_no_room');
     const verifyExposure=(readback,expectedUs)=>{
       const exposure=readback.config.modules?.exposure;
@@ -495,7 +508,8 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     if(!experiment.targetId) throw new Error('vision_device_adapter_required');
     let readbackHash;
     if(kind==='render') {
-      const readback=await device(experiment,'tuning_get',{});
+      // tuning_export reads current ISP hash without rotating X5 snapshotId or overwriting experiment.baseline.
+      const readback=await device(experiment,'tuning_export',{});
       readbackHash=readback.result?.readbackHash;
       if(!hash.test(readbackHash)) throw new Error('camera_response_invalid');
     }
@@ -616,8 +630,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     const experiment = await experimentArchive(binding);
     if (experiment.targetId !== original.adapterId || experiment.baseline?.id !== original.baselineId ||
         experiment.baseline.hash !== original.hash) throw new Error('camera_isp_snapshot_changed');
-    const { result } = await device(experiment, 'pipeline_validate', {});
-    if (result.passed !== true) throw new Error('camera_isp_stream_required');
+    await ensureStreaming(experiment);
     const readback = await ispReadback(experiment);
     const controls = await controlsReadback(experiment);
     const frameAsset = await capture(binding, 'isp', { scene: 'AI 自主硬件 ISP 诊断采样' });
@@ -655,8 +668,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     const experiment = await experimentArchive(binding);
     if (experiment.targetId !== original.adapterId || experiment.baseline?.id !== original.baselineId ||
         experiment.baseline.hash !== original.hash) throw new Error('camera_isp_snapshot_changed');
-    const { result: valid } = await device(experiment, 'pipeline_validate', {});
-    if (valid.passed !== true) throw new Error('camera_isp_stream_required');
+    await ensureStreaming(experiment);
 
     const beforeReadback = await ispReadback(experiment);
     let controls = await controlsReadback(experiment);

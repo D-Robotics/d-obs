@@ -549,7 +549,7 @@ function applyPanelQuery(search,roundOverride) {
   if(targetId==='board'&&$('board').hidden) return false;
   showPanel(targetId);
   if(targetId==='camera-isp'&&Number.isSafeInteger(round)) {
-    const card=document.querySelector(`[data-isp-round="${round}"]`);
+    const card=document.getElementById('isp-gamma-round-'+round)??document.querySelector(`[data-isp-round="${round}"]`);
     if(card) card.scrollIntoView({block:'nearest'});
   }
   return true;
@@ -559,7 +559,17 @@ function handleRemoteFocus(focus) {
   lastFocusSeq=focus.seq;
   if(focus.panel==='calibration-workbench') $('calibration-workbench').open=true;
   if(focus.panel==='board'&&$('board').hidden) return;
+  if(focus.panel==='isp-learner') {
+    showPanel('camera-isp');
+    const learner=$('isp-learner');
+    if(learner&&!learner.hidden) learner.scrollIntoView({block:'nearest'});
+    return;
+  }
   showPanel(focus.panel);
+  if(focus.panel==='camera-isp'&&Number.isSafeInteger(focus.round)) {
+    const card=document.getElementById('isp-gamma-round-'+focus.round)??document.querySelector(`[data-isp-round="${focus.round}"]`);
+    if(card) card.scrollIntoView({block:'nearest'});
+  }
 }
 function publish(patch, clearBlockers=[]) {
   if (!resume) return;
@@ -642,6 +652,12 @@ function roboGoErrorText(code) {
     robogo_plan_expired:'本次提交预检已过期，请重新核对课程任务。',
     robogo_plan_changed:'该确认页对应的计划已更新，请重新核对后提交。',
     robogo_state_required:'请从 Studio 打开实验，让插件保存提交状态后再提交。',
+    robogo_devmachine_classroom:'本场课堂使用开发机直连模式，不在此处发起新的 RoboGO 提交。',
+    robogo_run_exists:'当前实验已绑定原训练任务，请直接核对或刷新原 Run，避免重复提交。',
+    robogo_run_required:'当前实验尚未绑定 RoboGO 原 Run，请先登记或提交训练任务。',
+    robogo_run_id_invalid:'原 Run ID 格式不合法，请从 RoboGO 任务详情页重新复制。',
+    robogo_oauth_registration_failed:'RoboGO OAuth 客户端注册失败，请检查网络连接后重试。',
+    run_receipt_mismatch:'RoboGO 返回的 Run ID 与本组已记录任务不一致，已保留原记录，请核对任务详情。',
   };
   return map[code]??'暂时无法读取 RoboGO。已保存的状态仍在。';
 }
@@ -679,9 +695,9 @@ async function pollRoboGo(force=false) {
     const shouldCheck=run?.source==='robogo'&&(force||activeRun);
     if(!roboGoStatus.connected||!shouldCheck||(!force&&Date.now()-lastRoboGoCall<20000)) return;
     lastRoboGoCall=Date.now();
-    const result=await roboGo('refresh','POST',undefined,!force);
+    const result=await roboGo(force?'refresh?force=1':'refresh','POST',undefined,!force);
     if(!updates&&result.revision>sessionRevision) applySession(result);
-    roboGoNote='已自动核对原 Run · '+new Date().toLocaleTimeString('zh-CN');
+    roboGoNote=(force?'已手动核对原 Run · ':'已自动核对原 Run · ')+new Date().toLocaleTimeString('zh-CN');
   } catch(error) {roboGoNote=error.message;}
   finally {roboGoBusy=false;renderRoboGo();renderParallelTraining();}
 }
@@ -695,12 +711,17 @@ async function prepareRoboGo() {
   } catch(error) {notify(error.message);}
 }
 async function submitRoboGo(confirmationId) {
+  let submitted=false;
   try {
     const result=await roboGo('submit','POST',confirmationId);
     if(!updates) applySession(result);
     roboGoNote='RoboGO 已返回原 Run 回执，等待时可继续 ISP。';
+    submitted=true;
   } catch(error) {roboGoNote=error.message;notify(error.message);}
-  finally {void pollRoboGo(true);}
+  finally {
+    if(submitted) { renderRoboGo(); renderParallelTraining(); }
+    else void pollRoboGo(true);
+  }
 }
 function renderRoboGo() {
   const run=report?.resume.run;
@@ -1672,6 +1693,7 @@ if(practiceReturnUrl) {
       labOutputData=bctx.createImageData(w,h);
       labSceneLoadedId=id;
       if(practiceMode==='lab') renderLabFrame(false);
+      else if(currentScene.id==='custom') updateGamma();
       if(onLoaded) onLoaded();
     };
     img.src=src;
@@ -1766,7 +1788,7 @@ if(practiceReturnUrl) {
     $('practice-mode-lab').setAttribute('aria-pressed',String(isLab));
     $('practice-gamma-controls').hidden=isLab;
     $('practice-lab-controls').hidden=!isLab;
-    $('practice-mode-tag').textContent=isLab?'前端 7 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
+    $('practice-mode-tag').textContent=isLab?'前端 10 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
     if(isLab) {
       if(currentScene.id!=='custom'&&labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
       else renderLabFrame();
@@ -1782,16 +1804,31 @@ if(practiceReturnUrl) {
     const value=Number(gamma.value);
     const idx=Math.round(value*20);
     $('practice-gamma-value').value=value.toFixed(2);
-    stage.setImages({
-      beforeSrc:currentScene.prefix+'gamma-20.'+currentScene.ext,
-      afterSrc:currentScene.prefix+'gamma-'+idx+'.'+currentScene.ext,
-      beforeLabel:'基线 · Gamma 1.00',
-      afterLabel:'候选 · Gamma '+value.toFixed(2),
-      beforeMeta:currentScene.shortTitle,
-      afterMeta:currentScene.readbackHash?'回读 '+currentScene.readbackHash.slice(0,12):'离线曲线模拟',
-      beforeAlt:currentScene.shortTitle+' · 基线',
-      afterAlt:currentScene.shortTitle+' · Gamma '+value.toFixed(2),
-    });
+    if(currentScene.id==='custom') {
+      if(labSourceData&&labOutputData) {
+        const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,normalizeIspParams({gamma:value}),4);
+        labOutputData.data.set(processed);
+        labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
+        stage.setCanvases({
+          beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
+          beforeLabel:'基线 · Gamma 1.00',
+          afterLabel:'候选 · Gamma '+value.toFixed(2),
+          beforeMeta:currentScene.shortTitle,
+          afterMeta:'本地图片前端精确 Gamma 实时模拟 · 不写板卡',
+        });
+      }
+    } else {
+      stage.setImages({
+        beforeSrc:currentScene.prefix+'gamma-20.'+currentScene.ext,
+        afterSrc:currentScene.prefix+'gamma-'+idx+'.'+currentScene.ext,
+        beforeLabel:'基线 · Gamma 1.00',
+        afterLabel:'候选 · Gamma '+value.toFixed(2),
+        beforeMeta:currentScene.shortTitle,
+        afterMeta:currentScene.readbackHash?'回读 '+currentScene.readbackHash.slice(0,12):'离线曲线模拟',
+        beforeAlt:currentScene.shortTitle+' · 基线',
+        afterAlt:currentScene.shortTitle+' · Gamma '+value.toFixed(2),
+      });
+    }
     for(const chip of presetsWrap.querySelectorAll('button')) {
       const active=Math.abs(Number(chip.dataset.gamma)-value)<1e-6;
       chip.className='button '+(active?'primary':'ghost');
@@ -2028,16 +2065,23 @@ if(!practiceReturnUrl) {
         while((split=buffer.indexOf('\n\n'))!==-1) {
           const block=buffer.slice(0,split);
           buffer=buffer.slice(split+2);
-          let dataLine='';
+          let eventName='', dataLine='';
           for(const line of block.split('\n')) {
-            if(line.startsWith('data:')) dataLine+=(dataLine?'\n':'')+line.slice(5).trim();
+            if(line.startsWith('event:')) eventName=line.slice(6).trim();
+            else if(line.startsWith('data:')) dataLine+=(dataLine?'\n':'')+line.slice(5).trim();
           }
           if(!dataLine) continue;
           let payload;
           try { payload=JSON.parse(dataLine); } catch { continue; }
+          if(eventName==='ready') {
+            if(Number.isSafeInteger(payload.focusSeq)) lastFocusSeq=Math.max(lastFocusSeq,payload.focusSeq);
+            if(payload.focus&&Number.isSafeInteger(payload.focus.seq)) lastFocusSeq=Math.max(lastFocusSeq,payload.focus.seq);
+            continue;
+          }
           if(payload.focus) handleRemoteFocus(payload.focus);
           const topic=payload.topic;
           if(topic==='session') void syncRemoteSession(true);
+          else if(topic==='robogo') { void pollRoboGo(true); void refreshStationHealth(true); }
           else if(topic==='preflight') { void preflightPanel.poll(); void refreshStationHealth(true); }
           else if(topic==='capture') { void capturePanel.poll(); void refreshStationHealth(true); }
           else if(topic==='isp') { void ispPanel.poll(); void refreshStationHealth(true); }

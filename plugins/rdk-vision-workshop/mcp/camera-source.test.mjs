@@ -38,7 +38,7 @@ test('protected workbench reads only bound archive frames and verifies camera re
   const source=createServer((req,res)=>{
     if(req.headers['x-admin-token']!==token) {res.writeHead(403).end();return;}
     const json=body=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({ok:true,...body}));
-    if(req.url===sourceRoute+'?view=index&limit=30') return json({experiments:[{id:experimentId,title:'Fixture camera'}]});
+    if(req.url===sourceRoute+'?view=index&limit=100') return json({experiments:[{id:experimentId,title:'Fixture camera'}]});
     if(req.url===sourceRoute+'/'+experimentId) return json({experiment:{id:experimentId,title:'Fixture camera',targetId:'cam-a',
       cameraFrames:[frame(beforeId,original,originalHash),frame(afterId,candidate,candidateHash),frame(otherExperiment,candidate,candidateHash,'another-board')],
       deviceRuns:[{operation:'tuning_get',adapterId:'cam-a',status:'completed',id:'real-readback',evidence:{result:{readbackHash:candidateHash}}},
@@ -115,7 +115,7 @@ test('three-image capture preserves partial evidence and retries RAW replay with
       const asset=frame(beforeId,original,originalHash);
       return json({operation,deviceRun,asset,result:{sha256:asset.hash}});
     }
-    if(operation==='tuning_get') return json({operation,deviceRun,result:{readbackHash:originalHash}});
+    if(operation==='tuning_export') return json({operation,deviceRun,result:{readbackHash:originalHash}});
     if(operation==='process_raw') {
       if(blocked) return json({error:'vision_raw_replay_manual_modes_required'},409);
       const asset={...frame(afterId,rendered,originalHash),sampleId:rawId};
@@ -160,7 +160,7 @@ test('three-image capture preserves partial evidence and retries RAW replay with
     assert.equal((await request('/camera/capture',{action:'render'})).status,202);
     assert.equal((await status()).assets.render.sampleId,rawId);
     assert.match(view.read().resume.evidence.baseline_render,/sha256:/);
-    assert.deepEqual(calls.map(item=>item.operation),['capture_raw','capture_frame','tuning_get','process_raw','tuning_get','process_raw']);
+    assert.deepEqual(calls.map(item=>item.operation),['capture_raw','capture_frame','tuning_export','process_raw','tuning_export','process_raw']);
     assert.deepEqual(calls.at(-1).body,{sampleId:rawId});
     assert.equal((await request('/camera/capture',{action:'baseline',scene:'fixture'})).status,202);
     assert.equal(calls.length,6);
@@ -187,7 +187,7 @@ test('workstation preflight reports service, board and fresh frame independently
   const source=createServer(async(req,res)=>{
     const reply=(body,status=200)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({ok:status===200,...body}));
     if(mode==='unauthorized') return reply({},403);
-    if(req.url===sourceRoute+'?view=index&limit=30') return reply({experiments:[]});
+    if(req.url===sourceRoute+'?view=index&limit=100') return reply({experiments:[]});
     if(req.url===prefix) return reply({experiment:{id:experimentId,title:'Fixture camera',board:'RDK X5',sensorModel:'IMX415',
       targetId:'cam-a',deviceRuns:[],cameraFrames:[]}});
     if(req.url===prefix+'/device/probe') {

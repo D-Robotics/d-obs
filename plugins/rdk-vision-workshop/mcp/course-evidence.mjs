@@ -207,7 +207,8 @@ export function boardEvidence(directory=process.env.RDK_VISION_COURSE_BOARD_ARCH
     }
   }
   async function score(modelHash,{receiptSha256,label,region,targetAbsent=false}) {
-    const current=await get(modelHash);
+    const normalizedHash=typeof modelHash==='string'?modelHash.replace(/^sha256:/,''):modelHash;
+    const current=await get(normalizedHash);
     const {view}=current;
     if(view.receiptSha256!==receiptSha256) throw new Error('board_receipt_changed');
     if(!view.comparison) throw new Error('board_comparison_unavailable');
@@ -224,14 +225,14 @@ export function boardEvidence(directory=process.env.RDK_VISION_COURSE_BOARD_ARCH
     const results={};
     for(const phase of ['before','after']) {
       const sample=view.comparison[phase];
-      const frames=current.frames.filter(row=>row?.phase===phase&&row.modelSha256===modelHash&&row.tuningHash===sample.tuningHash&&numberSet.has(row.file));
+      const frames=current.frames.filter(row=>row?.phase===phase&&row.modelSha256===normalizedHash&&row.tuningHash===sample.tuningHash&&numberSet.has(row.file));
       const times=frames.map(row=>BigInt(row.sdkTimestampNs));
       if(frames.length!==view.phases[phase]?.frames||times.some((time,i)=>i>0&&time<=times[i-1])||
           phase==='after'&&times[0]<=BigInt(view.comparison.before.sdkTimestampNs)||
           new Set(frames.map(row=>row.file)).size!==frames.length||
           frames.some(row=>row.detections.some(({box})=>!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||
               box[0]>=box[2]||box[1]>=box[3]))) throw new Error('board_comparison_unavailable');
-      await file(modelHash,sample.file,receiptSha256);
+      await file(normalizedHash,sample.file,receiptSha256);
       let matchedFrames=0,unmatchedBoxes=0,bestScore=null,consecutive=0,longestMatch=0;
       for(const {detections} of frames) {
         const matched=detections.filter(({class:detected,box})=>{

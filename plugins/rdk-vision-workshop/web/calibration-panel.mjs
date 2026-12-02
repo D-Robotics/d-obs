@@ -46,6 +46,8 @@ const errors={
   vision_calibration_illumination_nonuniform:'平场光照不够均匀，请核对照度网格记录或重新采集。',
   vision_calibration_flat_field_saturated:'平场 RAW 有饱和像素，请降低曝光后重新采集。',
   vision_calibration_awb_multiple_recorded_illuminants_required:'白平衡需要至少两组不同光源色温的灰卡 RAW。',
+  vision_calibration_roi_bounds_or_bayer_alignment_invalid:'AWB 灰卡 ROI 需满足宽/高 ≥ 4 且 x、y、宽、高均为偶数（2×2 Bayer 对齐），且不能超出图像边界。',
+  vision_calibration_illuminant_selection_required:'AWB 多光源标定结果上板时需指定具体光源 ID（options.illuminantId）。',
   vision_calibration_ccm_training_or_heldout_residual_exceeded:'色卡拟合误差超过阈值，请核对参考色值、测量区域和训练／验证划分。',
   vision_calibration_capacity_exceeded:'服务端计算资源忙，请稍后重试当前任务。',
   vision_calibration_task_busy:'服务端正在计算该任务，请刷新记录。',
@@ -135,7 +137,7 @@ function resultVisual(operation,parameters,element) {
       const bar=element('span');bar.dataset.channel=channel;
       bar.style.width=(values[channel]/max*100)+'%';mark.append(bar);
       const reading=element('dd',number(values[channel])+' DN','calibration-numeric');
-      const spread=statistics?.[channel]?.frameMeanSpreadCodes;
+      const spread=statistics?.[channel]?.frameMeanSpreadCodes??statistics?.[channel]?.frameMedianSpreadCodes;
       if(Number.isFinite(spread)) reading.append(element('small','帧间极差 '+number(spread)+' DN'));
       row.append(element('dt',channel),mark,reading);
       chart.append(row);
@@ -355,7 +357,7 @@ export function createCalibrationPanel({key,$,element,button,notify,getBinding,s
       const roiWrap=element('div','','calibration-roi-grid');
       for(const [fieldKey,labelText] of [['x','ROI X'],['y','ROI Y'],['width','宽 W'],['height','高 H']]) {
         const lbl=element('label',labelText,'field');
-        const inp=element('input'); inp.type='number'; inp.min=fieldKey==='x'||fieldKey==='y'?'0':'2'; inp.value=group[fieldKey]; inp.required=true;
+        const inp=element('input'); inp.type='number'; inp.min=fieldKey==='x'||fieldKey==='y'?'0':'4'; inp.step='2'; inp.value=group[fieldKey]; inp.required=true;
         inp.oninput=()=>{group[fieldKey]=inp.value;updateControls();};
         lbl.append(inp);roiWrap.append(lbl);
       }
@@ -464,15 +466,15 @@ export function createCalibrationPanel({key,$,element,button,notify,getBinding,s
       const x=Number(g.x),y=Number(g.y),w=Number(g.width),h=Number(g.height);
       totalAwbSamples+=g.sampleIds.size;
       return idOk&&Number.isFinite(ct)&&ct>=1000&&ct<=25000&&
-        Number.isInteger(x)&&x>=0&&Number.isInteger(y)&&y>=0&&
-        Number.isInteger(w)&&w>=2&&Number.isInteger(h)&&h>=2&&
+        Number.isInteger(x)&&x>=0&&x%2===0&&Number.isInteger(y)&&y>=0&&y%2===0&&
+        Number.isInteger(w)&&w>=4&&w%2===0&&Number.isInteger(h)&&h>=4&&h%2===0&&
         g.sampleIds.size>=3&&g.sampleIds.size<=16;
     })&&totalAwbSamples<=32;
     createAwb.disabled=busy||!hasEngine||!awbModeOk||!awbBl||!groupsValid;
     awbCount.textContent=!hasEngine?'服务端暂无可用 AWB 引擎。'
       :!awbModeOk?'请填写相机模式 ID。'
       :!awbBl?'请填写四通道黑电平（或点「一键填入已算 BLC」）。'
-      :!groupsValid?'至少 2 组不同光源 ID，每组需填写合法色温/ROI 并勾选 ≥ 3 张不重复灰卡 RAW。'
+      :!groupsValid?'至少 2 组不同光源 ID，每组需填写合法色温与 2×2 Bayer 偶数对齐 ROI（宽/高 ≥ 4）并勾选 ≥ 3 张不重复灰卡 RAW。'
       :'已配置 '+awbGroups.length+' 组光源、共 '+totalAwbSamples+' 张灰卡 RAW（引擎：'+(engineLabels[engine]??engine)+'）。';
     const awbCards=[...awbGroupsEl.querySelectorAll('.calibration-awb-group')];
     awbCards.forEach((card,idx)=>{
@@ -755,7 +757,11 @@ export function createCalibrationPanel({key,$,element,button,notify,getBinding,s
     const info=element('p',identifiers.map(([label,value])=>label+' '+value).join(' · '),'calibration-small');
     const actions=element('div','','button-row');
     if(mapping?.status==='declared') {
-      const promptText='请用 vision_calibration_apply 将本组实验 '+binding+' 的 '+operations[task.operation]+' 标定任务 '+task.id+' 应用到相机，回读参数并拍验证帧对比画质。';
+      const awbNote=task.operation==='awb'
+        ?'，并传入 options: { illuminantId: "'+(plan.availableIlluminantIds?.[0]??'<色温/光源ID>')+'" }'
+          +(plan.availableIlluminantIds?.length?'（可选光源：'+plan.availableIlluminantIds.join(' / ')+'）':'')
+        :'';
+      const promptText='请用 vision_calibration_apply 将本组实验 '+binding+' 的 '+operations[task.operation]+' 标定任务 '+task.id+' 应用到相机'+awbNote+'，回读参数并拍验证帧对比画质。';
       actions.append(button('复制上板应用指令给 Studio 助手',async()=>{
         try {
           await navigator.clipboard.writeText(promptText);
@@ -782,7 +788,7 @@ export function createCalibrationPanel({key,$,element,button,notify,getBinding,s
       const asyncRun=task.engine==='ispstudio'||task.engine==='ispcal-lsc';
       let readback=await request(asyncRun?'run_async':'run',{taskId:task.id},true);
       if(asyncRun) {
-        for(let checks=0;checks<35&&generation===current&&
+        for(let checks=0;checks<110&&generation===current&&
             (readback.task.status==='running'||readback.pendingRequest?.status==='submitting');checks++) {
           setStatus(readback.task.status==='running'?'服务端正在计算，可留在这里查看结果。':'等待服务端确认本次计算…');
           await waiting(1100);

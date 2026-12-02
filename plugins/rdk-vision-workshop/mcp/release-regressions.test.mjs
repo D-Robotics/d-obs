@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createHash} from 'node:crypto';
-import {mkdtemp,readdir,readFile,rm,writeFile} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {mkdtemp,readdir,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {plan} from './course.mjs';
 import {classroomClock,classroomStep,guideCourse} from './guide.mjs';
-import {normalizeTrainingJob,trainingProfile} from './robogo.mjs';
+import {createRoboGo,normalizeTrainingJob,trainingProfile} from './robogo.mjs';
 import {steps} from './steps.mjs';
 import {startWorkbench} from './workbench.mjs';
 import {readWorkbenchState} from './workbench-state.mjs';
 import {darkFrameMeans,decodeAwbCurve,decodeCcmMatrix} from '../web/calibration-exercise.mjs';
-import {summarizeCalibration} from './calibration-chat.mjs';
+import {summarizeCalibration,validateCalibrationAction} from './calibration-chat.mjs';
 import {renderCalibrationResultPng} from './calibration-visual.mjs';
+import {createCameraSource} from './camera-source.mjs';
+import {ispExample} from './isp-example.mjs';
+import {dispatch} from './server.mjs';
 import {storedZip} from '../web/zip.mjs';
 
 const fill=(...ids)=>Object.fromEntries(ids.flatMap(id=>steps[id].fields).map(k=>[k,'fixture']));
@@ -547,4 +551,209 @@ test('multi-engine guided calibration (BLC/LSC/CCM/AWB), run_async SSE push, hea
     qualityVerification:'unverified',writesDevice:false,prerequisites:[]}},experimentId);
   assert.equal(unavail.plan.nextDeviceTool,undefined);
   sseController.abort();
+});
+
+test('linkage polish: rejected Gamma round is never approvedIsp, POST /session returns recentUiEvents, and RoboGO callback renders standalone HTML',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'linkage-polish-wb-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const experimentId=randomUUID();
+  const modelSha256='c'.repeat(64);
+  const originalConfig={kind:'x5-hbn-isp-v2',modules:{gamma:{mode:0,'auto_attr.curve':Array.from({length:64},(_,i)=>i*16)}}};
+  const rejectedConfig={kind:'x5-hbn-isp-v2',modules:{gamma:{mode:0,'auto_attr.curve':Array.from({length:64},(_,i)=>Math.min(1023,i*16+20))}}};
+  const keptConfig={kind:'x5-hbn-isp-v2',modules:{gamma:{mode:0,'auto_attr.curve':Array.from({length:64},(_,i)=>Math.min(1023,i*16+10))}}};
+  const originalHash=digest(JSON.stringify(originalConfig));
+  const rejectedHash=digest(JSON.stringify(rejectedConfig));
+  const keptHash=digest(JSON.stringify(keptConfig));
+  const launcherFile=join(dir,'launcher.json');
+  await writeFile(launcherFile,JSON.stringify({
+    archiveRoot:dir,experimentId,
+    profiles:{A:{executable:process.execPath,args:['-e','process.exit(0)'],modelSha256,supportsApprovedIsp:true,supportsIspComparison:true}},
+  }),{mode:0o600});
+  const oldLauncher=process.env.RDK_VISION_COURSE_BOARD_LAUNCHER;
+  process.env.RDK_VISION_COURSE_BOARD_LAUNCHER=launcherFile;
+  t.after(()=>{ if(oldLauncher===undefined) delete process.env.RDK_VISION_COURSE_BOARD_LAUNCHER; else process.env.RDK_VISION_COURSE_BOARD_LAUNCHER=oldLauncher; });
+
+  const stateFile=join(dir,'state.json');
+  const resume={
+    elapsedMinutes:135,path:'A',camera:{experimentId},
+    evidence:{...fill('intro','connect','quantize'),x5_model_hash:modelSha256},
+    run:{source:'external',id:'run-1',state:'artifact_ready',receipt:'fixture'},
+  };
+  await writeFile(stateFile,JSON.stringify({
+    version:1,resume,submission:'idle',
+    cameraIsp:{
+      experimentId,
+      original:{config:originalConfig,hash:originalHash},
+      rounds:[{number:1,gammaReadback:{config:rejectedConfig,hash:rejectedHash},decision:{choice:'restore',reason:'过曝放弃'}}],
+    },
+  }));
+  let callbackCount=0;
+  const view=await startWorkbench({},0,undefined,{
+    stateFile,
+    roboGo:{connected:()=>callbackCount>0,async callback() { callbackCount++; },async authorize() { return {url:'https://sso.d-robotics.cc/auth'}; }},
+  });
+  t.after(()=>new Promise(resolve=>view.server.close(resolve)));
+  const base=new URL(view.url);
+  const auth={'X-Workshop-Session':base.hash.slice(1)};
+
+  // 1. Rejected Gamma round (choice:'restore') must NOT enable canUseApprovedIsp.
+  const launchRejected=await(await fetch(new URL('/board/launch',base),{headers:auth})).json();
+  assert.equal(launchRejected.canUseApprovedIsp,false);
+
+  // 2. Kept Gamma round (choice:'keep') DOES enable canUseApprovedIsp.
+  const stateKeep=join(dir,'state-keep.json');
+  await writeFile(stateKeep,JSON.stringify({
+    version:1,resume,submission:'idle',
+    cameraIsp:{
+      experimentId,
+      original:{config:originalConfig,hash:originalHash},
+      rounds:[
+        {number:1,gammaReadback:{config:keptConfig,hash:keptHash},decision:{choice:'keep',reason:'暗部清晰'}},
+        {number:2,gammaReadback:{config:rejectedConfig,hash:rejectedHash},decision:{choice:'restore',reason:'偏灰恢复'}},
+      ],
+    },
+  }));
+  const viewKeep=await startWorkbench({},0,undefined,{stateFile:stateKeep});
+  t.after(()=>new Promise(resolve=>viewKeep.server.close(resolve)));
+  const baseKeep=new URL(viewKeep.url);
+  const launchKept=await(await fetch(new URL('/board/launch',baseKeep),{headers:{'X-Workshop-Session':baseKeep.hash.slice(1)}})).json();
+  assert.equal(launchKept.canUseApprovedIsp,true);
+  assert.equal(launchKept.canCompareIsp,true);
+
+  // 3. POST /session returns recentUiEvents after UI action.
+  const postRes=await fetch(new URL('/session',base),{
+    method:'POST',
+    headers:{...auth,'Content-Type':'application/json','X-Workshop-Source':'ui'},
+    body:JSON.stringify({patch:{evidence:{group_and_target_identified:'第1组目标'}}}),
+  });
+  assert.equal(postRes.status,200);
+  const postBody=await postRes.json();
+  assert.ok(Array.isArray(postBody.recentUiEvents)&&postBody.recentUiEvents.length>=1);
+
+  // 4. GET /robogo/callback returns standalone 200 HTML instead of 303 redirect to workbench.
+  const cbRes=await fetch(new URL('/robogo/callback?code=ok&state=s',base),{redirect:'manual'});
+  assert.equal(cbRes.status,200);
+  assert.match(cbRes.headers.get('content-type')??'',/text\/html/);
+  const cbHtml=await cbRes.text();
+  assert.match(cbHtml,/RoboGO 授权已完成/);
+});
+
+test('linkage polish: exposureTrial avoids probe, restoreOriginalIsp handles archive capacity, and robogo 401 refreshes before clearing',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'linkage-polish-cam-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const experimentId=randomUUID(),baselineId=randomUUID();
+  const originalConfig={kind:'x5-hbn-isp-v2',modules:{exposure:{mode:1,'manual_attr.exp_time':0.02,'manual_attr.again':1}}};
+  const originalHash=digest(JSON.stringify(originalConfig));
+  const ops=[];
+  let mode='checks_failed';
+  const server=createServer(async(req,res)=>{
+    const reply=(body,status=200)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({ok:status<400,...body}));
+    if(req.url.endsWith('/experiments/'+experimentId)) {
+      return reply({experiment:{id:experimentId,targetId:'cam-1',cameraFrames:[],deviceRuns:[],
+        baseline:{id:baselineId,hash:originalHash,tuning:originalConfig},baselineHistory:[]}});
+    }
+    const op=req.url.split('/').at(-1);
+    ops.push(op);
+    const deviceRun={id:randomUUID(),adapterId:'cam-1',status:'completed'};
+    if(op==='pipeline_validate'&&mode==='checks_failed') return reply({error:'vision_device_checks_failed'},422);
+    if(op==='probe'&&mode==='archive_capacity') return reply({error:'vision_device_archive_capacity'},409);
+    if(op==='restore_tuning') return reply({operation:op,deviceRun,result:{appliedHash:originalHash,readbackHash:originalHash,evidence:{config:originalConfig}}});
+    if(op==='preview_stop') return reply({operation:op,deviceRun,result:{running:false}});
+    return reply({},404);
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const secret=join(dir,'secret'),cfg=join(dir,'connection.json');
+  await writeFile(secret,'tok',{mode:0o600});
+  await writeFile(cfg,JSON.stringify({url:`http://127.0.0.1:${server.address().port}/api/ops/vision-workshop/mcp`,auth:{type:'admin',credentialFile:secret}}),{mode:0o600});
+  const cam=createCameraSource(cfg);
+  const original={config:originalConfig,hash:originalHash,baselineId,adapterId:'cam-1'};
+
+  // exposureTrial calls pipeline_validate (never probe) and maps vision_device_checks_failed -> camera_isp_stream_required.
+  await assert.rejects(()=>cam.exposureTrial({experimentId},original,()=>{}),{message:'camera_isp_stream_required'});
+  assert.ok(ops.includes('pipeline_validate'));
+  assert.ok(!ops.includes('probe'));
+
+  // restoreOriginalIsp tolerates vision_device_archive_capacity and finishes restore_tuning + preview_stop.
+  mode='archive_capacity';
+  const restored=await cam.restoreOriginalIsp({experimentId},original,{onPhase(){},stopStream:true,captureRestored:false});
+  assert.equal(restored.readback.hash,originalHash);
+  assert.equal(restored.readback.verification,'restore_tuning_sdk_readback');
+
+  // robogo.mjs refreshes token on 401 once before failing.
+  let tokenCount=0,mcpCalls=0;
+  const rg=createRoboGo(async(url,opts)=>{
+    const href=String(url);
+    if(href.endsWith('/register')) return new Response(JSON.stringify({client_id:'cid'}),{status:200,headers:{'Content-Type':'application/json'}});
+    if(href.endsWith('/token')) {
+      tokenCount++;
+      return new Response(JSON.stringify({access_token:'tok-'+tokenCount,refresh_token:'ref-1',expires_in:600}),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    mcpCalls++;
+    if(mcpCalls===1) return new Response('{}',{status:401,headers:{'Content-Type':'application/json'}});
+    const body=JSON.parse(opts.body);
+    if(body.method==='initialize') return new Response(JSON.stringify({jsonrpc:'2.0',id:body.id,result:{protocolVersion:'2025-06-18'}}),{status:200,headers:{'Content-Type':'application/json','mcp-session-id':'s-1'}});
+    if(body.method==='notifications/initialized') return new Response('',{status:202});
+    return new Response(JSON.stringify({jsonrpc:'2.0',id:body.id,result:{structuredContent:{ok:true,data:{job:{job_id:'job-1',name:'job-one',status:'running'}}}}}),{status:200,headers:{'Content-Type':'application/json'}});
+  });
+  const authUrl=new URL((await rg.authorize('http://127.0.0.1:19080')).url);
+  await rg.callback(new URLSearchParams({code:'c1',state:authUrl.searchParams.get('state')}));
+  const refreshed=await rg.refresh('job-1',{name:'job-one'});
+  assert.equal(refreshed.id,'job-1');
+  assert.equal(tokenCount,2);
+});
+
+test('linkage polish: calibration AWB handoff/ROI/spread, server hints, symlink rejection, SKILL tool_search and timeout',async t=>{
+  const expId=randomUUID(),taskId=randomUUID();
+  const rawIds=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+
+  // 1. AWB apply_plan includes options.illuminantId.
+  const awbPlan=summarizeCalibration('apply_plan',{plan:{taskId,operation:'awb',status:'ready',
+    mappingAvailability:'declared',runtimeMapping:{status:'declared'},availableIlluminantIds:['D65','A'],
+    hardwareVerification:'unverified',qualityVerification:'unverified',writesDevice:false,prerequisites:[]}},expId);
+  assert.equal(awbPlan.plan.nextDeviceTool.arguments.options.illuminantId,'D65');
+  assert.deepEqual(awbPlan.plan.nextDeviceTool.availableIlluminantIds,['D65','A']);
+
+  // 2. AWB ROI rejects odd / < 4 coordinates with vision_calibration_roi_bounds_or_bayer_alignment_invalid.
+  assert.throws(()=>validateCalibrationAction({
+    action:'create_awb',experimentId:expId,sensorMode:'m0',blackLevels:{R:64,Gr:64,Gb:64,B:64},
+    groups:[
+      {illuminantId:'D65',colorTemperatureK:6500,roi:{x:1,y:0,width:10,height:10},sampleIds:rawIds.slice(0,3)},
+      {illuminantId:'A',colorTemperatureK:2856,roi:{x:0,y:0,width:10,height:10},sampleIds:rawIds.slice(3,6)},
+    ],
+  }),{message:'vision_calibration_roi_bounds_or_bayer_alignment_invalid'});
+
+  // 3. calibration-visual.mjs renders BLC with frameMedianSpreadCodes.
+  const png=renderCalibrationResultPng({operation:'blc',executor:'cpu-offline-numpy',
+    parameters:{values:{R:64,Gr:64,Gb:64,B:64},statistics:{R:{frameMedianSpreadCodes:1.25},Gr:{frameMedianSpreadCodes:0.8}}}});
+  assert.ok(png&&png.bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')));
+
+  // 4. server.mjs attaches self-healing hint on known errors.
+  const badRes=await dispatch({jsonrpc:'2.0',id:99,method:'tools/call',params:{name:'vision_course_calibration',arguments:{
+    action:'create_awb',experimentId:expId,sensorMode:'m0',blackLevels:{R:64,Gr:64,Gb:64,B:64},
+    groups:[
+      {illuminantId:'D65',colorTemperatureK:6500,roi:{x:3,y:0,width:10,height:10},sampleIds:rawIds.slice(0,3)},
+      {illuminantId:'A',colorTemperatureK:2856,roi:{x:0,y:0,width:10,height:10},sampleIds:rawIds.slice(3,6)},
+    ],
+  }}});
+  const badPayload=JSON.parse(badRes.result.content[0].text);
+  assert.equal(badPayload.error,'vision_calibration_roi_bounds_or_bayer_alignment_invalid');
+  assert.match(badPayload.hint,/Bayer/);
+
+  // 5. isp-example.mjs rejects symlink imagePath and outputPath.
+  const tmp=await mkdtemp(join(tmpdir(),'isp-symlink-'));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const realFile=join(tmp,'real.png'),linkIn=join(tmp,'link-in.png'),linkOut=join(tmp,'link-out.png');
+  await writeFile(realFile,Buffer.from('89504e470d0a1a0a','hex'));
+  await symlink(realFile,linkIn);
+  await symlink(realFile,linkOut);
+  assert.throws(()=>ispExample({imagePath:linkIn}),/invalid_arguments/);
+  assert.throws(()=>ispExample({scene:'lowlight',preset:'lowlight_rescue',outputPath:linkOut}),/invalid_arguments/);
+
+  // 6. SKILL.md uses tool_search (never discover_configured_tools) and .mcp.json has 120s timeout.
+  const skillText=await readFile(new URL('../skills/rdk-vision-workshop/SKILL.md',import.meta.url),'utf8');
+  assert.match(skillText,/tool_search/);
+  assert.doesNotMatch(skillText,/discover_configured_tools/);
+  const mcpCfg=JSON.parse(await readFile(new URL('../.mcp.json',import.meta.url),'utf8'));
+  assert.ok(mcpCfg.mcpServers['rdk-vision-workshop'].requestTimeoutMs>=120000);
 });

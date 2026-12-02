@@ -37,7 +37,33 @@ const tools=[
 const content=data=>({content:[{type:'text',text:JSON.stringify(data)}],isError:false});
 const reply=(req,body)=>({jsonrpc:'2.0',id:req.id,...body});
 const rpcError=(req,code,message)=>reply(req,{error:{code,message}});
-const invalid=(req,error)=>reply(req,{result:{content:[{type:'text',text:JSON.stringify({error:error.message,...(error.hint?{hint:error.hint}:{})})}],isError:true}});
+const ERROR_HINTS={
+  open_workbench_first:'本机课堂工作台尚未打开。先调用 vision_course_view 启动工作台并交给 studio_open_url，再同步记录。',
+  camera_unconfigured:'尚未配置相机服务连接（~/.config/rdk-camera-workshop/connection.json）。请先在相机插件完成连接设置与自检，再重试。',
+  camera_credential_missing:'相机连接配置存在，但凭据文件缺失。请先在相机插件重新登录或写入凭据，再重试。',
+  camera_configuration_invalid:'相机连接配置文件或权限无效（需绝对路径、0600 权限、合法 MCP 地址与凭据）。请运行相机插件自检修复。',
+  camera_auth_required:'相机服务认证失败（401/403）。请检查 Studio SSO 登录态或管理员令牌，重新登录后重试。',
+  camera_binding_required:'当前课堂工作台尚未绑定本组相机实验。请打开工作台「相机与预检」关联实验，或通过 vision_course_sync 写入 camera.experimentId。',
+  camera_binding_invalid:'传入的 experimentId 与工作台当前绑定的相机实验不一致，或当前实验已切换。请先调用 vision_course_camera_status 确认最新绑定。',
+  camera_isp_stream_required:'相机当前未处于实时采流状态（或 pipeline_validate 未通过）。请先在相机插件启动预览/采流，再执行 ISP 读取或调试。',
+  camera_isp_snapshot_missing:'尚未保存本实验期初 ISP 快照。请先调用 vision_course_isp({action:"save"}) 保存原始配置，确保随时可一键恢复。',
+  camera_isp_snapshot_changed:'板端实时 ISP 配置或期初基线与记录不一致（可能有外部修改或重新采流）。请先核对当前配置并按需恢复期初快照。',
+  camera_recovery_required:'上一次 ISP 写入或恢复尚未确认闭合。严禁继续发起新写入，请先调用 vision_course_isp({action:"revert"}) 或 restore 核对并恢复期初快照。',
+  camera_capture_busy:'本组相机正在执行另一项操作（预检、采图、ISP 调试或板端检测）。请等待当前操作结束并通过对应 *_status 查询进度后再试。',
+  vision_device_busy:'板端相机设备正忙（HTTP 429，本次未写入硬件）。请等待数秒待并发请求完成后直接重试，切勿强行重置。',
+  vision_device_archive_capacity:'当前实验的设备操作归档条数已达上限。先核对 ISP 已恢复且已停流，再在同设备上新建实验继续并保留旧归档。',
+  vision_device_history_capacity:'当前实验的操作历史已达上限。先核对 ISP 已恢复且已停流，再在同设备上新建实验继续并保留旧归档。',
+  vision_recovery_recording_failed:'板端 SDK 恢复已确认成功，但服务端写回恢复记录失败。切勿盲目重试写入或覆盖快照，请立即联系助教核对实验记录。',
+  vision_calibration_illuminant_selection_required:'AWB 多光源标定结果包含多个色温/光源，上板应用时必须传 options: { illuminantId: "<光源ID>" }（可先查标定 result 查看可用光源列表）。',
+  vision_calibration_roi_bounds_or_bayer_alignment_invalid:'AWB 灰卡 ROI 必须满足 width≥4、height≥4 且 x/y/width/height 均为偶数（2×2 Bayer 对齐），且不能超出图像边界。',
+  robogo_login_required:'RoboGO OAuth 授权尚未完成或已失效。请在工作台「训练与量化」点击「连接 RoboGO」完成授权后重试。',
+  board_launcher_locked:'板端检测已有另一任务持有设备锁或上次运行未释放锁。请确认无并发检测运行并核对归档目录后再试。',
+  camera_archive_quota_full:'当前账号的证据归档存储配额已满。请联系助教清理旧归档或扩容后再试。',
+};
+const invalid=(req,error)=>{
+  const hint=error.hint??ERROR_HINTS[error.message];
+  return reply(req,{result:{content:[{type:'text',text:JSON.stringify({error:error.message,...(hint?{hint}:{})})}],isError:true}});
+};
 
 const session=workbenchSession(process.env.RDK_VISION_COURSE_SESSION_DIR);
 

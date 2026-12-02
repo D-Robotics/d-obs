@@ -29,7 +29,7 @@ const unconfirmedCapture=new Set(['camera_capture_unconfirmed','vision_device_tr
 const evidenceErrors=new Set(['training_receipt_unconfigured','training_receipt_invalid','board_archive_unconfigured','board_receipt_pending',
   'board_model_mismatch','board_receipt_changed','board_asset_missing','board_asset_integrity_failed','evidence_file_invalid',
   'board_comparison_unavailable','board_comparison_region_invalid','training_receipt_task_unverified']);
-const focusPanels=new Set(['camera','camera-preflight','camera-capture','camera-isp','calibration-workbench','calibration-demo','training','comparison','board','delivery']);
+const focusPanels=new Set(['camera','camera-preflight','camera-capture','camera-isp','isp-learner','calibration-workbench','calibration-demo','training','comparison','board','delivery']);
 const uiEventTypes=new Set(['stage_view','evidence_saved','camera_bound','camera_unbound','preflight_started','capture_started','isp_decision','blind_revealed','route_selected','export_downloaded','station_switched','prompt_copied']);
 const maxSseClients=16;
 const maxUiEvents=12;
@@ -170,7 +170,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     error.message:'camera_calibration_invalid';
   const board=boardEvidence();
   const presetBoard=process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE?boardEvidence(process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE):board;
-  const boardLauncher=createBoardLauncher();
+  const boardLauncher=createBoardLauncher(undefined,{onChange:()=>emitEvent('board')});
   let lastRoboGoCheck, checkingRoboGo;
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;
@@ -340,19 +340,33 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     const file=process.env.RDK_CAMERA_WORKSHOP_CONFIG??join(homedir(),'.config','rdk-camera-workshop','connection.json');
     try {
       if(!isAbsolute(file)) return 'invalid';
-      const st=lstatSync(file);
-      if(!st.isFile()||st.size>32768) return 'invalid';
+      const resolved=realpathSync(file);
+      const st=lstatSync(resolved);
+      if(!st.isFile()||st.size>65536) return 'invalid';
       if(process.platform!=='win32'&&(st.uid!==process.getuid()||(st.mode&0o777)!==0o600)) return 'invalid';
-      const parsed=JSON.parse(readFileSync(file,'utf8'));
-      if(!parsed?.url||!parsed?.auth?.credentialFile) return 'invalid';
-      return existsSync(parsed.auth.credentialFile)?'configured':'credential_missing';
+      const parsed=JSON.parse(readFileSync(resolved,'utf8'));
+      const url=new URL(parsed?.url);
+      if(url.username||url.password||url.search||url.hash||!url.pathname.endsWith('/api/ops/vision-workshop/mcp')||
+          !(url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname))||
+          !['admin','sso'].includes(parsed?.auth?.type)||typeof parsed?.auth?.credentialFile!=='string'||!isAbsolute(parsed.auth.credentialFile)) {
+        return 'invalid';
+      }
+      let credPath;
+      try { credPath=realpathSync(parsed.auth.credentialFile); }
+      catch(err) { return err?.code==='ENOENT'?'credential_missing':'invalid'; }
+      const cst=lstatSync(credPath);
+      if(!cst.isFile()||cst.size===0||cst.size>16384) return 'invalid';
+      if(process.platform!=='win32'&&(cst.uid!==process.getuid()||(cst.mode&0o777)!==0o600)) return 'invalid';
+      return readFileSync(credPath,'utf8').trim()?'configured':'invalid';
     } catch(error) {
       return error?.code==='ENOENT'?'unconfigured':'invalid';
     }
   }
   function stationHealth() {
+    const mediaDir=process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR;
+    const mediaDirConfigured=Boolean(mediaDir&&isAbsolute(mediaDir));
     if(practiceReturnUrl) {
-      return {practice:true,studio:{mediaDirConfigured:Boolean(process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR),liveEvents:true}};
+      return {practice:true,studio:{mediaDirConfigured,liveEvents:true}};
     }
     const pf=readPreflight();
     const pfChecks=pf?.checks?Object.values(pf.checks):[];
@@ -404,7 +418,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         hasPresetArchive:Boolean(process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE),
       },
       studio:{
-        mediaDirConfigured:Boolean(process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR),
+        mediaDirConfigured,
         liveEvents:true,
       },
     };
@@ -416,7 +430,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
   const boardBinding=()=>({path:resume.path,modelHash:selectedModelHash(),experimentId:resume.camera?.experimentId});
   function boardSelection() {
     const isp=storedIsp();
-    const readback=isp?.reloadReadback??isp?.rounds?.findLast(round=>round.decision)?.gammaReadback;
+    const readback=isp?.reloadReadback??isp?.rounds?.findLast(round=>round.decision?.choice==='keep')?.gammaReadback;
     const approvedIsp=readback?.config&&isp?.original?.config&&readback.hash!==isp.original.hash?
       {config:readback.config,hash:readback.hash,originalConfig:isp.original.config,originalHash:isp.original.hash}:undefined;
     return {...boardBinding(),approvedIsp,comparisonEligible:Boolean(approvedIsp&&comparisonEligible(isp.original,readback)),
@@ -470,11 +484,11 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       throw new Error('robogo_submit_unconfirmed');
     } finally {submittingTraining=false;}
   }
-  async function refreshRoboGo() {
+  async function refreshRoboGo(force=false) {
     const run=resume.run;
     if(run?.source!=='robogo') throw new Error('robogo_run_required');
     if(checkingRoboGo?.id===run.id) return checkingRoboGo.promise;
-    if(lastRoboGoCheck?.id===run.id&&Date.now()-lastRoboGoCheck.time<15000) return read();
+    if(!force&&lastRoboGoCheck?.id===run.id&&Date.now()-lastRoboGoCheck.time<15000) return read();
     const promise=(async()=>{
       const result=await roboGo.refresh(run.id,{name:run.name,receipt:run.receipt});
       if(resume.run?.source!=='robogo'||resume.run.id!==result.id) throw new Error('run_receipt_mismatch');
@@ -1072,13 +1086,16 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     }
     if (practiceReturnUrl && /^\/(?:calibration|camera|robogo|board|training)(?:\/|$)/.test(url.pathname)) { res.writeHead(404).end(); return; }
     if(url.pathname==='/robogo/callback'&&req.method==='GET') {
-      res.setHeader('Content-Type','text/plain; charset=utf-8');
       try {
         if(isActiveStation&&(!await isActiveStation()||switchingStation)) throw new Error('station_inactive');
         await roboGo.callback(url.searchParams);
         authorizationRound++;preparedTraining=undefined;
-        res.writeHead(303,{Location:'/#'+key}).end();
+        emitEvent('robogo',{connected:true});
+        res.setHeader('Content-Type','text/html; charset=utf-8');
+        res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        res.writeHead(200).end('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>RoboGO 授权完成</title><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:460px;margin:48px auto;padding:0 20px;color:#0f172a;line-height:1.6}h1{font-size:18px;margin:0 0 8px}p{color:#475569;margin:0}</style></head><body><h1>RoboGO 授权已完成</h1><p>请返回原课堂工作台窗口继续查询或提交训练任务，本页面可安全关闭。</p></body></html>');
       } catch {
+        res.setHeader('Content-Type','text/plain; charset=utf-8');
         res.writeHead(400).end('RoboGO 授权未完成。请回课堂工作台重新连接。');
       }
       return;
@@ -1103,7 +1120,15 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
           authorizationRound++;preparedTraining=undefined;
           return res.end(JSON.stringify(await roboGo.authorize('http://'+host)));
         }
-        if(url.pathname==='/robogo/refresh') return res.end(JSON.stringify(await refreshRoboGo()));
+        if(url.pathname==='/robogo/refresh') {
+          let force=url.searchParams.get('force')==='1';
+          if(!force&&isJsonContent(req)) {
+            const chunks=[];let size=0;
+            for await(const chunk of req) { if((size+=chunk.length)<=1024) chunks.push(chunk); }
+            try { force=JSON.parse(Buffer.concat(chunks).toString('utf8'))?.force===true; } catch {}
+          }
+          return res.end(JSON.stringify(await refreshRoboGo(force)));
+        }
         if(url.pathname==='/robogo/prepare') return res.end(JSON.stringify(await prepareTraining()));
         if(url.pathname==='/robogo/submit') {
           const id=req.headers['x-workshop-confirmation'];
@@ -1111,7 +1136,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
         }
         res.writeHead(405).end();
       } catch(error) {
-        const code=/^robogo_[a-z_]+$/.test(error.message)?error.message:'robogo_unavailable';
+        const code=/^robogo_[a-z_]+$/.test(error.message)||error.message==='run_receipt_mismatch'?error.message:'robogo_unavailable';
         res.writeHead(code==='robogo_login_required'?401:422).end(JSON.stringify({error:code}));
       }
       return;
@@ -1548,7 +1573,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
             recordUiEvent('evidence_saved','更新记录：'+Object.keys(input.patch.evidence).slice(0,3).join(', '));
           }
         }
-        res.end(JSON.stringify(updated));
+        res.end(JSON.stringify({...updated,...(uiEvents.length?{recentUiEvents:uiEvents.slice(-5)}:{})}));
       } catch(error) { res.writeHead(400).end(JSON.stringify({error:error.message})); }
       return;
     }

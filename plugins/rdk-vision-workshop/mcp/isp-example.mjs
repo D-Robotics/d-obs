@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
@@ -461,9 +461,9 @@ export function ispExample(args = {}, context = {}) {
       throw withHint('invalid_arguments', '仅支持 jpg/jpeg/png/webp/bmp/raw/bin 图片格式。');
     }
     if (!existsSync(args.imagePath)) throw withHint('image_not_found', '本地图片不存在：' + args.imagePath);
-    const st = statSync(args.imagePath);
-    if (!st.isFile() || st.size > MAX_LOCAL_IMAGE_BYTES) {
-      throw withHint('invalid_arguments', '本地图片无效或超过 32 MB 限制。');
+    const lst = lstatSync(args.imagePath);
+    if (lst.isSymbolicLink() || !lst.isFile() || lst.size > MAX_LOCAL_IMAGE_BYTES) {
+      throw withHint('invalid_arguments', '本地图片不支持符号链接、无效文件或超过 32 MB 限制。');
     }
     sourceKind = 'local';
     sourcePath = args.imagePath;
@@ -495,6 +495,9 @@ export function ispExample(args = {}, context = {}) {
     }
     if (!existsSync(dirname(args.outputPath))) {
       throw withHint('invalid_arguments', 'outputPath 所在目录不存在：' + dirname(args.outputPath));
+    }
+    if (existsSync(args.outputPath) && lstatSync(args.outputPath).isSymbolicLink()) {
+      throw withHint('invalid_arguments', 'outputPath 不允许覆盖符号链接：' + args.outputPath);
     }
     outputPath = args.outputPath;
   }

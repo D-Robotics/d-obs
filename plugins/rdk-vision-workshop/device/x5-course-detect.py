@@ -93,6 +93,22 @@ def without_active_gamma_curve(config):
     return {**config, 'modules': {**modules, 'gamma': gamma}}
 
 
+def ensure_no_camera_daemon_conflict():
+    proc = Path('/proc')
+    if not proc.is_dir():
+        return
+    self_pid = os.getpid()
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == self_pid:
+            continue
+        try:
+            cmdline = (entry / 'cmdline').read_bytes().replace(b'\x00', b' ').decode('utf-8', 'ignore')
+        except OSError:
+            continue
+        if 'vision-x5-camera.py' in cmdline:
+            raise RuntimeError('camera_daemon_running_conflict')
+
+
 def main(args):
     if platform.machine() != 'aarch64':
         raise RuntimeError('x5_aarch64_runtime_required')
@@ -135,6 +151,18 @@ def main(args):
         native_config['stateDir']=str(args.output.with_name(args.output.name+'-sdk-state'))
         sys.path.insert(0, str(args.gamma_toolkit))
         from x5_gamma_tuning_candidate import tuning_candidate as candidate_builder
+    if approved is not None:
+        gamma_mode = approved.get('config', {}).get('modules', {}).get('gamma', {}).get('mode')
+        curve_key = {0: 'gamma.auto_attr.curve', 1: 'gamma.manual_attr.curve'}.get(gamma_mode)
+        if curve_key and curve_key not in native_config.get('ispFieldPolicies', {}):
+            native_config = dict(native_config)
+            policies = dict(native_config.get('ispFieldPolicies', {}))
+            policies[curve_key] = {
+                'min': 0,
+                'max': 1023,
+                'evidenceRef': f'Approved classroom Gamma ({curve_key}) with independent SDK readback',
+            }
+            native_config['ispFieldPolicies'] = policies
     sys.path.insert(0, str(args.model_zoo))
     zoo = load_module('ultralytics_yolo_det', args.model_zoo/'ultralytics_yolo_det.py')
     detector = zoo.UltralyticsYOLODetect(zoo.UltralyticsYOLODetectConfig(
@@ -179,6 +207,7 @@ def main(args):
                            'imageSha256':sha256(args.static_image.read_bytes()),
                            'outputImageSha256':sha256((args.output/'static-detection.jpg').read_bytes())}
     report['stage']='static_bpu_verified';write_json(report_file,report)
+    ensure_no_camera_daemon_conflict()
     camera = native.Camera(native_config)
     if camera.unconfirmed or camera.cleanup_required or camera.changed:
         report.update(status='failed', failure='previous_camera_recovery_required')

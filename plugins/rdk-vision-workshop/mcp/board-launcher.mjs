@@ -1,10 +1,10 @@
 import {spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
-import {closeSync,existsSync,lstatSync,mkdirSync,openSync,readFileSync,renameSync,rmdirSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,lstatSync,mkdirSync,openSync,readFileSync,renameSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {boardEvidence} from './course-evidence.mjs';
 
-export function createBoardLauncher(configFile=process.env.RDK_VISION_COURSE_BOARD_LAUNCHER) {
+export function createBoardLauncher(configFile=process.env.RDK_VISION_COURSE_BOARD_LAUNCHER,{onChange}={}) {
   const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   const modelPattern=/^[a-f0-9]{64}$/;
   const validProfile=value=>path.isAbsolute(value.executable)&&Array.isArray(value.args)&&value.args.length<=32&&
@@ -103,9 +103,10 @@ export function createBoardLauncher(configFile=process.env.RDK_VISION_COURSE_BOA
     let startFailed=false;
     let timedOut=false;
     child.once('error',()=>{startFailed=true;});
-    const timeout=setTimeout(()=>{timedOut=true;child.kill();},180000);
+    const timeout=setTimeout(()=>{timedOut=true;child.kill();},comparison?300000:180000);
     child.once('close',async code=>{
       clearTimeout(timeout);
+      const temporary=path.join(lease,'receipt.json');
       try {
         if(timedOut||startFailed||code!==0) throw new Error(timedOut?'board_launcher_timeout':startFailed?'board_launcher_start_failed':'board_launcher_run_failed');
         const {view}=await next.evidence.get(target.modelSha256);
@@ -122,7 +123,6 @@ export function createBoardLauncher(configFile=process.env.RDK_VISION_COURSE_BOA
         await next.evidence.file(target.modelSha256,'loaded-isp.json',view.receiptSha256);
         if(view.restoration==='verified') await next.evidence.file(target.modelSha256,'restored-isp.json',view.receiptSha256);
         const latest=pointer(selection.path);
-        const temporary=path.join(lease,'receipt.json');
         writeFileSync(temporary,JSON.stringify({id,modelHash:target.modelSha256}),{flag:'wx',mode:0o600});
         renameSync(temporary,latest);
         next.state='completed';
@@ -130,8 +130,10 @@ export function createBoardLauncher(configFile=process.env.RDK_VISION_COURSE_BOA
         next.state='failed';
         next.error=error.message.startsWith('board_launcher_')?error.message:'board_launcher_receipt_incomplete';
       } finally {
+        try { if(existsSync(temporary)) unlinkSync(temporary); } catch {}
         try {rmdirSync(lease);}
         catch {next.state='failed';next.error='board_launcher_locked';}
+        try { onChange?.(next); } catch {}
       }
     });
     return status(selection);

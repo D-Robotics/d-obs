@@ -137,7 +137,7 @@ export function renderCalibrationResultPng(result) {
     CHANNELS.forEach((ch, idx) => {
       const y = 84 + idx * 66;
       const val = values[ch];
-      const spread = params.statistics?.[ch]?.frameMeanSpreadCodes;
+      const spread = params.statistics?.[ch]?.frameMeanSpreadCodes ?? params.statistics?.[ch]?.frameMedianSpreadCodes;
       canvas.rect(24, y, W - 48, 52, [255, 255, 255]);
       canvas.border(24, y, W - 48, 52, [226, 232, 240]);
       canvas.text(ch, 40, y + 18, CHANNEL_COLORS[ch], 2);

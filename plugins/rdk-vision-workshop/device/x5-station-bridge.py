@@ -95,6 +95,7 @@ def board(options):
     if options.comparison and not payload:
         raise ValueError('comparison_requires_approved_gamma')
     mode = ['--current-isp']
+    isp = None
     if payload:
         isp = root / (run_id + '.isp.json')
         fd = os.open(isp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -157,10 +158,19 @@ def board(options):
             finally:
                 if worker.poll() is None:
                     worker.terminate()
-                    worker.wait()
+                    try:
+                        worker.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.wait(timeout=5)
         send('board-run.log', log_file.read_bytes())
         return worker.returncode
     finally:
+        if isp is not None:
+            try:
+                isp.unlink(missing_ok=True)
+            except OSError:
+                pass
         try:
             service_command('start')
             service_command('is-active')

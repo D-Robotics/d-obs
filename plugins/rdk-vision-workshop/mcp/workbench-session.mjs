@@ -32,7 +32,7 @@ async function readArchivedImage(url,route,asset) {
   if(!photoMimeExtensions.has(asset.mimeType)||!/^[a-f0-9]{64}$/.test(asset.sha256)) throw new Error('camera_photo_preview_unavailable');
   const address=new URL(url);
   const response=await fetch(new URL(route,address),{
-    headers:{'X-Workshop-Session':address.hash.slice(1)},redirect:'error',signal:AbortSignal.timeout(12000),
+    headers:{'X-Workshop-Session':address.hash.slice(1)},redirect:'error',signal:AbortSignal.timeout(18000),
   });
   if(!response.ok||response.headers.get('content-type')!==asset.mimeType) {
     await response.body?.cancel();
@@ -204,7 +204,7 @@ async function openStation(base,id,{allowPrevious=false}={}) {
 
 async function notifyFocus(url,panel,round) {
   try {
-    await request(url,{panel,...(Number.isSafeInteger(round)?{round}:{})},'/session/focus',800);
+    await request(url,{panel,...(Number.isSafeInteger(round)?{round}:{})},'/session/focus',1500);
   } catch {
     // Older detached workbenches without /session/focus ignore silently.
   }
@@ -224,7 +224,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const target=new URL(url);
     target.searchParams.set('panel','capture');
     const result=await request(url,body,'/camera/capture');
-    void notifyFocus(url,'camera-capture');
+    await notifyFocus(url,'camera-capture');
     return {url:target.href,...result};
   },async cameraStatus(photoRequestId) {
     const url=await open();
@@ -262,7 +262,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const target=new URL(url);
     target.searchParams.set('panel','preflight');
     const result=await request(url,run?{}:undefined,'/camera/preflight');
-    if(run) void notifyFocus(url,'camera-preflight');
+    if(run) await notifyFocus(url,'camera-preflight');
     return {url:target.href,...result};
   },async calibration(args,mutating=false) {
     const url=await open();
@@ -281,7 +281,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     if(!mutating) {
       const query=new URLSearchParams({action,experimentId,...(taskId&&{taskId})});
       const data=await request(url,undefined,'/calibration?'+query,20000);
-      if(action!=='overview') void notifyFocus(url,'calibration-workbench');
+      if(action!=='overview') await notifyFocus(url,'calibration-workbench');
       const summarized={...view,...summarizeCalibration(action,data,experimentId)};
       if(action==='result'&&data?.result) {
         const mediaDir=studioMediaDir();
@@ -304,7 +304,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       if(['TimeoutError','AbortError'].includes(error.name)) throw new Error('camera_calibration_submission_unconfirmed');
       throw error;
     }
-    void notifyFocus(url,'calibration-workbench');
+    await notifyFocus(url,'calibration-workbench');
     return {...view,task:summarizeCalibrationTask(data.task),reused:data.reused,
       ...(data.pendingRequest&&{pendingRequest:data.pendingRequest})};
   },async detection() {
@@ -335,7 +335,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       });
       const label='板端检测归档帧 · '+(boxes.length?boxes.join(' · '):'本帧无检测框');
       const preview=await publishImage(mediaDir,asset,bytes,label);
-      void notifyFocus(workbenchUrl,'board');
+      await notifyFocus(workbenchUrl,'board');
       return {...status,__type:'studio_local_preview',ok:true,...preview,detectionPreview:'ready'};
     } catch {
       return {...status,detectionPreview:'preview_unavailable'};
@@ -348,7 +348,10 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     const proposal=result.isp?.gammaProposal;
     const round=proposal??result.isp?.rounds?.findLast(item=>item.before&&item.after);
     if(round) target.searchParams.set('round',String(round.number));
-    if(body||selection) void notifyFocus(url,'camera-isp',selection?.round??round?.number);
+    if(body||selection) {
+      if(selection?.trial!==undefined) await notifyFocus(url,'isp-learner');
+      else await notifyFocus(url,'camera-isp',selection?.round??round?.number);
+    }
     const status={url:target.href,...result,presentation:{panel:'isp',
       ...(round?{round:round.number}:{}),...(proposal?{candidatePending:true}:{}),
       archivedFrames:['before','after','restored'].filter(name=>round?.[name])}};

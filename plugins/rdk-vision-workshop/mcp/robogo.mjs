@@ -118,13 +118,22 @@ export function createRoboGo(send=fetch) {
     await refreshing;
     return tokens.access;
   }
-  async function rpc(method,params,notification=false) {
+  async function rpc(method,params,notification=false,{sessionOverride,retried=false}={}) {
     const id=++sequence;
     const headers={'Authorization':'Bearer '+await credential(),'Content-Type':'application/json',
       'Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocol};
-    if(session) headers['Mcp-Session-Id']=session;
+    const activeSession=sessionOverride??session;
+    if(activeSession) headers['Mcp-Session-Id']=activeSession;
     const response=await request(endpoint,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',...(notification?{}:{id}),method,params})});
-    if(response.status===401) {tokens=undefined;session=undefined;throw new Error('robogo_login_required');}
+    if(response.status===401) {
+      if(!retried&&tokens?.refresh) {
+        expiresAt=0;
+        session=undefined;
+        await credential();
+        return rpc(method,params,notification,{sessionOverride,retried:true});
+      }
+      tokens=undefined;session=undefined;throw new Error('robogo_login_required');
+    }
     if(!response.ok) throw new Error('robogo_unavailable');
     if(notification) return;
     const message=await readJson(response);
@@ -133,9 +142,11 @@ export function createRoboGo(send=fetch) {
   }
   async function connect() {
     const {result,sessionId}=await rpc('initialize',{protocolVersion:protocol,capabilities:{},clientInfo:{name:'rdk-vision-workshop',version:pluginVersion}});
-    session=sessionId??'';
+    if(typeof result.protocolVersion!=='string'||!result.protocolVersion) throw new Error('robogo_response_invalid');
+    const nextSession=sessionId??'';
     protocol=result.protocolVersion;
-    await rpc('notifications/initialized',undefined,true);
+    await rpc('notifications/initialized',undefined,true,{sessionOverride:nextSession});
+    session=nextSession;
   }
   async function call(name,args) {
     await credential();
@@ -170,7 +181,7 @@ export function createRoboGo(send=fetch) {
         const list=await call('training_jobs',{action:'list',input:{}});
         const jobs=list.data?.jobs;
         if(!Array.isArray(jobs)) throw new Error('robogo_response_invalid');
-        lookup=jobName(jobs.find(job=>runId(job?.id??job?.job_id)===id)?.name);
+        lookup=jobName(jobs.find(job=>runId(job?.id??job?.jobId??job?.job_id)===id)?.name);
       }
       if(!lookup) throw new Error('robogo_run_name_required');
       const result=await call('training_jobs',{action:'get',input:{name:lookup}});
@@ -225,7 +236,7 @@ export async function trainingProfile(filename=process.env.RDK_VISION_ROBOGO_TRA
   try {
     file=await open(filename,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
     const info=await file.stat();
-    if(!info.isFile()||info.size>65536||process.platform!=='win32'&&info.uid!==process.getuid()) throw new Error('invalid_profile');
+    if(!info.isFile()||info.size>65536||process.platform!=='win32'&&(info.uid!==process.getuid()||Boolean(info.mode&0o022))) throw new Error('invalid_profile');
     const bytes=await file.readFile();
     if(bytes.length>65536) throw new Error('large_profile');
     const data=JSON.parse(bytes);

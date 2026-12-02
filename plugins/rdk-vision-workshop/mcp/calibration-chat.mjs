@@ -8,8 +8,8 @@ const num=(min,max)=>({type:'number',minimum:min,maximum:max});
 const blackLevelsSchema={type:'object',properties:{R:num(0,65534),Gr:num(0,65534),Gb:num(0,65534),B:num(0,65534)},
   required:['R','Gr','Gb','B'],additionalProperties:false};
 const roiSchema={type:'object',properties:{
-  x:{type:'integer',minimum:0},y:{type:'integer',minimum:0},
-  width:{type:'integer',minimum:1},height:{type:'integer',minimum:1}},
+  x:{type:'integer',minimum:0,multipleOf:2},y:{type:'integer',minimum:0,multipleOf:2},
+  width:{type:'integer',minimum:4,multipleOf:2},height:{type:'integer',minimum:4,multipleOf:2}},
   required:['x','y','width','height'],additionalProperties:false};
 const schema=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
 
@@ -48,8 +48,8 @@ const validMode=value=>typeof value==='string'&&mode.test(value);
 const validBlack=bl=>Boolean(bl&&typeof bl==='object'&&!Array.isArray(bl)&&
   ['R','Gr','Gb','B'].every(ch=>typeof bl[ch]==='number'&&Number.isFinite(bl[ch])&&bl[ch]>=0&&bl[ch]<=65534));
 const validRoi=r=>Boolean(r&&typeof r==='object'&&!Array.isArray(r)&&
-  Number.isInteger(r.x)&&r.x>=0&&Number.isInteger(r.y)&&r.y>=0&&
-  Number.isInteger(r.width)&&r.width>=1&&Number.isInteger(r.height)&&r.height>=1);
+  Number.isInteger(r.x)&&r.x>=0&&r.x%2===0&&Number.isInteger(r.y)&&r.y>=0&&r.y%2===0&&
+  Number.isInteger(r.width)&&r.width>=4&&r.width%2===0&&Number.isInteger(r.height)&&r.height>=4&&r.height%2===0);
 const validSamples=(list,min=3,max=32)=>Array.isArray(list)&&list.length>=min&&list.length<=max&&
   list.every(validId)&&new Set(list).size===list.length;
 
@@ -108,9 +108,10 @@ export function validateCalibrationAction(data) {
     for(const g of data.groups) {
       if(!g||typeof g!=='object'||!validMode(g.illuminantId)||seenLights.has(g.illuminantId)||
         typeof g.colorTemperatureK!=='number'||!Number.isFinite(g.colorTemperatureK)||
-        g.colorTemperatureK<1000||g.colorTemperatureK>25000||!validRoi(g.roi)||!validSamples(g.sampleIds,3,16)) {
+        g.colorTemperatureK<1000||g.colorTemperatureK>25000||!validSamples(g.sampleIds,3,16)) {
         throw new Error('camera_calibration_invalid');
       }
+      if(!validRoi(g.roi)) throw new Error('vision_calibration_roi_bounds_or_bayer_alignment_invalid');
       seenLights.add(g.illuminantId);
       for(const sid of g.sampleIds) {
         if(seenSamples.has(sid)) throw new Error('camera_calibration_invalid');
@@ -219,8 +220,15 @@ export function summarizeCalibration(action,data,experimentId) {
   }
   const {taskId,operation,status,mappingAvailability,runtimeMapping,hardwareVerification,qualityVerification,
     writesDevice,prerequisites}=data.plan;
+  const awbIlluminants=Array.isArray(data.plan?.availableIlluminantIds)?data.plan.availableIlluminantIds
+    :Array.isArray(data.plan?.illuminantIds)?data.plan.illuminantIds:undefined;
   const nextDeviceTool=runtimeMapping?.status==='declared'&&experimentId&&taskId
-    ?{tool:'vision_calibration_apply',arguments:{experimentId,taskId},note:'需经学员明确确认后由相机插件设备写工具执行上板并拍验证帧。'}
+    ?{tool:'vision_calibration_apply',
+      arguments:{experimentId,taskId,...(operation==='awb'?{options:{illuminantId:awbIlluminants?.[0]??'<光源ID>'}}:{})},
+      ...(awbIlluminants?.length?{availableIlluminantIds:awbIlluminants}:{}),
+      note:operation==='awb'
+        ?'AWB 标定含多光源结果，需先核对 result 中的 illuminantId，经学员明确确认后带 options:{illuminantId} 由相机插件 vision_calibration_apply 执行上板并拍验证帧。'
+        :'需经学员明确确认后由相机插件设备写工具执行上板并拍验证帧。'}
     :undefined;
   return {plan:{taskId,operation,status,mappingAvailability,runtimeMapping,hardwareVerification,qualityVerification,
     writesDevice,prerequisites,...(nextDeviceTool?{nextDeviceTool}:{})}};

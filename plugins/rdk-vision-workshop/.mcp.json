@@ -6,7 +6,7 @@
       "args": [
         "mcp/server.mjs"
       ],
-      "requestTimeoutMs": 30000,
+      "requestTimeoutMs": 120000,
       "permissions": {
         "default": "deny",
         "tools": {

@@ -17,6 +17,7 @@ const fixes={
   camera_recovery_required:'先用相机插件核对并恢复 ISP 与采流，再检查画面。',
   camera_stream_not_running:'在相机实验里点亮并打开预览，再重试。',
   camera_live_frame_stale:'预览帧未推进。检查当前采流后再试。',
+  vision_device_preview_frame_stale:'预览帧未推进。检查当前采流后再试。',
   camera_live_receipt_invalid:'相机服务缺少可验证的实时帧回执。请助教检查服务版本。',
 };
 const pending={status:'waiting'};

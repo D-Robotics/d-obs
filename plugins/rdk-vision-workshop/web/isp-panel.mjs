@@ -40,6 +40,11 @@ const errors={
   vision_camera_control_unavailable:'此实验未确认该参数可写。请重新检查适配器和模式。',
   vision_camera_control_inactive:'当前参数由自动模式接管。请使用助教准备的已设为手动模式的相机。',
   vision_camera_control_out_of_range:'设备拒绝了这个值。先核对恢复，再检查参数范围和步进。',
+  vision_device_checks_failed:'相机采流状态检查未通过。请先确认相机已点亮并处于采流中，再重试。',
+  vision_device_archive_capacity:'当前实验的操作归档条数已满。请先核对 ISP 恢复与停流，再在同设备新建实验继续并保留旧归档。',
+  vision_device_history_capacity:'当前实验的操作历史已满。请先核对 ISP 恢复与停流，再在同设备新建实验继续并保留旧归档。',
+  vision_recovery_recording_failed:'板端 SDK 已确认恢复原始 ISP，但服务端写回恢复记录失败。请勿重试写入，立即联系助教核对实验记录。',
+  vision_device_busy:'板端相机设备正忙（本次未写入硬件）。请稍候数秒后重试。',
   camera_isp_evidence_unavailable:'暂时读不到归档图。请核对相机服务。',
 };
 const explain=code=>errors[code]??'本组操作未完成 · '+(code??'请刷新后重试');
@@ -323,6 +328,7 @@ export function createIspPanel({key,$,element,button,openDialog,field,notify,get
   function roundCard(number,round,done,busy) {
     const card=element('article','','isp-round');
     card.id='isp-gamma-round-'+number;
+    card.dataset.ispRound=String(number);
     const current=done===number-1;
     const head=element('div','','action-head');
     const proposal=status?.gammaProposal?.number===number?status.gammaProposal:undefined;
