@@ -8,8 +8,12 @@ const RUN_RULES = new Set(['ai-run-degraded-rate', 'ai-auth-or-quota']);
 // inapplicable. Missing collectors and future/custom rules are not proof of that.
 const INFRASTRUCTURE_RULES = new Set([
   'agent-model-target-degraded', 'process-unhandled-error', 'disk-space',
-  'node-memory-pressure', 'node-cpu-load', 'evolution-worker-health',
+  'node-memory-pressure', 'node-cpu-load',
+  'host-tcp-syn-flood', 'host-network-egress-spike',
+  'host-ssh-bruteforce', 'host-ssh-unexpected-login',
+  'evolution-worker-health',
   'otlp-trace-freshness', 'service-crash-signature', 'nginx-5xx-log',
+  'nginx-auth-abuse', 'nginx-cc-or-rate-limit', 'nginx-vuln-scan',
   'postgres-error-log', 'internal-health', 'public-health', 'central-database',
   'synthetic-login', 'synthetic-ai-chat', 'synthetic-tool-call',
   'external-dns', 'external-tls', 'external-health', 'external-entry-asset',

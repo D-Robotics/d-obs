@@ -62,11 +62,18 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'disk-space': 'host/self',
   'node-memory-pressure': 'host/self',
   'node-cpu-load': 'host/self',
+  'host-tcp-syn-flood': 'host/self',
+  'host-network-egress-spike': 'host/self',
+  'host-ssh-bruteforce': 'host/self',
+  'host-ssh-unexpected-login': 'host/self',
   'internal-health': 'host/self',
   'service-crash-signature': 'host/self',
   'process-unhandled-error': 'host/self',
   // 网关
   'nginx-5xx-log': 'gateway/nginx',
+  'nginx-auth-abuse': 'gateway/nginx',
+  'nginx-cc-or-rate-limit': 'gateway/nginx',
+  'nginx-vuln-scan': 'gateway/nginx',
   'agent-model-target-degraded': 'gateway/model-3100-3101',
   'external-dns': 'gateway/external-entry',
   'external-tls': 'gateway/external-entry',
@@ -81,6 +88,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'ai-run-degraded-rate': 'service/rdkstudio-web',
   'ai-auth-or-quota': 'service/rdkstudio-web',
   'llm-token-budget': 'service/rdkstudio-web',
+  'llm-token-burst': 'service/rdkstudio-web',
   'tool-failure-repeat': 'service/rdkstudio-web',
   'slo-error-budget-burn': 'service/rdkstudio-web',
   'synthetic-login': 'service/rdkstudio-web',
@@ -133,6 +141,14 @@ export const ALERT_RULE_DEFINITIONS = [
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
+    key: 'llm-token-burst',
+    category: 'metric',
+    title: 'LLM 短窗异常盗刷预警',
+    description:
+      '短窗口（默认 10 分钟）内真实 AI run 的 token 总量突增，并定位最高消耗账号，用于快速发现盗刷或 Key 泄露。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
     key: 'tool-failure-repeat',
     category: 'metric',
     title: '工具调用连续失败',
@@ -182,6 +198,22 @@ export const ALERT_RULE_DEFINITIONS = [
     fields: ['threshold', 'criticalThreshold'],
   },
   {
+    key: 'host-tcp-syn-flood',
+    category: 'metric',
+    title: '主机 TCP 连接队列溢出',
+    description:
+      'node_exporter 5 分钟内 TCP ListenOverflows 与 ListenDrops 增量，用于预警 SYN Flood 或连接队列打满。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'host-network-egress-spike',
+    category: 'metric',
+    title: '主机异常出站带宽激增',
+    description:
+      'node_exporter 宿主机物理网卡 5 分钟平均出站吞吐（MB/s，排除 lo/docker/veth），用于预警异常外联、拖库或肉鸡流量。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
     key: 'slo-error-budget-burn',
     category: 'metric',
     title: 'SLO 错误预算燃烧过快',
@@ -224,6 +256,46 @@ export const ALERT_RULE_DEFINITIONS = [
     title: 'Nginx 5xx 日志',
     description:
       '公网反向代理 access log 中的 5xx 响应；设备可视状态轮询路径上的应用层设备离线 503 按设计排除。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'nginx-auth-abuse',
+    category: 'log',
+    title: 'Nginx 鉴权爆破与越权探测',
+    description:
+      '公网反向代理 access log 短窗口内 401/403 响应激增（识别 Token 爆破、撞库与越权试探），摘要输出高频来源 IP 与路径。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'nginx-cc-or-rate-limit',
+    category: 'log',
+    title: 'Nginx CC 洪泛或限流击穿',
+    description:
+      '公网反向代理短窗口内单外部 IP 非静态请求峰值超过阈值，或 429 限流次数突增（预警 ≥20 / 严重 ≥80 次），识别 L7 CC 与恶意刷接口。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'nginx-vuln-scan',
+    category: 'log',
+    title: 'Nginx 漏洞探测与敏感路径扫描',
+    description:
+      '公网反向代理短窗口内命中敏感路径或注入特征（如 /.env、/.git、wp-login、../、SQL/命令注入探针）的次数。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'host-ssh-bruteforce',
+    category: 'log',
+    title: '主机 SSH 暴力破解',
+    description:
+      'systemd journal（ssh/sshd）短窗口内的认证失败、无效用户与密码试探次数，识别针对 22 端口的字典爆破。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'host-ssh-unexpected-login',
+    category: 'log',
+    title: '主机 SSH 非白名单登录',
+    description:
+      '检测到来自可信 IP 白名单之外的 SSH 成功登录（Accepted publickey/password）；属高危入侵预警。',
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
@@ -438,6 +510,10 @@ export interface AlertConfig {
     application: string[];
     postgres: string[];
   };
+  security: {
+    sshTrustedIps: string[];
+    nginxTrustedIps: string[];
+  };
   rules: Record<AlertRuleKey, AlertRuleConfig>;
 }
 
@@ -519,6 +595,10 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       'could not write',
     ],
   },
+  security: {
+    sshTrustedIps: [],
+    nginxTrustedIps: [],
+  },
   rules: {
     'ai-run-degraded-rate': rule({
       windowMinutes: 10,
@@ -545,6 +625,15 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       windowMinutes: 1440,
       threshold: 70_000_000,
       criticalThreshold: 120_000_000,
+    }),
+    // 短窗盗刷预警：10 分钟内全站真实 run token 总量突增。
+    // 2026-12-02 生产基线：单次重度 Agent 会话 10 分钟峰值约 19M~21M tokens；取 35M/80M 避开正常高峰同时迅速捕获异常盗刷。
+    'llm-token-burst': rule({
+      windowMinutes: 10,
+      threshold: 35_000_000,
+      criticalThreshold: 80_000_000,
+      openAfter: 2,
+      resolveAfter: 2,
     }),
     'tool-failure-repeat': rule({
       windowMinutes: 10,
@@ -582,6 +671,21 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       criticalThreshold: 200,
       openAfter: 3,
     }),
+    'host-tcp-syn-flood': rule({
+      windowMinutes: 5,
+      threshold: 20,
+      criticalThreshold: 100,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
+    // 单位为 MB/s：15 MB/s (120 Mbps) 预警、40 MB/s (320 Mbps) 严重，排除容器内网 veth/docker0。
+    'host-network-egress-spike': rule({
+      windowMinutes: 5,
+      threshold: 15,
+      criticalThreshold: 40,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
     'slo-error-budget-burn': rule({
       threshold: 2,
       criticalThreshold: 6,
@@ -614,6 +718,43 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       windowMinutes: 5,
       threshold: 3,
       criticalThreshold: 8,
+    }),
+    // 排除白名单 IP 与客户端会话过期后的被动轮询 401/403；2026-12-02 生产非被动 5m 峰值约 58，阈值取 80/200。
+    'nginx-auth-abuse': rule({
+      windowMinutes: 5,
+      threshold: 80,
+      criticalThreshold: 200,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
+    // 排除静态资源、白名单 IP 与轻量心跳轮询；单外部 IP 5 分钟 ≥600（2 req/s 持续）预警、≥2000 严重。
+    'nginx-cc-or-rate-limit': rule({
+      windowMinutes: 5,
+      threshold: 600,
+      criticalThreshold: 2_000,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
+    'nginx-vuln-scan': rule({
+      windowMinutes: 5,
+      threshold: 15,
+      criticalThreshold: 60,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
+    'host-ssh-bruteforce': rule({
+      windowMinutes: 10,
+      threshold: 30,
+      criticalThreshold: 120,
+      openAfter: 2,
+      resolveAfter: 2,
+    }),
+    'host-ssh-unexpected-login': rule({
+      windowMinutes: 10,
+      threshold: 1,
+      criticalThreshold: 1,
+      openAfter: 1,
+      resolveAfter: 1,
     }),
     'postgres-error-log': rule({
       windowMinutes: 5,
@@ -806,6 +947,26 @@ const alertConfigSchema = z
         postgres: z.array(z.string().trim().min(2).max(160)).max(30),
       })
       .strict(),
+    security: z
+      .object({
+        sshTrustedIps: z
+          .array(
+            z
+              .string()
+              .trim()
+              .regex(/^[0-9a-fA-F:.]{2,45}(?:\/\d{1,3})?$/, '仅支持 IPv4/IPv6 地址或 CIDR'),
+          )
+          .max(50),
+        nginxTrustedIps: z
+          .array(
+            z
+              .string()
+              .trim()
+              .regex(/^[0-9a-fA-F:.]{2,45}(?:\/\d{1,3})?$/, '仅支持 IPv4/IPv6 地址或 CIDR'),
+          )
+          .max(50),
+      })
+      .strict(),
     rules: z.partialRecord(z.enum(ruleKeys), ruleSchema),
     preservedRules: z.record(z.string(), z.unknown()).default({}),
   })
@@ -902,6 +1063,7 @@ function applyEnvironmentFallbacks(config: AlertConfig): AlertConfig {
   next.notification = { ...DEFAULT_ALERT_CONFIG.notification, ...config.notification };
   next.synthetic = { ...DEFAULT_ALERT_CONFIG.synthetic, ...config.synthetic };
   next.logSignatures = { ...DEFAULT_ALERT_CONFIG.logSignatures, ...config.logSignatures };
+  next.security = { ...DEFAULT_ALERT_CONFIG.security, ...config.security };
   next.rules = { ...DEFAULT_ALERT_CONFIG.rules };
   for (const key of ruleKeys) {
     next.rules[key] = { ...DEFAULT_ALERT_CONFIG.rules[key], ...config.rules?.[key] };
@@ -970,6 +1132,10 @@ export function normalizeStoredAlertConfig(raw: unknown): AlertConfig {
     logSignatures: {
       ...DEFAULT_ALERT_CONFIG.logSignatures,
       ...(stored.logSignatures ?? {}),
+    },
+    security: {
+      ...DEFAULT_ALERT_CONFIG.security,
+      ...(stored.security ?? {}),
     },
     // 未知/旧规则键原样留档：本服务不编辑它们，但保存时必须写回文件
     // （旧键走 LEGACY_RULE_KEY_ALIASES 读写，但仍留档，整份写出时才不会丢）。
@@ -1158,7 +1324,7 @@ export function sanitizeStoredAlertConfig(raw: Record<string, unknown>): Record<
   for (const key of Object.keys(DEFAULT_ALERT_CONFIG)) {
     if (key in raw) out[key] = raw[key];
   }
-  for (const section of ['global', 'notification', 'synthetic', 'logSignatures'] as const) {
+  for (const section of ['global', 'notification', 'synthetic', 'logSignatures', 'security'] as const) {
     const stored = raw[section];
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) continue;
     const allowed = new Set(Object.keys(DEFAULT_ALERT_CONFIG[section]));
@@ -1259,7 +1425,7 @@ export interface AlertConfigWritePlan {
   fullWrite: boolean;
 }
 
-const RULE_SECTION_KEYS = ['global', 'notification', 'synthetic', 'logSignatures'] as const;
+const RULE_SECTION_KEYS = ['global', 'notification', 'synthetic', 'logSignatures', 'security'] as const;
 
 /**
  * 计算「把这次改动写回文件」的最小文档。
@@ -1446,6 +1612,7 @@ export type AlertConfigPatch = {
     clearPassword?: boolean;
   };
   logSignatures?: Partial<AlertConfig['logSignatures']>;
+  security?: Partial<AlertConfig['security']>;
   rules?: Partial<Record<AlertRuleKey, Partial<AlertRuleConfig>>>;
 };
 
@@ -1521,6 +1688,10 @@ export function mergeAndValidateAlertConfig(
     logSignatures: {
       ...current.logSignatures,
       ...(patch.logSignatures ?? {}),
+    },
+    security: {
+      ...current.security,
+      ...(patch.security ?? {}),
     },
     rules: { ...current.rules },
     preservedRules: { ...current.preservedRules },
@@ -1707,6 +1878,7 @@ export function toPublicAlertConfig(
       sessionIdPrefix: config.synthetic.sessionIdPrefix,
     },
     logSignatures: config.logSignatures,
+    security: config.security,
     rules: config.rules,
     definitions: ALERT_RULE_DEFINITIONS,
   };

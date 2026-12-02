@@ -45,6 +45,13 @@ import {
 import { AI_RUN_OBSERVATION_QUERY } from './ai-run-observation-query.js';
 import { collectAlertEvidence } from './studio-alert-evidence.js';
 import { recordAlertEvidenceSnapshot } from './studio-alert-evidence-store.js';
+import {
+  buildLlmTokenBurstObservation,
+  collectHostNetworkEgressObservation,
+  collectHostTcpSynFloodObservation,
+  collectNginxSecurityObservations,
+  collectSshSecurityObservations,
+} from './security-alert-collectors.js';
 import { tenantScopeFromAlertKey } from './observability-store.js';
 import {
   summarizeGatewayTargetHealth,
@@ -489,6 +496,7 @@ async function collectDatabaseObservations(
   const processRule = config.rules['process-unhandled-error'];
   const evoRule = config.rules['evolution-worker-health'];
   const budgetRule = config.rules['llm-token-budget'];
+  const tokenBurstRule = config.rules['llm-token-burst'];
   const traceRule = config.rules['otlp-trace-freshness'];
 
   const [
@@ -499,6 +507,7 @@ async function collectDatabaseObservations(
     clientSampleResult,
     evolutionResult,
     budgetResult,
+    tokenBurstResult,
     traceFreshnessResult,
   ] = await Promise.all([
     p.query(AI_RUN_OBSERVATION_QUERY, [aiRule.windowMinutes]),
@@ -688,6 +697,41 @@ async function collectDatabaseObservations(
           return { rows: [{} as Record<string, unknown>] };
         throw error;
       }),
+    tokenBurstRule.enabled
+      ? p
+          .query(
+            `with latest as (
+               select distinct on (run_id)
+                 run_id,
+                 nullif(trim(sso_user_id), '') as account_id,
+                 coalesce(prompt_tokens, 0) + coalesce(completion_tokens, 0) as tokens
+               from public.agent_run_records
+               where started_at >= now() - make_interval(mins => $1::int)
+                 and started_at <= now() + interval '5 minutes'
+                 and coalesce(client_type, '') <> 'local-dev'
+               order by run_id, created_at desc
+             ), per_account as (
+               select coalesce(account_id, '') as account_id,
+                      sum(tokens)::bigint as account_tokens,
+                      count(*)::int as account_runs
+               from latest
+               group by 1
+               order by account_tokens desc, account_runs desc
+               limit 1
+             )
+             select coalesce((select sum(tokens) from latest), 0)::bigint as token_total,
+                    coalesce((select count(*) from latest), 0)::int as run_count,
+                    (select account_id from per_account) as top_account_id,
+                    coalesce((select account_tokens from per_account), 0)::bigint as top_account_tokens,
+                    coalesce((select account_runs from per_account), 0)::int as top_account_runs`,
+            [tokenBurstRule.windowMinutes],
+          )
+          .catch((error) => {
+            if ((error as { code?: string }).code === '42P01')
+              return { rows: [{} as Record<string, unknown>] };
+            throw error;
+          })
+      : Promise.resolve({ rows: [{} as Record<string, unknown>] }),
     p
       .query(
         `select coalesce(max(end_time_ms), 0)::bigint as latest_ms
@@ -738,27 +782,44 @@ async function collectDatabaseObservations(
     );
   }
   // 指标统计异常：z-score 粗筛升级为主动告警信号；指标库不可用时不阻断其它评估。
+  // 无论是否触发异常都必须产出观测记录，否则已打开的事故永远无法自动恢复且 checkedAt 永久过期。
   const anomalyRule = config.rules['metric-anomaly'];
   if (anomalyRule) {
-    try {
-      const anomalies = await scanRecentMetricAnomalies({
-        windowMinutes: anomalyRule.windowMinutes ?? 240,
-        threshold: 3.5,
-      });
-      const top = anomalies[0];
-      if (top && top.score >= anomalyRule.threshold) {
+    if (!anomalyRule.enabled) {
+      observations.push(
+        ruleObservation(config, {
+          key: 'metric-anomaly',
+          title: '指标统计异常',
+          severity: 'warning',
+          unhealthy: false,
+          summary: '规则已停用',
+        }),
+      );
+    } else {
+      try {
+        const anomalies = await scanRecentMetricAnomalies({
+          windowMinutes: anomalyRule.windowMinutes ?? 240,
+          threshold: 3.5,
+        });
+        const top = anomalies[0];
+        const triggered = Boolean(top && top.score >= anomalyRule.threshold);
         observations.push(
           ruleObservation(config, {
             key: 'metric-anomaly',
             title: '指标统计异常',
-            severity: ruleSeverity(config, 'metric-anomaly', top.score),
-            unhealthy: top.score >= anomalyRule.threshold,
-            summary: `窗口内 ${anomalies.length} 条序列偏离基线，最高 z=${top.score}：${top.metric} 最新 ${top.value} vs 基线 ${top.baseline}±${top.deviation}（预警 z≥${anomalyRule.threshold}，严重 z≥${anomalyRule.criticalThreshold}）`,
+            severity: triggered && top ? ruleSeverity(config, 'metric-anomaly', top.score) : 'warning',
+            unhealthy: triggered,
+            summary:
+              triggered && top
+                ? `窗口内 ${anomalies.length} 条序列偏离基线，最高 z=${top.score}：${top.metric} 最新 ${top.value} vs 基线 ${top.baseline}±${top.deviation}（预警 z≥${anomalyRule.threshold}，严重 z≥${anomalyRule.criticalThreshold}）`
+                : top
+                  ? `近 ${anomalyRule.windowMinutes ?? 240} 分钟内最高偏离 z=${top.score}（${top.metric}），未达告警阈值（预警 z≥${anomalyRule.threshold}）`
+                  : `近 ${anomalyRule.windowMinutes ?? 240} 分钟内无指标统计异常（预警 z≥${anomalyRule.threshold}）`,
           }),
         );
+      } catch {
+        // 指标存储不可用：跳过本信号，其它告警照常评估
       }
-    } catch {
-      // 指标存储不可用：跳过本信号，其它告警照常评估
     }
   }
   observations.push(
@@ -770,6 +831,7 @@ async function collectDatabaseObservations(
       summary: `${budgetRule.windowMinutes} 分钟内 ${budgetRunCount} 个 run 共消耗 ${tokenTotal.toLocaleString()} tokens（预警 ≥${budgetRule.threshold.toLocaleString()}，严重 ≥${budgetRule.criticalThreshold.toLocaleString()}）`,
     }),
   );
+  observations.push(buildLlmTokenBurstObservation(config, tokenBurstResult.rows[0]));
   observations.push(
     ruleObservation(config, {
       key: 'ai-auth-or-quota',
@@ -1257,8 +1319,14 @@ async function runWorkerCycle(): Promise<void> {
     gatewayHealth,
     gatewayTtft,
     disk,
+    memory,
+    load,
+    tcpSynFlood,
+    networkEgress,
     journal,
     nginx,
+    nginxSecurity,
+    sshSecurity,
     postgresLog,
     gatewayTarget,
   ] = await Promise.all([
@@ -1278,8 +1346,12 @@ async function runWorkerCycle(): Promise<void> {
     collectDiskObservation(config),
     collectNodeMemoryObservation(config),
     collectNodeLoadObservation(config),
+    collectHostTcpSynFloodObservation(config, promInstantQuery),
+    collectHostNetworkEgressObservation(config, promInstantQuery),
     collectJournalObservation(config),
     collectNginxObservation(config),
+    collectNginxSecurityObservations(config),
+    collectSshSecurityObservations(config),
     collectPostgresLogObservation(config),
     collectGatewayTargetObservation(config),
   ]);
@@ -1311,8 +1383,14 @@ async function runWorkerCycle(): Promise<void> {
       },
     }),
     disk,
+    memory,
+    load,
+    tcpSynFlood,
+    networkEgress,
     journal,
     nginx,
+    ...nginxSecurity,
+    ...sshSecurity,
     postgresLog,
     gatewayTarget,
   );
@@ -1414,6 +1492,7 @@ async function runWorkerCycle(): Promise<void> {
       'ai-run-degraded-rate',
       'ai-auth-or-quota',
       'llm-token-budget',
+      'llm-token-burst',
       'tool-failure-repeat',
       'sso-infrastructure-failure',
       'api-5xx-spike',

@@ -8,6 +8,12 @@ groups:
         expr: 1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
       - record: instance:node_filesystem_avail:ratio
         expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+      - record: instance:node_network_egress_mbytes:rate5m
+        expr: sum by (instance) (rate(node_network_transmit_bytes_total{device!~"lo|docker.*|veth.*|br-.*"}[5m])) / 1048576
+      - record: instance:node_network_ingress_mbytes:rate5m
+        expr: sum by (instance) (rate(node_network_receive_bytes_total{device!~"lo|docker.*|veth.*|br-.*"}[5m])) / 1048576
+      - record: instance:node_tcp_listen_drops:increase5m
+        expr: sum by (instance) (increase(node_netstat_TcpExt_ListenOverflows[5m])) + sum by (instance) (increase(node_netstat_TcpExt_ListenDrops[5m]))
       - record: d_obs:otlp_trace_acceptance:ratio5m
         expr: sum(rate(rdk_ai_otlp_spans_accepted_total[5m])) / clamp_min(sum(rate(rdk_ai_otlp_spans_received_total[5m])), 1)
       - record: d_obs:otlp_metric_queue_depth
@@ -53,3 +59,46 @@ groups:
         annotations:
           summary: "边缘设备 {{ $labels.device }} 心跳离线"
           description: "设备已连续 10 分钟未在心跳窗口内上报。"
+
+  - name: d-obs-security-alerts
+    rules:
+      - alert: DObsHostTcpListenOverflows
+        expr: instance:node_tcp_listen_drops:increase5m >= 20
+        for: 3m
+        labels:
+          severity: warning
+          service: host
+          domain: security
+        annotations:
+          summary: "宿主机 TCP 连接队列溢出 / 疑似 SYN Flood"
+          description: "{{ $labels.instance }} 近 5 分钟 TCP ListenOverflows/ListenDrops 增量达到 {{ $value | printf \"%.0f\" }} 次。"
+      - alert: DObsHostNetworkEgressSpike
+        expr: instance:node_network_egress_mbytes:rate5m >= 15
+        for: 5m
+        labels:
+          severity: warning
+          service: host
+          domain: security
+        annotations:
+          summary: "宿主机外网出站带宽持续异常激增"
+          description: "{{ $labels.instance }} 非容器物理网卡 5 分钟平均出站速率达到 {{ $value | printf \"%.2f\" }} MB/s，请排查异常外联或数据外泄。"
+      - alert: DObsHostNetworkReceiveDrops
+        expr: sum by (instance) (rate(node_network_receive_drop_total{device!~"lo|docker.*|veth.*|br-.*"}[5m])) >= 50
+        for: 5m
+        labels:
+          severity: warning
+          service: host
+          domain: security
+        annotations:
+          summary: "宿主机外网网卡入站丢包率激增"
+          description: "{{ $labels.instance }} 物理网卡入站丢包速率持续达到 {{ $value | printf \"%.1f\" }} pkt/s，疑似突发洪泛流量。"
+      - alert: DObsOtlpIngestRejectionSpike
+        expr: sum(rate(rdk_ai_otlp_spans_rejected_total[5m])) >= 5 or sum(rate(rdk_observability_metric_queue_dropped_total[5m])) >= 50
+        for: 5m
+        labels:
+          severity: warning
+          service: d-obs
+          domain: security
+        annotations:
+          summary: "OTLP 采集入口拒绝/丢弃速率突增"
+          description: "近 5 分钟 OTLP span 拒绝或 metric 队列丢弃速率异常升高，请排查恶意灌水或未授权高频写入。"
