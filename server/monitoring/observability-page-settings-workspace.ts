@@ -130,9 +130,10 @@ export const OPS_OBSERVABILITY_SETTINGS_WORKSPACE_SCRIPT = `
         if(settingsAutoState)settingsAutoState.textContent=config.global.autoRemediation?'自动执行申请已启用，仍受剧本准入与冷却限制。':'自动执行申请未启用。';
         if(settingsSourceUi){
           const defaults=Array.isArray(config.defaultOnlyRuleKeys)?config.defaultOnlyRuleKeys:[],external=Array.isArray(config.unmanagedRuleKeys)?config.unmanagedRuleKeys:[];
+          const sourceLabel=config.configSource==='postgres'?'PostgreSQL 真源':config.configSource==='file'?'本机配置文件':'内置默认值';
           const ui=settingsSourceUi;ui.missing.hidden=config.configFilePresent!==false;ui.missing.textContent='配置文件尚未建立，当前显示内置默认值。首次保存会创建配置文件。';
-          ui.summary.textContent='配置来源'+(defaults.length?' · '+defaults.length+' 条内置规则未固定':'')+(external.length?' · '+external.length+' 条外部规则':'');
-          ui.origin.textContent=config.configFilePresent===true?'配置文件已建立。':config.configFilePresent===false?'当前使用内置默认配置。':'配置文件状态未确认。';
+          ui.summary.textContent='配置来源 · '+sourceLabel+(defaults.length?' · '+defaults.length+' 条内置规则未固定':'')+(external.length?' · '+external.length+' 条外部规则':'');
+          ui.origin.textContent=config.configSource==='postgres'?'当前读源：PostgreSQL（集群一致读源；面板保存会同步写回本机配置备份，手工改写磁盘 JSON 不会生效，跨源同步请使用 npm run ops:alert-config-sync）。':config.configFilePresent===true?'当前读源：本机配置文件（未启用中心库同步或已回落本机文件）。':config.configFilePresent===false?'当前使用内置默认配置。':'配置文件状态未确认。';
           ui.defaults.hidden=!defaults.length;ui.defaults.textContent='未固定的内置规则会跟随默认配置更新；固定后将当前值写入配置文件。\\n'+defaults.join('、');
           ui.external.hidden=!external.length;ui.external.textContent='以下规则由其它系统管理，本面板不编辑或删除：\\n'+external.join('、');
           ui.pin.hidden=!defaults.length;ui.pin.disabled=settingsPinning||Boolean(settingsSaving)||!settingsCanWrite();
@@ -148,7 +149,7 @@ export const OPS_OBSERVABILITY_SETTINGS_WORKSPACE_SCRIPT = `
       }
       function updateSettingsNoticeVisibility(){
         const root=$('settingsNotices'),config=state.config;if(!root)return;
-        const source=Boolean(config&&(config.configFilePresent!==true||config.defaultOnlyRuleKeys?.length||config.unmanagedRuleKeys?.length||$('settingsPinFeedback')?.textContent));
+        const source=Boolean(config&&(config.configSource==='postgres'||config.configFilePresent!==true||config.defaultOnlyRuleKeys?.length||config.unmanagedRuleKeys?.length||$('settingsPinFeedback')?.textContent));
         if(settingsSourceUi)settingsSourceUi.source.hidden=!source;
         root.hidden=!settingsCurrentPane()||!config||!(source||settingsReadFailed);
       }

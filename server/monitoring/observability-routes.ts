@@ -660,6 +660,7 @@ export function createOpsObservabilityRouter(): Router {
           ok: true,
           config: toPublicAlertConfig(alertConfigFromFileState(file), {
             fileRuleKeys: file.parseable ? file.presentRuleKeys : null,
+            configSource: file.source,
           }),
         });
       } catch (error) {
@@ -804,7 +805,10 @@ export function createOpsObservabilityRouter(): Router {
               summary: `更新告警配置：${changed.length ? changed.join('、') : auditParts.join('、')}`,
             }).catch(() => undefined);
           }
-          publicConfig = toPublicAlertConfig(result.config, { fileRuleKeys: result.fileRuleKeys });
+          publicConfig = toPublicAlertConfig(result.config, {
+            fileRuleKeys: result.fileRuleKeys,
+            configSource: result.configSource,
+          });
         };
         configWriteQueue = configWriteQueue.then(write, write);
         await configWriteQueue;

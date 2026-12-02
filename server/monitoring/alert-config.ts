@@ -1244,6 +1244,8 @@ export async function loadAlertConfig(): Promise<AlertConfig> {
  * 这里的 `rawText`/`parsed` 是**未经默认值合并**的原始文档——保存时必须以它为基准，
  * 否则「面板展示的默认值」会被当成用户的改动写进文件（见 {@link planAlertConfigWrite}）。
  */
+export type AlertConfigSource = 'postgres' | 'file' | 'default';
+
 export interface AlertConfigFileState {
   /** 文件原文；不存在或读失败时为 null。 */
   rawText: string | null;
@@ -1256,6 +1258,8 @@ export interface AlertConfigFileState {
   presentRuleKeys: string[];
   /** 其中本服务 schema 不认识的键。 */
   unknownRuleKeys: string[];
+  /** 实际生效的读源：PG（优先）/ 本机文件 / 内置默认。 */
+  source?: AlertConfigSource;
 }
 
 export function alertConfigFileStateFromText(rawText: string | null): AlertConfigFileState {
@@ -1302,7 +1306,7 @@ export async function alertConfigFileState(): Promise<AlertConfigFileState> {
       const pgText = await readAlertConfigRawText();
       if (pgText !== null) {
         const state = alertConfigFileStateFromText(pgText);
-        if (state.parseable) return state;
+        if (state.parseable) return { ...state, source: 'postgres' };
         // PG 行存在但解析不了：视为存储损坏，回落文件。
         warnAlertConfigStoreOnce('pg config row is not parseable; falling back to file');
       } else {
@@ -1311,17 +1315,19 @@ export async function alertConfigFileState(): Promise<AlertConfigFileState> {
         if (fileState.rawText !== null && fileState.parseable) {
           try {
             await writeAlertConfigRawText(fileState.rawText, 'file-import');
+            return { ...fileState, source: 'postgres' };
           } catch (error) {
             warnAlertConfigStoreOnce(`pg config import failed: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
-        return fileState;
+        return { ...fileState, source: fileState.parseable ? 'file' : 'default' };
       }
     } catch (error) {
       warnAlertConfigStoreOnce(`pg config read failed; falling back to file: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return readAlertConfigFileState();
+  const fileState = await readAlertConfigFileState();
+  return { ...fileState, source: fileState.parseable ? 'file' : 'default' };
 }
 
 async function readAlertConfigFileState(): Promise<AlertConfigFileState> {
@@ -1612,6 +1618,8 @@ export interface AlertConfigPanelWriteResult {
   config: AlertConfig;
   /** 写后文件里出现过的 rules 键；文件不可解析时为 null。 */
   fileRuleKeys: string[] | null;
+  /** 写后生效的配置真源（PG / 文件 / 默认）。 */
+  configSource: AlertConfigSource;
   plan: AlertConfigWritePlan;
 }
 
@@ -1629,12 +1637,17 @@ export async function applyPanelAlertConfigPatch(
   const current = alertConfigFromFileState(file);
   const next = mergeAndValidateAlertConfig(current, patch, new Date(), { actor: options.actor });
   const plan = planAlertConfigWrite(file, current, next, options);
-  if (plan.changed) await writeAlertConfigText(plan.text);
+  let writeReceipt: { pgSynced: boolean } | null = null;
+  if (plan.changed) writeReceipt = await writeAlertConfigTextWithReceipt(plan.text, options.actor || 'panel');
   const after = plan.changed ? alertConfigFileStateFromText(plan.text) : file;
+  const configSource: AlertConfigSource = plan.changed
+    ? (writeReceipt?.pgSynced ? 'postgres' : 'file')
+    : (file.source ?? (after.parseable ? 'file' : 'default'));
   return {
     changed: plan.changed,
     config: plan.changed ? next : current,
     fileRuleKeys: after.parseable ? after.presentRuleKeys : null,
+    configSource,
     plan,
   };
 }
@@ -1815,8 +1828,11 @@ export async function saveAlertConfig(config: AlertConfig): Promise<void> {
   await writeAlertConfigText(serializeFullAlertConfig(config));
 }
 
-/** 备份 + 原子写入（0600）。写给共用文件的**最小改动**也走这里。 */
-export async function writeAlertConfigText(text: string): Promise<void> {
+/** 备份 + 原子写入（0600），返回是否同步到 PG 的回执。 */
+export async function writeAlertConfigTextWithReceipt(
+  text: string,
+  updatedBy = 'panel',
+): Promise<{ path: string; pgEnabled: boolean; pgSynced: boolean }> {
   const target = alertConfigPath();
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await backupAlertConfigIfPresent(target);
@@ -1825,13 +1841,22 @@ export async function writeAlertConfigText(text: string): Promise<void> {
   await rename(temp, target);
   // 文件仍是写盘基准（面板最小 diff 机制依赖磁盘原文）；PG 是跨副本的一致读源。
   // PG 写失败不阻断保存（文件已落盘），读路径会继续用文件语义。
-  if (alertConfigPgStoreEnabled()) {
+  const pgEnabled = alertConfigPgStoreEnabled();
+  let pgSynced = false;
+  if (pgEnabled) {
     try {
-      await writeAlertConfigRawText(text, 'panel');
+      await writeAlertConfigRawText(text, updatedBy);
+      pgSynced = true;
     } catch (error) {
       warnAlertConfigStoreOnce(`pg config write failed; file already saved: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  return { path: target, pgEnabled, pgSynced };
+}
+
+/** 备份 + 原子写入（0600）。写给共用文件的**最小改动**也走这里。 */
+export async function writeAlertConfigText(text: string): Promise<void> {
+  await writeAlertConfigTextWithReceipt(text, 'panel');
 }
 
 function configuredHost(rawUrl: string): string | null {
@@ -1845,7 +1870,7 @@ function configuredHost(rawUrl: string): string | null {
 
 export function toPublicAlertConfig(
   config: AlertConfig,
-  options: { fileRuleKeys?: string[] | null } = {},
+  options: { fileRuleKeys?: string[] | null; configSource?: AlertConfigSource } = {},
 ) {
   const defaultWebhookUrl =
     ALERT_CHANNEL_WEBHOOK_FIELDS[config.notification.channel] != null
@@ -1885,6 +1910,8 @@ export function toPublicAlertConfig(
       fileRuleKeys === null ? [] : defaultOnlyKnownRuleKeys(fileRuleKeys),
     /** 配置文件是否存在（false = 面板展示的全是内置默认值）。 */
     configFilePresent: fileRuleKeys !== null,
+    /** 当前运行态生效的告警配置真源：postgres / file / default。 */
+    configSource: options.configSource ?? (fileRuleKeys !== null ? 'file' : 'default'),
     notification: {
       enabled: config.notification.enabled,
       shadowMode: config.notification.shadowMode,
