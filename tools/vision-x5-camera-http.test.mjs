@@ -116,6 +116,11 @@ async function rejects(url, options, error, status = 422) {
 test('X5 daemon without native SDK gives real unready receipts and rejects invalid HTTP operations', { timeout: 20000 }, async t => {
   const fixture = await startDaemon();
   try {
+    await t.test('calibration mapping failure reports not_attempted without changing recovery state',async()=>{
+      const {status,payload}=await request(fixture.url,{body:task('calibration_apply',{inputs:{result:{},options:{}}})});
+      assert.equal(status,422);assert.deepEqual(payload,{ok:false,error:'full_isp_unavailable',writeOutcome:'not_attempted',phase:'calibration_mapping'});
+      const after=await request(fixture.url);assert.equal(after.payload.result.facts.writeOutcome,'idle');assert.equal(after.payload.result.facts.cleanupRequired,false);
+    });
     await t.test('capabilities advertises only implemented offline reads', async () => {
       const { status, payload } = await request(fixture.url, { method: 'GET', path: '/capabilities' });
       assert.equal(status, 200);

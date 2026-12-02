@@ -18,7 +18,21 @@ async function fixture() {
     'mcp/server.mjs': '// fixture-native-companion: no hardware or network operations\n',
     'mcp/server.test.mjs': 'secret intentionally excluded from package: 10.1.2.3',
     'skills/rdk-camera-workshop/SKILL.md': '---\nname: rdk-camera-workshop\nversion: 1.2.1\n---\n[Compatibility](references/compatibility.md)\n[Knowledge](../../knowledge/x5-yahboom-imx415.json)\n',
-    'skills/rdk-camera-workshop/references/compatibility.md': '# Fixture documentation, no hardware claim\n',
+    'skills/rdk-camera-workshop/references/compatibility.md': '# Fixture documentation, no hardware claim\n[Rows](../scripts/temporal_row_diagnostics.py)\n',
+    'skills/rdk-camera-workshop/scripts/continuous_frame_pump.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/temporal_row_diagnostics.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/raw_row_coherence.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/paired_row_diagnostics.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/raw_metadata_diagnostics.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/controlled_raw_phase_series.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/tone_region_observation.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/raw_isp_edge_observation.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/x5_gamma_band_candidate.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/x5_gamma_vendor_candidate.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/x5_gamma_tuning_candidate.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/wb_paper_observation.py': '# Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/text_ocr_observation.swift': '// Fixture source only; no device operation\n',
+    'skills/rdk-camera-workshop/scripts/temporal_row_diagnostics.test.py': 'excluded test data: 10.1.2.3',
     'skills/rdk-camera-workshop/fixtures/private.json': '{"privateAddress":"10.1.2.3"}',
     'knowledge/x5-yahboom-imx415.json': JSON.stringify(VISION_X5_IMX415_KNOWLEDGE),
     'private.json': '{"privateAddress":"10.1.2.3"}',
@@ -37,6 +51,9 @@ test('Studio package freezes native companion, complete knowledge, portable refe
     const names = sourceManifest.files.map(file => file.path);
     assert.equal(names.some(name => /private|fixture|\.test\./.test(name)), false);
     assert.ok(names.includes('rdk-camera-workshop/skills/rdk-camera-workshop/references/compatibility.md'));
+    for (const script of ['continuous_frame_pump.py', 'temporal_row_diagnostics.py', 'raw_row_coherence.py', 'paired_row_diagnostics.py', 'raw_metadata_diagnostics.py', 'controlled_raw_phase_series.py', 'tone_region_observation.py', 'raw_isp_edge_observation.py', 'x5_gamma_band_candidate.py', 'x5_gamma_vendor_candidate.py', 'x5_gamma_tuning_candidate.py', 'wb_paper_observation.py', 'text_ocr_observation.swift']) {
+      assert.ok(names.includes('rdk-camera-workshop/skills/rdk-camera-workshop/scripts/' + script));
+    }
     const entries = [];
     for (const file of sourceManifest.files) {
       const local = file.path.slice('rdk-camera-workshop/'.length); const data = await readFile(path.join(report.studioDirectory, local));
@@ -52,7 +69,7 @@ test('Studio package freezes native companion, complete knowledge, portable refe
   } finally { await env.cleanup(); }
 });
 
-for (const fault of ['broken-reference', 'private-address', 'stale-knowledge', 'wrong-companion', 'symlink-reference']) test('Studio packaging rejects ' + fault, async () => {
+for (const fault of ['broken-reference', 'private-address', 'stale-knowledge', 'wrong-companion', 'symlink-reference', 'unreviewed-script', 'private-script']) test('Studio packaging rejects ' + fault, async () => {
   const env = await fixture();
   try {
     const reference = path.join(env.root, 'skills/rdk-camera-workshop/references/compatibility.md');
@@ -61,6 +78,8 @@ for (const fault of ['broken-reference', 'private-address', 'stale-knowledge', '
     if (fault === 'stale-knowledge') await writeFile(path.join(env.root, 'knowledge/x5-yahboom-imx415.json'), JSON.stringify({ ...VISION_X5_IMX415_KNOWLEDGE, diagnosticCases: [] }));
     if (fault === 'wrong-companion') await writeFile(path.join(env.root, '.mcp.json'), JSON.stringify({ mcpServers: { 'rdk-camera-workshop': { command: 'node', args: ['mcp/bridge.mjs'] } } }));
     if (fault === 'symlink-reference') { await rm(reference); await symlink(path.join(env.root, 'README.md'), reference); }
+    if (fault === 'unreviewed-script') await writeFile(path.join(env.root, 'skills/rdk-camera-workshop/scripts/unreviewed.py'), '# not an admitted script\n');
+    if (fault === 'private-script') await writeFile(path.join(env.root, 'skills/rdk-camera-workshop/scripts/temporal_row_diagnostics.py'), '# Private endpoint: 10.1.2.3\n');
     await assert.rejects(packageStudioCameraWorkshop(env.source, env.output));
   } finally { await env.cleanup(); }
 });

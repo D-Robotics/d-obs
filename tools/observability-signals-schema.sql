@@ -183,6 +183,8 @@ create index if not exists studio_obs_dashboards_owner_idx
 alter table public.studio_obs_dashboards
   add column if not exists visibility text not null default 'private'
   check (visibility in ('private', 'team'));
+alter table public.studio_obs_dashboards
+  add column if not exists revision bigint not null default 1;
 
 -- ===== 库面板（跨看板复用的面板定义；添加到看板 = 副本，v1 无引用联动） =====
 create table if not exists public.studio_obs_library_panels (

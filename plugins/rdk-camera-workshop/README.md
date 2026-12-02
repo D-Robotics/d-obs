@@ -51,7 +51,11 @@ HTTPS 或 loopback HTTP 可以作为目标；拒绝重定向、userinfo、query/
 
 诊断输出统一为 JSON：`configure` 与 `doctor` 成功结果在 stdout，失败为
 `{"status":"failed","code","advice"}` 写入 stderr 并以非零码退出。
-`doctor` 同时校验配置与服务探活；退出码 0 表示配置与服务均可用。
+`doctor` 同时校验配置与实际运行状态契约；空内容、非JSON、失败或不匹配的回执，以及缺少运行状态工具均非零退出。
+`connected` 表示匹配的服务成功返回有效运行状态；`capabilities` 仅汇总模型配置、AI原子能力声明和登记适配器数量，硬件仍为 `unverified`。
+回执 `chains` 按 core、knowledge、bringup、preview、aiDebug、isp、calibration、delivery 八条
+工作流报告服务端 typed 工具齐备度，`missing` 列出缺口工具名；delivery 缺失表示
+服务端版本较旧，先升级服务端再执行 workshop 交付与验收。`chainVerification=tool-directory-only` 表示只检查工具目录，不能据此宣布设备、RAW或标定已通过。
 
 - 命令行：`node mcp/setup.mjs doctor`；批量核验按退出码逐台收集，失败台的
   stderr JSON 含 `code` 与 `advice`，可直接汇总为工位清单。
@@ -92,6 +96,10 @@ X5 后端目前选择官方 IMX415 既有模式；不会根据硬件说明书生
 “做 ISP 调优”会先检查 Bayer RAW、原生 tuning/schema 与恢复能力；缺少实际适配器时报告缺口。
 所有写入继续经过宿主和 d-obs 权限，连接器不执行 shell、下载驱动或绕过平台。
 断连/超时不自动重试写入，应先查询 deviceRuns；软件测试不代表硬件或画质通过。
+
+下载效果库时，先从 `vision_isp_tuning_export` 取得归档 ID、SHA-256 和字节数，再用独立连接器的
+`vision_isp_tuning_download` 保存所选文件。Studio 支持对话附件时可直接下载，其他宿主使用本机
+`Downloads` 中的保存路径。原始 SDK 库和厂商候选各有独立 ID，加载候选时只使用 `vendorArtifact.id`。
 
 d-obs 插件中心另提供 `camera-workshop.json`：这是只读知识/面板/助手指引包，
 不是 Studio ZIP，也不会单独赋予硬件写权限。完整执行由核心视觉工具承担。

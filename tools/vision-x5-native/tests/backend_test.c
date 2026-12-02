@@ -21,7 +21,30 @@ static int corrupt_readback;
 static hbn_vnode_image_t sdk_frame;
 static hbn_isp_cproc_attr_t sdk_cproc;
 static const char *sdk_bayer = "GBRG";
+static vin_node_attr_t sdk_vin_attr;
 static unsigned observed_phy, observed_vin_host;
+static int sdk_node_live[2], sdk_flow_refs[2], node_release_counts[2];
+static int sdk_flow_live, sdk_camera_live;
+static int vin_getter_stub;
+
+static int node_slot(hbn_vnode_handle_t node)
+{
+    assert(node == 101 || node == 102);
+    return node == 101 ? 0 : 1;
+}
+
+static void release_node(int slot)
+{
+    assert(sdk_node_live[slot] && sdk_flow_refs[slot] == 0);
+    sdk_node_live[slot] = 0;
+    ++node_release_counts[slot];
+}
+
+static void assert_nodes_released_once(void)
+{
+    assert(!sdk_node_live[0] && !sdk_node_live[1] && !sdk_flow_live);
+    assert(node_release_counts[0] == 1 && node_release_counts[1] == 1);
+}
 
 static int maybe_fail(const char *name)
 {
@@ -39,6 +62,9 @@ static int maybe_fail(const char *name)
 static void reset(void)
 {
     assert(memory_users == 0);
+    assert(!sdk_node_live[0] && !sdk_node_live[1] && !sdk_flow_live && !sdk_camera_live);
+    memset(sdk_flow_refs, 0, sizeof(sdk_flow_refs));
+    memset(node_release_counts, 0, sizeof(node_release_counts));
     frame_gets = frame_releases = invalidate_calls = cproc_sets = 0;
     flow_starts = flow_stops = flow_destroys = node_closes = camera_destroys = 0;
     memory_opens = memory_closes = binds = unbinds = attaches = detaches = 0;
@@ -47,6 +73,7 @@ static void reset(void)
     second_fail_name = NULL;
     second_fail_code = second_fail_remaining = 0;
     sdk_bayer = "GBRG";
+    vin_getter_stub = 0;
     observed_phy = observed_vin_host = UINT32_MAX;
     memset(&sdk_frame, 0, sizeof(sdk_frame));
     memset(&sdk_cproc, 0, sizeof(sdk_cproc));
@@ -80,13 +107,15 @@ int32_t hbn_camera_create(camera_config_t *cfg, camera_handle_t *out)
     observed_phy = cfg->mipi_cfg->rx_attr.phy;
     assert(observed_phy <= 1); /* Protocol type, never CSI host 2. */
     int ret = maybe_fail("camera_create");
-    if (!ret) *out = 201;
+    if (!ret) { assert(!sdk_camera_live); sdk_camera_live = 1; *out = 201; }
     return ret;
 }
 int32_t hbn_camera_destroy(camera_handle_t camera)
 {
-    assert(camera == 201); ++camera_destroys;
-    return maybe_fail("camera_destroy");
+    assert(camera == 201 && sdk_camera_live); ++camera_destroys;
+    int ret = maybe_fail("camera_destroy");
+    if (!ret) sdk_camera_live = 0;
+    return ret;
 }
 int32_t hbn_camera_attach_to_vin(camera_handle_t camera, vpf_handle_t vin)
 {
@@ -95,7 +124,7 @@ int32_t hbn_camera_attach_to_vin(camera_handle_t camera, vpf_handle_t vin)
 }
 int32_t hbn_camera_detach_from_vin(camera_handle_t camera)
 {
-    assert(camera == 201); ++detaches;
+    assert(camera == 201 && sdk_camera_live && sdk_node_live[0]); ++detaches;
     return maybe_fail("detach");
 }
 int32_t hbn_camera_get_sns_info(camera_handle_t camera, camera_param_type_t type,
@@ -113,21 +142,35 @@ hobot_status hbn_vnode_open(hb_vnode_type type, uint32_t hardware, int32_t id,
     assert(type == HB_VIN || type == HB_ISP);
     if (type == HB_ISP) assert(hardware == 0);
     int ret = maybe_fail(type == HB_VIN ? "vin_open" : "isp_open");
-    if (!ret) *out = type == HB_VIN ? 101 : 102;
+    if (!ret) {
+        int slot = type == HB_VIN ? 0 : 1;
+        assert(!sdk_node_live[slot] && !sdk_flow_refs[slot]);
+        sdk_node_live[slot] = 1;
+        *out = type == HB_VIN ? 101 : 102;
+    }
     return ret;
 }
 void hbn_vnode_close(hbn_vnode_handle_t node)
 {
-    assert(node == 101 || node == 102); ++node_closes;
+    /* Directly closing a flow-owned node would leave a dangling SDK pointer. */
+    release_node(node_slot(node)); ++node_closes;
 }
 hobot_status hbn_vnode_set_attr(hbn_vnode_handle_t node, void *attr)
 {
     if (node == 101) {
+        sdk_vin_attr = *(vin_node_attr_t *)attr;
         observed_vin_host = ((vin_node_attr_t *)attr)->cim_attr.mipi_rx;
         assert(((vin_node_attr_t *)attr)->cim_attr.cim_isp_flyby == 0);
     }
     else assert(node == 102 && ((isp_attr_t *)attr)->input_mode == DDR_MODE);
     return maybe_fail(node == 101 ? "vin_attr" : "isp_attr");
+}
+hobot_status hbn_vnode_get_attr(hbn_vnode_handle_t node, void *attr)
+{
+    assert(node == 101);
+    int ret = maybe_fail("vin_attr_get");
+    if (!ret && !vin_getter_stub) *(vin_node_attr_t *)attr = sdk_vin_attr;
+    return ret;
 }
 hobot_status hbn_vnode_set_attr_ex(hbn_vnode_handle_t node, void *attr)
 {
@@ -153,34 +196,52 @@ hobot_status hbn_vnode_set_ochn_buf_attr(hbn_vnode_handle_t node, uint32_t chann
 hobot_status hbn_vflow_create(hbn_vflow_handle_t *out)
 {
     int ret = maybe_fail("flow_create");
-    if (!ret) *out = 301;
+    if (!ret) { assert(!sdk_flow_live); sdk_flow_live = 1; *out = 301; }
     return ret;
 }
-void hbn_vflow_destroy(hbn_vflow_handle_t flow) { assert(flow == 301); ++flow_destroys; }
+void hbn_vflow_destroy(hbn_vflow_handle_t flow)
+{
+    assert(flow == 301 && sdk_flow_live); ++flow_destroys;
+    /* Actual SDK: open starts ref_cnt=0, add takes one ref, destroy closes
+     * at its last ref. This backend adds each node to only one owned flow. */
+    for (int slot = 0; slot < 2; ++slot) {
+        if (sdk_flow_refs[slot]) {
+            assert(sdk_flow_refs[slot] == 1 && sdk_node_live[slot]);
+            --sdk_flow_refs[slot];
+            release_node(slot);
+        }
+    }
+    sdk_flow_live = 0;
+}
 hobot_status hbn_vflow_add_vnode(hbn_vflow_handle_t flow, hbn_vnode_handle_t node)
 {
-    assert(flow == 301 && (node == 101 || node == 102));
-    return maybe_fail(node == 101 ? "add_vin" : "add_isp");
+    int slot = node_slot(node);
+    assert(flow == 301 && sdk_flow_live && sdk_node_live[slot] && !sdk_flow_refs[slot]);
+    int ret = maybe_fail(node == 101 ? "add_vin" : "add_isp");
+    if (!ret) ++sdk_flow_refs[slot];
+    return ret;
 }
 hobot_status hbn_vflow_bind_vnode(hbn_vflow_handle_t flow, hbn_vnode_handle_t source,
                                  uint32_t output, hbn_vnode_handle_t destination, uint32_t input)
 {
-    assert(flow == 301 && source == 101 && destination == 102 && !output && !input);
+    assert(flow == 301 && sdk_flow_live && source == 101 && destination == 102 && !output && !input);
+    assert(sdk_node_live[0] && sdk_node_live[1]);
     ++binds; return maybe_fail("bind");
 }
 hobot_status hbn_vflow_unbind_vnode(hbn_vflow_handle_t flow, hbn_vnode_handle_t source,
                                    uint32_t output, hbn_vnode_handle_t destination, uint32_t input)
 {
-    assert(flow == 301 && source == 101 && destination == 102 && !output && !input);
+    assert(flow == 301 && sdk_flow_live && source == 101 && destination == 102 && !output && !input);
+    assert(sdk_node_live[0] && sdk_node_live[1]);
     ++unbinds; return maybe_fail("unbind");
 }
 hobot_status hbn_vflow_start(hbn_vflow_handle_t flow)
 {
-    assert(flow == 301); ++flow_starts; return maybe_fail("start");
+    assert(flow == 301 && sdk_flow_live); ++flow_starts; return maybe_fail("start");
 }
 hobot_status hbn_vflow_stop(hbn_vflow_handle_t flow)
 {
-    assert(flow == 301); ++flow_stops; return maybe_fail("stop");
+    assert(flow == 301 && sdk_flow_live); ++flow_stops; return maybe_fail("stop");
 }
 hobot_status hbn_vnode_getframe(hbn_vnode_handle_t node, uint32_t channel,
                                uint32_t timeout, hbn_vnode_image_t *out)
@@ -247,10 +308,13 @@ static void test_lifecycle(void)
     assert(profile->vin_node_attr->cim_attr.cim_isp_flyby == profile_flyby);
     assert(x5w_start(ctx) == 0 && x5w_start(ctx) == 0 && flow_starts == 1);
     assert(x5w_stop(ctx) == 0 && x5w_stop(ctx) == 0 && flow_stops == 1);
-    assert(unbinds == 1 && detaches == 1);
+    assert(unbinds == 0 && detaches == 0);
     assert(x5w_start(ctx) == 0 && flow_starts == 2);
+    assert(attaches == 1 && binds == 1);
     assert(x5w_close(ctx) == 0 && flow_stops == 2 && flow_destroys == 1);
+    assert(unbinds == 1 && detaches == 1);
     assert(camera_destroys == 1 && memory_closes == 1 && node_closes == 0);
+    assert_nodes_released_once();
     assert(profile->camera_config->mipi_cfg->rx_attr.phy == profile_phy);
     assert(profile->vin_node_attr->cim_attr.cim_isp_flyby == profile_flyby);
 }
@@ -278,6 +342,25 @@ static void test_csi_host_preserves_phy(void)
     }
 }
 
+static void test_explicit_receiver_policy(void)
+{
+    reset();
+    void *opaque = NULL;
+    assert(x5w_open_with_receiver_policy("imx415-30fps-4lane", 2, 2, &opaque) == X5W_UNSUPPORTED && !opaque);
+    assert(x5w_open_with_receiver_policy("imx415-30fps-2lane", 2, 1, &opaque) == X5W_UNSUPPORTED && !opaque);
+    assert(x5w_open_with_receiver_policy("imx415-30fps-4lane", 0, 1, &opaque) == X5W_UNSUPPORTED && !opaque);
+    assert(memory_opens == 0);
+    const vp_sensor_config_t *source = selected_config("imx415-30fps-4lane");
+    mipi_config_t before = *source->camera_config->mipi_cfg;
+    assert(x5w_open_with_receiver_policy("imx415-30fps-4lane", 2, 1, &opaque) == 0 && opaque);
+    x5w_context *ctx = context(opaque);
+    assert((ctx->mipi_cfg.rx_ex_mask & UINT64_C(0x60)) == UINT64_C(0x60));
+    assert(ctx->mipi_cfg.rx_attr_ex.need_stop_check == 1 && ctx->mipi_cfg.rx_attr_ex.stop_check_instart == 1);
+    assert(ctx->mipi_cfg.rx_attr_ex.nocheck == 0 && ctx->mipi_cfg.rx_attr.ppi_pg == 0 && ctx->mipi_cfg.rx_attr.settle == 0);
+    assert(memcmp(source->camera_config->mipi_cfg, &before, sizeof(before)) == 0);
+    assert(x5w_close(opaque) == 0);
+}
+
 static void test_cleanup_failures(void)
 {
     reset();
@@ -288,31 +371,41 @@ static void test_cleanup_failures(void)
     assert(x5w_stop(ctx) == 0 && flow_stops == 1);
     assert(x5w_start(ctx) == 0);
     fail("stop", 402);
-    assert(x5w_close(ctx) == 402 && flow_destroys == 0 && memory_closes == 0);
-    assert(x5w_close(ctx) == 0 && flow_destroys == 1);
+    assert(x5w_close(ctx) == 402 && flow_destroys == 1 && memory_closes == 1);
+    assert_nodes_released_once();
+    /* Nonzero public close retains a valid pointer, even after all SDK
+     * resources were released. Retry frees it without a second SDK close. */
+    assert(context(ctx) && !((x5w_context *)ctx)->flow_open);
+    assert(x5w_start(ctx) == -EBUSY);
+    assert(x5w_close(ctx) == 0 && flow_destroys == 1 && flow_stops == 2);
+    assert(camera_destroys == 1 && memory_closes == 1 && node_closes == 0);
 
     reset();
     fail("isp_attr", 403);
     ctx = NULL;
     assert(x5w_open("imx415-30fps-2lane", 0, &ctx) == 403 && !ctx);
     assert(node_closes == 2 && camera_destroys == 1 && memory_closes == 1);
+    assert_nodes_released_once();
 
     reset();
     fail("add_isp", 404);
     assert(x5w_open("imx415-30fps-2lane", 0, &ctx) == 404 && !ctx);
     assert(flow_destroys == 1 && node_closes == 1); /* ISP was not added. */
+    assert_nodes_released_once();
 
     reset();
     ctx = opened(0);
     fail("camera_destroy", 405);
     assert(x5w_close(ctx) == 405 && flow_destroys == 1 && memory_closes == 0);
     assert(x5w_close(ctx) == 0 && flow_destroys == 1 && camera_destroys == 2);
+    assert_nodes_released_once();
 
     reset();
     ctx = opened(0);
     fail("memory_close", 406);
     assert(x5w_close(ctx) == 406 && memory_users == 1);
     assert(x5w_close(ctx) == 0 && memory_users == 0 && memory_closes == 2);
+    assert_nodes_released_once();
 
     reset();
     fail("isp_attr", 407);
@@ -324,6 +417,123 @@ static void test_cleanup_failures(void)
     assert(memory_users == 1 && node_closes == 2 && memory_closes == 0);
     assert(x5w_start(ctx) == -EBUSY); /* No false-ready partially destroyed flow. */
     assert(x5w_close(ctx) == 0 && camera_destroys == 2 && memory_users == 0);
+}
+
+static void test_failed_start_close_preserves_first_error(void)
+{
+    reset();
+    void *opaque = opened(2);
+    fail("start", -36);
+    assert(x5w_start(opaque) == -36);
+    fail("stop", -37);
+    second_fail_name = "camera_destroy";
+    second_fail_code = -205;
+    second_fail_remaining = 1;
+    assert(x5w_close(opaque) == -37);
+    assert_nodes_released_once();
+    assert(flow_stops == 1 && unbinds == 1 && detaches == 1 && flow_destroys == 1);
+    assert(camera_destroys == 1 && memory_closes == 0 && memory_users == 1);
+    x5w_context *ctx = context(opaque);
+    assert(ctx && ctx->camera_open && ctx->mem_open && !ctx->flow_open && !ctx->stop_required);
+    assert(x5w_start(opaque) == -EBUSY);
+    assert(x5w_close(opaque) == 0);
+    assert(flow_stops == 1 && unbinds == 1 && detaches == 1 && flow_destroys == 1);
+    assert(camera_destroys == 2 && memory_closes == 1 && memory_users == 0);
+    assert_nodes_released_once();
+}
+
+static void test_unbind_and_detach_errors_still_release(void)
+{
+    reset();
+    void *opaque = opened(0);
+    assert(x5w_start(opaque) == 0);
+    fail("unbind", -71);
+    second_fail_name = "detach";
+    second_fail_code = -72;
+    second_fail_remaining = 1;
+    assert(x5w_close(opaque) == -71);
+    assert_nodes_released_once();
+    assert(flow_stops == 1 && unbinds == 1 && detaches == 1);
+    assert(flow_destroys == 1 && camera_destroys == 1 && memory_closes == 1);
+    assert(context(opaque) && x5w_start(opaque) == -EBUSY);
+    assert(x5w_close(opaque) == 0);
+    assert(flow_stops == 1 && unbinds == 1 && detaches == 1);
+    assert(flow_destroys == 1 && camera_destroys == 1 && memory_closes == 1);
+
+    reset();
+    opaque = opened(0);
+    assert(x5w_start(opaque) == 0);
+    fail("detach", -72);
+    second_fail_name = "camera_destroy";
+    second_fail_code = -205;
+    second_fail_remaining = 1;
+    assert(x5w_close(opaque) == -72);
+    assert_nodes_released_once();
+    x5w_context *ctx = context(opaque);
+    assert(ctx && ctx->attached && ctx->camera_open && !ctx->vin_open);
+    /* The retained camera can be destroyed again, but its already-closed VIN
+     * must never be passed to an explicit detach on this retry. */
+    assert(x5w_close(opaque) == 0);
+    assert(detaches == 1 && camera_destroys == 2 && memory_closes == 1);
+    assert_nodes_released_once();
+}
+
+static void test_memory_error_after_stop_error_stays_retryable(void)
+{
+    reset();
+    void *opaque = opened(0);
+    assert(x5w_start(opaque) == 0);
+    fail("stop", -37);
+    second_fail_name = "memory_close";
+    second_fail_code = -55;
+    second_fail_remaining = 1;
+    assert(x5w_close(opaque) == -37);
+    assert_nodes_released_once();
+    x5w_context *ctx = context(opaque);
+    assert(ctx && ctx->mem_open && !ctx->camera_open && !ctx->flow_open);
+    assert(memory_users == 1 && memory_closes == 1);
+    assert(x5w_close(opaque) == 0);
+    assert(flow_stops == 1 && flow_destroys == 1 && camera_destroys == 1);
+    assert(memory_users == 0 && memory_closes == 2);
+    assert_nodes_released_once();
+}
+
+static void test_stop_failure_keeps_strict_retry_boundary(void)
+{
+    reset();
+    void *opaque = opened(0);
+    fail("start", -36);
+    assert(x5w_start(opaque) == -36);
+    fail("stop", -37);
+    assert(x5w_stop(opaque) == -37);
+    assert(flow_destroys == 0 && unbinds == 0 && detaches == 0);
+    assert(sdk_node_live[0] && sdk_node_live[1] && sdk_flow_live && memory_users == 1);
+    assert(x5w_start(opaque) == -EBUSY);
+    assert(x5w_stop(opaque) == 0 && flow_stops == 2);
+    assert(x5w_start(opaque) == 0);
+    assert(x5w_close(opaque) == 0);
+    assert_nodes_released_once();
+}
+
+static void test_replay_release_failure_preserves_owned_buffers(void)
+{
+    reset();
+    void *opaque = opened(0);
+    assert(x5w_start(opaque) == 0);
+    x5w_context *ctx = opaque;
+    x5w_replay_state *replay = calloc(1, sizeof(*replay));
+    assert(replay);
+    replay->output_owned = 1;
+    ctx->replay_state = replay;
+    fail("frame_release", -774);
+    assert(x5w_close(opaque) == -774);
+    assert(context(opaque) && ctx->replay_state == replay && replay->output_owned);
+    assert(frame_releases == 1 && flow_stops == 0 && flow_destroys == 0);
+    assert(node_closes == 0 && camera_destroys == 0 && memory_closes == 0);
+    assert(sdk_node_live[0] && sdk_node_live[1] && memory_users == 1);
+    assert(x5w_close(opaque) == 0);
+    assert(frame_releases == 2 && flow_stops == 1 && flow_destroys == 1);
+    assert_nodes_released_once();
 }
 
 static void test_start_stage_failures(void)
@@ -369,6 +579,8 @@ static void test_frames(void)
     void *opaque = opened(0);
     assert(x5w_start(opaque) == 0);
     x5w_context *ctx = opaque;
+    /* These byte-layout fixtures explicitly model uninjected RAW. */
+    ctx->vin_attr.cim_attr.func.enable_frame_id = 0;
     unsigned char y[16] = {1,0,255,3,0,0,0,0, 1,0,0,0,0,0,0,0};
     unsigned char uv[8] = {100,150,100,150,0,0,0,0};
     unsigned char dst[24] = {0};
@@ -508,19 +720,131 @@ static void test_controls(void)
     assert(x5w_control_get(ctx, X5W_CONTRAST, &value, &low, &high, &step, &writable, &active) == 0);
     assert(!writable && !active);
     assert(x5w_control_set(ctx, X5W_CONTRAST, 1) == -95);
-    sdk_cproc.mode = HBN_ISP_MODE_MANUAL;
+    assert(X5W_AUTO_COLOR_PROCESSING == 10 && X5W_HUE == 9);
+    assert(x5w_control_get(ctx, X5W_AUTO_COLOR_PROCESSING, &value, &low, &high, &step, &writable, &active) == 0);
+    assert(value == 1 && writable && active && step == 1);
+    int sets_before = cproc_sets;
+    assert(x5w_control_set(ctx, X5W_AUTO_COLOR_PROCESSING, .5) == -ERANGE);
+    sdk_cproc.manual_attr.contrast = NAN;
+    assert(x5w_control_set(ctx, X5W_AUTO_COLOR_PROCESSING, 0) == -ERANGE);
+    assert(cproc_sets == sets_before);
+    sdk_cproc.manual_attr.contrast = 1;
+    assert(x5w_control_set(ctx, X5W_AUTO_COLOR_PROCESSING, 0) == 0);
+    assert(sdk_cproc.mode == HBN_ISP_MODE_MANUAL && sdk_cproc.manual_attr.saturation == 1);
+    assert(x5w_control_get(ctx, X5W_CONTRAST, &value, &low, &high, &step, &writable, &active) == 0 && writable && active);
+    assert(x5w_control_set(ctx, X5W_AUTO_COLOR_PROCESSING, 1) == 0);
+    assert(sdk_cproc.mode == HBN_ISP_MODE_AUTO);
+    assert(x5w_control_set(ctx, X5W_AUTO_COLOR_PROCESSING, 0) == 0);
     corrupt_readback = 1;
     assert(x5w_control_set(ctx, X5W_BRIGHTNESS, 1) == -EIO);
     assert(x5w_close(ctx) == 0);
 }
 
+static void test_embedded_frame_id_raw_denial(void)
+{
+    reset();
+    void *opaque = opened(0);
+    assert(x5w_start(opaque) == 0);
+    x5w_context *ctx = opaque;
+    assert(ctx->vin_attr.cim_attr.func.enable_frame_id == 1);
+    unsigned char y[16] = {17,0,255,3}, uv[8] = {100,150}, dst[24];
+    x5w_frame_info info;
+    for (unsigned id = 17; id <= 1029; id += 1012) {
+        frame_fixture(ctx, 1, y, uv);
+        sdk_frame.info.frame_id = id;
+        y[0] = id & 255; y[1] = id >> 8;
+        memset(dst, 0xa5, sizeof(dst));
+        int saved_fd;
+        FILE *captured = capture_stderr(&saved_fd);
+        assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == X5W_UNSUPPORTED);
+        assert_stderr(captured, saved_fd,
+            "x5w_frame_failed stage=raw_embedded_frame_id code=-95 raw=1\n");
+        assert(!info.width && !info.frame_id);
+        for (unsigned i = 0; i < sizeof(dst); ++i) assert(dst[i] == 0xa5);
+    }
+    assert(frame_releases == 2);
+    frame_fixture(ctx, 0, y, uv);
+    assert(x5w_frame(opaque, 0, dst, sizeof(dst), &info) == 0);
+    assert(frame_releases == 3 && info.packing == X5W_NV12);
+    assert(x5w_close(opaque) == 0);
+}
+
+static void test_explicit_uninjected_raw_profile(void)
+{
+    reset();
+    void *opaque = NULL;
+    assert(x5w_open_with_raw_profile("imx415-30fps-4lane", 2, 1, 3, &opaque) == -95 && !opaque);
+    assert(x5w_open_with_raw_profile("imx415-30fps-2lane", 2, 1, 1, &opaque) == -95 && !opaque);
+    assert(x5w_open_with_raw_profile("imx415-30fps-4lane", 0, 1, 1, &opaque) == -95 && !opaque);
+    assert(x5w_open_with_raw_profile("imx415-30fps-4lane", 2, 0, 1, &opaque) == -95 && !opaque);
+    assert(x5w_open_with_raw_profile("imx415-30fps-4lane", 2, 1, 1, &opaque) == 0);
+    x5w_context *ctx = opaque;
+    assert(x5w_raw_profile_get(opaque) == 1);
+    assert(!ctx->vin_attr.cim_attr.func.enable_frame_id);
+    assert(ctx->vin_attr.cim_attr.func.time_stamp_en == 1);
+    assert(x5w_start(opaque) == 0);
+    unsigned char y[16] = {17,0,255,3}, uv[8] = {100,150}, dst[24];
+    x5w_frame_info info;
+    frame_fixture(ctx, 1, y, uv);
+    sdk_frame.info.frame_id = 0;
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == 0);
+    assert(info.frame_id == 0 && info.bayer == X5W_GBRG && dst[0] == 17 && dst[1] == 0);
+    fail("bayer_get", -1);
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == 0);
+    assert(info.bayer == X5W_GBRG && dst[0] == 17); /* Declared profile, no pixel repair. */
+    fail(NULL, 0);
+    sdk_bayer = "RGGB";
+    memset(dst, 0xa5, sizeof(dst));
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == -EBADMSG);
+    assert(dst[0] == 0xa5); /* Conflicting SDK report is never overridden. */
+    sdk_bayer = "GBRG";
+    sdk_vin_attr.cim_attr.func.enable_frame_id = 1;
+    assert(x5w_raw_profile_get(opaque) == 0);
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == -EBADMSG);
+    assert(dst[0] == 0xa5);
+    assert(x5w_close(opaque) == 0);
+}
+
+static void test_functional_raw_profile_rejects_changed_getter_and_injected_or_invalid_frames(void)
+{
+    reset();
+    void *opaque = NULL;
+    assert(x5w_open_with_raw_profile("imx415-30fps-4lane", 2, 1, 2, &opaque) == 0);
+    x5w_context *ctx = opaque;
+    assert(x5w_raw_profile_get(opaque) == 0); /* Functional getter is a changed dependency. */
+    vin_getter_stub = 1;
+    assert(x5w_raw_profile_get(opaque) == 2); /* Policy qualification, not readback. */
+    assert(x5w_start(opaque) == 0);
+    unsigned char y[16] = {17,0,255,3}, uv[8] = {100,150}, dst[24];
+    x5w_frame_info info;
+    frame_fixture(ctx, 1, y, uv);
+    sdk_frame.info.frame_id = 0;
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == 0);
+    sdk_frame.info.frame_id = 1;
+    memset(dst, 0xa5, sizeof(dst));
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == -EBADMSG && dst[0] == 0xa5);
+    sdk_frame.info.frame_id = 0;
+    sdk_frame.info.tv.tv_sec = sdk_frame.info.tv.tv_usec = 0;
+    assert(x5w_frame(opaque, 1, dst, sizeof(dst), &info) == -EBADMSG && dst[0] == 0xa5);
+    assert(x5w_close(opaque) == 0);
+}
+
 int main(void)
 {
     test_lifecycle();
+    test_explicit_uninjected_raw_profile();
+    test_functional_raw_profile_rejects_changed_getter_and_injected_or_invalid_frames();
     test_csi_host_preserves_phy();
+    test_explicit_receiver_policy();
     test_cleanup_failures();
+    test_failed_start_close_preserves_first_error();
+    test_unbind_and_detach_errors_still_release();
+    test_memory_error_after_stop_error_stays_retryable();
+    test_stop_failure_keeps_strict_retry_boundary();
+    test_replay_release_failure_preserves_owned_buffers();
     test_start_stage_failures();
     test_frames();
+    test_embedded_frame_id_raw_denial();
     test_frame_failure_diagnostics();
     test_controls();
     puts("X5 native isolated SDK tests passed: lifecycle, failure cleanup, frame release/layout, manual CPROC readback");

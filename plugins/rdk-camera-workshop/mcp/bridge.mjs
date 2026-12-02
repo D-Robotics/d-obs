@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /** Bounded stdio MCP transport for the reviewed d-obs camera tools. Node >= 22. */
 import { constants } from 'node:fs';
-import { access, open, realpath } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,21 +10,38 @@ import { once } from 'node:events';
 
 const MAX_INPUT_BYTES = 24 * 1024 * 1024;
 const MAX_BYTES = 96 * 1024 * 1024;
+const MAX_LIBRARY_BYTES = 16 * 1024 * 1024;
 const MAX_CONCURRENT = 4;
 const DEFAULT_TIMEOUT_MS = 150_000;
 const ENDPOINT = '/api/ops/vision-workshop/mcp';
+const REST_ENDPOINT = '/api/ops/observability/vision-workshop';
 const modulePath = fileURLToPath(import.meta.url);
 const protocols = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const onboarding = process.env.RDK_CAMERA_WORKSHOP_ONBOARDING === '1';
 const PLUGIN_VERSION = '1.3.0';
 const connectionTool = {
-  name: 'vision_connection_status', description: '检查本机相机服务连接配置。首次安装或远端工具缺失时先调用；仅验证配置，不表示设备在线。',
+  name: 'vision_connection_status', description: '只读。检查本机相机服务连接配置（不代表设备在线）。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 };
 const versionTool = {
-  name: 'vision_plugin_version', description: '返回本插件版本号。用于检查是否有更新版本可用。',
+  name: 'vision_plugin_version', description: '只读。返回本插件版本号。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+};
+const artifactIdPattern = '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
+const artifactId = new RegExp(artifactIdPattern);
+const sha256Pattern = '^[a-f0-9]{64}$';
+const sha256 = new RegExp(sha256Pattern);
+const libraryDownloadTool = {
+  name: 'vision_isp_tuning_download',
+  description: '只读。按导出回执的 experimentId、artifactId、sha256 保存已校验效果库原文件，返回 Studio 下载入口或本机路径。',
+  inputSchema: { type: 'object', properties: {
+    experimentId: { type: 'string', pattern: artifactIdPattern },
+    artifactId: { type: 'string', pattern: artifactIdPattern },
+    sha256: { type: 'string', pattern: sha256Pattern },
+    byteLength: { type: 'integer', minimum: 1, maximum: MAX_LIBRARY_BYTES },
+  }, required: ['experimentId', 'artifactId', 'sha256'], additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 };
 // Deliberately omit vision_workshop_execute: this transport has no arbitrary operation executor.
@@ -37,19 +55,19 @@ const TOOL_ARGUMENTS = new Map(Object.entries({
   vision_tuning_baseline_import: ['experimentId', 'config', 'rules'],
   vision_camera_knowledge_search: ['q', 'board', 'sensorModel'], vision_camera_knowledge_get: ['knowledgeId', 'section'],
   vision_ai_debug_start: ['experimentId', 'goal', 'maxRounds'],
-  vision_ai_debug_status: ['experimentId', 'runId'], vision_ai_debug_cancel: ['experimentId', 'runId'],
-  vision_ai_debug_restore_original: ['experimentId', 'runId'],
+  vision_ai_debug_status: ['experimentId', 'runId'], vision_ai_debug_cancel: ['experimentId', 'runId'], vision_ai_debug_restore_original: ['experimentId', 'runId'],
   vision_camera_probe: ['experimentId'], vision_pipeline_validate: ['experimentId'], vision_camera_bringup: ['experimentId'],
   vision_camera_preview_start: ['experimentId', 'mode'], vision_camera_preview_stop: ['experimentId'], vision_camera_preview_frame: ['experimentId', 'afterSdkTimestampNs'],
   vision_camera_controls_get: ['experimentId'], vision_camera_controls_set: ['experimentId', 'values'],
   vision_camera_capture_frame: ['experimentId', 'scene', 'candidateId'], vision_raw_capture: ['experimentId', 'scene'],
-  vision_isp_generate: ['experimentId', 'goal', 'frameIds'], vision_isp_process_raw: ['experimentId', 'sampleId', 'candidateId'],
+  vision_isp_generate: ['experimentId', 'goal', 'frameIds', 'targetAnalysisFrameId'], vision_isp_process_raw: ['experimentId', 'sampleId', 'candidateId'],
   vision_isp_apply: ['experimentId', 'candidateId'], vision_isp_restore: ['experimentId', 'baselineId', 'candidateId'],
   vision_image_evaluate: ['experimentId', 'imageId', 'rating', 'notes'],
   vision_image_compare: ['experimentId', 'baselineImageId', 'candidateImageId', 'roi'], vision_workshop_export: ['experimentId', 'includeRaw'],
   vision_isp_tuning_get: ['experimentId'], vision_isp_tuning_load: ['experimentId', 'contentBase64', 'sha256', 'artifactRole', 'artifactId'], vision_isp_tuning_export: ['experimentId'],
   vision_calibration_asset_import: ['experimentId', 'measurement'], vision_calibration_asset_list: ['experimentId'],
-  vision_calibration_task_create: ['experimentId', 'operation', 'inputs', 'options'], vision_calibration_task_list: ['experimentId'],
+  vision_calibration_engines: ['experimentId'],
+  vision_calibration_task_create: ['experimentId', 'operation', 'engine', 'inputs', 'options'], vision_calibration_task_list: ['experimentId'],
   vision_calibration_task_get: ['experimentId', 'taskId'], vision_calibration_task_run: ['experimentId', 'taskId'],
   vision_calibration_task_result: ['experimentId', 'taskId'], vision_calibration_apply_plan: ['experimentId', 'taskId'],
   vision_calibration_apply: ['experimentId', 'taskId', 'options'],
@@ -60,7 +78,7 @@ const READ_ONLY = new Set([
   'vision_camera_workflow', 'vision_camera_stream_analyze', 'vision_camera_response_analyze',
   'vision_workshop_delivery', 'vision_camera_probe', 'vision_pipeline_validate', 'vision_camera_preview_frame', 'vision_camera_controls_get', 'vision_workshop_export',
   'vision_isp_tuning_get', 'vision_isp_tuning_export', 'vision_calibration_asset_list', 'vision_calibration_task_list',
-  'vision_calibration_task_get', 'vision_calibration_task_result', 'vision_calibration_apply_plan',
+  'vision_calibration_engines', 'vision_calibration_task_get', 'vision_calibration_task_result', 'vision_calibration_apply_plan',
 ]);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const onlyKeys = (value, allowed) => record(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -68,16 +86,29 @@ const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error
 class BridgeError extends Error { constructor(code) { super(code); } }
 const fail = code => { throw new BridgeError(code); };
 const remediation = {
+  camera_setup_node_22_required: '连接自检需要 Node.js 22 或更高版本。升级后重新运行 doctor。',
   camera_bridge_unconfigured: '尚未配置连接。运行 configure，并指定服务 URL、认证类型和已有私有凭据文件。',
   camera_bridge_config_invalid: '连接配置字段不完整：url、auth.type（sso/admin）、credentialFile（绝对路径）为必填，且不含其他字段。',
   camera_bridge_url_invalid: '服务地址须为 HTTPS（本机可为 loopback HTTP），路径以 /api/ops/vision-workshop/mcp 结尾，且不含 query、hash 或内嵌凭据。',
   camera_bridge_timeout_invalid: 'timeoutMs 须为 1–300000 的整数。',
   camera_bridge_private_file_permissions_invalid: '连接配置与凭据文件须由当前用户持有，POSIX 权限为 600。',
   camera_bridge_private_file_inside_package: '将连接配置和凭据移到插件及源码仓库之外。',
+  camera_bridge_credential_unavailable: '无法读取配置指向的凭据文件。请检查凭据文件是否存在、当前用户能否读取，再重新运行连接自检。',
   camera_bridge_credential_invalid: '凭据文件为空或含控制字符；在原服务重新导出后重试。',
   camera_bridge_remote_http_401: '认证失效，请在原服务更新凭据后重试。',
   camera_bridge_remote_http_403: '当前身份无权访问该服务，请核对服务权限与入口。',
+  camera_bridge_remote_http_404: '当前身份下未找到该记录。请核对原实验和归档 ID。',
+  camera_bridge_remote_http_409: '设备或实验存在状态冲突（如恢复未确认、归档额度满或基线变更）。请先调用 vision_camera_readiness / vision_experiment_get 核对后再决定恢复或新建实验。',
+  camera_bridge_remote_http_422: '参数未满足当前驱动/SDK 约束或校验失败。请核对 controls_get 范围/量化步进、或检查是否需要先点亮开流（probe → bringup → pipeline_validate）。',
+  camera_bridge_remote_http_429: '设备正被另一项操作占用（未写入硬件）。请等待当前操作完成后重试，无需执行恢复。',
+  camera_bridge_remote_http_502: '设备执行或回读异常，请先调用 vision_experiment_get / vision_camera_readiness 核对真实状态，切勿盲目重放写操作。',
+  camera_bridge_remote_http_503: '相机服务暂时不可用或存储落盘受阻；若为恢复操作返回，请核对回读状态而非重复写硬件。',
   camera_bridge_remote_transport_failed: '无法访问相机服务，请检查服务运行状态、地址和网络。',
+  camera_bridge_artifact_integrity_failed: '效果库字节与导出回执不一致。请核对原实验和归档 ID。',
+  camera_bridge_artifact_save_failed: '效果库已读取，保存失败。请检查本机下载目录的写权限和可用空间。',
+  camera_setup_runtime_tool_missing: '服务端缺少运行状态工具，尚不能确认连接可用；升级相机服务后重新自检。',
+  camera_setup_runtime_invalid: '运行状态回执为空、格式不符或未返回成功；核对相机服务入口与版本后重新自检。',
+  camera_setup_runtime_unavailable: '运行状态工具执行失败；先检查相机服务及当前身份权限，再重新自检。',
 };
 export function describeError(code) {
   return remediation[code] ?? '检查服务地址、私有文件和认证类型；参阅 README 的连接与自检说明。';
@@ -143,17 +174,70 @@ export async function validateConfiguration(filename = resolveConfigPath()) {
 function redact(value, credential) {
   return JSON.parse(JSON.stringify(value, (_key, item) => typeof item === 'string' ? item.split(credential).join('[redacted]') : item));
 }
-async function boundedBody(response, controller) {
-  if (Number(response.headers.get('content-length')) > MAX_BYTES) { controller.abort(); fail('camera_bridge_remote_response_too_large'); }
+async function boundedBytes(response, controller, limit = MAX_BYTES) {
+  if (Number(response.headers.get('content-length')) > limit) { controller.abort(); fail('camera_bridge_remote_response_too_large'); }
   if (!response.body) fail('camera_bridge_remote_response_invalid');
   const reader = response.body.getReader(); const chunks = []; let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read(); if (done) break;
-    length += value.byteLength;
-    if (length > MAX_BYTES) { controller.abort(); await reader.cancel().catch(() => {}); fail('camera_bridge_remote_response_too_large'); }
-    chunks.push(Buffer.from(value));
-  }
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length))); }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      length += value.byteLength;
+      if (length > limit) { controller.abort(); await reader.cancel().catch(() => {}); fail('camera_bridge_remote_response_too_large'); }
+      chunks.push(Buffer.from(value));
+    }
+  } finally { reader.releaseLock(); }
+  return Buffer.concat(chunks, length);
+}
+
+function credentialHeaders(config) {
+  return { [config.authType === 'admin' ? 'x-admin-token' : 'x-rdk-sso-session']: config.credential };
+}
+
+async function saveLibrary(args) {
+  const config = await connection();
+  const address = new URL(config.url);
+  const mount = address.pathname.slice(0, -ENDPOINT.length);
+  address.pathname = mount + REST_ENDPOINT + '/experiments/' + args.experimentId + '/vendor-artifacts/' + args.artifactId + '/download';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  let bytes;
+  try {
+    const response = await fetch(address, { redirect: 'error', signal: controller.signal, headers: { accept: 'application/json', ...credentialHeaders(config) } });
+    if (!response.ok) {
+      await response.body?.cancel();
+      fail('camera_bridge_remote_http_' + response.status);
+    }
+    if (response.headers.get('content-type')?.split(';')[0] !== 'application/json' ||
+        response.headers.get('x-vision-sha256') !== args.sha256) {
+      await response.body?.cancel();
+      fail('camera_bridge_artifact_integrity_failed');
+    }
+    bytes = await boundedBytes(response, controller, MAX_LIBRARY_BYTES);
+    if (!bytes.length || args.byteLength !== undefined && args.byteLength !== bytes.length ||
+        createHash('sha256').update(bytes).digest('hex') !== args.sha256) fail('camera_bridge_artifact_integrity_failed');
+  } catch (error) {
+    if (error instanceof BridgeError) throw error;
+    fail('camera_bridge_remote_transport_failed');
+  } finally { clearTimeout(timer); }
+
+  const mediaDir = process.env.RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR;
+  const studio = mediaDir && path.isAbsolute(mediaDir);
+  const directory = studio ? mediaDir : path.join(homedir(), 'Downloads');
+  const filename = 'camera-isp-' + args.artifactId + '.json';
+  const savedPath = path.join(directory, filename);
+  const temporary = path.join(directory, '.camera-isp-' + randomUUID() + '.tmp');
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
+    await rename(temporary, savedPath);
+  } catch { fail('camera_bridge_artifact_save_failed'); }
+  finally { await rm(temporary, { force: true }).catch(() => {}); }
+  return { experimentId: args.experimentId, artifactId: args.artifactId, filename, sha256: args.sha256, byteLength: bytes.length,
+    ...(studio ? { downloadUrl: '/api/local-files/' + filename } : { savedPath }) };
+}
+
+function decodeResponse(bytes) {
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { fail('camera_bridge_remote_response_invalid'); }
 }
 async function remote(message) {
@@ -162,12 +246,11 @@ async function remote(message) {
   try {
     const response = await fetch(config.url, {
       method: 'POST', redirect: 'error', signal: controller.signal,
-      headers: { 'content-type': 'application/json', accept: 'application/json', 'x-rdk-ops-action': 'observability',
-        [config.authType === 'admin' ? 'x-admin-token' : 'x-rdk-sso-session']: config.credential },
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'x-rdk-ops-action': 'observability', ...credentialHeaders(config) },
       body: JSON.stringify(message),
     });
     if (!response.ok) fail('camera_bridge_remote_http_' + response.status);
-    const data = await boundedBody(response, controller);
+    const data = decodeResponse(await boundedBytes(response, controller));
     if (!record(data) || data.jsonrpc !== '2.0' || data.id !== message.id || (!record(data.result) && !record(data.error))) fail('camera_bridge_remote_response_invalid');
     if (record(data.error)) return rpcError(message.id, Number.isInteger(data.error.code) ? data.error.code : -32002, 'camera_bridge_remote_rpc_error');
     if (message.method === 'tools/list') {
@@ -179,6 +262,7 @@ async function remote(message) {
         ...(record(tool.annotations) ? tool.annotations : {}), readOnlyHint: READ_ONLY.has(tool.name),
         destructiveHint: !READ_ONLY.has(tool.name), idempotentHint: READ_ONLY.has(tool.name),
       } }));
+      if (names.has('vision_isp_tuning_export')) data.result.tools.push(libraryDownloadTool);
     }
     const result = redact(data, config.credential);
     if (Buffer.byteLength(JSON.stringify(result)) + 1 > MAX_BYTES) fail('camera_bridge_remote_response_too_large');
@@ -225,6 +309,17 @@ async function dispatch(message) {
     if (params.name === versionTool.name) {
       if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(params.arguments ?? {}, [])) return rpcError(id, -32602, 'invalid params');
       return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ version: PLUGIN_VERSION }) }], isError: false } };
+    }
+    if (params.name === libraryDownloadTool.name) {
+      const args = params.arguments;
+      if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(args, ['experimentId', 'artifactId', 'sha256', 'byteLength']) ||
+          ![args.experimentId, args.artifactId].every(value => typeof value === 'string' && artifactId.test(value)) ||
+          typeof args.sha256 !== 'string' || !sha256.test(args.sha256) ||
+          args.byteLength !== undefined && (!Number.isSafeInteger(args.byteLength) || args.byteLength < 1 || args.byteLength > MAX_LIBRARY_BYTES)) {
+        return rpcError(id, -32602, 'invalid camera library reference');
+      }
+      const file = await saveLibrary(args);
+      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(file) }], isError: false } };
     }
     const allowed = TOOL_ARGUMENTS.get(params.name);
     const args = params.arguments ?? {};

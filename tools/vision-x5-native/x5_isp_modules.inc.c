@@ -8,13 +8,14 @@
 
 #include <float.h>
 #include <sys/stat.h>
+#include "x5_isp_module_control.inc.c"
 
 /* Stable ABI IDs. A compiled API is not proof that a particular SDK instance
  * or sensor supports it; each getter's actual return code remains authoritative. */
 #define X5W_MODULE_LIST(X) \
  X(0, exposure, hbn_isp_exposure_attr_t, hbn_isp_get_exposure_attr, hbn_isp_set_exposure_attr) \
  X(1, awb, hbn_isp_awb_attr_t, hbn_isp_get_awb_attr, hbn_isp_set_awb_attr) \
- X(2, module_control, hbn_isp_module_ctrl_t, hbn_isp_get_module_control, hbn_isp_set_module_control) \
+ X(2, module_control, hbn_isp_module_ctrl_t, X5W_MODULE_CONTROL_GET, hbn_isp_set_module_control) \
  X(3, cproc, hbn_isp_cproc_attr_t, hbn_isp_get_cproc_attr, hbn_isp_set_cproc_attr) \
  X(4, lsc, hbn_isp_lsc_attr_t, hbn_isp_get_lsc_attr, hbn_isp_set_lsc_attr) \
  X(5, ccm, hbn_isp_ccm_attr_t, hbn_isp_get_ccm_attr, hbn_isp_set_ccm_attr) \
@@ -143,6 +144,13 @@ int x5w_module_normalize(int module, void *data, size_t n)
         else return X5W_UNSUPPORTED;
         memcpy(data, &attr, sizeof(attr)); return 0;
     }
+    case 2: {
+        hbn_isp_module_ctrl_t attr; memcpy(&attr, data, sizeof(attr));
+        /* This SDK metadata changes while the live pipeline is running; it is
+         * not a module-control setting and must not change a tuning identity. */
+        attr.version = 0;
+        memcpy(data, &attr, sizeof(attr)); return 0;
+    }
     case 6: {
         hbn_isp_gc_attr_t attr; memcpy(&attr, data, sizeof(attr));
         if (attr.mode == HBN_ISP_MODE_AUTO) memset(&attr.manual_attr, 0, sizeof(attr.manual_attr));
@@ -187,7 +195,25 @@ int x5w_module_normalize(int module, void *data, size_t n)
 #undef X5W_NORMALIZE_MODE
     case 21: {
         hbn_isp_lsc_calib_t attr; memcpy(&attr, data, sizeof(attr));
-        attr.valid_num = 0; memcpy(data, &attr, sizeof(attr)); return 0;
+        size_t capacity = sizeof(attr.calib_profiles) / sizeof(attr.calib_profiles[0]);
+        if (attr.valid_num < 0 || (size_t)attr.valid_num > capacity) return -EBADMSG;
+        /* The SDK repopulates these descriptive profile labels when a camera
+         * pipeline is opened. They identify calibration rows but are not ISP
+         * tuning values; preserve them in raw snapshots, exclude them only
+         * from cross-session configuration comparisons. */
+        for (size_t i = 0; i < capacity; ++i) {
+            /* Only valid_num rows are calibration. The SDK leaves stale table
+             * bytes in unused slots across opens; comparing them creates false
+             * restoration failures. Keep the count and every active matrix. */
+            if (i >= (size_t)attr.valid_num) {
+                memset(&attr.calib_profiles[i], 0, sizeof(attr.calib_profiles[i]));
+                continue;
+            }
+            memset(attr.calib_profiles[i].name, 0, sizeof(attr.calib_profiles[i].name));
+            memset(attr.calib_profiles[i].resolution, 0, sizeof(attr.calib_profiles[i].resolution));
+            memset(attr.calib_profiles[i].illumination, 0, sizeof(attr.calib_profiles[i].illumination));
+        }
+        memcpy(data, &attr, sizeof(attr)); return 0;
     }
     case 20: {
         hbn_isp_awb_calib_t attr; memcpy(&attr, data, sizeof(attr));
@@ -317,6 +343,13 @@ static const x5w_field_desc x5w_fields[] = {
  X5W_FIELD(5, hbn_isp_ccm_attr_t, manual_attr.cc_offset, X5W_F32, HBN_CC_COLOR_CHANNEL_NUM, NAN, NAN, 0),
  X5W_FIELD(5, hbn_isp_ccm_attr_t, configMode, X5W_U32, 1, NAN, NAN, 0),
  X5W_MODE(6, hbn_isp_gc_attr_t),
+ /* Full AUTO table is observable, not enabled for writes by default.
+  * SDK types establish storage/shape only; an explicit operator policy and
+  * Python profile guards govern the observed 10-bit common-curve experiment. */
+ X5W_FIELD(6, hbn_isp_gc_attr_t, auto_attr.auto_level, X5W_U8, 1, NAN, NAN, 0),
+ X5W_FIELD(6, hbn_isp_gc_attr_t, auto_attr.gain, X5W_F32, HBN_ISO_STRENGTH_NUM, NAN, NAN, 0),
+ X5W_FIELD(6, hbn_isp_gc_attr_t, auto_attr.curve, X5W_U16,
+   HBN_ISO_STRENGTH_NUM * HBN_GC_CURVE_SIZE, NAN, NAN, 0),
  X5W_FIELD(6, hbn_isp_gc_attr_t, manual_attr.standard, X5W_I32, 1, 0, 1, 1),
  X5W_FIELD(6, hbn_isp_gc_attr_t, manual_attr.standard_val, X5W_F32, 1, NAN, NAN, 0),
  X5W_FIELD(6, hbn_isp_gc_attr_t, manual_attr.curve, X5W_U16, HBN_GC_CURVE_SIZE, NAN, NAN, 0),
@@ -326,6 +359,20 @@ static const x5w_field_desc x5w_fields[] = {
  X5W_MODE(9, hbn_isp_wdr_attr_t), X5W_MODE(10, hbn_isp_dmsc_attr_t),
  X5W_MODE(11, hbn_isp_ee_attr_t), X5W_MODE(12, hbn_isp_dpcc_attr_t),
  X5W_MODE(13, hbn_isp_hdr_exposure_attr_t), X5W_MODE(14, hbn_isp_color_process_attr_t),
+ /* The legacy color_process API observes the same CPROC state. Its values
+  * change after a CPROC mode/control write and must be representable in the
+  * independent snapshot. Unknown setter bounds remain read-only. */
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.total_size, X5W_U32, 1, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.gain, X5W_F32, 20, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.bright, X5W_F32, 20, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.contrast, X5W_F32, 20, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.saturation, X5W_F32, 20, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, auto_attr.hue, X5W_F32, 20, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, manual_attr.total_size, X5W_U32, 1, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, manual_attr.bright, X5W_F32, 1, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, manual_attr.contrast, X5W_F32, 1, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, manual_attr.saturation, X5W_F32, 1, NAN, NAN, 0),
+ X5W_FIELD(14, hbn_isp_color_process_attr_t, manual_attr.hue, X5W_F32, 1, NAN, NAN, 0),
  X5W_FIELD(1, hbn_isp_awb_attr_t, manual_attr.temper, X5W_U32, 1, NAN, NAN, 0),
  /* SDK 2.0.0 ISP API §5.7.5.31: every AUTO sigma_scale element is
   * [0.001, 100]. Expose one typed slot; do not expand the entire table.
@@ -766,17 +813,40 @@ int x5w_awb_limits_set(void *opaque, double low, double high)
     pthread_mutex_unlock(&ctx->lock); return 0;
 }
 
+int x5w_exposure_line_period_us(void *opaque, double *out)
+{
+    x5w_context *ctx = context(opaque);
+    if (!ctx || !out) return -EINVAL;
+    uint32_t lines = 0;
+    pthread_mutex_lock(&ctx->lock);
+    int ret = ctx->isp_open ? hbn_isp_get_lines_persecond(ctx->isp, &lines) : -ENODEV;
+    pthread_mutex_unlock(&ctx->lock);
+    if (ret != 0) return ret;
+    if (!lines) return X5W_UNSUPPORTED;
+    *out = (double)(1.0f / (float)lines) * 1000000.0;
+    return 0;
+}
+
 /* SDK exposure uses float seconds; microsecond representation is a double
  * conversion of that float. It cannot be rounded as a float microsecond value.
  * No artificial line-period step is attached to an off-grid SDK getter value. */
 int x5w_control_quantize(void *opaque, int key, double input, double *out)
 {
     if (!context(opaque) || !out || !isfinite(input)) return -EINVAL;
-    if (key == X5W_AUTO_EXPOSURE || key == X5W_AUTO_WHITE_BALANCE) {
+    if (key == X5W_AUTO_EXPOSURE || key == X5W_AUTO_WHITE_BALANCE || key == X5W_AUTO_COLOR_PROCESSING) {
         if (input != 0 && input != 1) return -ERANGE;
         *out = input; return 0;
     }
     if (key < X5W_EXPOSURE_US || key > X5W_HUE) return X5W_UNSUPPORTED;
+    double period;
+    if (key == X5W_EXPOSURE_US && x5w_exposure_line_period_us(opaque, &period) == 0) {
+        /* The sensor integrates whole lines. Match the SDK's float line-time
+         * product before dispatch, retaining the independent getter unchanged. */
+        double count = round(input / period);
+        float seconds = (float)(period / 1000000.0) * (float)count;
+        if (!isfinite(seconds)) return -ERANGE;
+        *out = (double)seconds * 1000000.0; return 0;
+    }
     double value = key == X5W_EXPOSURE_US ? (double)(float)(input / 1000000.0) * 1000000.0 :
                    (double)(float)input;
     if (!isfinite(value)) return -ERANGE;

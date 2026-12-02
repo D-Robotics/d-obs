@@ -6,7 +6,9 @@ policy) can be edited. Every write is compared to an independent normalized
 getter, including fields that are not exposed as editable JSON.
 """
 import base64
+import binascii
 import ctypes
+import copy
 import hashlib
 import json
 import math
@@ -14,6 +16,7 @@ import os
 import re
 import stat
 import struct
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -23,6 +26,223 @@ TYPES = ('i', 'I', 'f', 'H', 'h', 'B', 'b', 'd')
 MAX_LIBRARY = 16 * 1024 * 1024
 EXPORT_BINDING = 'x5-effect-library-export-binding-v1'
 EXPORT_PROFILE = ('sdkVersion', 'sensorConfig', 'cameraMode', 'csiPort')
+CALIBRATION_RAW_FIELDS = {'width', 'height', 'bitDepth', 'bayer', 'packing', 'stride', 'blackLevel', 'whiteLevel'}
+DPCC_FACTORY_FIELDS = {
+    'auto_attr.auto_level': (None, 5, (1,)), 'auto_attr.gains': ('gains', 2, (20,)),
+    'auto_attr.line_mad_fac': ('lineMadFac', 5, (20, 2, 3)), 'auto_attr.line_thresh': ('lineThresh', 5, (20, 2, 3)),
+    'auto_attr.methods_set': ('methodsSet', 3, (20, 3)), 'auto_attr.out_mode': ('outMode', 5, (20,)),
+    'auto_attr.pg_fac': ('pgFac', 5, (20, 2, 3)), 'auto_attr.rg_fac': ('rgFac', 5, (20, 2, 3)),
+    'auto_attr.rnd_offs': ('rndOffs', 5, (20, 2, 3)), 'auto_attr.rnd_thresh': ('rndThresh', 5, (20, 2, 3)),
+    'auto_attr.ro_limits': ('roLimits', 5, (20, 2, 3)), 'auto_attr.set_use': ('setUse', 5, (20,)),
+}
+
+
+def factory_dpcc_auto(profile, size, table):
+    """Encode archive values using a hash-bound, SDK-compiled pure codec."""
+    source = Path(profile['codecLibrary'])
+    try:
+        info = source.lstat()
+        if (not source.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022
+                or info.st_uid not in (0, os.geteuid()) or not 0 < info.st_size <= MAX_LIBRARY):
+            raise ValueError('calibration_pipeline_codec_invalid')
+        if hashlib.sha256(source.read_bytes()).hexdigest() != profile['codecSha256']:
+            raise ValueError('calibration_pipeline_codec_mismatch')
+        lib = ctypes.CDLL(str(source))
+        abi = lib.x5w_factory_profiles_abi_version; abi.argtypes = []; abi.restype = ctypes.c_uint32
+        length = lib.x5w_factory_dpcc_size; length.argtypes = []; length.restype = ctypes.c_size_t
+        count = lib.x5w_factory_dpcc_field_count; count.argtypes = []; count.restype = ctypes.c_size_t
+        field = lib.x5w_factory_dpcc_field
+        field.argtypes = [ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_size_t)]; field.restype = ctypes.c_int
+        init = lib.x5w_factory_dpcc_init_auto; init.argtypes = [ctypes.c_void_p, ctypes.c_size_t]; init.restype = ctypes.c_int
+        if abi() != 1 or length() != size or count() != len(DPCC_FACTORY_FIELDS):
+            raise ValueError('calibration_pipeline_codec_layout_mismatch')
+        fields = []; used = {0, 1, 2, 3}
+        for index in range(count()):
+            name = ctypes.create_string_buffer(100); offset = ctypes.c_size_t(); kind = ctypes.c_int(); elements = ctypes.c_size_t()
+            if field(index, name, len(name), ctypes.byref(offset), ctypes.byref(kind), ctypes.byref(elements)):
+                raise ValueError('calibration_pipeline_codec_layout_mismatch')
+            key = name.value.decode('ascii')
+            if key not in DPCC_FACTORY_FIELDS: raise ValueError('calibration_pipeline_codec_layout_mismatch')
+            _, expected_kind, shape = DPCC_FACTORY_FIELDS[key]
+            n = math.prod(shape); scalar = struct.calcsize('=' + TYPES[expected_kind])
+            occupied = set(range(offset.value, offset.value + n * scalar))
+            if kind.value != expected_kind or elements.value != n or max(occupied) >= size or occupied & used:
+                raise ValueError('calibration_pipeline_codec_layout_mismatch')
+            used.update(occupied); fields.append({'name': key, 'offset': offset.value, 'type': kind.value, 'count': n})
+        layout = {'schema': 'rdk.x5-factory-profile-codec.v1', 'payloadSize': size, 'fields': fields}
+        # Codec metadata uses canonical key order. The SDK tuning digest uses
+        # JSON.stringify insertion order and must remain unchanged for archives.
+        layout_sha = hashlib.sha256(json.dumps(layout, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+        if {v['name'] for v in fields} != set(DPCC_FACTORY_FIELDS) or layout_sha != profile['codecLayoutSha256']:
+            raise ValueError('calibration_pipeline_codec_layout_mismatch')
+        result = ctypes.create_string_buffer(size)
+        if init(result, size): raise ValueError('calibration_pipeline_codec_layout_mismatch')
+    except (OSError, AttributeError, UnicodeError):
+        raise ValueError('calibration_pipeline_codec_unavailable') from None
+    expected_keys = {source for source, _, _ in DPCC_FACTORY_FIELDS.values() if source}
+    if not isinstance(table, dict) or set(table) != expected_keys:
+        raise ValueError('calibration_pipeline_factory_table_invalid')
+    gains = table.get('gains')
+    if not isinstance(gains, list) or len(gains) != 20 or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in gains):
+        raise ValueError('calibration_pipeline_factory_table_invalid')
+    levels = sum(v > 0 for v in gains)
+    if not levels or any(v <= 0 for v in gains[:levels]) or any(gains[i] >= gains[i+1] for i in range(levels-1)) or any(gains[levels:]):
+        raise ValueError('calibration_pipeline_factory_table_invalid')
+    def flatten(value, shape):
+        if not shape:
+            if type(value) not in (int, float) or not math.isfinite(value): raise ValueError('calibration_pipeline_factory_table_invalid')
+            return [value]
+        if not isinstance(value, list) or len(value) != shape[0]: raise ValueError('calibration_pipeline_factory_table_invalid')
+        return [v for item in value for v in flatten(item, shape[1:])]
+    raw = bytearray(result.raw)
+    for field in fields:
+        key, kind, shape = DPCC_FACTORY_FIELDS[field['name']]
+        values = [levels] if key is None else flatten(table[key], shape)
+        if kind == 2:
+            values = [ctypes.c_float(v).value for v in values]
+            if any(not math.isfinite(v) for v in values): raise ValueError('calibration_pipeline_factory_table_invalid')
+        else:
+            limit = 65535 if kind == 3 else 255
+            if any(not 0 <= v <= limit or v != int(v) for v in values): raise ValueError('calibration_pipeline_factory_table_invalid')
+            values = [int(v) for v in values]
+        struct.pack_into('=' + TYPES[kind] * len(values), raw, field['offset'], *values)
+    return bytes(raw), layout_sha
+
+
+def calibration_input_profile(result, expected):
+    """Check source units before using a qualified mapper's numeric scale."""
+    if isinstance(expected, dict) and expected.get('kind') == 'measurement':
+        keys = {'measurementSpace', 'preprocessing', 'referenceEncoding', 'referenceWhitePoint', 'referenceIlluminantId', 'imageWidth', 'imageHeight', 'illuminant'}
+        required = {'measurementSpace', 'preprocessing', 'referenceEncoding', 'referenceWhitePoint', 'imageWidth', 'imageHeight'}
+        value = expected.get('measurement')
+        if (set(expected) != {'kind', 'measurement'} or not isinstance(value, dict) or not required <= set(value) <= keys
+                or value['measurementSpace'] != 'camera-linear-rgb' or value['referenceEncoding'] not in ('srgb', 'linear-srgb') or value['referenceWhitePoint'] != 'D65'
+                or not isinstance(value['preprocessing'], str) or not 1 <= len(value['preprocessing']) <= 300
+                or any(type(value[key]) is not int or not 2 <= value[key] <= 8192 for key in ('imageWidth', 'imageHeight'))):
+            raise ValueError('calibration_input_binding_invalid')
+        profile = result.get('inputProfile'); artifacts = result.get('inputArtifacts')
+        if not isinstance(profile, dict) or set(profile) != {'schema', 'inputs'} or profile['schema'] != 'rdk.calibration-input-profile.v1':
+            raise ValueError('calibration_input_profile_required')
+        rows = profile['inputs']
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(artifacts, list) or len(artifacts) != 1:
+            raise ValueError('calibration_input_profile_mismatch')
+        row, artifact = rows[0], artifacts[0]
+        if (not isinstance(row, dict) or set(row) != {'artifactId', 'sha256', 'kind', 'measurement'} or not isinstance(artifact, dict)
+                or row['kind'] != 'measurement' or row['artifactId'] != artifact.get('artifactId') or row['sha256'] != artifact.get('sha256')
+                or not isinstance(row['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', row['sha256'])
+                or not isinstance(row['measurement'], dict) or any(row['measurement'].get(key) != item for key, item in value.items())
+                or any(type(row['measurement'].get(key)) is not int for key in ('imageWidth', 'imageHeight'))):
+            raise ValueError('calibration_input_profile_mismatch')
+        return hashlib.sha256(json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    if (not isinstance(expected, dict) or set(expected) != {'kind', 'metadata', 'capture'} or expected['kind'] != 'raw-sample'
+            or not isinstance(expected['metadata'], dict) or set(expected['metadata']) != CALIBRATION_RAW_FIELDS
+            or not isinstance(expected['capture'], dict) or not {'source', 'preprocessing', 'sensorMode'} <= set(expected['capture'])
+            or set(expected['capture']) - {'source', 'preprocessing', 'sensorMode', 'target', 'exposureUs', 'analogGain', 'lightBlocked', 'illuminantId', 'colorTemperatureK', 'roi'}):
+        raise ValueError('calibration_input_binding_invalid')
+    meta = expected['metadata']; capture = expected['capture']
+    if (any(type(meta[key]) is not int for key in ('width', 'height', 'bitDepth', 'stride', 'blackLevel', 'whiteLevel'))
+            or not 2 <= meta['width'] <= 8192 or not 2 <= meta['height'] <= 8192 or meta['width'] % 2 or meta['height'] % 2
+            or meta['bitDepth'] not in (8, 10, 12, 14, 16) or meta['bayer'] not in ('RGGB', 'BGGR', 'GRBG', 'GBRG')
+            or meta['packing'] not in ('unpacked16le', 'mipi-raw10', 'mipi-raw12')
+            or not 0 <= meta['blackLevel'] < meta['whiteLevel'] <= (1 << meta['bitDepth']) - 1
+            or capture['source'] not in ('recorded-camera-artifact', 'synthetic-fixture') or capture['preprocessing'] != 'sensor_raw_unprocessed'
+            or not isinstance(capture['sensorMode'], str) or not 1 <= len(capture['sensorMode']) <= 128
+            or 'target' in capture and capture['target'] not in ('lens_covered_dark', 'neutral_uniform_flat_field', 'neutral_gray_card')
+            or any(type(capture[key]) not in (int, float) or not math.isfinite(capture[key]) or capture[key] <= 0 for key in ('exposureUs', 'analogGain') if key in capture)
+            or 'lightBlocked' in capture and type(capture['lightBlocked']) is not bool
+            or 'illuminantId' in capture and (not isinstance(capture['illuminantId'], str) or not re.fullmatch('[A-Za-z0-9_-]{1,128}', capture['illuminantId']))
+            or 'colorTemperatureK' in capture and (type(capture['colorTemperatureK']) not in (int, float) or not math.isfinite(capture['colorTemperatureK']) or not 1000 <= capture['colorTemperatureK'] <= 25000)):
+        raise ValueError('calibration_input_binding_invalid')
+    if 'roi' in capture:
+        roi = capture['roi']
+        if (not isinstance(roi, dict) or set(roi) != {'x', 'y', 'width', 'height'} or any(type(v) is not int or v % 2 for v in roi.values())
+                or min(roi['x'], roi['y']) < 0 or min(roi['width'], roi['height']) < 2
+                or roi['x'] + roi['width'] > meta['width'] or roi['y'] + roi['height'] > meta['height']):
+            raise ValueError('calibration_input_binding_invalid')
+    def matches_capture(actual):
+        if not isinstance(actual, dict): return False
+        for key, value in capture.items():
+            got = actual.get(key)
+            if got != value: return False
+            if type(value) is bool:
+                if type(got) is not bool: return False
+            elif type(got) is bool: return False
+            if key == 'roi' and (not isinstance(got, dict) or any(type(v) is not int for v in got.values())): return False
+        return True
+    row_bytes = meta['width'] * 2
+    if meta['packing'] == 'mipi-raw10':
+        if meta['bitDepth'] != 10 or meta['width'] % 4: raise ValueError('calibration_input_binding_invalid')
+        row_bytes = meta['width'] // 4 * 5
+    elif meta['packing'] == 'mipi-raw12':
+        if meta['bitDepth'] != 12: raise ValueError('calibration_input_binding_invalid')
+        row_bytes = meta['width'] // 2 * 3
+    if not row_bytes <= meta['stride'] <= row_bytes + 4096: raise ValueError('calibration_input_binding_invalid')
+    actual = result.get('inputProfile'); artifacts = result.get('inputArtifacts')
+    if not isinstance(actual, dict) or set(actual) != {'schema', 'inputs'} or actual['schema'] != 'rdk.calibration-input-profile.v1':
+        raise ValueError('calibration_input_profile_required')
+    rows = actual['inputs']
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 32 or not isinstance(artifacts, list) or len(rows) != len(artifacts):
+        raise ValueError('calibration_input_profile_mismatch')
+    for row, artifact in zip(rows, artifacts):
+        if (not isinstance(row, dict) or set(row) != {'artifactId', 'sha256', 'kind', 'metadata', 'capture'} or not isinstance(artifact, dict)
+                or row['kind'] != 'raw-sample' or row['artifactId'] != artifact.get('artifactId') or row['sha256'] != artifact.get('sha256')
+                or not isinstance(row['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', row['sha256'])
+                or type(artifact.get('bytes')) is not int or artifact['bytes'] != meta['stride'] * meta['height']
+                or not isinstance(row['metadata'], dict) or set(row['metadata']) != CALIBRATION_RAW_FIELDS or row['metadata'] != meta
+                or any(type(row['metadata'][key]) is not int for key in ('width', 'height', 'bitDepth', 'stride', 'blackLevel', 'whiteLevel'))
+                or not matches_capture(row['capture'])):
+            raise ValueError('calibration_input_profile_mismatch')
+    return hashlib.sha256(json.dumps(actual, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+
+def quantize_calibration_awb_gain(value, policy):
+    """Explicit qualified SDK encoding; strict native readback stays unchanged."""
+    if (not isinstance(policy, dict) or set(policy) != {'kind', 'sdkVersion', 'libvpfSha256', 'evidenceRef'}
+            or policy.get('kind') != 'x5-hbn-awb-q10-floor-v1'
+            or not isinstance(policy.get('sdkVersion'), str) or not policy['sdkVersion']
+            or not isinstance(policy.get('libvpfSha256'), str) or not re.fullmatch('[a-f0-9]{64}', policy['libvpfSha256'])
+            or not isinstance(policy.get('evidenceRef'), str) or not policy['evidenceRef'].strip()):
+        raise ValueError('calibration_awb_quantization_profile_invalid')
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError('calibration_value_invalid')
+    requested = ctypes.c_float(value).value
+    if not math.isfinite(requested): raise ValueError('calibration_value_invalid')
+    encoded = math.floor(requested * 1024) / 1024
+    if encoded <= 0: raise ValueError('calibration_value_invalid')
+    return encoded
+
+
+def normalize_calibration_awb_gains(values, policy):
+    """Explicit common brightness scale; preserve the source's colour ratios."""
+    if (not isinstance(policy, dict) or set(policy) != {'kind', 'evidenceRef'}
+            or policy.get('kind') != 'x5-hbn-awb-minimum-unity-v1'
+            or not isinstance(policy.get('evidenceRef'), str) or not policy['evidenceRef'].strip()):
+        raise ValueError('calibration_awb_normalization_profile_invalid')
+    if (set(values) != {'redGain', 'greenGain', 'blueGain'}
+            or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in values.values())):
+        raise ValueError('calibration_value_invalid')
+    scale = max(1., 1. / min(values.values()))
+    normalized = {key: value * scale for key, value in values.items()}
+    if not math.isfinite(scale) or any(not math.isfinite(value) for value in normalized.values()):
+        raise ValueError('calibration_value_invalid')
+    return normalized, scale
+
+
+def quantize_calibration_ccm_coefficient(value):
+    """Matched S0507 codec, including the SDK's float32 addition step."""
+    if not finite_number(value): raise ValueError('calibration_ccm_coefficient_invalid')
+    requested = ctypes.c_float(value).value
+    limit = ctypes.c_float(15.992).value
+    if not math.isfinite(requested) or abs(requested) > limit:
+        raise ValueError('calibration_ccm_coefficient_range_invalid')
+    scaled = ctypes.c_float(requested * 128.).value
+    magnitude = ctypes.c_float(abs(scaled) + .5).value
+    code = math.trunc(magnitude) * (-1 if scaled <= 0 else 1)
+    encoded = code / 128.
+    # Some nominal-range endpoints round beyond the algorithm's own accepted
+    # float input. Do not clamp or submit a request it cannot activate.
+    if abs(encoded) > limit: raise ValueError('calibration_ccm_encoded_range_invalid')
+    return encoded
 
 
 def finite_number(value):
@@ -160,6 +380,13 @@ class Isp:
                     **({'evidenceRef': policy['evidenceRef']} if policy else {})})
             self.modules[name] = {'id': module_id, 'size': size, 'writable': bool(self.lib.x5w_module_writable(module_id)), 'fields': fields}
         self.disabled_modules = config.get('disabledIspModules', {})
+        # The legacy color_process API is a dependent view of CPROC. Treating
+        # both as independent restorable configuration replays stale alias
+        # values after a legitimate CPROC contrast/saturation change.
+        alias = self.modules.get('color_process')
+        if alias and alias['id'] == 14:
+            alias.update(writable=False, observedOnly=True, configurationRole='dependent_cproc_observation')
+            for field in alias['fields']: field['editable'] = False
         for name, evidence in self.disabled_modules.items():
             if name not in self.modules or name in ('exposure','awb','cproc'):
                 raise ValueError('invalid_disabled_isp_modules')
@@ -168,16 +395,84 @@ class Isp:
             for field in module['fields']: field['editable']=False
         # The configured subtraction is part of snapshot identity. Old or
         # broader snapshots cannot be replayed under this narrower capability.
-        self.layout = digest(self.modules)
+        requested = config.get('ispConfigurationModules')
+        self.explicit_configuration_scope = requested is not None
+        compiled = {name for name, module in self.modules.items() if module['writable']}
+        if requested is not None:
+            if (not isinstance(requested, list) or not 3 <= len(requested) <= 27
+                    or any(not isinstance(name, str) for name in requested)
+                    or len(set(requested)) != len(requested)
+                    or not {'exposure', 'awb', 'cproc'} <= set(requested)
+                    or not set(requested) <= compiled):
+                raise ValueError('invalid_isp_configuration_modules')
+            for name, module in self.modules.items():
+                if name not in requested:
+                    module.update(writable=False, observedOnly=True)
+                    for field in module['fields']: field['editable'] = False
+        self.configuration_modules = sorted(name for name, module in self.modules.items() if module['writable'])
+        self.observed_only_modules = sorted(set(self.modules) - set(self.configuration_modules))
+        self.layout = self.layout_hash(self.modules)
+
+    def layout_hash(self, modules):
+        layout = self.digest({'modules': modules, 'ispConfigurationModules': self.configuration_modules}) if self.explicit_configuration_scope else self.digest(modules)
+        if self.config.get('receiverCompatibility'):
+            # Two clock/receiver profiles may expose identical ISP fields.
+            # Their restorable snapshots must still remain separate.
+            policy = self.config['receiverCompatibility']
+            layout = self.digest({'ispLayoutHash': layout, 'receiverCompatibility': {
+                'kind': policy['kind'], 'driverSha256': policy['driverSha256']}})
+        return layout
+
+    def legacy_gamma_observer_layout(self):
+        """Return the one prior descriptor layout that differs only by the
+        three read-only AUTO gamma observations added after snapshots existed.
+
+        Raw SDK snapshots are full module structs. Reusing them is safe only
+        when removing precisely these descriptors recreates the saved layout;
+        all other descriptor and module identity remains part of the hash.
+        """
+        gamma = self.modules.get('gamma')
+        if not gamma: return None
+        added = {'auto_attr.auto_level', 'auto_attr.gain', 'auto_attr.curve'}
+        fields = gamma.get('fields', [])
+        matches = [field for field in fields if field.get('name') in added]
+        if len(matches) != len(added) or {field.get('name') for field in matches} != added:
+            return None
+        if any(field.get('editable') is not False for field in matches): return None
+        modules = {name: {**module, 'fields': [dict(field) for field in module['fields']]}
+                   for name, module in self.modules.items()}
+        modules['gamma']['fields'] = [field for field in modules['gamma']['fields'] if field.get('name') not in added]
+        return self.layout_hash(modules)
+
+    def legacy_snapshot_bytes_match(self, saved):
+        modules = saved.get('modules')
+        if not isinstance(modules, dict) or set(modules) != set(self.configuration_modules): return False
+        for name, encoded in modules.items():
+            if not isinstance(encoded, str): return False
+            try: raw = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error): return False
+            if len(raw) != self.modules[name]['size']: return False
+        return True
 
     def readback_scope(self):
-        return 'configured_public_modules_partial' if self.disabled_modules else 'public_sdk_modules'
+        return 'configured_public_modules_partial' if self.disabled_modules or self.explicit_configuration_scope or any(module.get('configurationRole') for module in self.modules.values()) else 'public_sdk_modules'
+
+    def scope_evidence(self):
+        return {'configurationModules': list(self.configuration_modules), 'observedOnlyModules': list(self.observed_only_modules), 'explicitConfigurationScope': self.explicit_configuration_scope,
+                'dependentObservations': {name: module['configurationRole'] for name, module in self.modules.items() if module.get('configurationRole')}}
 
     def refresh_ae_limits(self):
+        awb_fixed = (self.config.get('awbGainLimits') or {}).get('fixedScale')
+        if awb_fixed is not None and type(awb_fixed) is int and 1 <= awb_fixed <= 65536 and 'awb' in self.modules:
+            for descriptor in self.modules['awb']['fields']:
+                if descriptor['name'].startswith('manual_attr.gain.'):
+                    descriptor['nativeFixedScale'] = awb_fixed
         if not self.config.get('modeReadbackEvidence',{}).get('exposure'): return
         for descriptor in self.modules['exposure']['fields']:
             if descriptor.get('boundsSource','').startswith('actual_sdk_exposure_range'):
                 policy=self.policies.get('exposure.'+descriptor['name'])
+                descriptor.pop('nativeLinePeriodUs',None)
+                descriptor.pop('nativeLog2GainSteps',None)
                 descriptor.update(min=policy['min'] if policy else None,max=policy['max'] if policy else None,
                     editable=bool(policy),boundsSource='operator-policy' if policy else 'sdk-header')
         controls=self.backend.controls()
@@ -194,6 +489,14 @@ class Isp:
                 if descriptor['name']==field:
                     descriptor.update(min=low,max=high,editable=bool(policy) or row['writable'] and row.get('active',True),
                         boundsSource='actual_sdk_exposure_range_and_operator_policy' if policy else 'actual_sdk_exposure_range')
+                    if key=='exposureUs' and row.get('nativeLinePeriodUs') is not None:
+                        period=row['nativeLinePeriodUs']
+                        if not finite_number(period) or period<=0 or period>row['max']: raise ValueError('isp_exposure_line_period_invalid')
+                        descriptor['nativeLinePeriodUs']=period
+                    if key=='gain' and row.get('nativeLog2GainSteps') is not None:
+                        steps=row['nativeLog2GainSteps']
+                        if type(steps) is not int or not 1 <= steps <= 1024: raise ValueError('isp_gain_quantization_invalid')
+                        descriptor['nativeLog2GainSteps']=steps
 
 
     def get(self, module):
@@ -217,7 +520,13 @@ class Isp:
     def load_snapshot(self, snapshot_id):
         if not isinstance(snapshot_id, str) or not re.fullmatch(r'[0-9a-f]{32}', snapshot_id): raise ValueError('isp_unknown_snapshot')
         saved = private_json(self.dir / (snapshot_id + '.json'))
-        if saved.get('layoutHash') != self.layout or saved.get('sensorConfig') != self.config['sensorConfig'] or saved.get('sdkVersion') != self.config['sdkVersion'] or saved.get('csiPort')!=self.config['csiPort'] or saved.get('cameraMode')!=self.config['cameraMode']:
+        profile_matches = saved.get('sensorConfig') == self.config['sensorConfig'] and saved.get('sdkVersion') == self.config['sdkVersion'] and saved.get('csiPort') == self.config['csiPort'] and saved.get('cameraMode') == self.config['cameraMode']
+        layout_matches = saved.get('layoutHash') == self.layout
+        if not layout_matches:
+            legacy_layout = self.legacy_gamma_observer_layout()
+            layout_matches = (legacy_layout is not None and saved.get('layoutHash') == legacy_layout
+                              and self.legacy_snapshot_bytes_match(saved))
+        if not profile_matches or not layout_matches:
             raise ValueError('isp_snapshot_sdk_mismatch')
         return saved
 
@@ -255,26 +564,373 @@ class Isp:
         atomic_json(self.dir / (snapshot_id + '.json'), saved)
         self.current = snapshot_id
         atomic_json(self.pointer, {'snapshotId': snapshot_id})
-        result = self.read()
+        # Return the values captured by these getters, tied to this exact
+        # snapshot. A second read here can observe a different AE/AWB state
+        # while keeping the old snapshotId, making an unchanged candidate look
+        # like an attempted write to read-only fields.
+        result = {'kind': KIND, 'snapshotId': snapshot_id, 'layoutHash': self.layout,
+                  'modules': {name: self.values(self.modules[name], self.normalized(self.modules[name], base64.b64decode(raw, validate=True)))
+                              for name, raw in saved['modules'].items()}}
         return result, missing
+
+    def auto_output_observation(self):
+        values = {}; modes = {}
+        required = {'exposure': ('manual_attr.exp_time', 'manual_attr.again', 'manual_attr.dgain', 'manual_attr.ispgain'),
+                    'awb': tuple('manual_attr.gain.' + key for key in ('rgain', 'grgain', 'gbgain', 'bgain'))}
+        for name, keys in required.items():
+            module = self.modules[name]; actual = self.values(module, self.get(module)); modes[name] = actual.get('mode')
+            if modes[name] not in (0, 1) or any(key not in actual or type(actual[key]) not in (int, float) or not math.isfinite(actual[key]) or actual[key] <= 0 for key in keys):
+                raise self.error('camera_auto_observation_unavailable')
+            for key in keys: values[name + '.' + key] = actual[key]
+        return {'modes': modes, 'values': values}
+
+    def gamma_common_auto_curve(self, module, raw):
+        """Observed profile, not a generic SDK/ISO interpolation guarantee."""
+        fields = {row['name']: row for row in module['fields']}
+        expected = {'mode': (0, 0, 1), 'auto_attr.auto_level': (4, 5, 1),
+                    'auto_attr.gain': (8, 2, 20), 'auto_attr.curve': (88, 3, 1280),
+                    'manual_attr.curve': (2656, 3, 64)}
+        if module['id'] != 6 or module['size'] != 3044 or len(raw) != 3044 or any(
+                key not in fields or tuple(fields[key][k] for k in ('offset', 'type', 'count')) != value
+                for key, value in expected.items()):
+            raise ValueError('isp_gamma_observed_layout_required')
+        if struct.unpack_from('=i', raw)[0] != 0:
+            raise ValueError('isp_gamma_AUTO_source_required')
+        count = raw[4]
+        if not 1 <= count <= 20: raise ValueError('isp_gamma_active_rows_invalid')
+        gains = struct.unpack_from('=' + str(count) + 'f', raw, 8)
+        if any(not math.isfinite(v) or v <= 0 for v in gains) or any(b <= a for a, b in zip(gains, gains[1:])):
+            raise ValueError('isp_gamma_gain_grid_invalid')
+        common = struct.unpack_from('=64H', raw, 88)
+        if common[-1] != 1023 or any(v > 1023 for v in common) or any(b < a for a, b in zip(common, common[1:])):
+            raise ValueError('isp_gamma_monotone_10bit_endpoint_required')
+        if any(struct.unpack_from('=64H', raw, 88 + 128 * i) != common for i in range(count)):
+            raise ValueError('isp_gamma_common_active_curve_required')
+        return count, common
+
+    def gamma_patch_guard(self, module, original, requested):
+        fields = {row['name']: row for row in module['fields']}
+        if 'auto_attr.curve' not in fields: return  # Older descriptors open no new field.
+        curve = fields['auto_attr.curve']; start = curve['offset']; end = start + 2 * curve['count']
+        if struct.unpack_from('=i', requested)[0] != 0: return
+        if original[start:end] == requested[start:end]:
+            # Existing mode/manual operations may clear the inactive AUTO union.
+            if struct.unpack_from('=i', original)[0] == struct.unpack_from('=i', requested)[0] == 0 and original[4:88] != requested[4:88]:
+                raise ValueError('isp_gamma_active_grid_readonly')
+            return
+        count, old = self.gamma_common_auto_curve(module, original)
+        new_count, new = self.gamma_common_auto_curve(module, requested)
+        if count != new_count or original[:88] != requested[:88] or original[88 + count * 128:2648] != requested[88 + count * 128:2648]:
+            raise ValueError('isp_gamma_only_active_curves_may_change')
+        if old[0] != new[0] or old[-1] != new[-1]:
+            raise ValueError('isp_gamma_endpoints_must_stay_original')
+
+    def gamma_runtime_response(self, expected):
+        # Called only after a new SDK frame, never inferred from table readback.
+        if 'gamma.auto_attr.curve' not in self.policies or 'gamma' not in expected.get('modules', {}): return None
+        _saved, requested = self.prepare(expected, True)
+        module = self.modules['gamma']; raw = requested['gamma']
+        if struct.unpack_from('=i', raw)[0] == 1:
+            manual = struct.unpack_from('=64H', raw, 2656)
+            actual = self.get(module)
+            if self.normalized(module, actual) != self.normalized(module, raw):
+                raise self.error('isp_gamma_table_readback_mismatch')
+            current = struct.unpack_from('=64H', actual, 2656)
+            if current != manual: raise self.error('isp_gamma_current_curve_response_mismatch')
+            return {'status': 'verified', 'mode': 1,
+                    'actualCurrentCurveSha256': hashlib.sha256(struct.pack('=64H', *current)).hexdigest(),
+                    'scope': 'Independent current getter after a fresh frame; MANUAL gamma curve readback verified.'}
+        count, common = self.gamma_common_auto_curve(module, raw)
+        actual = self.get(module)
+        if self.normalized(module, actual) != self.normalized(module, raw):
+            raise self.error('isp_gamma_table_readback_mismatch')
+        current = struct.unpack_from('=64H', actual, 2656)
+        if current != common: raise self.error('isp_gamma_current_curve_response_mismatch')
+        return {'status': 'verified', 'activeIsoRows': count,
+                'actualCurrentCurveSha256': hashlib.sha256(struct.pack('=64H', *current)).hexdigest(),
+                'scope': 'Independent current getter after a fresh frame; common active AUTO curve only, no ISO interpolation or quality certification.'}
+
+    def lsc_manual_geometry(self, module, original, values):
+        """Carry the private SDK mesh unchanged when activating manual LSC.
+
+        AUTO normalization hides this inactive geometry. It is needed by the
+        manual setter, but is not a caller-editable calibration parameter.
+        """
+        fields = {field['name']: field for field in module['fields']}
+        if module['id'] != 4 or self.values(module, original).get('mode') != 0 or values.get('mode') != 1:
+            return {}
+        keys = ('manual_attr.x_size', 'manual_attr.y_size')
+        if not any(key in fields for key in keys): return {}
+        expected = {'manual_attr.matrix': (3, 4356), keys[0]: (3, 32), keys[1]: (3, 16)}
+        if any(key not in fields or (fields[key]['type'], fields[key]['count']) != shape for key, shape in expected.items()) or any(fields[key]['editable'] for key in keys):
+            raise ValueError('isp_lsc_geometry_layout_unqualified')
+        raw_values = self.values(module, original)
+        if any(any(value < minimum for value in raw_values[key]) for key, minimum in zip(keys, (10, 8))):
+            raise ValueError('isp_lsc_original_geometry_invalid')
+        return {key: raw_values[key] for key in keys}
+
+    def calibration_lsc_geometry(self, binding, result, tuning, module, planned_flags=None):
+        """Match declared mesh coordinates to the same private SDK snapshot.
+
+        A matched declaration is not physical lens or hardware interpolation
+        qualification. Legacy bindings retain their existing explicit geometry.
+        """
+        profile = binding['lscGeometryProfile']
+        keys = {'schema', 'width', 'height', 'xSize', 'ySize', 'verticalLayout', 'sourceGridGeometry', 'engineSourceSha256', 'inputBlackLevels', 'moduleControl'}
+        if (not isinstance(profile, dict) or set(profile) != keys
+                or profile.get('schema') != 'rdk.x5-lsc-geometry-profile.v1'
+                or profile.get('verticalLayout') != 'mirrored-half'
+                or not isinstance(profile.get('sourceGridGeometry'), str) or not profile['sourceGridGeometry']
+                or not isinstance(profile.get('engineSourceSha256'), str) or not re.fullmatch('[a-f0-9]{64}', profile['engineSourceSha256'])
+                or not isinstance(profile.get('inputBlackLevels'), dict) or set(profile['inputBlackLevels']) != {'R', 'Gr', 'Gb', 'B'}
+                or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 65535 for v in profile['inputBlackLevels'].values())
+                or not isinstance(profile.get('moduleControl'), dict) or set(profile['moduleControl']) != {'mask', 'value'}
+                or any(type(profile['moduleControl'].get(k)) is not int or not 0 <= profile['moduleControl'][k] <= 16383 for k in ('mask', 'value'))
+                or profile['moduleControl']['mask'] == 0 or profile['moduleControl']['value'] & ~profile['moduleControl']['mask']
+                or any(type(profile.get(key)) is not int or not 1 <= profile[key] <= 8192 for key in ('width', 'height'))
+                or any(not isinstance(profile.get(key), list) or len(profile[key]) != count
+                    or any(type(v) is not int or not minimum <= v <= 65535 for v in profile[key])
+                    for key, count, minimum in (('xSize', 32, 10), ('ySize', 16, 8)))):
+            raise ValueError('calibration_lsc_geometry_profile_invalid')
+        if 'sdkProfile' not in binding or 'inputProfile' not in binding:
+            raise ValueError('calibration_lsc_geometry_identity_required')
+        fields = {field['name']: field for field in module['fields']}
+        expected = {'manual_attr.matrix': (3, 4356), 'manual_attr.x_size': (3, 32), 'manual_attr.y_size': (3, 16)}
+        if (module['id'] != 4 or binding.get('module') != 'lsc' or binding.get('field') != 'manual_attr.matrix'
+                or binding.get('channelOrder') != ['R', 'Gr', 'Gb', 'B'] or type(binding.get('unityCode')) is not int or binding['unityCode'] != 1024
+                or binding.get('modeField') != 'mode' or type(binding.get('modeValue')) is not int or binding['modeValue'] != 1
+                or any(key not in fields or (fields[key]['type'], fields[key]['count']) != shape for key, shape in expected.items())
+                or any(fields[key]['editable'] for key in ('manual_attr.x_size', 'manual_attr.y_size'))):
+            raise ValueError('calibration_lsc_geometry_layout_mismatch')
+        width, height = profile['width'], profile['height']
+        metadata = binding['inputProfile'].get('metadata', {})
+        if (metadata.get('width') != width or metadata.get('height') != height
+                or sum(profile['xSize']) != width or 2 * sum(profile['ySize']) != height):
+            raise ValueError('calibration_lsc_geometry_extent_mismatch')
+        black = result['parameters'].get('blackLevels')
+        if (not isinstance(black, dict) or black != profile['inputBlackLevels']
+                or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v < metadata['whiteLevel'] for v in black.values())):
+            raise ValueError('calibration_lsc_input_offset_mismatch')
+        flags = tuning['modules'].get('module_control', {}).get('module.u32Key') if planned_flags is None else planned_flags
+        pipeline = profile['moduleControl']
+        if type(flags) is not int or flags & pipeline['mask'] != pipeline['value']:
+            raise ValueError('calibration_lsc_pipeline_mismatch')
+        saved = self.load_snapshot(tuning['snapshotId'])
+        actual = self.values(module, base64.b64decode(saved['modules']['lsc'], validate=True))
+        if actual['manual_attr.x_size'] != profile['xSize'] or actual['manual_attr.y_size'] != profile['ySize']:
+            raise ValueError('calibration_lsc_geometry_snapshot_mismatch')
+        def positions(sizes, length):
+            output = [0]; total = 0
+            for size in sizes:
+                total += size; output.append(total / length)
+            return output
+        xs = positions(profile['xSize'], width)
+        ys = positions(profile['ySize'] + list(reversed(profile['ySize'])), height)
+        if binding.get('xPositionsNormalized') != xs or binding.get('yPositionsNormalized') != ys:
+            raise ValueError('calibration_lsc_geometry_positions_mismatch')
+        grid = result['parameters'].get('grid', {})
+        if (grid.get('geometry') != profile['sourceGridGeometry']
+                or result.get('algorithm', {}).get('sourceSha256') != profile['engineSourceSha256']
+                or any(not isinstance(grid.get(key), list) or len(grid[key]) < 2 or grid[key][0] != 0 or grid[key][-1] != 1
+                    for key in ('xCentersNormalized', 'yCentersNormalized'))):
+            raise ValueError('calibration_lsc_source_geometry_mismatch')
+        return {'lscGeometryVerification': 'matched_declared_sdk_snapshot_geometry',
+                'lscGeometryProfileSha256': self.digest(profile), 'lscInputBlackLevels': profile['inputBlackLevels'],
+                'lscPipelineMask': pipeline['mask'], 'lscPipelineValue': pipeline['value'],
+                'hardwareMeshInterpolation': 'unverified'}
+
+    def calibration_pipeline_preparation(self, binding, result, tuning, options):
+        expected = options.get('pipelinePreparationSha256')
+        if 'pipelinePreparation' not in binding:
+            if expected is not None: raise ValueError('calibration_pipeline_profile_changed')
+            return None
+        profile = binding['pipelinePreparation']
+        profile_sha = hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+        if expected is None: raise ValueError('calibration_pipeline_probe_required')
+        if expected != profile_sha: raise ValueError('calibration_pipeline_profile_changed')
+        keys = {'schema', 'kind', 'codecLibrary', 'codecSha256', 'codecLayoutSha256', 'tableIndex', 'evidenceRef'}
+        if (not isinstance(profile, dict) or set(profile) != keys
+                or profile.get('schema') != 'rdk.x5-calibration-pipeline-preparation.v1'
+                or profile.get('kind') != 'dpcc-auto-factory-then-bypass-ge-dpcc'
+                or not isinstance(profile.get('codecLibrary'), str)
+                or not isinstance(profile.get('evidenceRef'), str) or not profile['evidenceRef']
+                or type(profile.get('tableIndex')) is not int or not 0 <= profile['tableIndex'] < 16
+                or any(not isinstance(profile.get(key), str) or not re.fullmatch('[a-f0-9]{64}', profile[key]) for key in ('codecSha256', 'codecLayoutSha256'))):
+            raise ValueError('calibration_pipeline_profile_invalid')
+        if result.get('operation') != 'lsc' or not {'sdkProfile', 'inputProfile', 'lscGeometryProfile'} <= set(binding):
+            raise ValueError('calibration_pipeline_identity_required')
+        geometry = binding['lscGeometryProfile']
+        if not isinstance(geometry, dict) or geometry.get('moduleControl') != {'mask': 48, 'value': 0}:
+            raise ValueError('calibration_pipeline_target_mismatch')
+        module = self.modules.get('dpcc'); flags = tuning['modules'].get('module_control', {}).get('module.u32Key')
+        mode = tuning['modules'].get('dpcc', {}).get('mode')
+        if (not module or module['id'] != 12 or 'dpcc' not in tuning['modules'] or not module['writable']
+                or type(mode) is not int or mode not in (0, 1) or type(flags) is not int or not 0 <= flags <= 16383):
+            raise ValueError('calibration_pipeline_module_unavailable')
+        saved = self.load_snapshot(tuning['snapshotId'])
+        archive = self.library_bytes(base64.b64decode(saved.get('library', ''), validate=True))
+        if hashlib.sha256(archive).hexdigest() != binding['sdkProfile']['librarySha256']:
+            raise ValueError('calibration_pipeline_archive_mismatch')
+        try:
+            tables = json.loads(archive)['tuning']['ADPCC']['tables']
+            table = tables[profile['tableIndex']]
+        except (KeyError, IndexError, TypeError):
+            raise ValueError('calibration_pipeline_factory_table_invalid') from None
+        raw, layout_sha = factory_dpcc_auto(profile, module['size'], table)
+        if self.values(module, self.normalized(module, raw)).get('mode') != 0:
+            raise ValueError('calibration_pipeline_codec_layout_mismatch')
+        return {'kind': profile['kind'], 'profileSha256': profile_sha, 'dpccAuto': raw, 'sourceTuning': copy.deepcopy(tuning),
+                'targetFlags': flags & ~48, 'requiresAutoProfile': mode != 0,
+                'codecSha256': profile['codecSha256'], 'codecLayoutSha256': layout_sha,
+                'archiveSha256': hashlib.sha256(archive).hexdigest(), 'factoryTableSha256': self.digest(table),
+                'tableIndex': profile['tableIndex'], 'evidenceRef': profile['evidenceRef']}
+
+    def calibration_processing_profile(self, binding, result, tuning):
+        """Verify the recorded numerical stage against actual SDK configuration.
+
+        These conditions do not change a mode or establish physical provenance.
+        Array digests retain exact large-field checks without copying meshes.
+        """
+        if 'processingProfile' not in binding: return {}
+        profile = binding['processingProfile']
+        if (not isinstance(profile, dict) or set(profile) != {'schema', 'modules'}
+                or profile.get('schema') != 'rdk.x5-calibration-processing-profile.v1'
+                or not isinstance(profile.get('modules'), dict) or not 1 <= len(profile['modules']) <= 16):
+            raise ValueError('calibration_processing_profile_invalid')
+        if result.get('operation') not in ('ccm', 'awb') or not {'inputProfile', 'sdkProfile'} <= set(binding):
+            raise ValueError('calibration_processing_identity_required')
+        for name, conditions in profile['modules'].items():
+            module = self.modules.get(name)
+            if not module or name not in tuning['modules']:
+                raise ValueError('calibration_processing_field_unavailable')
+            if not isinstance(conditions, dict) or not 1 <= len(conditions) <= 32:
+                raise ValueError('calibration_processing_profile_invalid')
+            fields = {field['name']: field for field in module['fields']}
+            for key, expected in conditions.items():
+                if key not in fields or key not in tuning['modules'][name]:
+                    raise ValueError('calibration_processing_field_unavailable')
+                count = fields[key]['count']; actual = tuning['modules'][name][key]
+                if isinstance(expected, dict):
+                    if (set(expected) != {'sha256', 'count'} or type(expected.get('count')) is not int
+                            or expected['count'] != count or count <= 1
+                            or not isinstance(expected.get('sha256'), str) or not re.fullmatch('[a-f0-9]{64}', expected['sha256'])):
+                        raise ValueError('calibration_processing_profile_invalid')
+                    actual_sha = hashlib.sha256(json.dumps(actual, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+                    matched = isinstance(actual, list) and len(actual) == count and actual_sha == expected['sha256']
+                else:
+                    values = expected if isinstance(expected, list) else [expected]
+                    if (not isinstance(expected, list) and count != 1 or len(values) != count
+                            or any(type(value) not in (int, float) or not math.isfinite(value) for value in values)):
+                        raise ValueError('calibration_processing_profile_invalid')
+                    matched = actual == expected
+                if not matched: raise ValueError('calibration_processing_state_mismatch')
+        return {'processingProfileSha256': hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
+                'processingProfileVerification': 'matched_declared_sdk_processing_state'}
+
+    def calibration_ccm_mode(self, binding, result):
+        """A cached manual matrix in AUTO is not an active CCM application."""
+        if 'modeProfile' not in binding: return {}
+        profile = binding['modeProfile']
+        hashes = {'camDeviceSha256': '/usr/hobot/lib/libcam_device.so', 'camEngineSha256': '/usr/hobot/lib/libcam_engine.so', 'algorithmSha256': '/usr/hobot/lib/libccm.so'}
+        if (not isinstance(profile, dict) or set(profile) != {'kind', 'evidenceRef', *hashes}
+                or profile.get('kind') != 'x5-hbn-ccm-manual-zero-v1'
+                or not isinstance(profile.get('evidenceRef'), str) or not profile['evidenceRef'].strip()
+                or any(not isinstance(profile.get(key), str) or not re.fullmatch('[a-f0-9]{64}', profile[key]) for key in hashes)
+                or result.get('operation') != 'ccm' or binding.get('module') != 'ccm' or binding.get('field') != 'manual_attr.cc_matrix'
+                or binding.get('modeField') != 'configMode' or type(binding.get('modeValue')) is not int or binding['modeValue'] != 0):
+            raise ValueError('calibration_ccm_mode_profile_invalid')
+        if not {'inputProfile', 'sdkProfile', 'processingProfile'} <= set(binding):
+            raise ValueError('calibration_ccm_mode_identity_required')
+        try:
+            if any(hashlib.sha256(Path(path).read_bytes()).hexdigest() != profile[key] for key, path in hashes.items()):
+                raise ValueError('calibration_ccm_mode_profile_mismatch')
+        except OSError: raise ValueError('calibration_ccm_mode_profile_unavailable') from None
+        return {'ccmModeVerification': 'matched_sdk_manual_zero_profile',
+                'ccmModeProfileSha256': hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()}
+
+    def calibration_ccm_coefficients(self, binding, values):
+        if 'coefficientQuantization' not in binding: return values, {}
+        profile = binding['coefficientQuantization']
+        if (not isinstance(profile, dict) or set(profile) != {'kind', 'libcommonSha256', 'evidenceRef'}
+                or profile.get('kind') not in ('x5-hbn-ccm-s0507-nearest-away-v1', 'x5-hbn-ccm-s0507-row-sum-v1')
+                or not isinstance(profile.get('libcommonSha256'), str) or not re.fullmatch('[a-f0-9]{64}', profile['libcommonSha256'])
+                or not isinstance(profile.get('evidenceRef'), str) or not profile['evidenceRef'].strip()
+                or binding.get('matrixOrder') != 'row-major'):
+            raise ValueError('calibration_ccm_quantization_profile_invalid')
+        if not {'inputProfile', 'sdkProfile', 'processingProfile', 'modeProfile'} <= set(binding):
+            raise ValueError('calibration_ccm_quantization_identity_required')
+        try:
+            if hashlib.sha256(Path('/usr/hobot/lib/libcommon.so').read_bytes()).hexdigest() != profile['libcommonSha256']:
+                raise ValueError('calibration_ccm_quantization_profile_mismatch')
+        except OSError: raise ValueError('calibration_ccm_quantization_profile_unavailable') from None
+        if not isinstance(values, list) or len(values) != 9:
+            raise ValueError('calibration_ccm_coefficient_shape_invalid')
+        encoded = [quantize_calibration_ccm_coefficient(value) for value in values]
+        requested32 = [ctypes.c_float(value).value for value in values]
+        targets = []
+        corrections = [0] * 9
+        for start in (0, 3, 6):
+            scaled_sum = ctypes.c_float(ctypes.c_float(sum(requested32[start:start+3])).value * 128.).value
+            target = math.trunc(ctypes.c_float(abs(scaled_sum) + .5).value) * (-1 if scaled_sum <= 0 else 1)
+            targets.append(target / 128.)
+            if profile['kind'] != 'x5-hbn-ccm-s0507-row-sum-v1': continue
+            codes = [int(value * 128) for value in encoded[start:start+3]]
+            delta = target - sum(codes)
+            if abs(delta) > 3: raise ValueError('calibration_ccm_row_sum_unrepresentable')
+            # Separable convex integer error: choose each unit correction with
+            # the least added coefficient error, with deterministic index ties.
+            for _ in range(abs(delta)):
+                step = 1 if delta > 0 else -1
+                candidates = [(2 * step * (code - requested32[start+index] * 128.) + 1, index)
+                              for index, code in enumerate(codes)
+                              if abs((code + step) / 128.) <= ctypes.c_float(15.992).value]
+                if not candidates: raise ValueError('calibration_ccm_row_sum_unrepresentable')
+                index = min(candidates)[1]
+                codes[index] += step
+                corrections[start+index] += step
+            encoded[start:start+3] = [code / 128. for code in codes]
+        if not any(encoded): raise ValueError('calibration_ccm_zero_matrix_inactive')
+        return encoded, {'ccmCoefficientEncoding': {'kind':profile['kind'], 'fractionBits':7, 'matrixOrder':'row-major',
+            'profileSha256':hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
+            'requestedMatrix':values, 'encodedMatrix':encoded,
+            'maximumAbsoluteError':max(abs(a-b) for a,b in zip(values,encoded)),
+            'requestedRowSums':[sum(values[index:index+3]) for index in (0,3,6)],
+            'targetRowSums':targets, 'rowSumCorrectionsCodes':corrections,
+            'encodedRowSums':[sum(encoded[index:index+3]) for index in (0,3,6)],
+            'verification':'matched_declared_sdk_arithmetic_profile', 'qualityVerification':'unverified'}}
 
     def patched(self, name, original, values, allow_readonly=False):
         module = self.modules[name]
         fields = {field['name']: field for field in module['fields']}
         existing = self.values(module, self.normalized(module, original))
         if not isinstance(values, dict) or set(values) != set(fields): raise ValueError('complete_isp_module_values_required')
+        geometry = self.lsc_manual_geometry(module, original, values) if name == 'lsc' and not allow_readonly else {}
         out = bytearray(original)
         for key, value in values.items():
             field = fields[key]
             items = [value] if field['count'] == 1 else value
             if not isinstance(items, list) or len(items) != field['count'] or any(type(item) not in (int, float) or not math.isfinite(item) for item in items): raise ValueError('isp_invalid_module_field')
             changed = value != existing[key]
-            if changed and not allow_readonly and not field['editable']: raise ValueError('isp_readonly_module_field')
-            if changed and not allow_readonly and (field['min'] is None or any(not field['min'] <= item <= field['max'] for item in items)): raise ValueError('isp_module_field_out_of_range')
+            preserved_geometry = key in geometry and value == geometry[key]
+            if changed and not allow_readonly and not field['editable'] and not preserved_geometry: raise ValueError('isp_readonly_module_field')
+            if changed and not allow_readonly and not preserved_geometry and (field['min'] is None or any(not field['min'] <= item <= field['max'] for item in items)): raise ValueError('isp_module_field_out_of_range')
+            if key in geometry and not preserved_geometry: raise ValueError('isp_lsc_original_geometry_required')
             try: packed = struct.pack('=' + TYPES[field['type']] * field['count'], *items)
             except (struct.error, OverflowError): raise ValueError('isp_module_field_encoding_invalid')
             if list(struct.unpack('=' + TYPES[field['type']] * field['count'], packed)) != items: raise ValueError('isp_module_field_quantization_required')
+            if changed and not allow_readonly and field['type'] == 2 and field['count'] == 1:
+                if field.get('nativeFixedScale'):
+                    scale = field['nativeFixedScale']
+                    if ctypes.c_float(math.floor(items[0] * scale + 0.5) / scale).value != items[0]:
+                        raise ValueError('isp_module_field_quantization_required')
+                elif field.get('nativeLog2GainSteps'):
+                    if items[0] <= 0:
+                        raise ValueError('isp_module_field_out_of_range')
+                    steps = field['nativeLog2GainSteps']
+                    if ctypes.c_float(math.pow(2.0, math.floor(math.log2(items[0]) * steps + 0.5) / steps)).value != items[0]:
+                        raise ValueError('isp_module_field_quantization_required')
             out[field['offset']:field['offset'] + len(packed)] = packed
+        if name == 'gamma': self.gamma_patch_guard(module, original, bytes(out))
         return bytes(out)
 
     def prepare(self, tuning, recovering=False):
@@ -295,7 +951,14 @@ class Isp:
             normalized = self.normalized(module, got)
             values[name] = self.values(module, normalized)
             wanted = self.patched(name, base64.b64decode(raw, validate=True), values[name], True)
-            if self.normalized(module, wanted) != normalized: raise self.error('isp_unexposed_configuration_changed')
+            wanted_normalized = self.normalized(module, wanted)
+            if wanted_normalized != normalized:
+                offsets = [index for index, (left, right) in enumerate(zip(wanted_normalized, normalized)) if left != right]
+                print('vision-x5-isp: unexposed_configuration_changed module=' + name
+                      + ' differingBytes=' + str(len(offsets))
+                      + ' firstOffsets=' + ','.join(str(index) for index in offsets[:8]),
+                      file=sys.stderr, flush=True)
+                raise self.error('isp_unexposed_configuration_changed')
         config = {'kind': KIND, 'snapshotId': anchor['snapshotId'], 'layoutHash': self.layout, 'modules': values}
         if expected:
             _saved, wanted = self.prepare(expected, True)
@@ -304,9 +967,17 @@ class Isp:
             if self.digest(config) != self.digest(expected): raise self.error('isp_readback_mismatch')
         return config
 
-    def baseline(self):
+    def baseline(self, refresh_snapshot=False):
         self.refresh_ae_limits()
-        config = self.read(); rules = []
+        # An explicit tuning_get/probe starts a new edit baseline. First check
+        # the existing snapshot so hidden/unexposed SDK changes still fail
+        # closed, then bind the new baseline values to one getter snapshot.
+        if refresh_snapshot:
+            if self.current: self.read()
+            config, _missing = self.snapshot()
+        else:
+            config = self.read()
+        rules = []
         for name, fields in config['modules'].items():
             module = self.modules[name]
             for field in module['fields']:
@@ -314,7 +985,26 @@ class Isp:
                     value = fields[field['name']]
                     if field['min'] <= value <= field['max']:
                         rules.append({'path': '/modules/' + name + '/' + field['name'], 'label': name + '.' + field['name'], 'min': field['min'], 'max': field['max'],
-                            **({'precision': 'float32'} if field['type'] == 2 else {'step': 1} if field['type'] in (0,1,3,4,5,6) else {})})
+                            **({'precision': 'float32'} if field['type'] == 2 else {'step': 1} if field['type'] in (0,1,3,4,5,6) else {}),
+                            **({'nativeLinePeriodUs':field['nativeLinePeriodUs']} if name=='exposure' and field['name']=='manual_attr.exp_time' and 'nativeLinePeriodUs' in field else {}),
+                            **({'nativeLog2GainSteps':field['nativeLog2GainSteps']} if name=='exposure' and field['name']=='manual_attr.again' and 'nativeLog2GainSteps' in field else {}),
+                            **({'nativeFixedScale':field['nativeFixedScale']} if name=='awb' and field['name'].startswith('manual_attr.gain.') and 'nativeFixedScale' in field else {})})
+        if self.config.get('gammaBandTransform'):
+            policy = self.config['gammaBandTransform']; module = self.modules.get('gamma')
+            if not module or not module['writable'] or not any(f['name'] == 'auto_attr.curve' and f['editable'] for f in module['fields']):
+                raise ValueError('isp_gamma_transform_explicit_curve_policy_required')
+            saved = self.load_snapshot(config['snapshotId'])
+            if 'gamma' not in saved['modules']: raise ValueError('isp_gamma_transform_snapshot_required')
+            original = base64.b64decode(saved['modules']['gamma'], validate=True)
+            count, curve = self.gamma_common_auto_curve(module, original)
+            if not curve[0] <= policy['lower'] < policy['upper'] <= 1023:
+                raise ValueError('isp_gamma_transform_preserved_endpoints_required')
+            rules = rules[:127] + [{'path': '/modules/gamma/auto_attr.curve',
+                'label': 'Gamma band strength (derived common AUTO curve; operator policy)',
+                'min': 0, 'max': policy['maxStrength'], 'step': policy['step'],
+                'transform': {'kind': 'x5-common-auto-gamma-band-v1', 'lower': policy['lower'], 'upper': policy['upper'],
+                    'activeRows': count, 'sourceCurve': list(curve), 'gainGrid': list(struct.unpack_from('=20f', original, 8)),
+                    'snapshotId': config['snapshotId'], 'layoutHash': self.layout}}]
         return {'config': config, 'rules': rules[:128]}
 
     def declared_library_matches(self, tuning):
@@ -338,9 +1028,9 @@ class Isp:
         uncertain_restart = recovering and restarted and not self.declared_library_matches(tuning)
         return 'library' if different_library or uncertain_restart or recovering and recovery_scope == 'library' else 'modules'
 
-    def apply(self, tuning, *, intent):
+    def apply(self, tuning, *, intent, recovering=False):
         if intent not in ('modules', 'library'): raise ValueError('isp_invalid_write_intent')
-        saved, wanted = self.prepare(tuning)
+        saved, wanted = self.prepare(tuning, recovering)
         # A module-only caller may not silently switch a library after its
         # pending journal was persisted. Resolve and journal intent before apply.
         if intent == 'modules' and self.write_intent(tuning) != 'modules':
@@ -365,6 +1055,34 @@ class Isp:
         except (ValueError, UnicodeError): raise ValueError('isp_effect_library_json_invalid')
         if not isinstance(parsed, dict) or not parsed: raise ValueError('isp_effect_library_json_invalid')
         return blob
+
+    def replay_materials(self):
+        """Resolve the current source snapshot; caller cannot provide a path."""
+        current = self.read()
+        saved = self.load_snapshot(current['snapshotId'])
+        try:
+            library = base64.b64decode(saved['library'], validate=True)
+        except (KeyError, ValueError, binascii.Error) as exc:
+            raise ValueError('raw_replay_effect_library_required') from exc
+        self.library_bytes(library)
+        if hashlib.sha256(library).hexdigest() != saved.get('librarySha256'):
+            raise ValueError('raw_replay_effect_library_hash_mismatch')
+        if set(current['modules']) != set(saved['modules']):
+            raise ValueError('raw_replay_snapshot_scope_mismatch')
+        mask = 0
+        for name in current['modules']:
+            module = self.modules[name]
+            if not module['writable'] or not 0 <= module['id'] < 27:
+                raise ValueError('raw_replay_snapshot_scope_mismatch')
+            mask |= 1 << module['id']
+        if mask & 11 != 11 or current['modules']['exposure'].get('mode') != 1 or current['modules']['awb'].get('mode') != 1:
+            raise ValueError('raw_replay_manual_modes_required')
+        exposure = current['modules']['exposure'].get('manual_attr.exp_time')
+        gain = current['modules']['exposure'].get('manual_attr.again')
+        if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in (exposure, gain)):
+            raise ValueError('raw_replay_capture_metadata_required')
+        return {'library': library, 'librarySha256': saved['librarySha256'], 'moduleMask': mask,
+                'captureExposureUs': exposure * 1000000.0, 'captureAnalogGain': gain}
 
     def load_library(self, blob, require_candidate=False):
         self.library_bytes(blob)
@@ -571,12 +1289,12 @@ class Isp:
         atomic_json(self.vendor_directory() / (receipt['candidateSha256'] + '.reload.json'), validation)
         return validation
 
-    def export(self):
-        actual = self.read(); saved = self.load_snapshot(actual['snapshotId'])
+    def export(self, config=None):
+        actual = config or self.read(); saved = self.load_snapshot(actual['snapshotId'])
         return {'config': actual, 'readbackHash': self.digest(actual), 'format': KIND,
             'artifactRole': 'sdk_configuration_with_archived_declared_library', 'independentlyDeployable': False,
             'archivedLibraryRole': 'previously_declared_input_not_current_module_export',
-            'vendorCandidate': self.vendor_candidate(actual),
+            'vendorCandidate': self.vendor_candidate(actual), 'configurationScope': self.scope_evidence(),
             'observations': self.observations(),
             'excludedModules': self.disabled_modules,
             'librarySha256': saved.get('librarySha256'),
@@ -607,11 +1325,40 @@ class Isp:
         """Map owned CPU results to the configured SDK schema, never infer one."""
         if not isinstance(result, dict) or result.get('schema') != 'rdk.x5-calibration-result.v1' or result.get('status') != 'computed' or not isinstance(options, dict):
             raise ValueError('calibration_result_invalid')
+        if not isinstance(result.get('outputSha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', result['outputSha256']):
+            raise ValueError('calibration_output_hash_required')
         operation = result.get('operation')
         binding = self.config.get('calibrationBindings', {}).get(operation)
         if not binding or not isinstance(binding.get('evidenceRef'), str): raise ValueError('calibration_sdk_binding_required')
+        binding_evidence = {'binding': binding['evidenceRef'], 'operation': operation}
+        if 'inputProfile' in binding:
+            binding_evidence.update(inputProfileSha256=calibration_input_profile(result, binding['inputProfile']),
+                                    inputProfileVerification='matched_declared_input_profile')
+        sdk_profile = binding.get('sdkProfile')
+        if 'sdkProfile' in binding:
+            if 'inputProfile' not in binding: raise ValueError('calibration_input_binding_required')
+            keys = {'schema', *EXPORT_PROFILE, 'nativeSha256', 'libvpfSha256', 'librarySha256'}
+            if (not isinstance(sdk_profile, dict) or set(sdk_profile) != keys or sdk_profile.get('schema') != 'rdk.x5-calibration-sdk-profile.v1'
+                    or type(sdk_profile.get('csiPort')) is not int
+                    or any(not isinstance(sdk_profile.get(key), str) or not re.fullmatch('[a-f0-9]{64}', sdk_profile[key]) for key in ('nativeSha256', 'libvpfSha256', 'librarySha256'))):
+                raise ValueError('calibration_sdk_profile_invalid')
+            if any(sdk_profile[key] != self.config.get(key) for key in EXPORT_PROFILE): raise ValueError('calibration_sdk_profile_mismatch')
+            try:
+                native_sha = hashlib.sha256(Path(self.config['nativeLibrary']).read_bytes()).hexdigest()
+                sdk_sha = hashlib.sha256(Path('/usr/hobot/lib/libvpf.so.1').read_bytes()).hexdigest()
+            except OSError: raise ValueError('calibration_sdk_profile_unavailable') from None
+            if native_sha != sdk_profile['nativeSha256'] or sdk_sha != sdk_profile['libvpfSha256']:
+                raise ValueError('calibration_sdk_profile_mismatch')
         values = result['parameters']['values']
         tuning = self.read()
+        if sdk_profile is not None:
+            saved = self.load_snapshot(tuning['snapshotId'])
+            if saved.get('librarySha256') != sdk_profile['librarySha256'] or hashlib.sha256(base64.b64decode(saved.get('library', ''), validate=True)).hexdigest() != sdk_profile['librarySha256']:
+                raise ValueError('calibration_sdk_library_mismatch')
+            binding_evidence['sdkProfileVerification'] = 'matched_sdk_native_and_archived_library_identity'
+        binding_evidence.update(self.calibration_processing_profile(binding, result, tuning))
+        binding_evidence.update(self.calibration_ccm_mode(binding, result))
+        pipeline = self.calibration_pipeline_preparation(binding, result, tuning, options)
         if binding.get('target') == 'effect-library':
             saved = self.load_snapshot(tuning['snapshotId'])
             if 'library' not in saved: raise ValueError('isp_original_effect_library_unavailable')
@@ -645,7 +1392,7 @@ class Isp:
                 def shape(value): return [shape(v) for v in value] if isinstance(value,list) else 'number' if type(value) in (int,float) else 'other'
                 if shape(existing) != shape(converted): raise ValueError('calibration_sdk_shape_mismatch')
                 target[key] = converted
-            return {'library': json.dumps(document,allow_nan=False,separators=(',',':')).encode(), 'evidence': {'binding': binding['evidenceRef'], 'operation':operation, 'fullFieldReadbackAvailable':False}}
+            return {'library': json.dumps(document,allow_nan=False,separators=(',',':')).encode(), 'evidence': {**binding_evidence, 'fullFieldReadbackAvailable':False}}
         module_name = binding.get('module')
         if module_name not in tuning['modules']: raise ValueError('calibration_sdk_module_unavailable')
         module = self.modules[module_name]; fields = {f['name']:f for f in module['fields']}; destination = tuning['modules'][module_name]
@@ -653,15 +1400,40 @@ class Isp:
         if operation == 'ccm':
             if binding.get('matrixOrder') not in ('row-major','column-major'): raise ValueError('calibration_matrix_order_required')
             matrix = values if binding['matrixOrder']=='row-major' else [list(row) for row in zip(*values)]
-            patch[binding['field']] = [v for row in matrix for v in row]
+            patch[binding['field']], encoding_evidence = self.calibration_ccm_coefficients(binding, [v for row in matrix for v in row])
+            binding_evidence.update(encoding_evidence)
         elif operation == 'awb':
             if set(options) != {'illuminantId'}: raise ValueError('calibration_illuminant_selection_required')
             rows = [v for v in values if v['illuminantId']==options['illuminantId']]
             if len(rows)!=1: raise ValueError('calibration_illuminant_unknown')
             selected = rows[0]
+            requested_gains = {key:selected[key] for key in ('redGain','greenGain','blueGain')}
+            quantization = binding.get('gainQuantization')
+            if quantization is not None:
+                if not isinstance(quantization, dict): raise ValueError('calibration_awb_quantization_profile_invalid')
+                if quantization.get('sdkVersion') != self.config.get('sdkVersion'):
+                    raise ValueError('calibration_awb_quantization_profile_mismatch')
+                # A private label is insufficient: bind the actual SDK bytes.
+                try: actual_sdk = hashlib.sha256(Path('/usr/hobot/lib/libvpf.so.1').read_bytes()).hexdigest()
+                except OSError: raise ValueError('calibration_awb_quantization_sdk_unavailable') from None
+                if actual_sdk != quantization.get('libvpfSha256'):
+                    raise ValueError('calibration_awb_quantization_profile_mismatch')
+            normalization = binding.get('gainNormalization')
+            source_gains = requested_gains
+            if normalization is not None:
+                if (quantization is None or quantization.get('kind') != 'x5-hbn-awb-q10-floor-v1'
+                        or not {'inputProfile', 'sdkProfile', 'processingProfile'} <= set(binding)):
+                    raise ValueError('calibration_awb_normalization_identity_required')
+                source_gains, scale = normalize_calibration_awb_gains(requested_gains, normalization)
+                binding_evidence['gainNormalization'] = {'kind':normalization['kind'], 'commonExposureScale':scale,
+                    'normalizedGains':source_gains, 'brightnessVerification':'unverified'}
             for field, channel in binding['gainFields'].items():
-                patch[field] = selected[channel]
+                patch[field] = quantize_calibration_awb_gain(source_gains[channel], quantization) if quantization is not None else source_gains[channel]
+                if normalization is not None and not 1 <= patch[field] <= 3.996:
+                    raise ValueError('calibration_awb_normalized_gain_range_invalid')
         elif operation == 'lsc':
+            if 'lscGeometryProfile' in binding:
+                binding_evidence.update(self.calibration_lsc_geometry(binding, result, tuning, module, pipeline['targetFlags'] if pipeline else None))
             xs, ys = binding.get('xPositionsNormalized'), binding.get('yPositionsNormalized')
             order = binding.get('channelOrder')
             if not isinstance(xs,list) or not isinstance(ys,list) or sorted(order or []) != sorted(values): raise ValueError('calibration_lsc_geometry_required')
@@ -690,5 +1462,10 @@ class Isp:
             def quantize(v):
                 return ctypes.c_float(v).value if descriptor['type']==2 else v
             destination[field]=[quantize(v) for v in value] if isinstance(value,list) else quantize(value)
+        if operation == 'lsc':
+            saved = self.load_snapshot(tuning['snapshotId'])
+            original = base64.b64decode(saved['modules'][module_name], validate=True)
+            destination.update(self.lsc_manual_geometry(module, original, destination))
         self.prepare(tuning)
-        return {'tuning':tuning,'evidence':{'binding':binding['evidenceRef'],'operation':operation,'readback':'independent_sdk_module_get','qualityVerification':'unverified'}}
+        return {'tuning':tuning, **({'pipelinePreparation': pipeline} if pipeline else {}), 'evidence':{**binding_evidence,'readback':'independent_sdk_module_get','qualityVerification':'unverified',
+            **({'gainQuantization':binding['gainQuantization'], 'requestedGains':requested_gains, 'encodedGainFields':{key:patch[key] for key in binding['gainFields']}} if operation == 'awb' and binding.get('gainQuantization') is not None else {})}}

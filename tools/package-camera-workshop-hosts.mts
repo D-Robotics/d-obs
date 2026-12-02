@@ -45,6 +45,10 @@ export async function buildHostPackages(output: string) {
     for (const host of ['qoder', 'workbuddy'] as const) {
       const market = path.join(scratch, host); const plugin = path.join(market, 'plugins', name);
       await copyTree(base.directory, plugin);
+      const bridgePath = path.join(plugin, 'mcp/bridge.mjs');
+      const bridgeSource = await readFile(bridgePath, 'utf8');
+      if (!/^const PLUGIN_VERSION = '[^']+';$/m.test(bridgeSource)) throw new Error('Plugin version declaration missing');
+      await writeFile(bridgePath, bridgeSource.replace(/^const PLUGIN_VERSION = '[^']+';$/m, `const PLUGIN_VERSION = '${HOST_VERSION}';`));
       const metadataDir = host === 'qoder' ? '.qoder-plugin' : '.codebuddy-plugin';
       const manifest = {
         name, version: HOST_VERSION, description: '新型号相机资料与适配流程、采流诊断和AI看图ISP调试。通过用户自己的d-obs服务和实际SDK允许字段执行；新Sensor驱动需开发、编译和实机验证。',
@@ -70,7 +74,14 @@ export async function buildHostPackages(output: string) {
       await writeFile(skillPath, '---\nname: ' + name + '\ndescription: ' + description + '\nmetadata:\n  version: "' + HOST_VERSION + '"\n---\n' + onboarding + body);
       await copyFile(path.join(root, 'plugins', name, 'distribution/host-connection.md'), path.join(plugin, 'skills', name, 'references/host-connection.md'));
       await copyFile(path.join(root, 'plugins', name, 'distribution/HOST-README.md'), path.join(plugin, 'README.md'));
-      await writeFile(path.join(plugin, 'DISTRIBUTION.json'), json({ host, version: HOST_VERSION, sourceVersion: base.version, transport: 'stdio', requires: ['Node.js >=22', 'user-managed d-obs camera service', 'private connection configuration'], validation: { hostInstallation: 'unverified', hardware: 'unverified' }, publication: 'not_published' }));
+      const historicalHostInstallation = host === 'qoder'
+        ? { status: 'verified', evidence: '2026-10-26：1.2.0-preview.2 经宿主导入并在宿主会话完成工具发现；该记录属于历史构建，不证明当前候选字节已安装或完成Agent调用。' }
+        : { status: 'verified_local_import', evidence: '2026-10-26：客户端未运行时按宿主插件目录与注册表格式完成本地导入，SOURCE-MANIFEST 校验通过且 stdio 桥自安装副本执行成功；应用内插件列表与工具发现未在本次观察。' };
+      await writeFile(path.join(plugin, 'DISTRIBUTION.json'), json({ host, version: HOST_VERSION, sourceVersion: base.version, transport: 'stdio', requires: ['Node.js >=22', 'user-managed d-obs camera service', 'private connection configuration'], validation: {
+        hostInstallation: 'unverified', nativeAgent: 'unverified',
+        hostInstallationEvidence: '当前候选构建尚未附本次宿主安装验收回执；历史记录不能证明当前字节已安装。',
+        historicalHostInstallation: { ...historicalHostInstallation, appliesToCurrentArtifact: false }, hardware: 'unverified',
+      }, publication: 'not_published' }));
       const entries = await files(plugin);
       const inventory = { version: HOST_VERSION, files: entries.map(entry => ({ path: entry.name, bytes: entry.data.length, sha256: sha(entry.data) })) };
       await writeFile(path.join(plugin, 'SOURCE-MANIFEST.json'), json(inventory));

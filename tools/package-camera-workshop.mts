@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { CAMERA_WORKSHOP_PLUGIN_TEMPLATE } from '../server/plugins/plugin-camera-workshop.js';
 import { VISION_CAMERA_FIELD_EXPERIENCE } from '../server/monitoring/vision-workshop-field-experience.js';
 import { VISION_X5_IMX415_KNOWLEDGE } from '../server/monitoring/vision-workshop-x5-imx415-knowledge.js';
+import { VISION_S100_IMX219_KNOWLEDGE } from '../server/monitoring/vision-workshop-s100-imx219-knowledge.js';
 import { createVisionArchive, type VisionArchiveEntry } from '../server/monitoring/vision-workshop-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,7 +19,10 @@ if (skillVersion !== version) throw new Error('Camera plugin skill version misma
 if (!/^\d+\.\d+\.\d+$/.test(version) || CAMERA_WORKSHOP_PLUGIN_TEMPLATE.manifest.version !== version) throw new Error('Camera plugin version mismatch');
 const target = path.join(output, 'rdk-camera-workshop-' + version);
 const copiedPaths = new Set<string>();
-const nativeTestPaths = new Set(['backend_test.c', 'modules_test.c', 'replay_test.c'].map(name => 'tools/vision-x5-native/tests/' + name));
+const nativeTestPaths = new Set(['backend_test.c', 'modules_test.c', 'replay_test.c', 'feedback_test.c', 'gpio_permission_wait_test.c', 'module_control_getter_test.c', 'factory_profiles_test.c'].map(name => 'tools/vision-x5-native/tests/' + name));
+// Board tool software tests referenced by docs/vision-workshop-x5-native.md so the packaged regression block is runnable as shipped.
+const toolTestPaths = new Set(['tools/vision-x5-preflight.test.py', 'tools/vision-x5-frame.test.py', 'tools/vision-x5-camera.test.py', 'tools/vision-x5-isp.test.py', 'tools/vision-x5-feedback.test.py', 'tools/vision-x5-gpio.test.py', 'tools/vision-x5-calibration.test.py', 'tools/vision-ispstudio-calibration.test.py', 'tools/vision-x5-camera-http.test.mjs']);
+toolTestPaths.add('tools/vision-camera-systemd.test.py');
 async function copySource(from: string, to: string) {
   await copyFile(from, to); copiedPaths.add(path.relative(target, to).split(path.sep).join('/'));
 }
@@ -40,24 +44,38 @@ for (const name of ['plugin.json', '.mcp.json', 'README.md', 'mcp/bridge.mjs']) 
 const packageReadme = path.join(target, 'README.md');
 await writeFile(packageReadme, (await readFile(packageReadme, 'utf8')).replaceAll('../../docs/', 'docs/'));
 await copyDirectory(path.join(source, 'skills'), path.join(target, 'skills'));
+// Private historical receipts remain in the source project; never ship dangling
+// links escaping the package or imply those receipts accompany this archive.
+const recoveryReference = path.join(target, 'skills/rdk-camera-workshop/references/imx415-compatibility-and-recovery.md');
+await writeFile(recoveryReference, (await readFile(recoveryReference, 'utf8')).replace(
+  /\[([^\]]+)\]\(\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/\.codex\/artifacts\/x5-imx415-recovery-20261016\/hardware-evidence\.json\)/g,
+  '$1（源工程私有历史回执，不随插件分发）',
+));
 await mkdir(path.join(target, 'tools'), { recursive: true });
-for (const name of ['vision-workshop-device-runner.mjs', 'vision-uvc-camera.py', 'vision-uvc-http-adapter.py',
-  'vision-x5-preflight.py', 'vision-x5-camera.py', 'vision-x5-frame.py', 'vision-x5-isp.py', 'vision-x5-calibration.py']) {
+for (const name of ['vision-camera-systemd.py', 'vision-workshop-device-runner.mjs', 'vision-uvc-camera.py', 'vision-uvc-http-adapter.py',
+  'vision-x5-preflight.py', 'vision-x5-camera.py', 'vision-x5-frame.py', 'vision-x5-isp.py', 'vision-x5-calibration.py', 'vision_ispstudio_calibration.py', 'vision_ispcal_lsc.py', 'vision-x5-bpu-preview.py']) {
   await copySource(path.join(root, 'tools', name), path.join(target, 'tools', name));
 }
+for (const local of toolTestPaths) await copySource(path.join(root, local), path.join(target, local));
 const native = path.join(target, 'tools', 'vision-x5-native'); await mkdir(native, { recursive: true });
-for (const name of ['x5_camera_backend.c', 'x5_camera_backend.h', 'x5_isp_modules.inc.c', 'x5_isp_replay.inc.c', 'Makefile', 'README.md', 'LICENSE']) {
+for (const name of ['x5_camera_backend.c', 'x5_camera_backend.h', 'x5_isp_modules.inc.c', 'x5_isp_module_control.inc.c', 'x5_isp_replay.inc.c', 'x5_isp_feedback.inc.c', 'x5_gpio_permission_wait.c', 'x5_factory_profiles.c', 'Makefile', 'README.md', 'LICENSE']) {
   const from = path.join(root, 'tools', 'vision-x5-native', name);
   try { await copySource(from, path.join(native, name)); } catch (error) { if (name !== 'LICENSE' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
 // Only these isolated SDK shim sources are included to make the documented Makefile test usable.
 await mkdir(path.join(native, 'tests'), { recursive: true });
 for (const local of nativeTestPaths) await copySource(path.join(root, local), path.join(target, local));
+await mkdir(path.join(native, 'diagnostics'), { recursive: true });
+for (const name of ['qualify_modes.c', 'qualify_raw.c', 'inspect_raw_state.c', 'qualify_calibration.py']) {
+  await copySource(path.join(root, 'tools', 'vision-x5-native', 'diagnostics', name), path.join(native, 'diagnostics', name));
+}
 await mkdir(path.join(target, 'docs'), { recursive: true });
 for (const name of ['vision-workshop-atomics.md', 'vision-workshop-capabilities.md', 'vision-workshop-x5-native.md']) await copySource(path.join(root, 'docs', name), path.join(target, 'docs', name));
 await mkdir(path.join(target, 'knowledge'), { recursive: true });
 await writeFile(path.join(target, 'knowledge', 'x5-yahboom-imx415.json'), JSON.stringify(VISION_X5_IMX415_KNOWLEDGE, null, 2) + '\n');
 copiedPaths.add('knowledge/x5-yahboom-imx415.json');
+await writeFile(path.join(target, 'knowledge', 's100-imx219-mipi.json'), JSON.stringify(VISION_S100_IMX219_KNOWLEDGE, null, 2) + '\n');
+copiedPaths.add('knowledge/s100-imx219-mipi.json');
 await writeFile(path.join(target, 'knowledge', 'camera-field-experience.json'), JSON.stringify(VISION_CAMERA_FIELD_EXPERIENCE, null, 2) + '\n');
 copiedPaths.add('knowledge/camera-field-experience.json');
 const declaration = JSON.stringify(CAMERA_WORKSHOP_PLUGIN_TEMPLATE, null, 2) + '\n';
@@ -76,7 +94,7 @@ async function archiveDirectory(directory: string, prefix: string) {
       // No deployment credentials, extraction code or private board destinations.
       const text = data.toString('utf8');
       if (/\bpfvt\b|\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9_-]{24,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+|\/Users\/d-robotics\//.test(text)) throw new Error('Private data in camera package: ' + prefix + entry.name);
-      if (!nativeTestPaths.has(local) && /\.test\.|\.spec\.|\/tests?\/|\/fixtures?\/|\.pyc$|\.(?:so|dylib|a|o|exe)$/.test(prefix + entry.name)) throw new Error('Non-source asset in camera package');
+      if (!nativeTestPaths.has(local) && !toolTestPaths.has(local) && /\.test\.|\.spec\.|\/tests?\/|\/fixtures?\/|\.pyc$|\.(?:so|dylib|a|o|exe)$/.test(prefix + entry.name)) throw new Error('Non-source asset in camera package');
       entries.push({ name: prefix + entry.name, data });
     }
   }
@@ -88,5 +106,5 @@ await writeFile(path.join(target, 'SOURCE-MANIFEST.json'), checksums);
 entries.push({ name: 'rdk-camera-workshop/SOURCE-MANIFEST.json', data: checksums });
 const zip = createVisionArchive(entries);
 const archivePath = path.join(output, 'rdk-camera-workshop-' + version + '.zip'); await writeFile(archivePath, zip);
-await writeFile(path.join(output, 'camera-workshop-package.json'), JSON.stringify({ version, knowledgeId: VISION_X5_IMX415_KNOWLEDGE.id, hardwareVerification: 'unverified', nativeStudioConnection: 'loopback-local-only', deployment: 'not_deployed', declaration: { filename: 'camera-workshop.json', sha256: createHash('sha256').update(declaration).digest('hex') }, archive: { filename: path.basename(archivePath), sha256: createHash('sha256').update(zip).digest('hex'), bytes: zip.length }, studioDirectory: path.basename(target), sourceFiles: fileManifest.length }, null, 2) + '\n');
+await writeFile(path.join(output, 'camera-workshop-package.json'), JSON.stringify({ version, knowledgeId: VISION_X5_IMX415_KNOWLEDGE.id, knowledgeIds: [VISION_X5_IMX415_KNOWLEDGE.id, VISION_S100_IMX219_KNOWLEDGE.id], hardwareVerification: 'unverified', nativeStudioConnection: 'loopback-local-only', deployment: 'not_deployed', declaration: { filename: 'camera-workshop.json', sha256: createHash('sha256').update(declaration).digest('hex') }, archive: { filename: path.basename(archivePath), sha256: createHash('sha256').update(zip).digest('hex'), bytes: zip.length }, studioDirectory: path.basename(target), sourceFiles: fileManifest.length }, null, 2) + '\n');
 console.log(JSON.stringify({ declarationPath, archivePath, studioDirectory: target, hardwareVerification: 'unverified' }));

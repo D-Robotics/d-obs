@@ -221,6 +221,14 @@ static void test_extended_controls(void)
     assert(x5w_extended_control_set(&fixture, X5W_EXPOSURE_US, quantized) == 0);
     descriptor(X5W_EXPOSURE_US, &value, &low, &high, &active);
     assert(value == quantized && active);
+    *(uint32_t *)sdk_module[33] = 40500;
+    assert(x5w_control_quantize(&fixture, X5W_EXPOSURE_US, 20000, &quantized) == 0);
+    assert(quantized == (double)((1.0f / 40500.0f) * 810.0f) * 1000000.0);
+    assert(quantized != (double)0.02f * 1000000.0);
+    assert(x5w_extended_control_set(&fixture, X5W_EXPOSURE_US, quantized) == 0);
+    descriptor(X5W_EXPOSURE_US, &value, &low, &high, &active);
+    assert(value == quantized);
+    *(uint32_t *)sdk_module[33] = 0;
     assert(x5w_extended_control_set(&fixture, X5W_GAIN, 2.2) == -ERANGE);
     assert(x5w_extended_control_set(&fixture, X5W_GAIN, (double)2.2f) == 0);
     unavailable_mode = 1;
@@ -260,6 +268,86 @@ static void test_schema(void)
         }
     }
     assert(x5w_module_field_count(4) >= 4 && x5w_module_field_count(5) >= 3);
+}
+
+static void test_gamma_auto_schema(void)
+{
+    int level = 0, gain = 0, curve = 0;
+    for (int i = 0; i < x5w_module_field_count(6); ++i) {
+        char name[128]; size_t offset, count; int type, editable; double low, high;
+        assert(x5w_module_field_info(6, i, name, sizeof(name), &offset, &type, &count, &low, &high, &editable) == 0);
+        if (strcmp(name, "auto_attr.auto_level") == 0) {
+            ++level; assert(offset == offsetof(hbn_isp_gc_attr_t, auto_attr.auto_level));
+            assert(type == X5W_U8 && count == 1 && editable == 0);
+        } else if (strcmp(name, "auto_attr.gain") == 0) {
+            ++gain; assert(offset == offsetof(hbn_isp_gc_attr_t, auto_attr.gain));
+            assert(type == X5W_F32 && count == HBN_ISO_STRENGTH_NUM && editable == 0);
+        } else if (strcmp(name, "auto_attr.curve") == 0) {
+            ++curve; assert(offset == offsetof(hbn_isp_gc_attr_t, auto_attr.curve));
+            assert(type == X5W_U16 && count == HBN_ISO_STRENGTH_NUM * HBN_GC_CURVE_SIZE && editable == 0);
+            assert(isnan(low) && isnan(high)); /* No invented universal curve range. */
+        }
+    }
+    assert(level == 1 && gain == 1 && curve == 1);
+}
+
+static void test_module_control_version_is_metadata(void)
+{
+    hbn_isp_module_ctrl_t first = {0}, second = {0};
+    first.version = 1; second.version = 2;
+    first.module.u32Key = second.module.u32Key = 17;
+
+    assert(x5w_module_normalize(2, &first, sizeof(first)) == 0);
+    assert(x5w_module_normalize(2, &second, sizeof(second)) == 0);
+    assert(memcmp(&first, &second, sizeof(first)) == 0);
+
+    second.module.u32Key = 18;
+    assert(x5w_module_normalize(2, &second, sizeof(second)) == 0);
+    assert(memcmp(&first, &second, sizeof(first)) != 0);
+}
+
+static void test_lsc_calibration_dynamic_labels(void)
+{
+    hbn_isp_lsc_calib_t first = {0}, second = {0};
+    first.valid_num = second.valid_num = 7;
+    strcpy(first.calib_profiles[6].name, "sensor-default");
+    strcpy(first.calib_profiles[6].resolution, "3840x2160");
+    strcpy(first.calib_profiles[6].illumination, "daylight");
+    strcpy(second.calib_profiles[6].name, "pipeline-profile");
+    strcpy(second.calib_profiles[6].resolution, "1920x1080");
+    strcpy(second.calib_profiles[6].illumination, "indoor");
+    first.calib_profiles[6].matrixs[0].coeff[0] = 123;
+    second.calib_profiles[6].matrixs[0].coeff[0] = 123;
+
+    assert(x5w_module_normalize(21, &first, sizeof(first)) == 0);
+    assert(x5w_module_normalize(21, &second, sizeof(second)) == 0);
+    assert(memcmp(&first, &second, sizeof(first)) == 0);
+
+    second.calib_profiles[6].matrixs[0].coeff[0] = 124;
+    assert(x5w_module_normalize(21, &second, sizeof(second)) == 0);
+    assert(memcmp(&first, &second, sizeof(first)) != 0);
+}
+
+static void test_lsc_calibration_ignores_only_unused_rows(void)
+{
+    hbn_isp_lsc_calib_t first = {0}, second = {0};
+    first.valid_num = second.valid_num = 6;
+    first.calib_profiles[0].matrixs[0].coeff[0] = 123;
+    second.calib_profiles[0].matrixs[0].coeff[0] = 123;
+    memset(&first.calib_profiles[6], 0xa5, sizeof(first.calib_profiles[6]));
+    memset(&second.calib_profiles[6], 0x5a, sizeof(second.calib_profiles[6]));
+    assert(x5w_module_normalize(21, &first, sizeof(first)) == 0);
+    assert(x5w_module_normalize(21, &second, sizeof(second)) == 0);
+    assert(memcmp(&first, &second, sizeof(first)) == 0);
+    assert(first.valid_num == 6);
+    second.calib_profiles[0].matrixs[0].coeff[0] = 124;
+    assert(x5w_module_equal(21, &first, &second) == 0);
+    second = first; second.valid_num = 7;
+    assert(x5w_module_equal(21, &first, &second) == 0);
+    second.valid_num = -1;
+    assert(x5w_module_normalize(21, &second, sizeof(second)) == -EBADMSG);
+    second.valid_num = sizeof(second.calib_profiles) / sizeof(second.calib_profiles[0]) + 1;
+    assert(x5w_module_normalize(21, &second, sizeof(second)) == -EBADMSG);
 }
 
 static void test_nr2d_auto_leaf(void)
@@ -380,11 +468,32 @@ static void test_scene_load(void)
     assert(unlink(json_path) == 0);
 }
 
+static void test_color_process_cproc_observation_roundtrip(void)
+{
+    hbn_isp_color_process_attr_t actual = {0}, rebuilt = {0};
+    actual.mode = HBN_ISP_MODE_MANUAL;
+    actual.manual_attr.total_size = 1;
+    actual.manual_attr.bright = 1.0f;
+    actual.manual_attr.contrast = 1.1f;
+    actual.manual_attr.saturation = 1.2f;
+    actual.manual_attr.hue = -2.0f;
+    assert(x5w_module_normalize(14, &actual, sizeof(actual)) == 0);
+    for (int index = 0; index < x5w_module_field_count(14); ++index) {
+        char name[200]; size_t offset, count; int type, editable; double low, high;
+        assert(x5w_module_field_info(14, index, name, sizeof(name), &offset, &type, &count, &low, &high, &editable) == 0);
+        assert(type == X5W_I32 || type == X5W_U32 || type == X5W_F32);
+        if (strcmp(name, "mode") != 0) assert(!editable);
+        memcpy((char *)&rebuilt + offset, (char *)&actual + offset, 4 * count);
+    }
+    assert(x5w_module_normalize(14, &rebuilt, sizeof(rebuilt)) == 0);
+    assert(memcmp(&actual, &rebuilt, sizeof(actual)) == 0);
+}
+
 int main(void)
 {
     init();
-    test_catalog(); test_persistent_scope(); test_independent_readback();
-    test_extended_controls(); test_schema(); test_nr2d_auto_leaf(); test_ee_auto_leaf(); test_scene_load();
+    test_catalog(); test_persistent_scope(); test_independent_readback(); test_color_process_cproc_observation_roundtrip();
+    test_extended_controls(); test_schema(); test_gamma_auto_schema(); test_module_control_version_is_metadata(); test_lsc_calibration_dynamic_labels(); test_lsc_calibration_ignores_only_unused_rows(); test_nr2d_auto_leaf(); test_ee_auto_leaf(); test_scene_load();
     for (int id = 0; id < X5W_MODULE_COUNT; ++id) free(sdk_module[id]);
     pthread_mutex_destroy(&fixture.lock);
     puts("X5 ISP isolated module tests passed: 34 typed APIs, persistent scope/padding, AE/AWB, policy/schema, SDK scene/readback");

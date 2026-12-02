@@ -24,12 +24,15 @@ test('bridge black box: doctor connects, tools round-trip, failure contract hold
   const service = spawn(process.execPath, ['--import', 'tsx', serverEntry], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
   const readyLine = await new Promise((resolve, reject) => {
     let out = '';
+    const readyTimer = setTimeout(() => reject(new Error('bridge-e2e service not ready: ' + out.slice(0, 200))), 30_000);
     service.stdout.on('data', chunk => {
       out += chunk;
-      if (out.includes('\n')) resolve(JSON.parse(out.split('\n')[0]));
+      if (out.includes('\n')) {
+        clearTimeout(readyTimer);
+        resolve(JSON.parse(out.split('\n')[0]));
+      }
     });
     service.stderr.on('data', chunk => { out = out; });
-    setTimeout(() => reject(new Error('bridge-e2e service not ready: ' + out.slice(0, 200))), 30_000);
   });
   assert.equal(readyLine.ready, true);
   assert.equal(readyLine.seeded, true);
@@ -49,7 +52,11 @@ test('bridge black box: doctor connects, tools round-trip, failure contract hold
     const doctorRun = spawnSync(process.execPath, [setup, 'doctor'], { env: { ...process.env, RDK_CAMERA_WORKSHOP_CONFIG: config }, encoding: 'utf8' });
     assert.equal(doctorRun.status, 0, doctorRun.stderr);
     const status = JSON.parse(doctorRun.stdout);
-    assert.equal(status.status, 'connected'); assert.equal(status.runtime, 'responded'); assert.equal(status.hardware, 'unverified');
+    assert.equal(status.status, 'connected');
+    assert.equal(status.runtime, 'validated');
+    assert.equal(status.hardware, 'unverified');
+    assert.equal(status.chainVerification, 'tool-directory-only');
+    assert.deepEqual(status.capabilities, { contract: 'rdk.vision-workshop.v1', modelEnabled: false, aiDebug: 'unavailable', configuredDeviceAdapters: 0 });
     assert.ok(status.toolCount > 10);
     assert.ok(!doctorRun.stdout.includes(directory));
 

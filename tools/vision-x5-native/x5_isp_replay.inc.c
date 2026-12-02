@@ -11,10 +11,17 @@
  */
 #include <stdatomic.h>
 
+static int x5w_replay_stage_result(const char *stage, int ret)
+{
+    if (ret != 0) fprintf(stderr, "x5w_replay_failed stage=%s code=%d\n", stage, ret);
+    return ret;
+}
+
 #define X5W_REPLAY_MAX_BYTES (UINT64_C(64) * 1024 * 1024)
 #define X5W_REPLAY_MAX_PIXELS (UINT64_C(32) * 1024 * 1024)
 
 typedef struct x5w_replay_state {
+    int kind; /* 0 = legacy replay; 2 = independent offline graph. */
     hbn_vnode_image_t input, output;
     int input_owned, output_owned, isp_stop_required;
     int flow_stop_required, unbind_required;
@@ -44,37 +51,40 @@ static int x5w_replay_cleanup_locked(x5w_context *ctx, int restore_live)
 {
     x5w_replay_state *state = ctx->replay_state;
     if (!state) return 0;
+#ifdef X5W_HAS_OFFLINE_FEEDBACK
+    if (state->kind == 2) return x5w_feedback_cleanup_locked(ctx, restore_live);
+#endif
     int ret;
     if (state->output_owned) {
-        ret = hbn_vnode_releaseframe(ctx->isp, 0, &state->output);
+        ret = x5w_replay_stage_result("replay_release_output", hbn_vnode_releaseframe(ctx->isp, 0, &state->output));
         if (ret != 0) return ret;
         state->output_owned = 0;
     }
     if (state->isp_stop_required) {
-        ret = hbn_vnode_stop(ctx->isp);
+        ret = x5w_replay_stage_result("replay_stop_isp", hbn_vnode_stop(ctx->isp));
         if (ret != 0) return ret;
         state->isp_stop_required = 0;
     }
     if (state->input_owned) {
-        ret = hb_mem_free_buf(state->input.buffer.fd[0]);
+        ret = x5w_replay_stage_result("replay_free_input", hb_mem_free_buf(state->input.buffer.fd[0]));
         if (ret != 0) return ret;
         state->input_owned = 0;
     }
     if (state->flow_stop_required) {
-        ret = hbn_vflow_stop(ctx->flow);
+        ret = x5w_replay_stage_result("replay_stop_flow", hbn_vflow_stop(ctx->flow));
         if (ret != 0) return ret;
         state->flow_stop_required = 0;
         ctx->stop_required = ctx->running = 0;
     }
     if (state->unbind_required) {
-        ret = hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0);
+        ret = x5w_replay_stage_result("replay_unbind", hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0));
         if (ret != 0) return ret;
         state->unbind_required = 0;
         ctx->bound = 0;
     }
     if (restore_live) {
         if (state->resume_bound && !ctx->bound) {
-            ret = hbn_vflow_bind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0);
+            ret = x5w_replay_stage_result("replay_bind_live", hbn_vflow_bind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0));
             if (ret != 0) return ret;
             ctx->bound = 1;
         }
@@ -82,7 +92,7 @@ static int x5w_replay_cleanup_locked(x5w_context *ctx, int restore_live)
             ctx->stop_required = 1;
             /* Retain a partial failed restart for a stop-before-retry. */
             state->flow_stop_required = 1;
-            ret = hbn_vflow_start(ctx->flow);
+            ret = x5w_replay_stage_result("replay_restart_live", hbn_vflow_start(ctx->flow));
             if (ret != 0) return ret;
             state->flow_stop_required = 0;
             ctx->running = 1;
@@ -131,7 +141,7 @@ static int x5w_replay_drain(x5w_context *ctx, x5w_replay_state *state)
         int ret = hbn_vnode_getframe(ctx->isp, 0, 0, &state->output);
         if (ret != 0) return x5w_replay_queue_empty(ret) ? 0 : ret;
         state->output_owned = 1;
-        ret = hbn_vnode_releaseframe(ctx->isp, 0, &state->output);
+        ret = x5w_replay_stage_result("replay_release_output", hbn_vnode_releaseframe(ctx->isp, 0, &state->output));
         if (ret != 0) return ret;
         state->output_owned = 0;
     }
@@ -181,20 +191,20 @@ int x5w_replay(void *opaque, const unsigned char *raw, size_t n,
     state->resume_bound = ctx->bound;
     if (ctx->running) {
         state->flow_stop_required = 1;
-        ret = hbn_vflow_stop(ctx->flow);
+        ret = x5w_replay_stage_result("replay_stop_flow", hbn_vflow_stop(ctx->flow));
         if (ret != 0) goto cleanup;
         state->flow_stop_required = 0;
         ctx->stop_required = ctx->running = 0;
     }
     if (ctx->bound) {
         state->unbind_required = 1;
-        ret = hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0);
+        ret = x5w_replay_stage_result("replay_unbind", hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0));
         if (ret != 0) goto cleanup;
         state->unbind_required = 0;
         ctx->bound = 0;
     }
     state->isp_stop_required = 1; /* A failed start can still affect hardware. */
-    ret = hbn_vnode_start(ctx->isp);
+    ret = x5w_replay_stage_result("replay_start_isp", hbn_vnode_start(ctx->isp));
     if (ret != 0) goto cleanup;
     /* Some SDK revisions initialize algorithm modes at start. Refuse an auto
      * algorithm before submitting RAW, even if the pre-stop getter was manual. */
@@ -230,9 +240,9 @@ int x5w_replay(void *opaque, const unsigned char *raw, size_t n,
     if (ret != 0) goto cleanup;
     state->input.info.frame_id = submitted_id;
     if (gettimeofday(&state->input.info.tv, NULL) != 0) { ret = -errno; goto cleanup; }
-    ret = hbn_vnode_sendframe(ctx->isp, 0, &state->input);
+    ret = x5w_replay_stage_result("replay_submit_raw", hbn_vnode_sendframe(ctx->isp, 0, &state->input));
     if (ret != 0) goto cleanup;
-    ret = hbn_vnode_getframe(ctx->isp, 0, 2000, &state->output);
+    ret = x5w_replay_stage_result("replay_get_output", hbn_vnode_getframe(ctx->isp, 0, 2000, &state->output));
     if (ret != 0) goto cleanup;
     state->output_owned = 1;
     if (state->output.info.frame_id != submitted_id ||

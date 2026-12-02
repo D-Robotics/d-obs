@@ -121,6 +121,24 @@ function inputs(operation) {
   return {};
 }
 const delay = ms => new Promise(done => setTimeout(done, ms));
+async function waitForIdleProbe(runner) {
+  // A disconnected client and dead children do not prove asynchronous job
+  // cleanup has completed. Poll only this read operation, never a write.
+  const deadline = performance.now() + 2000;
+  while (performance.now() < deadline) {
+    const result = await runner.request('probe');
+    if (result.status === 200) {
+      assert.equal(result.body.ok, true);
+      assert.equal(result.body.operation, 'probe');
+      assert.deepEqual(await readdir(runner.config.jobRoot), []);
+      return;
+    }
+    assert.equal(result.status, 429);
+    assert.equal(result.body.error, 'vision_runner_busy');
+    await delay(10);
+  }
+  assert.fail('runner lease did not become idle after confirmed child termination');
+}
 async function readEventually(path) {
   // writeFile creates the PID file before writing its contents. Wait for the
   // complete handshake, otherwise Number('') becomes process-group PID 0.
@@ -280,8 +298,8 @@ test('a disconnected caller kills the SDK process group, including a child that 
     const rejected = assert.rejects(first, /abort/i);
     const pid = Number(await readEventually(join(runner.dir, 'started.pid')));
     const childPid = Number(await readEventually(join(runner.dir, 'child.pid')));
-    controller.abort(); await rejected; await waitForDead(pid); await waitForDead(childPid); await delay(20);
-    assert.equal((await runner.request('probe')).status, 200);
+    controller.abort(); await rejected; await waitForDead(pid); await waitForDead(childPid);
+    await waitForIdleProbe(runner);
   } finally { await runner.close(); }
 });
 

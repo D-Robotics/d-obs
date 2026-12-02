@@ -81,7 +81,8 @@ def _nv12_tables(matrix, color_range):
 
 
 def nv12_to_png(y_plane: bytes, uv_plane: bytes, *, width: int, height: int,
-                y_stride: int, uv_stride: int, matrix: str, color_range: str, _accelerated=True) -> bytes:
+                y_stride: int, uv_stride: int, matrix: str, color_range: str,
+                compression_level: int = 6, _accelerated=True) -> bytes:
     """Convert linear 8-bit NV12 (Cb then Cr), using explicit strides and colour.
 
     Each plane has exactly stride * effective plane height bytes. Row padding is
@@ -92,28 +93,42 @@ def nv12_to_png(y_plane: bytes, uv_plane: bytes, *, width: int, height: int,
     _shape(width, height)
     _plane(y_plane, y_stride, height, width)
     _plane(uv_plane, uv_stride, height // 2, width)
+    _integer(compression_level, 0, 9, 'compression_level')
     y_table, r_table, b_table, gu_table, gv_table = _nv12_tables(matrix, color_range)
     np = _optional_numpy() if _accelerated else None
     if np is not None:
         tables = [np.asarray(table, dtype=np.int32) for table in (y_table, r_table, b_table, gu_table, gv_table)]
-    compressor = zlib.compressobj(6)
+    compressor = zlib.compressobj(compression_level)
     compressed = []
+    if np is not None:
+        # Bounded bands avoid thousands of small NumPy allocations per 4K
+        # image. Preserve the exact integer colour math and PNG Sub bytes of
+        # the portable path; never substitute a library's implicit matrix.
+        for first in range(0, height, 32):
+            rows = min(32, height - first)
+            y_codes = np.frombuffer(y_plane, dtype=np.uint8, count=rows * y_stride, offset=first * y_stride).reshape(rows, y_stride)[:, :width]
+            uv = np.frombuffer(uv_plane, dtype=np.uint8, count=rows // 2 * uv_stride, offset=first // 2 * uv_stride).reshape(rows // 2, uv_stride)[:, :width]
+            y = tables[0][y_codes]
+            u = np.repeat(np.repeat(uv[:, ::2], 2, axis=0), 2, axis=1)
+            v = np.repeat(np.repeat(uv[:, 1::2], 2, axis=0), 2, axis=1)
+            rgb = np.stack(((y + tables[1][v] + 32768) >> 16,
+                            (y + tables[3][u] + tables[4][v] + 32768) >> 16,
+                            (y + tables[2][u] + 32768) >> 16), axis=2)
+            pixels = np.clip(rgb, 0, 255).astype(np.uint8)
+            filtered = pixels.copy()
+            filtered[:, 1:] -= pixels[:, :-1]
+            scanlines = np.empty((rows, 1 + width * 3), dtype=np.uint8)
+            scanlines[:, 0] = 1
+            scanlines[:, 1:] = filtered.reshape(rows, width * 3)
+            compressed.append(compressor.compress(scanlines.tobytes()))
+        compressed.append(compressor.flush())
+        ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+        return PNG_SIGNATURE + _chunk(b'IHDR', ihdr) + _chunk(b'IDAT', b''.join(compressed)) + _chunk(b'IEND', b'')
     for row in range(height):
         y_offset = row * y_stride
         uv_offset = (row // 2) * uv_stride
-        if np is not None:
-            # Row vectors keep peak memory bounded. Use exactly the integer
-            # coefficients/rounding of the portable path, not a library's
-            # implicit color matrix or range.
-            y = tables[0][np.frombuffer(y_plane, dtype=np.uint8, count=width, offset=y_offset)]
-            uv = np.frombuffer(uv_plane, dtype=np.uint8, count=width, offset=uv_offset)
-            u, v = np.repeat(uv[::2], 2), np.repeat(uv[1::2], 2)
-            rgb = np.stack(((y + tables[1][v] + 32768) >> 16,
-                            (y + tables[3][u] + tables[4][v] + 32768) >> 16,
-                            (y + tables[2][u] + 32768) >> 16), axis=1)
-            compressed.append(compressor.compress(b"\x00" + np.clip(rgb, 0, 255).astype(np.uint8).tobytes()))
-            continue
-        scanline = bytearray(1 + width * 3)  # PNG filter 0, followed by RGB8.
+        scanline = bytearray(1 + width * 3)
+        scanline[0] = 1  # PNG Sub, RGB8 (three bytes per pixel).
         for column in range(0, width, 2):
             u, v = uv_plane[uv_offset + column], uv_plane[uv_offset + column + 1]
             r_add, b_add = r_table[v], b_table[u]
@@ -124,6 +139,8 @@ def nv12_to_png(y_plane: bytes, uv_plane: bytes, *, width: int, height: int,
                 scanline[offset] = min(255, max(0, (y + r_add + 32768) >> 16))
                 scanline[offset + 1] = min(255, max(0, (y + g_add + 32768) >> 16))
                 scanline[offset + 2] = min(255, max(0, (y + b_add + 32768) >> 16))
+        for index in range(len(scanline) - 1, 3, -1):
+            scanline[index] = (scanline[index] - scanline[index - 3]) & 255
         compressed.append(compressor.compress(scanline))
     compressed.append(compressor.flush())
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)

@@ -59,8 +59,9 @@ def add_calibration_demo(entries, course):
 
 
 def add_isp_example(entries, course):
-    entries.pop('mcp/isp-example.mjs', None)
-    add_file(entries, course, 'mcp/isp-example.mjs')
+    for rel in ('mcp/isp-codec.mjs', 'mcp/isp-example.mjs'):
+        entries.pop(rel, None)
+        add_file(entries, course, rel)
     for path in sorted((course / 'web/isp-example').rglob('*')):
         if path.is_file() and path.suffix in ('.png', '.jpg', '.json'):
             rel = path.relative_to(course).as_posix()

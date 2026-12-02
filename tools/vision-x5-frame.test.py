@@ -47,8 +47,12 @@ def png_rgb(data):
     output = []
     for row in range(height):
         base = row * (1 + width * 3)
-        assert pixels[base] == 0
-        output.extend(tuple(pixels[base + 1 + column * 3:base + 4 + column * 3]) for column in range(width))
+        assert pixels[base] in (0, 1)
+        decoded = bytearray(pixels[base + 1:base + 1 + width * 3])
+        if pixels[base] == 1:
+            for index in range(3, len(decoded)):
+                decoded[index] = (decoded[index] + decoded[index - 3]) & 255
+        output.extend(tuple(decoded[column * 3:column * 3 + 3]) for column in range(width))
     return dimensions, output
 
 
@@ -199,6 +203,30 @@ class AccelerationTests(unittest.TestCase):
             for color_range in ("full", "limited"):
                 args = dict(width=width, height=height, y_stride=stride, uv_stride=stride, matrix=matrix, color_range=color_range)
                 self.assertEqual(frame.nv12_to_png(y, uv, **args, _accelerated=True), frame.nv12_to_png(y, uv, **args, _accelerated=False))
+
+    def test_band_edges_padding_and_fast_compression_preserve_exact_rgb(self):
+        if frame._optional_numpy() is None:
+            self.skipTest('optional NumPy unavailable; portable path is tested separately')
+        rng = random.Random(415032)
+        for height in (2, 30, 32, 34, 64, 66):
+            for width in (2, 8, 30):
+                stride = width + 4
+                y = bytes(rng.randrange(256) for _ in range(stride * height))
+                uv = bytes(rng.randrange(256) for _ in range(stride * height // 2))
+                for matrix in ('bt601', 'bt709'):
+                    for color_range in ('limited', 'full'):
+                        args = dict(width=width, height=height, y_stride=stride, uv_stride=stride, matrix=matrix, color_range=color_range)
+                        reference = frame.nv12_to_png(y, uv, **args, _accelerated=False)
+                        normal = frame.nv12_to_png(y, uv, **args)
+                        quick = frame.nv12_to_png(y, uv, **args, compression_level=1)
+                        with self.subTest(width=width, height=height, matrix=matrix, color_range=color_range):
+                            self.assertEqual(normal, reference)
+                            self.assertEqual(png_rgb(quick), png_rgb(reference))
+
+    def test_compression_level_rejects_non_integer_or_out_of_range_values(self):
+        for value in (-1, 10, True, 1.0, '1', None):
+            with self.subTest(value=value), self.assertRaisesRegex(frame.FrameError, 'invalid_compression_level'):
+                frame.nv12_to_png(b'\x10' * 4, b'\x80' * 2, width=2, height=2, y_stride=2, uv_stride=2, matrix='bt601', color_range='limited', compression_level=value)
 
     def test_numpy_raw_path_matches_portable_alignment_endian_and_padding(self):
         if frame._optional_numpy() is None:

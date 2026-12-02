@@ -8,6 +8,7 @@ sRGB decoding: https://www.w3.org/TR/css-color-4/#color-conversion-code
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -49,6 +50,22 @@ def canonical(value):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def calibration_input_profile(inputs, records, operation):
+    """Hash-covered source units/conditions, not physical acquisition proof."""
+    def pick(value, keys):
+        return {key: value[key] for key in keys if key in value}
+    rows = []
+    for item, record in zip(inputs, records):
+        row = {"artifactId": item["artifactId"], "sha256": item["sha256"]}
+        if operation == "ccm":
+            row.update(kind="measurement", measurement=pick(record, ("measurementSpace", "preprocessing", "referenceEncoding", "referenceWhitePoint", "referenceIlluminantId", "imageWidth", "imageHeight", "illuminant")))
+        else:
+            row.update(kind="raw-sample", metadata=pick(item["metadata"], ("width", "height", "bitDepth", "bayer", "packing", "stride", "blackLevel", "whiteLevel")),
+                       capture=pick(item["capture"], ("target", "source", "preprocessing", "sensorMode", "exposureUs", "analogGain", "lightBlocked", "illuminantId", "colorTemperatureK", "roi")))
+        rows.append(row)
+    return {"schema": "rdk.calibration-input-profile.v1", "inputs": rows}
 
 
 def integer(value, low, high):
@@ -349,17 +366,33 @@ def calibrate_awb(records, black, options=None):
             "constraints": ["CCT and light identity are recorded inputs, never estimated from image appearance or a global gray-world assumption.", "G is the mean of the two Bayer green medians; map channel gains, control range, illuminant table and interpolation explicitly to the matched SDK.", "Distinct illuminants can share a CCT; do not silently collapse their spectral/gain differences."]}
 
 
+def source_adapter(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ispstudio_adapter():
+    return source_adapter("vision_ispstudio_calibration")
+
+
 def run_calibration(manifest, artifact_loader):
     """Platform-safe entrypoint: resolver receives only reviewed artifact IDs."""
     require_numpy()
-    if not isinstance(manifest, dict) or set(manifest) - {"schema", "datasetId", "operation", "inputs", "options"} or manifest.get("schema") != SCHEMA:
+    if not isinstance(manifest, dict) or set(manifest) - {"schema", "datasetId", "operation", "inputs", "options", "engine", "engineSourceSha256"} or manifest.get("schema") != SCHEMA:
         fail("task_manifest_invalid")
+    engine = manifest.get("engine", "numpy")
+    if engine not in ("numpy", "ispstudio", "ispcal-lsc") or engine == "numpy" and "engineSourceSha256" in manifest:
+        fail("engine_invalid")
     dataset_id = identifier(manifest.get("datasetId"))
     operation = manifest.get("operation")
     inputs = manifest.get("inputs")
     options = manifest.get("options", {})
     if operation not in ("blc", "lsc", "ccm", "awb") or not isinstance(options, dict) or not isinstance(inputs, list) or not 1 <= len(inputs) <= 32:
         fail("task_operation_or_inputs_invalid")
+    if engine == "ispcal-lsc" and operation != "lsc":
+        fail("ispcal_lsc_operation_unsupported")
     records, evidence, seen, total = [], [], set(), 0
     for item in inputs:
         if not isinstance(item, dict) or set(item) - {"artifactId", "sha256", "metadata", "capture"}:
@@ -399,21 +432,39 @@ def run_calibration(manifest, artifact_loader):
         computation = calibrate_ccm(records[0], options)
     else:
         computation = calibrate_awb(records, options.get("blackLevels"), options)
-    result = {"schema": RESULT_SCHEMA, "datasetId": dataset_id, "operation": operation, "executor": "cpu-offline-numpy",
+    algorithm = None
+    if engine == "ispstudio":
+        computation, algorithm = ispstudio_adapter().execute(operation, records, options, computation, manifest.get("engineSourceSha256"), fail)
+    elif engine == "ispcal-lsc":
+        computation, algorithm = source_adapter("vision_ispcal_lsc").execute(records, options, computation, manifest.get("engineSourceSha256"), planes, fail)
+        if algorithm is None:
+            fail("ispcal_lsc_source_changed")
+    result = {"schema": RESULT_SCHEMA, "datasetId": dataset_id, "operation": operation, "executor": "cpu-offline-" + engine,
               "format": "sdk-neutral-calibration-values-v1", "status": "computed", "hardwareVerification": "unverified", "qualityVerification": "unverified",
-              "inputArtifacts": evidence, "taskManifestSha256": sha(canonical(manifest)), "parameters": computation,
+              "inputArtifacts": evidence, "inputProfile": calibration_input_profile(inputs, records, operation), "taskManifestSha256": sha(canonical(manifest)), "parameters": computation,
               "provenanceLimitation": "Input hashes verify bytes and recorded conditions, not physical acquisition or calibration quality; this result is not native ISP execution."}
+    if algorithm is not None:
+        result["algorithm"] = algorithm
     result["outputSha256"] = sha(canonical(result))  # Digest excludes only this self-referential field.
     return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", required=True)
-    parser.add_argument("--artifact-map", required=True, help="Local CLI only: JSON artifact ID -> filesystem path")
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--engines", action="store_true")
+    parser.add_argument("--manifest")
+    parser.add_argument("--artifact-map", help="Local CLI only: JSON artifact ID -> filesystem path")
+    parser.add_argument("--output")
     args = parser.parse_args(argv)
     try:
+        if args.engines:
+            engines = [{"id": "numpy", "available": np is not None}, ispstudio_adapter().availability()]
+            if os.environ.get("RDK_VISION_ISPCAL_REPOSITORY"):
+                engines.append(source_adapter("vision_ispcal_lsc").availability())
+            print(json.dumps({"ok": True, "engines": engines}))
+            return 0
+        if not args.manifest or not args.artifact_map or not args.output:
+            fail("task_manifest_invalid")
         require_numpy()
         if Path(args.manifest).stat().st_size > 1024 * 1024 or Path(args.artifact_map).stat().st_size > 1024 * 1024:
             fail("task_manifest_limit")

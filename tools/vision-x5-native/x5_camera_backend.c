@@ -45,12 +45,15 @@ typedef struct x5w_context {
     int vin_added, isp_added, attached, bound, running, stop_required;
     double awb_min, awb_max;
     int awb_limits_set;
+    int raw_profile;
     hbn_isp_param_range_t ae_exposure_limits, ae_gain_limits;
     int ae_limits_valid;
     void *replay_state;
 } x5w_context;
 
 static int x5w_replay_cleanup_locked(x5w_context *ctx, int restore_live);
+static int x5w_feedback_cleanup_locked(x5w_context *ctx, int restore_live);
+static int x5w_module_equal(int module, const void *wanted, const void *actual);
 int x5w_extended_control_get(void *ctx, int key, double *value, double *low, double *high, double *step, int *writable, int *active);
 int x5w_extended_control_set(void *ctx, int key, double value);
 
@@ -139,29 +142,48 @@ static int stop_locked(x5w_context *ctx)
         ctx->stop_required = 0;
         ctx->running = 0;
     }
-    if (ctx->bound) {
-        ret = sdk_stage_result("hbn_vflow_unbind_vnode",
-            hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0));
-        if (ret != 0) return ret;
-        ctx->bound = 0;
-    }
-    if (ctx->attached) {
-        ret = sdk_stage_result("hbn_camera_detach_from_vin",
-            hbn_camera_detach_from_vin(ctx->camera));
-        if (ret != 0) return ret;
-        ctx->attached = 0;
-    }
+    /* A preview pause retains its owned graph. This SDK cannot reattach the
+     * same camera after detach; final close releases the binding and camera.
+     * RAW replay has its own explicit unbind/restore lifecycle. */
     return 0;
 }
 
 static int destroy_locked(x5w_context *ctx)
 {
-    int ret = stop_locked(ctx);
-    if (ret != 0) return ret;
-    /* SDK destroy/close return void. Flow destroy closes its added vnodes. */
+    int first = 0, ret;
+    /* Replay can own buffers still accessed by ISP. Preserve its retryable
+     * boundary before destroying any live node or its memory reference. */
+    if (ctx->replay_state) {
+        ret = x5w_replay_cleanup_locked(ctx, 0);
+        if (ret != 0) return ret;
+    }
+    /* Final destruction must still release owned objects after a partial
+     * start/stop failure. Keep x5w_stop's strict, retryable behavior separate. */
+    if (ctx->stop_required) {
+        ret = sdk_stage_result("hbn_vflow_stop", hbn_vflow_stop(ctx->flow));
+        if (ret != 0) first = ret;
+        else ctx->stop_required = ctx->running = 0;
+    }
+    if (ctx->bound) {
+        ret = sdk_stage_result("hbn_vflow_unbind_vnode",
+            hbn_vflow_unbind_vnode(ctx->flow, ctx->vin, 0, ctx->isp, 0));
+        if (ret != 0) { if (first == 0) first = ret; }
+        else ctx->bound = 0;
+    }
+    if (ctx->attached && ctx->vin_open) {
+        ret = sdk_stage_result("hbn_camera_detach_from_vin",
+            hbn_camera_detach_from_vin(ctx->camera));
+        if (ret != 0) { if (first == 0) first = ret; }
+        else ctx->attached = 0;
+    }
+    /* In the matching SDK each successful add takes one node reference;
+     * flow destroy drops it and closes the node at its last reference.
+     * Never directly close an added node while flow still stores its pointer.
+     * These void calls provide no SDK success return or streaming guarantee. */
     if (ctx->flow_open) {
         hbn_vflow_destroy(ctx->flow);
-        ctx->flow_open = 0;
+        ctx->flow_open = ctx->bound = 0;
+        ctx->running = ctx->stop_required = 0;
         if (ctx->vin_added) ctx->vin_open = 0;
         if (ctx->isp_added) ctx->isp_open = 0;
         ctx->vin_added = ctx->isp_added = 0;
@@ -170,10 +192,16 @@ static int destroy_locked(x5w_context *ctx)
     if (ctx->vin_open) { hbn_vnode_close(ctx->vin); ctx->vin_open = 0; }
     if (ctx->camera_open) {
         ret = hbn_camera_destroy(ctx->camera);
-        if (ret != 0) return ret;
-        ctx->camera_open = 0;
+        if (ret != 0) { if (first == 0) first = ret; }
+        else ctx->camera_open = ctx->attached = 0;
     }
-    return memory_close(ctx);
+    if (!ctx->camera_open) {
+        ret = memory_close(ctx);
+        if (ret != 0 && first == 0) first = ret;
+    }
+    /* Public close frees only on zero. A preserved error retains even an
+     * otherwise empty context so the caller can safely retry its pointer. */
+    return first;
 }
 
 static int clone_config(x5w_context *ctx, const vp_sensor_config_t *cfg, int port)
@@ -214,10 +242,69 @@ static int clone_config(x5w_context *ctx, const vp_sensor_config_t *cfg, int por
     return 0;
 }
 
-int x5w_open(const char *name, int port, void **out)
+static int open_configured_pipeline(x5w_context *ctx, int port)
+{
+    int ret;
+    ret = sdk_stage_result("memory_open", memory_open(ctx));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_camera_create", hbn_camera_create(&ctx->camera_cfg, &ctx->camera));
+    if (ret != 0) return ret;
+    ctx->camera_open = 1;
+    ret = sdk_stage_result("hbn_vnode_open_vin", hbn_vnode_open(HB_VIN, port, AUTO_ALLOC_ID, &ctx->vin));
+    if (ret != 0) return ret;
+    ctx->vin_open = 1;
+    ret = sdk_stage_result("hbn_vnode_set_vin_attr", hbn_vnode_set_attr(ctx->vin, &ctx->vin_attr));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vnode_set_vin_ichn_attr", hbn_vnode_set_ichn_attr(ctx->vin, 0, &ctx->vin_input));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vnode_set_vin_ochn_attr", hbn_vnode_set_ochn_attr(ctx->vin, 0, &ctx->vin_output));
+    if (ret != 0) return ret;
+    for (unsigned i = 0; i < VIN_ATTR_EX_INVALID; ++i) {
+        if (!(ctx->vin_extra.vin_attr_ex_mask & (UINT64_C(1) << i))) continue;
+        ctx->vin_extra.ex_attr_type = i;
+        ret = sdk_stage_result("hbn_vnode_set_vin_attr_ex", hbn_vnode_set_attr_ex(ctx->vin, &ctx->vin_extra));
+        if (ret != 0) return ret;
+    }
+    hbn_buf_alloc_attr_t alloc = {0};
+    alloc.buffers_num = 6;
+    alloc.is_contig = 1;
+    alloc.flags = HB_MEM_USAGE_CPU_READ_OFTEN | HB_MEM_USAGE_CPU_WRITE_OFTEN |
+        HB_MEM_USAGE_CACHED | HB_MEM_USAGE_HW_CIM | HB_MEM_USAGE_GRAPHIC_CONTIGUOUS_BUF;
+    ret = sdk_stage_result("hbn_vnode_set_vin_buffer_attr", hbn_vnode_set_ochn_buf_attr(ctx->vin, 0, &alloc));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vnode_open_isp", hbn_vnode_open(HB_ISP, 0, AUTO_ALLOC_ID, &ctx->isp));
+    if (ret != 0) return ret;
+    ctx->isp_open = 1;
+    ret = sdk_stage_result("hbn_vnode_set_isp_attr", hbn_vnode_set_attr(ctx->isp, &ctx->isp_attr));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vnode_set_isp_ichn_attr", hbn_vnode_set_ichn_attr(ctx->isp, 0, &ctx->isp_input));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vnode_set_isp_ochn_attr", hbn_vnode_set_ochn_attr(ctx->isp, 0, &ctx->isp_output));
+    if (ret != 0) return ret;
+    alloc.flags = HB_MEM_USAGE_CPU_READ_OFTEN | HB_MEM_USAGE_CPU_WRITE_OFTEN |
+        HB_MEM_USAGE_CACHED | HB_MEM_USAGE_HW_ISP | HB_MEM_USAGE_GRAPHIC_CONTIGUOUS_BUF;
+    ret = sdk_stage_result("hbn_vnode_set_isp_buffer_attr", hbn_vnode_set_ochn_buf_attr(ctx->isp, 0, &alloc));
+    if (ret != 0) return ret;
+    ret = sdk_stage_result("hbn_vflow_create", hbn_vflow_create(&ctx->flow));
+    if (ret != 0) return ret;
+    ctx->flow_open = 1;
+    ret = sdk_stage_result("hbn_vflow_add_vin", hbn_vflow_add_vnode(ctx->flow, ctx->vin));
+    if (ret != 0) return ret;
+    ctx->vin_added = 1;
+    ret = sdk_stage_result("hbn_vflow_add_isp", hbn_vflow_add_vnode(ctx->flow, ctx->isp));
+    if (ret != 0) return ret;
+    ctx->isp_added = 1;
+    return 0;
+}
+
+int x5w_open_with_raw_profile(const char *name, int port, int receiver_policy, int raw_profile, void **out)
 {
     if (!out) return -EINVAL;
     *out = NULL;
+    if (raw_profile != 0 && ((raw_profile != 1 && raw_profile != 2) || receiver_policy != 1 || !name ||
+        strcmp(name, "imx415-30fps-4lane") || port != 2)) return X5W_UNSUPPORTED;
+    if (receiver_policy != 0 && (receiver_policy != 1 || !name ||
+        strcmp(name, "imx415-30fps-4lane") || port != 2)) return X5W_UNSUPPORTED;
     int ret = x5w_config_supported(name, port);
     if (ret != 0) return ret;
     x5w_context *ctx = calloc(1, sizeof(*ctx));
@@ -227,55 +314,21 @@ int x5w_open(const char *name, int port, void **out)
     if (ret != 0) { free(ctx); return -ret; }
     ret = clone_config(ctx, selected_config(name), port);
     if (ret != 0) goto failure;
-    ret = memory_open(ctx);
-    if (ret != 0) goto failure;
-    ret = hbn_camera_create(&ctx->camera_cfg, &ctx->camera);
-    if (ret != 0) goto failure;
-    ctx->camera_open = 1;
-    ret = hbn_vnode_open(HB_VIN, port, AUTO_ALLOC_ID, &ctx->vin);
-    if (ret != 0) goto failure;
-    ctx->vin_open = 1;
-    ret = hbn_vnode_set_attr(ctx->vin, &ctx->vin_attr);
-    if (ret != 0) goto failure;
-    ret = hbn_vnode_set_ichn_attr(ctx->vin, 0, &ctx->vin_input);
-    if (ret != 0) goto failure;
-    ret = hbn_vnode_set_ochn_attr(ctx->vin, 0, &ctx->vin_output);
-    if (ret != 0) goto failure;
-    for (unsigned i = 0; i < VIN_ATTR_EX_INVALID; ++i) {
-        if (!(ctx->vin_extra.vin_attr_ex_mask & (UINT64_C(1) << i))) continue;
-        ctx->vin_extra.ex_attr_type = i;
-        ret = hbn_vnode_set_attr_ex(ctx->vin, &ctx->vin_extra);
-        if (ret != 0) goto failure;
+    ctx->raw_profile = raw_profile;
+    if (raw_profile) ctx->vin_attr.cim_attr.func.enable_frame_id = 0;
+    if (receiver_policy == 1) {
+        /* This profile relaxes only the LP11 predicate. HS reception checks
+         * remain enabled, and a configured pattern generator is rejected. */
+        if (ctx->mipi_cfg.rx_attr.ppi_pg != 0 || ctx->mipi_cfg.rx_attr_ex.nocheck != 0) {
+            ret = X5W_UNSUPPORTED; goto failure;
+        }
+        ctx->mipi_cfg.rx_attr.settle = 0;
+        ctx->mipi_cfg.rx_ex_mask |= UINT64_C(0x60);
+        ctx->mipi_cfg.rx_attr_ex.need_stop_check = 1;
+        ctx->mipi_cfg.rx_attr_ex.stop_check_instart = 1;
     }
-    hbn_buf_alloc_attr_t alloc = {0};
-    alloc.buffers_num = 6;
-    alloc.is_contig = 1;
-    alloc.flags = HB_MEM_USAGE_CPU_READ_OFTEN | HB_MEM_USAGE_CPU_WRITE_OFTEN |
-        HB_MEM_USAGE_CACHED | HB_MEM_USAGE_HW_CIM | HB_MEM_USAGE_GRAPHIC_CONTIGUOUS_BUF;
-    ret = hbn_vnode_set_ochn_buf_attr(ctx->vin, 0, &alloc);
+    ret = open_configured_pipeline(ctx, port);
     if (ret != 0) goto failure;
-    ret = hbn_vnode_open(HB_ISP, 0, AUTO_ALLOC_ID, &ctx->isp);
-    if (ret != 0) goto failure;
-    ctx->isp_open = 1;
-    ret = hbn_vnode_set_attr(ctx->isp, &ctx->isp_attr);
-    if (ret != 0) goto failure;
-    ret = hbn_vnode_set_ichn_attr(ctx->isp, 0, &ctx->isp_input);
-    if (ret != 0) goto failure;
-    ret = hbn_vnode_set_ochn_attr(ctx->isp, 0, &ctx->isp_output);
-    if (ret != 0) goto failure;
-    alloc.flags = HB_MEM_USAGE_CPU_READ_OFTEN | HB_MEM_USAGE_CPU_WRITE_OFTEN |
-        HB_MEM_USAGE_CACHED | HB_MEM_USAGE_HW_ISP | HB_MEM_USAGE_GRAPHIC_CONTIGUOUS_BUF;
-    ret = hbn_vnode_set_ochn_buf_attr(ctx->isp, 0, &alloc);
-    if (ret != 0) goto failure;
-    ret = hbn_vflow_create(&ctx->flow);
-    if (ret != 0) goto failure;
-    ctx->flow_open = 1;
-    ret = hbn_vflow_add_vnode(ctx->flow, ctx->vin);
-    if (ret != 0) goto failure;
-    ctx->vin_added = 1;
-    ret = hbn_vflow_add_vnode(ctx->flow, ctx->isp);
-    if (ret != 0) goto failure;
-    ctx->isp_added = 1;
     *out = ctx;
     return 0;
 failure:
@@ -283,6 +336,66 @@ failure:
     pthread_mutex_destroy(&ctx->lock);
     free(ctx);
     return ret;
+}
+
+int x5w_open_with_receiver_policy(const char *name, int port, int receiver_policy, void **out)
+{
+    return x5w_open_with_raw_profile(name, port, receiver_policy, 0, out);
+}
+
+static int raw_profile_readback(x5w_context *ctx)
+{
+    if (!ctx->raw_profile) return 0;
+    if (ctx->raw_profile == 2) {
+        /* The owner must hash-bind the independently qualified stub driver.
+         * Return policy 2, never claim this is a configuration readback. A
+         * changed getter for any required field is rejected. SDK userspace
+         * may fill unrelated fields while the kernel leaves these untouched. */
+        for (int k = 0; k < 2; ++k) {
+            vin_node_attr_t sentinel, observed;
+            memset(&sentinel, k ? 0x5a : 0xa5, sizeof(sentinel)); observed = sentinel;
+            int ret = hbn_vnode_get_attr(ctx->vin, &observed);
+            if (ret != 0) return ret;
+            if (observed.cim_attr.func.enable_frame_id != sentinel.cim_attr.func.enable_frame_id ||
+                observed.cim_attr.func.time_stamp_en != sentinel.cim_attr.func.time_stamp_en ||
+                observed.cim_attr.mipi_rx != sentinel.cim_attr.mipi_rx ||
+                observed.cim_attr.func.time_stamp_mode != sentinel.cim_attr.func.time_stamp_mode ||
+                observed.cim_attr.func.ts_src != sentinel.cim_attr.func.ts_src) return 0;
+        }
+        return 2;
+    }
+    vin_node_attr_t actual = {0};
+    int ret = hbn_vnode_get_attr(ctx->vin, &actual);
+    if (ret != 0) { fprintf(stderr, "x5w_raw_profile_readback sdk_code=%d\n", ret); return ret; }
+    int matched = !actual.cim_attr.func.enable_frame_id && actual.cim_attr.func.time_stamp_en &&
+        actual.cim_attr.mipi_rx == ctx->vin_attr.cim_attr.mipi_rx &&
+        actual.cim_attr.func.time_stamp_mode == TS_IPI_VSYNC && actual.cim_attr.func.ts_src == 1 ? 1 : 0;
+    if (!matched) {
+        vin_node_attr_t sentinel, observed;
+        memset(&sentinel, 0xa5, sizeof(sentinel)); observed = sentinel;
+        int probe = hbn_vnode_get_attr(ctx->vin, &observed);
+        fprintf(stderr, "x5w_raw_profile_getter_probe sdk_code=%d untouched=%d\n", probe,
+            probe == 0 && memcmp(&sentinel, &observed, sizeof(sentinel)) == 0);
+    }
+    if (!matched) fprintf(stderr, "x5w_raw_profile_readback injection=%u timestamp=%u host=%u mode=%u source=%u\n",
+        (unsigned)actual.cim_attr.func.enable_frame_id, (unsigned)actual.cim_attr.func.time_stamp_en,
+        (unsigned)actual.cim_attr.mipi_rx, (unsigned)actual.cim_attr.func.time_stamp_mode, (unsigned)actual.cim_attr.func.ts_src);
+    return matched;
+}
+
+int x5w_raw_profile_get(void *opaque)
+{
+    x5w_context *ctx = context(opaque);
+    if (!ctx) return -EINVAL;
+    pthread_mutex_lock(&ctx->lock);
+    int ret = raw_profile_readback(ctx);
+    pthread_mutex_unlock(&ctx->lock);
+    return ret;
+}
+
+int x5w_open(const char *name, int port, void **out)
+{
+    return x5w_open_with_receiver_policy(name, port, 0, out);
 }
 
 int x5w_start(void *opaque)
@@ -341,11 +454,15 @@ static int bayer_get(x5w_context *ctx, uint32_t *out)
 {
     cam_parameter_t parameter = {0};
     int ret = hbn_camera_get_sns_info(ctx->camera, CAMERA_SENSOR_PARAM, &parameter);
-    if (ret != 0) return X5W_UNSUPPORTED;
+    if (ret != 0) {
+        if (ctx->raw_profile) { *out = X5W_GBRG; return 0; }
+        return X5W_UNSUPPORTED;
+    }
     const char *pattern = parameter.sns_param.bayer_pattern;
     const char *known[] = {"RGGB", "BGGR", "GRBG", "GBRG"};
     for (uint32_t i = 0; i < 4; ++i)
         if (memcmp(pattern, known[i], 4) == 0 && pattern[4] == '\0') {
+            if (ctx->raw_profile && i != X5W_GBRG) return -EBADMSG;
             *out = i;
             return 0;
         }
@@ -387,6 +504,23 @@ static int copy_frame_stage(x5w_context *ctx, int raw, const hbn_vnode_image_t *
     if (raw) {
         if (buf->format != MEM_PIX_FMT_RAW10 || buf->plane_cnt != 1 ||
             buf->stride < buf->width * 2) return X5W_UNSUPPORTED;
+        /* VIN frame-ID injection overwrites a photosite even when its value
+         * happens to fit RAW10. This ABI has no invalid-pixel mask; never
+         * export that metadata word as Bayer data or repair it by masking.
+         * Disabling injection needs separate SDK identity qualification. */
+        if (ctx->vin_attr.cim_attr.func.enable_frame_id) {
+            *failed_stage = "raw_embedded_frame_id";
+            return X5W_UNSUPPORTED;
+        }
+        if (ctx->raw_profile) {
+            *failed_stage = "raw_profile_readback";
+            int actual = raw_profile_readback(ctx);
+            if (actual != ctx->raw_profile) return actual < 0 ? actual : -EBADMSG;
+            if (ctx->raw_profile == 2 && (frame->info.frame_id != 0 ||
+                frame->info.tv.tv_sec < 0 || frame->info.tv.tv_usec < 0 ||
+                frame->info.tv.tv_usec >= 1000000 ||
+                (!frame->info.tv.tv_sec && !frame->info.tv.tv_usec))) return -EBADMSG;
+        }
     } else {
         /* Require explicit SDK Y/UV planes. Do not infer a hidden UV address. */
         if (buf->format != MEM_PIX_FMT_NV12 || buf->plane_cnt != 2 ||
@@ -403,6 +537,7 @@ static int copy_frame_stage(x5w_context *ctx, int raw, const hbn_vnode_image_t *
         *failed_stage = "raw_alignment";
         ret = raw_alignment(buf, &info->alignment);
         if (ret != 0) return ret;
+        if (ctx->raw_profile == 2 && info->alignment != X5W_RIGHT) return -EBADMSG;
     } else {
         *failed_stage = "cache_uv";
         ret = hb_mem_invalidate_buf_with_vaddr((uint64_t)(uintptr_t)buf->virt_addr[1], suv);
@@ -500,11 +635,17 @@ int x5w_control_get(void *opaque, int key, double *value, double *low, double *h
     x5w_context *ctx = context(opaque);
     if (!ctx || !value || !low || !high || !step || !writable || !active) return -EINVAL;
     if (key >= X5W_AUTO_EXPOSURE && key < X5W_BRIGHTNESS) return x5w_extended_control_get(ctx, key, value, low, high, step, writable, active);
-    if (key < X5W_BRIGHTNESS || key > X5W_HUE) return X5W_UNSUPPORTED;
+    if (key < X5W_BRIGHTNESS || key > X5W_AUTO_COLOR_PROCESSING) return X5W_UNSUPPORTED;
     pthread_mutex_lock(&ctx->lock);
     hbn_isp_cproc_attr_t attr = {0};
     int ret = ctx->isp_open ? hbn_isp_get_cproc_attr(ctx->isp, &attr) : -ENODEV;
     if (ret == 0) {
+        if (key == X5W_AUTO_COLOR_PROCESSING) {
+            if (attr.mode != HBN_ISP_MODE_AUTO && attr.mode != HBN_ISP_MODE_MANUAL) ret = X5W_UNSUPPORTED;
+            else { *value = attr.mode == HBN_ISP_MODE_AUTO; *low = 0; *high = 1; *step = 1; *active = *writable = 1; }
+            pthread_mutex_unlock(&ctx->lock);
+            return ret;
+        }
         float current = *cproc_field(&attr, key);
         cproc_limits(key, low, high);
         if (!isfinite(current) || current < *low || current > *high ||
@@ -526,30 +667,43 @@ int x5w_control_set(void *opaque, int key, double value)
     x5w_context *ctx = context(opaque);
     if (!ctx) return -EINVAL;
     if (key >= X5W_AUTO_EXPOSURE && key < X5W_BRIGHTNESS) return x5w_extended_control_set(ctx, key, value);
-    if (key < X5W_BRIGHTNESS || key > X5W_HUE) return X5W_UNSUPPORTED;
+    if (key < X5W_BRIGHTNESS || key > X5W_AUTO_COLOR_PROCESSING) return X5W_UNSUPPORTED;
     double low, high;
-    cproc_limits(key, &low, &high);
+    if (key == X5W_AUTO_COLOR_PROCESSING) { low = 0; high = 1; }
+    else cproc_limits(key, &low, &high);
     if (!isfinite(value) || value < low || value > high) return -ERANGE;
+    if (key == X5W_AUTO_COLOR_PROCESSING && value != 0 && value != 1) return -ERANGE;
     pthread_mutex_lock(&ctx->lock);
     hbn_isp_cproc_attr_t attr = {0};
     int ret = ctx->replay_state ? -EBUSY : ctx->isp_open ? hbn_isp_get_cproc_attr(ctx->isp, &attr) : -ENODEV;
     if (ret != 0) goto done;
-    if (attr.mode != HBN_ISP_MODE_MANUAL) { ret = X5W_UNSUPPORTED; goto done; }
+    if (key == X5W_AUTO_COLOR_PROCESSING) {
+        if (attr.mode != HBN_ISP_MODE_AUTO && attr.mode != HBN_ISP_MODE_MANUAL) { ret = X5W_UNSUPPORTED; goto done; }
+        /* Seed MANUAL with the real getter's current values, never zero a
+         * normalized AUTO snapshot or invent a default colour transform. */
+        if (value == 0) for (int field = X5W_BRIGHTNESS; field <= X5W_HUE; ++field) {
+            cproc_limits(field, &low, &high);
+            float current = *cproc_field(&attr, field);
+            if (!isfinite(current) || current < low || current > high) { ret = -ERANGE; goto done; }
+        }
+        attr.mode = value ? HBN_ISP_MODE_AUTO : HBN_ISP_MODE_MANUAL;
+    } else if (attr.mode != HBN_ISP_MODE_MANUAL) { ret = X5W_UNSUPPORTED; goto done; }
     /* Getter-modify-set retains the module mode and every unselected field. */
-    *cproc_field(&attr, key) = (float)value;
+    if (key != X5W_AUTO_COLOR_PROCESSING) *cproc_field(&attr, key) = (float)value;
     ret = hbn_isp_set_cproc_attr(ctx->isp, &attr);
     if (ret != 0) goto done;
     hbn_isp_cproc_attr_t actual = {0};
     ret = hbn_isp_get_cproc_attr(ctx->isp, &actual);
-    if (ret == 0 && (actual.mode != attr.mode ||
-        actual.manual_attr.bright != attr.manual_attr.bright ||
-        actual.manual_attr.contrast != attr.manual_attr.contrast ||
-        actual.manual_attr.saturation != attr.manual_attr.saturation ||
-        actual.manual_attr.hue != attr.manual_attr.hue)) ret = -EIO;
+    if (ret == 0) {
+        int equal = x5w_module_equal(3, &attr, &actual);
+        ret = equal == 1 ? 0 : equal < 0 ? equal : -EIO;
+    }
 done:
     pthread_mutex_unlock(&ctx->lock);
     return ret;
 }
 
 #include "x5_isp_modules.inc.c"
+#define X5W_HAS_OFFLINE_FEEDBACK 1
 #include "x5_isp_replay.inc.c"
+#include "x5_isp_feedback.inc.c"

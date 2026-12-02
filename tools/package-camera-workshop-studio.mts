@@ -10,6 +10,21 @@ const prefix = 'rdk-camera-workshop/';
 const knowledgeFile = 'knowledge/x5-yahboom-imx415.json';
 const skillFile = 'skills/rdk-camera-workshop/SKILL.md';
 const baseFiles = ['plugin.json', '.mcp.json', 'README.md', 'mcp/server.mjs'];
+const skillScripts = new Set([
+  'skills/rdk-camera-workshop/scripts/continuous_frame_pump.py',
+  'skills/rdk-camera-workshop/scripts/temporal_row_diagnostics.py',
+  'skills/rdk-camera-workshop/scripts/raw_row_coherence.py',
+  'skills/rdk-camera-workshop/scripts/paired_row_diagnostics.py',
+  'skills/rdk-camera-workshop/scripts/raw_metadata_diagnostics.py',
+  'skills/rdk-camera-workshop/scripts/controlled_raw_phase_series.py',
+  'skills/rdk-camera-workshop/scripts/tone_region_observation.py',
+  'skills/rdk-camera-workshop/scripts/raw_isp_edge_observation.py',
+  'skills/rdk-camera-workshop/scripts/x5_gamma_band_candidate.py',
+  'skills/rdk-camera-workshop/scripts/x5_gamma_vendor_candidate.py',
+  'skills/rdk-camera-workshop/scripts/x5_gamma_tuning_candidate.py',
+  'skills/rdk-camera-workshop/scripts/wb_paper_observation.py',
+  'skills/rdk-camera-workshop/scripts/text_ocr_observation.swift',
+]);
 const excluded = /(?:^tests?$|^fixtures?$|^build$|^__pycache__$|\.test\.|\.spec\.|\.pyc$|\.(?:so|dylib|a|o|exe|bin|zip)$)/;
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
@@ -85,7 +100,7 @@ export async function packageStudioCameraWorkshop(studioSource: string, output: 
       const name = relative + '/' + item.name;
       if (item.isSymbolicLink()) throw new Error('Studio source symlink denied: ' + name);
       if (item.isDirectory()) await walk(name);
-      else if (item.isFile() && /\.(?:md|json)$/.test(item.name)) await add(name);
+      else if (item.isFile() && (/\.(?:md|json)$/.test(item.name) || skillScripts.has(name))) await add(name);
       else throw new Error('Unexpected Studio skill asset: ' + name);
     }
   }

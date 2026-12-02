@@ -22,7 +22,8 @@ enum x5w_alignment { X5W_RIGHT, X5W_LEFT };
 enum x5w_control {
     X5W_AUTO_EXPOSURE, X5W_EXPOSURE_US, X5W_GAIN, X5W_AUTO_WHITE_BALANCE,
     X5W_RED_GAIN, X5W_BLUE_GAIN, X5W_BRIGHTNESS, X5W_CONTRAST,
-    X5W_SATURATION, X5W_HUE
+    X5W_SATURATION, X5W_HUE,
+    X5W_AUTO_COLOR_PROCESSING /* Appended: existing ABI control IDs stay fixed. */
 };
 
 /* 0 succeeds; -95 is an unsupported capability. Other errors retain the SDK
@@ -33,6 +34,24 @@ enum x5w_control {
 uint32_t x5w_abi_version(void);
 int x5w_config_supported(const char *sensor_config_name, int csi_port);
 int x5w_open(const char *sensor_config_name, int csi_port, void **ctx);
+/* Optional ABI-2 extension. Policy 1 is a separately qualified IMX415 4-lane
+ * host-2 LP11 stop-check compatibility profile. It never selects a clock table
+ * or loads a sensor library; the operator must bind and verify that separately.
+ * Policy 0 preserves the original open behavior. No arbitrary register writes. */
+int x5w_open_with_receiver_policy(const char *sensor_config_name, int csi_port,
+                                 int receiver_policy, void **ctx);
+/* Optional ABI-2 RAW profile: 1 = reviewed IMX415 host-2 linear RAW10,
+ * uninjected photosites, SDK timestamp identity, driver-declared GBRG. The
+ * caller must bind the exact driver/native bytes and retain that provenance.
+ * A different SDK-reported Bayer pattern is an error, never overridden.
+ * Profile 2 additionally requires independently retained on/off/on capture
+ * evidence and hash-bound native/sensor/libvpf/kernel dependencies. It requires
+ * the qualified untouched VIN getter stub and checks zero frame-ID, actual
+ * timestamp and right-aligned RAW10 on every frame. raw_profile_get returns 2
+ * for this external qualification, not a VIN configuration readback. */
+int x5w_open_with_raw_profile(const char *sensor_config_name, int csi_port,
+                            int receiver_policy, int raw_profile, void **ctx);
+int x5w_raw_profile_get(void *ctx);
 int x5w_start(void *ctx);
 int x5w_stop(void *ctx);
 int x5w_close(void *ctx);
@@ -54,11 +73,32 @@ int x5w_module_field_info(int module, int index, char *name, size_t namecap,
     size_t *offset, int *type, size_t *count, double *min, double *max, int *editable);
 int x5w_awb_limits_set(void *ctx, double min, double max);
 int x5w_control_quantize(void *ctx, int key, double input, double *out);
+/* Optional ABI-2 extension: actual SDK line period, in microseconds. */
+int x5w_exposure_line_period_us(void *ctx, double *out);
 int x5w_tuning_load(void *ctx, const char *absolute_private_json);
 int x5w_replay(void *ctx, const unsigned char *raw, size_t n,
     int width, int height, int bit_depth, int bayer, int stride,
     unsigned char *out, size_t cap, x5w_frame_info *info);
 int x5w_replay_cleanup(void *ctx);
+typedef struct x5w_replay_mapping {
+    uint32_t version, module_mask, capture_metadata_fields, capture_metadata_modules;
+    double capture_exposure_us, virtual_exposure_us;
+} x5w_replay_mapping;
+
+/* Optional ABI-2 extension for the qualified X5/IMX415 offline feedback graph.
+ * library_json is a private daemon-created file containing its bound complete
+ * source effect library. module_mask selects actual readable configuration
+ * modules 0..26, including exposure/AWB/CPROC. Processing settings are transferred
+ * and checked with independent getters before and after the reported output.
+ * Capture exposure is already encoded in RAW: its virtual driver line-time
+ * mapping is returned separately, never presented as the real capture exposure.
+ * The physical VIN
+ * graph is paused and retained; no unbind/rebind or test-pattern source is used.
+ * Failed cleanup retains all ownership behind x5w_replay_cleanup/stop/close. */
+int x5w_replay_offline(void *ctx, const unsigned char *raw, size_t n,
+    int width, int height, int bit_depth, int bayer, int stride,
+    const char *library_json, uint32_t module_mask,
+    unsigned char *out, size_t cap, x5w_frame_info *info, x5w_replay_mapping *mapping);
 
 #ifdef __cplusplus
 }

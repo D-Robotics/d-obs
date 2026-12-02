@@ -18,7 +18,7 @@
 
 1. 由原服务提供访问凭据，保存为插件及源码仓库之外的私有文本文件（POSIX `chmod 600`；Windows 使用本人私有 ACL）。不要把凭据发到对话中。
 2. 在插件根目录运行 `node mcp/setup.mjs help`。随后按实际 URL/认证类型/私有文件路径运行 `configure`。默认写入用户目录 `.config/rdk-camera-workshop/connection.json`，只创建新文件，不覆盖旧配置。
-3. 运行 `node mcp/setup.mjs doctor`。成功只表示服务连接，不代表相机或 ISP 已通过验收。
+3. 运行 `node mcp/setup.mjs doctor`。有效运行状态与版本契约校验通过后才报告连接成功；空／失败／不匹配回执及缺少运行状态工具均非零退出。回执 `capabilities` 仅汇总模型配置、AI能力声明和登记设备数，硬件仍未经验证。`chains` 按八条工作流（含preview）检查typed工具目录，缺失时先升级服务端再使用相应工作流；目录齐全不代表设备或ISP已验收。
 4. 宿主找不到 Node 或不支持插件根目录变量时，运行 `node mcp/setup.mjs client-config`，将生成的本机绝对路径 JSON 添加到宿主的自定义 MCP 连接，保留其他连接。不要重复启用同名插件 MCP。
 5. 重新加载插件，输入：“检查相机服务连接，列出实际设备与可用能力，再规划 USB 采图闭环。”
 

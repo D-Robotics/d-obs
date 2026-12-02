@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,19 @@ const endpoint = '/dobs/api/ops/vision-workshop/mcp';
 const secret = 'fixture-camera-private-credential-never-printed';
 const rpc = (id, method, params = {}) => ({ jsonrpc: '2.0', id, method, params });
 const tool = name => ({ name, description: 'Fixture reviewed tool', inputSchema: { type: 'object', properties: {}, additionalProperties: false } });
+
+test('ISPStudio engine discovery and selection cross the plugin while dependency paths remain rejected', async () => {
+  await withFixture((request, response, message) => {
+    if (message.method === 'tools/list') reply(response, message, { tools: [tool('vision_calibration_engines'), tool('vision_calibration_task_create')] });
+    else reply(response, message, { content: [{ type: 'text', text: JSON.stringify({ ok: true, args: message.params.arguments }) }], isError: false });
+  }, async ({ configFile, requests }) => {
+    const args = { experimentId: '00000000-0000-4000-8000-000000000001', operation: 'blc', engine: 'ispstudio', inputs: [] };
+    const { responses } = await run([rpc(1, 'tools/list'), rpc(2, 'tools/call', { name: 'vision_calibration_engines', arguments: { experimentId: args.experimentId } }), rpc(3, 'tools/call', { name: 'vision_calibration_task_create', arguments: args }), rpc(4, 'tools/call', { name: 'vision_calibration_task_create', arguments: { ...args, ispstudioRoot: '/client/path' } })], configFile);
+    assert.deepEqual(responses.find(item => item.id === 1).result.tools.map(item => item.name), ['vision_calibration_engines', 'vision_calibration_task_create']);
+    assert.equal(requests.find(item => item.message.id === 3).message.params.arguments.engine, 'ispstudio');
+    assert.equal(responses.find(item => item.id === 4).error.code, -32602); assert.equal(requests.length, 3);
+  });
+});
 const reply = (response, message, result) => { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result })); };
 
 async function withFixture(handler, body) {
@@ -43,8 +57,8 @@ async function withFixture(handler, body) {
   try { await body({ url, directory, requests, credentialFile, configFile, saveConfig }); }
   finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, { recursive: true, force: true }); }
 }
-async function run(messages, configFile, timeoutMs = 10_000) {
-  const child = spawn(process.execPath, [bridge], { env: { ...process.env, RDK_CAMERA_WORKSHOP_CONFIG: configFile }, stdio: ['pipe', 'pipe', 'pipe'] });
+async function run(messages, configFile, timeoutMs = 10_000, env = {}) {
+  const child = spawn(process.execPath, [bridge], { env: { ...process.env, ...env, RDK_CAMERA_WORKSHOP_CONFIG: configFile }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = ''; let stderr = '';
   child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
   const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -88,6 +102,46 @@ test('HTTP requests inherit the exact admin credential and action guard while on
     const { responses } = await run([rpc(1, 'tools/list')], configFile);
     assert.deepEqual(responses[0].result.tools.map(item => item.name), ['vision_camera_knowledge_search', 'vision_workshop_runtime_status', 'vision_experiment_create']);
     assert.equal(requests.length, 1);
+  });
+});
+
+test('the SDK library download returns a Studio attachment after checking mounted bytes under the original identity', async () => {
+  const experimentId = '00000000-0000-4000-8000-000000000001';
+  const artifactId = '00000000-0000-4000-8000-000000000002';
+  const damagedId = '00000000-0000-4000-8000-000000000003';
+  const bytes = Buffer.from('{"isp":{"gain":1}}\n');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await withFixture((request, response, message) => {
+    if (request.method === 'POST') {
+      return reply(response, message, { tools: [tool('vision_isp_tuning_export')] });
+    }
+    assert.equal(request.method, 'GET');
+    assert.equal(request.headers['x-rdk-sso-session'], secret);
+    assert.equal(request.headers['x-admin-token'], undefined);
+    assert.ok(request.url.startsWith('/dobs/api/ops/observability/vision-workshop/experiments/' + experimentId + '/vendor-artifacts/'));
+    response.writeHead(200, { 'content-type': 'application/json', 'x-vision-sha256': sha256 });
+    response.end(request.url.includes(damagedId) ? Buffer.from(bytes).fill(49) : bytes);
+  }, async ({ directory, saveConfig, credentialFile, requests }) => {
+    const configFile = await saveConfig({ auth: { type: 'sso', credentialFile } });
+    const mediaDir = path.join(directory, 'agent-downloads');
+    const invoke = (id, extra = {}) => rpc(id, 'tools/call', {
+      name: 'vision_isp_tuning_download', arguments: { experimentId, artifactId, sha256, byteLength: bytes.length, ...extra },
+    });
+    const { responses } = await run([rpc(1, 'tools/list'), invoke(2), invoke(3, { artifactId: damagedId }),
+      invoke(4, { artifactId: '../outside' }), invoke(5, { url: 'https://foreign.invalid' })],
+    configFile, 10_000, { RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR: mediaDir });
+    assert.ok(responses.find(item => item.id === 1).result.tools.some(item => item.name === 'vision_isp_tuning_download'));
+    const download = responses.find(item => item.id === 2);
+    assert.ok(download.result, JSON.stringify(download));
+    const saved = JSON.parse(download.result.content[0].text);
+    assert.equal(saved.sha256, sha256);
+    assert.equal(saved.byteLength, bytes.length);
+    assert.equal(saved.downloadUrl, '/api/local-files/' + saved.filename);
+    assert.deepEqual(await readFile(path.join(mediaDir, saved.filename)), bytes);
+    assert.deepEqual(await readdir(mediaDir), [saved.filename]);
+    assert.match(responses.find(item => item.id === 3).error.message, /artifact_integrity/);
+    for (const id of [4, 5]) assert.equal(responses.find(item => item.id === id).error.code, -32602);
+    assert.equal(requests.length, 3);
   });
 });
 
@@ -271,8 +325,8 @@ test('native ISP/calibration tools preserve actual schemas and enforce semantic 
       : name.includes('task_') || name.includes('apply') ? { experimentId: 'fixture', taskId: 'fixture-task' } : { experimentId: 'fixture' };
     const { responses } = await run([rpc(1, 'tools/list'), ...names.map((name, index) => rpc(index + 2, 'tools/call', { name, arguments: args(name) }))], configFile);
     const catalog = responses.find(item => item.id === 1).result.tools;
-    assert.deepEqual(catalog.map(item => item.name), names);
-    for (const listed of catalog) {
+    assert.deepEqual(catalog.map(item => item.name), [...names, 'vision_isp_tuning_download']);
+    for (const listed of catalog.slice(0, -1)) {
       assert.equal(listed.annotations.readOnlyHint, reads.includes(listed.name));
       assert.equal(listed.annotations.idempotentHint, reads.includes(listed.name));
       assert.equal(listed.annotations.destructiveHint, writes.includes(listed.name));
@@ -364,4 +418,19 @@ test('errors on every transport path carry the remediation hint without local pa
     assert.match(error.message, /camera_bridge_unconfigured: 尚未配置连接/);
     assert.ok(!stdout.includes(directory));
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('explicit AI original restoration is discoverable and forwards only the bound experiment and run IDs',async()=>{
+ await withFixture((_request,response,message)=>{
+  if(message.method==='tools/list')reply(response,message,{tools:[tool('vision_ai_debug_restore_original'),tool('unreviewed_external_restore')]});
+  else reply(response,message,{content:[{type:'text',text:JSON.stringify(message.params.arguments)}],isError:false});
+ },async({configFile,requests})=>{
+  const args={experimentId:'owned-experiment',runId:'owned-run'};
+  const {responses}=await run([rpc(1,'tools/list'),rpc(2,'tools/call',{name:'vision_ai_debug_restore_original',arguments:args}),rpc(3,'tools/call',{name:'vision_ai_debug_restore_original',arguments:{...args,tuning:{injected:1}}})],configFile);
+  const listed=responses.find(r=>r.id===1),called=responses.find(r=>r.id===2),rejected=responses.find(r=>r.id===3);
+  assert.deepEqual(listed.result.tools.map(x=>x.name),['vision_ai_debug_restore_original']);
+  assert.equal(listed.result.tools[0].annotations.readOnlyHint,false);assert.equal(listed.result.tools[0].annotations.idempotentHint,false);
+  assert.equal(JSON.parse(called.result.content[0].text).runId,args.runId);assert.equal(rejected.error.code,-32602);
+  assert.equal(requests.length,2);assert.deepEqual(requests.find(r=>r.message.method==='tools/call').message.params.arguments,args);
+ });
 });

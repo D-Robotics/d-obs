@@ -7,7 +7,7 @@
  * "上报给 d-obs" 这条路也断了。所以本探针有两条独立通道：
  *   1) 仪表盘通道（可选）：d-obs 可达时，把检查结果按平台探针协议上报。
  *      注意协议要求报文必须包含全部 4 个白名单 key（缺一即 400），
- *      不适用的 DNS/TLS 按 enabled=false 停用上报（与 rl-platform-probe 同规）。
+ *      对 HTTPS 入口上报 DNS 和证书检查。其他入口按 enabled=false 上报这两项。
  *   2) 旁路通知通道（关键）：连续 N 次失败后，直接把告警 POST 到
  *      飞书/通用 Webhook —— 不经过 d-obs，平台死亡也能叫醒人；恢复后发恢复通知。
  *
@@ -29,7 +29,9 @@
  */
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { createHmac } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
 import path from 'node:path';
+import tls from 'node:tls';
 
 const TARGET = String(process.env.RDK_OBS_SELF_PROBE_TARGET || '').trim();
 const REPORT_URL = String(process.env.RDK_OBS_SELF_PROBE_REPORT_URL || '').trim();
@@ -43,6 +45,74 @@ const FEISHU_WEBHOOK = String(process.env.RDK_OBS_SELF_PROBE_FEISHU_WEBHOOK || '
 const FEISHU_SECRET = String(process.env.RDK_OBS_SELF_PROBE_FEISHU_SIGN_SECRET || '').trim();
 const GENERIC_WEBHOOK = String(process.env.RDK_OBS_SELF_PROBE_WEBHOOK_URL || '').trim();
 const TIMEOUT_MS = Math.max(1000, Number(process.env.RDK_OBS_SELF_PROBE_TIMEOUT_MS) || 8000);
+const DNS_BUDGET_MS = 3_000;
+const MIN_CERTIFICATE_MS = 2 * 24 * 60 * 60 * 1_000;
+
+async function probeDns(hostname) {
+  const started = performance.now();
+  const resolver = new Resolver({ timeout: Math.min(TIMEOUT_MS, DNS_BUDGET_MS), tries: 1 });
+  const results = await Promise.allSettled([resolver.resolve4(hostname), resolver.resolve6(hostname)]);
+  const addressCount = results.reduce((sum, result) =>
+    sum + (result.status === 'fulfilled' ? result.value.length : 0), 0);
+  const elapsedMs = Math.round(performance.now() - started);
+  return {
+    ok: addressCount > 0 && elapsedMs < DNS_BUDGET_MS,
+    detail: addressCount > 0
+      ? `解析到 ${addressCount} 个地址，${elapsedMs} ms（阈值 ${DNS_BUDGET_MS} ms）`
+      : 'DNS 未返回有效地址',
+  };
+}
+
+function probeCertificate(url) {
+  return new Promise((resolve) => {
+    const socket = tls.connect({
+      host: url.hostname,
+      port: Number(url.port || 443),
+      servername: url.hostname,
+      rejectUnauthorized: true,
+    }, () => {
+      const expiresAt = Date.parse(socket.getPeerCertificate().valid_to ?? '');
+      const remainingMs = expiresAt - Date.now();
+      finish(Number.isFinite(expiresAt) ? {
+        ok: remainingMs >= MIN_CERTIFICATE_MS,
+        detail: `证书剩余 ${Math.floor(remainingMs / 3_600_000)} 小时（阈值 48 小时）`,
+      } : { ok: false, detail: '无法读取证书过期时间' });
+    });
+    const deadline = setTimeout(() => finish({ ok: false, detail: 'TLS 握手超时' }), TIMEOUT_MS);
+    socket.once('error', () => finish({ ok: false, detail: 'TLS 握手或证书校验失败' }));
+    function finish(result) {
+      clearTimeout(deadline);
+      socket.destroy();
+      resolve(result);
+    }
+  });
+}
+
+async function entranceTransportChecks(state) {
+  const dnsKey = 'external-dns';
+  const tlsKey = 'external-tls';
+  const titles = {
+    [dnsKey]: '公网入口 DNS',
+    [tlsKey]: '公网入口 TLS 证书',
+  };
+  const url = new URL(TARGET);
+  if (url.protocol !== 'https:') {
+    return [dnsKey, tlsKey].map(key => ({
+      key, title: titles[key], enabled: false, ok: true, active: false,
+      failures: 0, successes: 0, detail: '未配置 HTTPS 公网入口',
+    }));
+  }
+  const [dns, certificate] = await Promise.all([probeDns(url.hostname), probeCertificate(url)]);
+  state.transportChecks ??= {};
+  return [[dnsKey, dns], [tlsKey, certificate]].map(([key, result]) => {
+    const previous = state.transportChecks[key];
+    const failures = result.ok ? 0 : (previous?.failures ?? 0) + 1;
+    const successes = result.ok ? (previous?.successes ?? 0) + 1 : 0;
+    const active = previous?.active ? successes < OKS_TO_RECOVER : failures >= FAILS_TO_ALERT;
+    state.transportChecks[key] = { active, failures, successes };
+    return { key, title: titles[key], enabled: true, ...result, active, failures, successes };
+  });
+}
 
 async function timedGet(url) {
   const started = Date.now();
@@ -153,26 +223,7 @@ async function main() {
       const token = String(await readFile(TOKEN_FILE, 'utf8')).trim();
       if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error('token not 64-hex');
       const checks = [
-        {
-          key: 'external-dns',
-          title: 'd-obs 看门狗 DNS',
-          enabled: false,
-          ok: true,
-          active: false,
-          failures: 0,
-          successes: 0,
-          detail: '远端看门狗不适用 DNS 检查（协议要求全 key 上报，停用）',
-        },
-        {
-          key: 'external-tls',
-          title: 'd-obs 看门狗 TLS',
-          enabled: false,
-          ok: true,
-          active: false,
-          failures: 0,
-          successes: 0,
-          detail: '远端看门狗不适用 TLS 检查（协议要求全 key 上报，停用）',
-        },
+        ...(await entranceTransportChecks(state)),
         {
           key: 'external-health',
           title: `d-obs 状态页 (${TARGET})`,

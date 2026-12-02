@@ -133,6 +133,21 @@ class NumericalTests(unittest.TestCase):
         self.assertEqual(result["statistics"]["Gr"]["frameMedianSpreadCodes"], 2)
         self.assertGreater(result["statistics"]["Gb"]["robustSigmaCodes"], 0)
 
+    def test_input_units_and_conditions_are_part_of_the_result_hash(self):
+        manifest, artifacts = self.dark_task()
+        result = self.evaluate(manifest, artifacts)
+        rows = result['inputProfile']['inputs']
+        self.assertEqual(result['inputProfile']['schema'], 'rdk.calibration-input-profile.v1')
+        for row, source in zip(rows, manifest['inputs']):
+            self.assertEqual(row['metadata'], source['metadata'])
+            self.assertEqual(row['capture']['sensorMode'], 'fixture-raw12')
+            self.assertEqual(row['capture']['source'], 'synthetic-fixture')
+            self.assertEqual(row['sha256'], source['sha256'])
+        changed = copy.deepcopy(result)
+        original = changed.pop('outputSha256')
+        changed['inputProfile']['inputs'][0]['metadata']['bitDepth'] = 10
+        self.assertNotEqual(original, cal.sha(cal.canonical(changed)))
+
     def test_blc_rejects_missing_cover_light_leak_and_mixed_exposure(self):
         for fault in ("cover", "leak", "exposure"):
             manifest, artifacts = self.dark_task()

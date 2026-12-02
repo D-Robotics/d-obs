@@ -55,14 +55,13 @@ function parseSourceSpec(raw) {
   };
 }
 
-const DOCKER_SOURCES = String(process.env.RDK_LOG_BRIDGE_DOCKER ?? '')
-  .split(',')
-  .map(parseSourceSpec)
-  .filter(Boolean);
-const FILE_SOURCES = String(process.env.RDK_LOG_BRIDGE_FILES ?? '')
-  .split(',')
-  .map(parseSourceSpec)
-  .filter(Boolean);
+// Commas inside a level allowlist belong to that source, not a new source.
+export function parseSourceSpecs(raw) {
+  return String(raw ?? '').split(/,(?=[^,#]+#)/).map(parseSourceSpec).filter(Boolean);
+}
+
+const DOCKER_SOURCES = parseSourceSpecs(process.env.RDK_LOG_BRIDGE_DOCKER);
+const FILE_SOURCES = parseSourceSpecs(process.env.RDK_LOG_BRIDGE_FILES);
 
 /** journal 单元之外的自定义 service 名（docker/文件源），直接作为 service.name。 */
 const EXTRA_SERVICES = new Set([...DOCKER_SOURCES, ...FILE_SOURCES].map((source) => source.service));
@@ -91,9 +90,9 @@ function unitToService(unit) {
 
 /** PG 风格行内级别（"... UTC [pid] LEVEL: ..."）→ syslog PRIORITY。 */
 export function pgLinePriority(message) {
-  const match = /\s(EMERGENCY|ALERT|CRITICAL|ERROR|FATAL|WARNING|NOTICE|LOG|DEBUG|HINT|DETAIL|STATEMENT):\s/.exec(String(message));
+  const match = /\s(EMERGENCY|ALERT|CRITICAL|ERROR|FATAL|PANIC|WARNING|NOTICE|LOG|DEBUG|HINT|DETAIL|STATEMENT):\s/.exec(String(message));
   const level = match?.[1] ?? 'LOG';
-  if (level === 'EMERGENCY' || level === 'ALERT' || level === 'CRITICAL' || level === 'ERROR' || level === 'FATAL') return '3';
+  if (level === 'EMERGENCY' || level === 'ALERT' || level === 'CRITICAL' || level === 'ERROR' || level === 'FATAL' || level === 'PANIC') return '3';
   if (level === 'WARNING') return '4';
   return '6';
 }
@@ -113,6 +112,28 @@ export function parseNginxLine(line) {
         : level === 'DEBUG' ? '7'
           : '6';
   return { timeMs, priority, message: match[3], level };
+}
+
+/** Combined access log: retain status/volume, never client identity, URL or headers. */
+export function parseStudioAccessLine(line) {
+  const match = /^\S+ \S+ \S+ \[([^\]]+)\] "(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) ([^" ]+) HTTP\/[0-9.]+" ([1-5]\d{2}) (\d+|-) (?:"[^"\r\n]*" "[^"\r\n]*")(?: .*)?$/.exec(line);
+  if (!match) return null;
+  const pathname = match[3].split(/[?#]/, 1)[0];
+  // The same server hosts other products and the receiver itself. Excluding
+  // those also prevents collection requests from feeding back into this source.
+  if (pathname !== '/rdkstudio' && !pathname.startsWith('/rdkstudio/')) return null;
+  const dateMatch = /^(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}:\d{2}:\d{2}) ([+-]\d{4})$/.exec(match[1]);
+  if (!dateMatch) return null;
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const month = months.indexOf(dateMatch[2]) + 1;
+  if (!month) return null;
+  const timeMs = Date.parse(`${dateMatch[3]}-${String(month).padStart(2,'0')}-${dateMatch[1]}T${dateMatch[4]}${dateMatch[5]}`);
+  if (!Number.isFinite(timeMs)) return null;
+  const category = /^\/rdkstudio\/api(?:\/|$)/.test(pathname) ? 'api'
+    : /^\/rdkstudio\/assets(?:\/|$)/.test(pathname) ? 'asset' : 'page';
+  const status = Number(match[4]);
+  return {timeMs, priority: status >= 500 ? '3' : status >= 400 ? '4' : '6',
+    message: `studio.access method=${match[2]} category=${category} status=${status} bytes=${match[5]}`};
 }
 
 const pending = [];
@@ -192,6 +213,21 @@ export function createReassembler() {
 
 const reassembler = createReassembler();
 
+/** Best-effort credential scrubbing before transport, including structured logs. */
+export function redactLogBody(value) {
+  return String(value ?? '').slice(0, 8192)
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[REDACTED]')
+    .replace(/\b(?:set-cookie|cookie|authorization)["']?\s*[:=][^\r\n]*/gi, '[REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:api[_-]?key|token|secret|password|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|x-rdk-sso-session|ccSid)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;]+)/gi, '[REDACTED]')
+    .replace(/\b(?:eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|sb_secret_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
+    .replace(/((?:https?|postgres(?:ql)?|mysql|redis):\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(/([?&](?:key|signature|sign|token|secret|password|access_token|session)=)[^&#\s"']*/gi, '$1[REDACTED]')
+    .replace(/\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]+/gi, '/open-apis/bot/v2/hook/[REDACTED]')
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED]')
+    .replace(/\u0000/g, '').slice(0, MAX_BODY);
+}
+
 function enqueue(entry) {
   const record = reassembler.push(entry);
   if (!record) return;
@@ -216,7 +252,7 @@ function toLogRecord(record) {
     severityText: severity.text,
     severityNumber: severity.number,
     // OTLP 规定 body 是 AnyValue 包装；纯字符串会被 d-obs 侧 logBody 判空拒绝。
-    body: { stringValue: record.body.slice(0, MAX_BODY) },
+    body: { stringValue: redactLogBody(record.body) },
   };
 }
 
@@ -526,7 +562,10 @@ async function pollFileSource(source) {
     for (const rawLine of complete.toString('utf8').split('\n')) {
       const line = rawLine.replace(/\r$/, '');
       if (!line.trim()) continue;
-      const parsed = parseNginxLine(line) ?? { timeMs: Date.now(), priority: '6', message: line };
+      const parsed = source.service === 'rdstudio-access'
+        ? parseStudioAccessLine(line)
+        : parseNginxLine(line) ?? { timeMs: Date.now(), priority: '6', message: line };
+      if (!parsed) continue;
       const level = { 3: 'ERROR', 4: 'WARN', 6: 'INFO', 7: 'DEBUG' }[parsed.priority] ?? 'INFO';
       if (source.levels && !source.levels.has(level)) continue;
       if (parsed.priority === '7') continue; // debug 默认不采

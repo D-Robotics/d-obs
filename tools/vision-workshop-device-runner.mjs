@@ -165,7 +165,16 @@ function normalizeRequest(body, config) {
     || !IDENTITY_FIELDS.every(key => context[key] === config[key])) fail('profile_mismatch', 409);
   if (!config.commands[input.operation]) fail('operation_unavailable', 503);
   const operation = input.operation; let inputs; let rawBytes;
-  if (['probe', 'pipeline_validate', 'bringup', 'preview_start', 'preview_stop', 'preview_frame', 'controls_get'].includes(operation)) inputs = record(input.inputs, []);
+  if (['probe', 'pipeline_validate', 'bringup', 'preview_stop', 'controls_get'].includes(operation)) inputs = record(input.inputs, []);
+  else if (operation === 'preview_start') {
+    const row = record(input.inputs, ['mode']);
+    if (row.mode !== undefined && !['camera', 'bpu-detection'].includes(row.mode)) fail('invalid_preview_mode');
+    inputs = row.mode === undefined ? {} : { mode: row.mode };
+  } else if (operation === 'preview_frame') {
+    const row = record(input.inputs, ['afterSdkTimestampNs']);
+    if (row.afterSdkTimestampNs !== undefined && (typeof row.afterSdkTimestampNs !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.afterSdkTimestampNs))) fail('invalid_preview_cursor');
+    inputs = row.afterSdkTimestampNs === undefined ? {} : { afterSdkTimestampNs: row.afterSdkTimestampNs };
+  }
   else if (operation === 'capture_frame') { const row = record(input.inputs, ['scene']); inputs = row.scene === undefined ? {} : { scene: text(row.scene, 120) }; }
   else if (operation === 'controls_set') { const row = record(input.inputs, ['values']); inputs = { values: controlValues(row.values) }; }
   else if (operation === 'capture_raw') inputs = { scene: text(record(input.inputs, ['scene']).scene) };
@@ -261,11 +270,13 @@ async function normalizeResult(value, request, jobDir) {
     return { controls, ...(row.evidence === undefined ? {} : { evidence: jsonTree(row.evidence) }) };
   }
   if (operation === 'preview_start' || operation === 'preview_stop') {
-    const row = record(value, ['running', 'width', 'height', 'fps', 'evidence'], 'invalid_result');
+    const row = record(value, ['running', 'width', 'height', 'fps', 'mode', 'modelSha256', 'evidence'], 'invalid_result');
     if (row.running !== (operation === 'preview_start')) fail('invalid_result', 502);
     if (operation === 'preview_start') {
       integer(row.width, 1, 16384); integer(row.height, 1, 16384);
       if (row.fps !== undefined && (typeof row.fps !== 'number' || !Number.isFinite(row.fps) || row.fps <= 0 || row.fps > 1000)) fail('invalid_result', 502);
+      if (row.mode !== undefined && !['camera', 'bpu-detection'].includes(row.mode)) fail('invalid_result', 502);
+      if (row.modelSha256 !== undefined) assertHash(row.modelSha256);
     }
     return jsonTree(row);
   }
@@ -281,7 +292,7 @@ async function normalizeResult(value, request, jobDir) {
     if (appliedHash !== request.inputs.tuningHash || readbackHash !== request.inputs.tuningHash) fail('readback_mismatch', 502);
     return { appliedHash, readbackHash, ...(row.evidence === undefined ? {} : { evidence: jsonTree(row.evidence) }) };
   }
-  const imageFields = ['filename', 'mimeType', 'contentBase64', 'artifactFile', 'sha256', 'controls', 'tuningHash', 'capturedAt', 'scene'];
+  const imageFields = ['filename', 'mimeType', 'contentBase64', 'artifactFile', 'sha256', 'controls', 'tuningHash', 'capturedAt', 'scene', 'evidence'];
   const row = record(value, operation === 'capture_raw' ? ['filename', 'metadata', 'contentBase64', 'artifactFile', 'sha256']
     : operation === 'process_raw' ? [...imageFields, 'rawHash', 'readbackHash'] : imageFields, 'invalid_result');
   const { bytes, sha256 } = await artifactBytes(row, jobDir, operation === 'capture_raw' ? MAX_RAW : MAX_IMAGE);
@@ -302,7 +313,7 @@ async function normalizeResult(value, request, jobDir) {
     replayWitness = { rawHash, readbackHash };
   }
   if (row.capturedAt !== undefined && (typeof row.capturedAt !== 'string' || row.capturedAt.length > 64 || !Number.isFinite(Date.parse(row.capturedAt)))) fail('invalid_result', 502);
-  return { filename: name, mimeType: row.mimeType, contentBase64: bytes.toString('base64'), sha256, ...(['capture_frame', 'preview_frame'].includes(operation) ? dimensions : {}), ...(row.controls === undefined ? {} : { controls: cameraControls(row.controls) }), ...(row.tuningHash === undefined ? {} : { tuningHash: assertHash(row.tuningHash) }), ...replayWitness, ...(row.capturedAt === undefined ? {} : { capturedAt: row.capturedAt }), ...(row.scene === undefined ? {} : { scene: text(row.scene, 120) }) };
+  return { filename: name, mimeType: row.mimeType, contentBase64: bytes.toString('base64'), sha256, ...(['capture_frame', 'preview_frame'].includes(operation) ? dimensions : {}), ...(row.controls === undefined ? {} : { controls: cameraControls(row.controls) }), ...(row.tuningHash === undefined ? {} : { tuningHash: assertHash(row.tuningHash) }), ...replayWitness, ...(row.capturedAt === undefined ? {} : { capturedAt: row.capturedAt }), ...(row.scene === undefined ? {} : { scene: text(row.scene, 120) }), ...(row.evidence === undefined ? {} : { evidence: jsonTree(row.evidence) }) };
 }
 
 /** Spawn a fixed argv, count but do not expose stdout/stderr, and kill its group on abort. */
