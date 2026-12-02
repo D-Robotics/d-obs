@@ -97,4 +97,23 @@ test('evaluateSmokeDiagnostics ignores expected 401/403 in unauthenticated mode 
   });
   assert.equal(localNoDb503.ok, true);
   assert.equal(localNoDb503.ignoredNoDb503s, 2);
+
+  const ssoActionGate403 = evaluateSmokeDiagnostics({
+    authenticated: true,
+    degradedNoDb: false,
+    targetOrigin: 'https://rdkstudio.d-robotics.cc',
+    exceptions: [],
+    consoleErrors: [],
+    logErrors: [
+      {
+        text: 'Failed to load resource: the server responded with a status of 403 ()',
+        url: 'https://rdkstudio.d-robotics.cc/dobs/api/ops/observability/actions',
+      },
+    ],
+    httpResponses: [
+      { url: 'https://rdkstudio.d-robotics.cc/dobs/api/ops/observability/actions', status: 403 },
+      { url: 'https://rdkstudio.d-robotics.cc/dobs/api/ops/observability/config', status: 200 },
+    ],
+  });
+  assert.equal(ssoActionGate403.ok, true, 'SSO-only /actions 403 under admin-token session is expected');
 });

@@ -183,6 +183,17 @@ export function evaluateSmokeDiagnostics(input: SmokeEvaluationInput): SmokeEval
       && typeof entry.url === 'string'
       && /\/favicon\.ico(?:\?|$)/i.test(entry.url);
     if (isFavicon404) continue;
+    // Action Loop (/api/ops/observability/actions) intentionally requires human SSO identity
+    // (dual-person approval boundary) and rejects static admin-token-only sessions with 403.
+    const isSsoOnlyActionLoopGate =
+      input.authenticated
+      && typeof entry.url === 'string'
+      && /\/api\/ops\/observability\/actions(?:\?|$)/i.test(entry.url)
+      && /\bstatus of 403\b/i.test(entry.text);
+    if (isSsoOnlyActionLoopGate) {
+      ignoredUnauthProbes += 1;
+      continue;
+    }
     const isExpectedDegradedAuthOrOptional =
       degradedNoDb
       && typeof entry.url === 'string'
