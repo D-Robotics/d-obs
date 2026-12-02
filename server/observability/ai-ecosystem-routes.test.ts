@@ -35,6 +35,7 @@ before(async () => {
 });
 
 after(async () => {
+  server.closeAllConnections?.();
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   if (previousToken === undefined) delete process.env.RDK_PUBLIC_OBSERVABILITY_API_TOKEN;
   else process.env.RDK_PUBLIC_OBSERVABILITY_API_TOKEN = previousToken;
@@ -232,36 +233,40 @@ test('accepts OTLP/HTTP protobuf and standard OTLP/gRPC traces and metrics', asy
   const grpcRuntime = await startAiEcosystemGrpcServer({ host: '127.0.0.1', port: 0 });
   const metadata = new Metadata();
   metadata.set('authorization', 'Bearer ecosystem-test-token');
-  const traceClient = new traceServiceClient(grpcRuntime.address, credentials.createInsecure());
-  const metricClient = new metricsServiceClient(grpcRuntime.address, credentials.createInsecure());
+  const loopbackChannelOptions = { 'grpc.enable_http_proxy': 0 };
+  const traceClient = new traceServiceClient(grpcRuntime.address, credentials.createInsecure(), loopbackChannelOptions);
+  const metricClient = new metricsServiceClient(grpcRuntime.address, credentials.createInsecure(), loopbackChannelOptions);
   const grpcCall = <T>(client: Client, request: Record<string, unknown>): Promise<T> => new Promise((resolve, reject) => {
     (client as unknown as { Export: (body: Record<string, unknown>, metadata: Metadata, callback: (error: Error | null, response: T) => void) => void })
       .Export(request, metadata, (error, response) => error ? reject(error) : resolve(response));
   });
-  const grpcTrace = await grpcCall<{ partialSuccess?: { rejectedSpans?: string } }>(traceClient, {
-    resourceSpans: [{
-      resource: { attributes: [{ key: 'service.name', value: { stringValue: 'grpc-agent' } }] },
-      scopeSpans: [{ spans: [{
-        traceId: Buffer.from('55555555555555555555555555555555', 'hex'),
-        spanId: Buffer.from('6666666666666666', 'hex'),
-        name: 'grpc generation',
-        startTimeUnixNano: String(Date.now() * 1_000_000),
-        endTimeUnixNano: String((Date.now() + 2) * 1_000_000),
-        attributes: [{ key: 'moss.run.id', value: { stringValue: `${runId}-grpc` } }],
-      }] }],
-    }],
-  });
-  assert.equal(grpcTrace.partialSuccess?.rejectedSpans, '0');
-  const grpcMetric = await grpcCall<{ partialSuccess?: { rejectedDataPoints?: string } }>(metricClient, {
-    resourceMetrics: [{ scopeMetrics: [{ metrics: [{
-      name: 'gen_ai.grpc.metric',
-      gauge: { dataPoints: [{ asDouble: 7.5, timeUnixNano: String(Date.now() * 1_000_000) }] },
-    }] }] }],
-  });
-  assert.equal(grpcMetric.partialSuccess?.rejectedDataPoints, '1');
-  traceClient.close();
-  metricClient.close();
-  grpcRuntime.server.forceShutdown();
+  try {
+    const grpcTrace = await grpcCall<{ partialSuccess?: { rejectedSpans?: string } }>(traceClient, {
+      resourceSpans: [{
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'grpc-agent' } }] },
+        scopeSpans: [{ spans: [{
+          traceId: Buffer.from('55555555555555555555555555555555', 'hex'),
+          spanId: Buffer.from('6666666666666666', 'hex'),
+          name: 'grpc generation',
+          startTimeUnixNano: String(Date.now() * 1_000_000),
+          endTimeUnixNano: String((Date.now() + 2) * 1_000_000),
+          attributes: [{ key: 'moss.run.id', value: { stringValue: `${runId}-grpc` } }],
+        }] }],
+      }],
+    });
+    assert.equal(grpcTrace.partialSuccess?.rejectedSpans, '0');
+    const grpcMetric = await grpcCall<{ partialSuccess?: { rejectedDataPoints?: string } }>(metricClient, {
+      resourceMetrics: [{ scopeMetrics: [{ metrics: [{
+        name: 'gen_ai.grpc.metric',
+        gauge: { dataPoints: [{ asDouble: 7.5, timeUnixNano: String(Date.now() * 1_000_000) }] },
+      }] }] }],
+    });
+    assert.equal(grpcMetric.partialSuccess?.rejectedDataPoints, '1');
+  } finally {
+    traceClient.close();
+    metricClient.close();
+    grpcRuntime.server.forceShutdown();
+  }
 
   const run = await createPublicObservabilityClient({ baseUrl, authorization: 'ecosystem-test-token' }).getRun(`${runId}-grpc`);
   assert.equal(run.service, 'grpc-agent');

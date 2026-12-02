@@ -275,6 +275,7 @@ test('主机网络层 Prometheus 安全采集器：TCP 队列溢出、异常出�
 
   const tcpMissing = await collectHostTcpSynFloodObservation(config, async () => null);
   assert.equal(tcpMissing.unhealthy, false);
+  assert.equal(tcpMissing.unknown, true);
 
   const egressCrit = await collectHostNetworkEgressObservation(config, async () => 45.67);
   assert.equal(egressCrit.unhealthy, true);
@@ -283,6 +284,28 @@ test('主机网络层 Prometheus 安全采集器：TCP 队列溢出、异常出�
 
   const egressHealthy = await collectHostNetworkEgressObservation(config, async () => 3.2);
   assert.equal(egressHealthy.unhealthy, false);
+
+  const egressMissing = await collectHostNetworkEgressObservation(config, async () => null);
+  assert.equal(egressMissing.unhealthy, false);
+  assert.equal(egressMissing.unknown, true);
+});
+
+test('SSH 安全分析：覆盖 keyboard-interactive/none 认证方式并标注高危', async () => {
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const config = cloneConfig();
+  const journal = [
+    '2026-11-30T11:58:00+0000 prod sshd[301]: Accepted keyboard-interactive for ops from 198.51.100.55 port 41000 ssh2',
+    '2026-11-30T11:59:00+0000 prod sshd[302]: Accepted none for guest from 198.51.100.56 port 41001 ssh2',
+  ].join('\n');
+  const observations = await collectSshSecurityObservations(config, {
+    nowMs: now,
+    readSshJournal: async () => journal,
+  });
+  const login = observations.find((obs) => obs.key === 'host-ssh-unexpected-login');
+  assert.equal(login?.unhealthy, true);
+  assert.equal(login?.severity, 'critical');
+  assert.match(login?.summary ?? '', /ops@198\.51\.100\.55（keyboard-interactive·高危）/);
+  assert.match(login?.summary ?? '', /guest@198\.51\.100\.56（none·高危）/);
 });
 
 test('LLM 短窗异常盗刷预警：定位高耗账号及占比，区分正常高峰、预警与严重阈值', () => {

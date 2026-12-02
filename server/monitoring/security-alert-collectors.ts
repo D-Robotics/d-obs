@@ -417,7 +417,7 @@ export async function collectNginxSecurityObservations(
     } else {
       const { stdout } = await execFileAsync('tail', ['-n', '10000', accessPath], {
         timeout: 8_000,
-        maxBuffer: 4_000_000,
+        maxBuffer: 16_000_000,
       });
       rawLog = String(stdout);
     }
@@ -584,7 +584,7 @@ export function analyzeSshAuthJournal(
 
     if (inLoginWindow) {
       const accepted =
-        /\bAccepted\s+(password|publickey|keyboard-interactive\/pam|gssapi-with-mic)\s+for\s+(\S+)\s+from\s+([0-9a-fA-F:.]+)/.exec(
+        /\bAccepted\s+(password|publickey|keyboard-interactive(?:\/[^\s]+)?|gssapi-with-mic|hostbased|none)\s+for\s+(\S+)\s+from\s+([0-9a-fA-F:.]+)/.exec(
           line,
         );
       if (accepted) {
@@ -706,7 +706,7 @@ async function readDefaultSshJournal(windowMinutes: number): Promise<string> {
   try {
     const { stdout } = await execFileAsync('journalctl', args, {
       timeout: 8_000,
-      maxBuffer: 2_000_000,
+      maxBuffer: 8_000_000,
     });
     return String(stdout);
   } catch (journalError) {
@@ -790,7 +790,7 @@ export async function collectSshSecurityObservations(
       .slice(0, 3)
       .map(
         (rec) =>
-          `${rec.user}@${rec.ip}（${rec.method}${rec.method === 'password' ? '·高危' : ''}）`,
+          `${rec.user}@${rec.ip}（${rec.method}${rec.method === 'password' || rec.method === 'none' || rec.method.startsWith('keyboard-interactive') ? '·高危' : ''}）`,
       )
       .join('、');
     const allowlistHint =
@@ -824,13 +824,11 @@ export async function collectHostTcpSynFloodObservation(
   if (!rule.enabled) return disabledObservation(config, key);
   const raw = await queryProm(HOST_TCP_SYN_FLOOD_PROMQL);
   if (raw == null || !Number.isFinite(raw)) {
-    return ruleObservation(config, {
+    return unknownObservation(
+      config,
       key,
-      title: '主机 TCP 连接队列溢出',
-      severity: 'warning',
-      unhealthy: false,
-      summary: 'node_exporter TCP 队列指标不可用（Prometheus 未配置或目标离线）',
-    });
+      'node_exporter TCP 队列指标不可用（Prometheus 未配置或目标离线）',
+    );
   }
   const count = Math.max(0, Math.round(raw));
   return ruleObservation(config, {
@@ -852,13 +850,11 @@ export async function collectHostNetworkEgressObservation(
   if (!rule.enabled) return disabledObservation(config, key);
   const raw = await queryProm(HOST_NETWORK_EGRESS_PROMQL);
   if (raw == null || !Number.isFinite(raw)) {
-    return ruleObservation(config, {
+    return unknownObservation(
+      config,
       key,
-      title: '主机异常出站带宽激增',
-      severity: 'warning',
-      unhealthy: false,
-      summary: 'node_exporter 网络吞吐指标不可用（Prometheus 未配置或目标离线）',
-    });
+      'node_exporter 网络吞吐指标不可用（Prometheus 未配置或目标离线）',
+    );
   }
   const mbps = Math.max(0, Math.round(raw * 100) / 100);
   return ruleObservation(config, {

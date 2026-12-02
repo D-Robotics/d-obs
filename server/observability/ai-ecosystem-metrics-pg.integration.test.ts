@@ -41,7 +41,7 @@ test('HTTP and gRPC acknowledge PG commits and return retryable errors on write 
     const app=express();app.use(express.json());app.use(createAiEcosystemRouter());
     const http=app.listen(0,'127.0.0.1');await new Promise(resolve=>http.once('listening',resolve));
     const grpc=await startAiEcosystemGrpcServer({host:'127.0.0.1',port:0});
-    const client=new metricsServiceClient(grpc.address,credentials.createInsecure());
+    const client=new metricsServiceClient(grpc.address,credentials.createInsecure(),{'grpc.enable_http_proxy':0});
     const metadata=new Metadata();metadata.set('authorization','Bearer durable-transport-token');
     const payload=(value,ts)=>({resourceMetrics:[{scopeMetrics:[{metrics:[{name:${literal(name)},gauge:{dataPoints:[{asDouble:value,timeUnixNano:String(BigInt(ts)*1000000n)}]}}]}]}]});
     const call=body=>new Promise(resolve=>client.Export(body,metadata,(error,response)=>resolve(error?{code:error.code}:{response})));
@@ -61,7 +61,7 @@ test('HTTP and gRPC acknowledge PG commits and return retryable errors on write 
     const failedWrites=await p.query('select count(*) from public.studio_observability_metric_samples m join public.studio_observability_metric_series s using(series_id) where s.metric=$1 and m.ts_ms in ($2,$3)',[${literal(name)},ts+2,ts+3]);
     await p.query('drop trigger '+trigger+' on public.studio_observability_metric_samples;drop function public.'+trigger+'()');
     console.log(JSON.stringify({precisionHttp:precisionHttp.status,precision:precisionRows.rows.map((row,index)=>({offset:Number(row.ts_ms)-ts,value:row.value})),goodHttp:goodHttp.status,goodHttpBody,httpValue:afterHttp.rows[0]?.value,goodGrpc,grpcValue:afterGrpc.rows[0]?.value,badHttp:badHttp.status,badHttpBody,badGrpc,failedWrites:Number(failedWrites.rows[0].count)}));
-    client.close();grpc.server.forceShutdown();await new Promise(resolve=>http.close(resolve));await p.end();
+    client.close();grpc.server.forceShutdown();http.closeAllConnections?.();await new Promise(resolve=>http.close(resolve));await p.end();
     await closeAiEcosystemMetricStoreForTest();process.exit(0);
   `);
   assert.equal(result.precisionHttp,200);
