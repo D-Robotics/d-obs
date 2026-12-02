@@ -28,6 +28,18 @@ set -euo pipefail
 DB_URL="${RDK_CHAT_CREDITS_DB_URL:-}"
 [ -n "$DB_URL" ] || { echo "[db-backup] 缺少 RDK_CHAT_CREDITS_DB_URL" >&2; exit 2; }
 
+# Node pg 驱动使用的 uselibpqcompat 等非 libpq 查询参数会导致 pg_dump 报错；剥离后保留其余参数。
+sanitize_libpq_url() {
+  python3 - "$1" <<'PY'
+import sys
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+u = urlsplit(sys.argv[1])
+qs = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k.lower() != 'uselibpqcompat']
+print(urlunsplit((u.scheme, u.netloc, u.path, urlencode(qs), u.fragment)))
+PY
+}
+LIBPQ_DB_URL="$(sanitize_libpq_url "$DB_URL")"
+
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/d-obs}"
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 OFFSITE="${BACKUP_OFFSITE_DEST:-}"
@@ -35,15 +47,28 @@ OFFSITE_SSH="${BACKUP_OFFSITE_SSH:-}"
 OFFSITE_SSH_KEY="${BACKUP_OFFSITE_SSH_KEY:-}"
 OFFSITE_DIR="${BACKUP_OFFSITE_DIR:-}"
 OFFSITE_KEEP_DAYS="${BACKUP_OFFSITE_KEEP_DAYS:-3}"
+OFFSITE_REQUIRED="${BACKUP_OFFSITE_REQUIRED:-0}"
 PG_DOCKER="${PG_DOCKER:-}"
 DOCKER_MODE=0
 
+PGDUMP="pg_dump"; PGRESTORE="pg_restore"
 if [ -n "${PGDUMP_BIN:-}" ]; then
-  PGDUMP="$PGDUMP_BIN"; PGRESTORE="$PGRESTORE_BIN"
-elif [ -n "$PG_DOCKER" ]; then
+  PGDUMP="$PGDUMP_BIN"; PGRESTORE="${PGRESTORE_BIN:-pg_restore}"
+elif [ -n "$PG_DOCKER" ] && docker inspect -f '{{.State.Running}}' "$PG_DOCKER" 2>/dev/null | grep -qx 'true'; then
   DOCKER_MODE=1
-else
+elif command -v pg_dump >/dev/null 2>&1 && command -v pg_restore >/dev/null 2>&1; then
   PGDUMP="pg_dump"; PGRESTORE="pg_restore"
+else
+  # 兜底：若旧 PG_DOCKER 已迁移到云 RDS，尝试复用本机运行中的 postgres 工具容器
+  FALLBACK_PG="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -i postgres | head -n 1 || true)"
+  if [ -n "$FALLBACK_PG" ] && docker exec "$FALLBACK_PG" which pg_dump >/dev/null 2>&1; then
+    PG_DOCKER="$FALLBACK_PG"
+    DOCKER_MODE=1
+    echo "[db-backup] 提示：使用运行中容器 ${PG_DOCKER} 内的 pg_dump 执行备份"
+  else
+    echo "[db-backup] 未找到可用的 pg_dump（宿主机或运行中容器）" >&2
+    exit 2
+  fi
 fi
 
 # run_pg <tool> [args...]：宿主机二进制，或 docker exec 进 PG 容器。
@@ -58,7 +83,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$BACKUP_DIR/d-obs-db-$STAMP.dump"
 
 echo "[db-backup] 开始备份（custom 格式经 stdout 落盘，容器/宿主机均适用）"
-run_pg pg_dump --format=custom "$DB_URL" > "$OUT"
+run_pg "$PGDUMP" --format=custom "$LIBPQ_DB_URL" > "$OUT"
 
 SIZE="$(wc -c < "$OUT" | tr -d ' ')"
 [ "$SIZE" -gt 1024 ] || { echo "[db-backup] 备份过小（${SIZE}B），疑似失败，保留现场退出" >&2; exit 1; }
@@ -79,17 +104,26 @@ printf '%s  %s\n' "$HASH" "$(basename "$OUT")" > "$OUT.sha256"
 echo "[db-backup] 完成：$OUT（$(du -h "$OUT" | cut -f1)，sha256 ${HASH:0:12}…）"
 
 if [ -n "$OFFSITE" ]; then
-  SSH_OPTS=()
-  [ -n "$OFFSITE_SSH_KEY" ] && SSH_OPTS=(-i "$OFFSITE_SSH_KEY")
-  echo "[db-backup] 异地推送 -> $OFFSITE"
-  rsync -a --checksum "${SSH_OPTS[@]}" "$OUT" "$OUT.sha256" "$OFFSITE/"
-  # 异地保留期：远端同样只清本脚本的命名前缀，防异地盘被时序备份塞满。
-  if [ -n "$OFFSITE_SSH" ] && [ -n "$OFFSITE_DIR" ]; then
-    PRUNED_OFF="$(ssh "${SSH_OPTS[@]}" "$OFFSITE_SSH" \
-      "find '$OFFSITE_DIR' -maxdepth 1 -name 'd-obs-db-*.dump*' -mtime +$OFFSITE_KEEP_DAYS -print -delete" | wc -l | tr -d ' ')"
-    echo "[db-backup] 异地保留 ${OFFSITE_KEEP_DAYS} 天；本轮清理 ${PRUNED_OFF} 个文件"
+  if [ -n "$OFFSITE_SSH_KEY" ] && [ ! -r "$OFFSITE_SSH_KEY" ]; then
+    echo "[db-backup] 警告：异地私钥 ${OFFSITE_SSH_KEY} 不存在或不可读，跳过异地推送（本地备份已通过完整性校验）" >&2
+    if [ "$OFFSITE_REQUIRED" = "1" ]; then exit 1; fi
+  else
+    SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10"
+    SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
+    if [ -n "$OFFSITE_SSH_KEY" ]; then
+      SSH_CMD="$SSH_CMD -i $OFFSITE_SSH_KEY"
+      SSH_OPTS+=(-i "$OFFSITE_SSH_KEY")
+    fi
+    echo "[db-backup] 异地推送 -> $OFFSITE"
+    rsync -a --checksum -e "$SSH_CMD" "$OUT" "$OUT.sha256" "$OFFSITE/"
+    # 异地保留期：远端同样只清本脚本的命名前缀，防异地盘被时序备份塞满。
+    if [ -n "$OFFSITE_SSH" ] && [ -n "$OFFSITE_DIR" ]; then
+      PRUNED_OFF="$(ssh "${SSH_OPTS[@]}" "$OFFSITE_SSH" \
+        "find '$OFFSITE_DIR' -maxdepth 1 -name 'd-obs-db-*.dump*' -mtime +$OFFSITE_KEEP_DAYS -print -delete" | wc -l | tr -d ' ')"
+      echo "[db-backup] 异地保留 ${OFFSITE_KEEP_DAYS} 天；本轮清理 ${PRUNED_OFF} 个文件"
+    fi
+    echo "[db-backup] 异地完成"
   fi
-  echo "[db-backup] 异地完成"
 fi
 
 # 保留期：只清理本脚本产物，别的东西（手动拷贝、别的工具的文件）不动。
