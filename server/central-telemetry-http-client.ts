@@ -22,7 +22,7 @@
  *    central-http-client.ts 同款踩坑）。
  */
 import { Agent as UndiciAgent } from 'undici';
-import type { ClientErrorTelemetryEvent } from '../shared/client-error-telemetry.js';
+import { isClientTelemetryBatchAcknowledged, type ClientErrorTelemetryEvent } from '../shared/client-error-telemetry.js';
 import type { StudioTraceBatch } from '../shared/studio-observability.js';
 import type { ConversationTurnCentralRow } from './central-telemetry-store.js';
 import type { AgentRunRecordCentralRow } from './central-run-telemetry-store.js';
@@ -126,6 +126,12 @@ async function postJsonResult(
         // undici 与全局 fetch 的 dispatcher 类型 skew(见 central-http-client.ts 注释),经 unknown 中转。
       } as unknown as RequestInit & { dispatcher: UndiciAgent });
       if (r.ok) {
+        if (path === '/api/telemetry/client-errors') {
+          const receipt = await r.json().catch(() => null);
+          const events = (payload as { events?: unknown }).events;
+          const ok = isClientTelemetryBatchAcknowledged(receipt, Array.isArray(events) ? events.length : 0);
+          return { ok, authExpired: false, retryable: !ok, status: r.status };
+        }
         return { ok: true, authExpired: false, retryable: false, status: r.status };
       }
       // 认证/参数错误重试没有意义；503/429/5xx 可能是短暂中心抖动。
@@ -343,7 +349,10 @@ export async function reportClientErrorsToCentralResult(
         reason: 'auth_expired',
       };
     }
-    const result = await postJsonResult(pf.base, sid, '/api/telemetry/client-errors', { events });
+    const result = await postJsonResult(pf.base, sid, '/api/telemetry/client-errors', {
+      events,
+      expectedAccountScope: ssoUserId,
+    });
     if (result.authExpired) {
       await invalidateCentralSessionBestEffort(pf.ssoUserId);
     }

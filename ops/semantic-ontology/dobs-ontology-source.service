@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh the isolated Auto Ontology gateway audit projection
+After=d-obs.service docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/dobs-auto-ontology
+ExecStart=/usr/bin/python3 /opt/dobs-auto-ontology/seed-gateway.py
+TimeoutStartSec=45s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+StateDirectory=dobs-auto-ontology
+StateDirectoryMode=0700

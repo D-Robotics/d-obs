@@ -7,7 +7,11 @@ export const CLIENT_ERROR_SOURCES = [
   'console_error',
   'react_boundary',
   'api_error',
+  'operation_log',
+  'ipc_failure',
+  'console_warning',
   'agent_stream',
+  'flasher',
   'electron_main',
   'electron_renderer_gone',
   'electron_child_gone',
@@ -21,7 +25,7 @@ export type ClientErrorEnvironment = (typeof CLIENT_ERROR_ENVIRONMENTS)[number];
 
 /**
  * 这些 API 失败描述的是 Studio/设备当前状态，不是客户端代码缺陷。
- * 客户端不应入队，服务端也不得持久化；设备状态应由设备在线态与专用诊断链路表达。
+ * 这些事件仍应采集，按操作观测记录；此列表只控制软件缺陷分类，不控制采集。
  */
 export const CLIENT_ERROR_NON_ACTIONABLE_API_CODES = [
   'studio_backend_warming',
@@ -53,8 +57,19 @@ export interface ClientErrorTelemetryEvent {
   code?: string;
   fatal?: boolean;
   occurrences?: number;
+  /** Stable retry identity; optional for older clients. */
+  eventId?: string;
+  level?: 'info' | 'warning' | 'error';
 }
 
 export interface ClientErrorTelemetryBatch {
   events: ClientErrorTelemetryEvent[];
+}
+
+/** A 2xx/deferred response is not a durable acknowledgement of this batch. */
+export function isClientTelemetryBatchAcknowledged(receipt: unknown, expected: number): boolean {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || expected < 1) return false;
+  const raw = receipt as Record<string, unknown>;
+  return raw.ok === true && raw.deferred !== true && typeof raw.accepted === 'number'
+    && Number.isInteger(raw.accepted) && raw.accepted >= expected;
 }

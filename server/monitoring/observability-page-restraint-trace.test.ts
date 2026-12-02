@@ -108,9 +108,9 @@ function harness(initial = fixture()) {
     walk, text, visibleText, settle, setDetail: (detail: typeof initial) => { nextDetail = detail; } };
 }
 
-const factLabels = ['运行结果', '开始时间', '完成时间', '总耗时', '首字延迟', '重试 / 工具', '运行环境', '生产方'];
+const factLabels = ['开始时间', '完成时间', '首字延迟', '重试 / 工具', '运行环境', '生产方'];
 
-test('actual Trace + RESTRAINT keeps primary dialogue readable and folds all eight original Run facts', async () => {
+test('actual Trace keeps the result and duration visible and folds the supporting Run facts', async () => {
   const detail = fixture();
   const h = harness(detail); h.hooks.render(); h.hooks.open(detail.run); await h.settle();
   assert.match(h.visibleText(), /收敛测试的用户问题/);
@@ -119,12 +119,15 @@ test('actual Trace + RESTRAINT keeps primary dialogue readable and folds all eig
   assert.equal(h.visibleText().split('收敛测试的助手回答').length - 1, 1);
   const metrics = h.metrics();
   assert.equal(metrics.tagName, 'DETAILS'); assert.equal(metrics.open, false);
-  assert.match(h.visibleText(metrics), /运行指标\n成功 · 1\.3 s · 2 次工具/);
+  assert.match(h.visibleText(metrics), /运行指标\n2 次工具/);
+  const summary = h.walk(h.byId('nativeTraceDetail')).find((node) => node.className === 'trace-run-summary');
+  assert.match(h.visibleText(summary), /成功\n总耗时 1\.3 s/);
+  assert.doesNotMatch(h.visibleText(metrics), /成功|总耗时/);
   assert.doesNotMatch(h.visibleText(h.byId('nativeTraceDetail')), /开始时间|完成时间|首字延迟|重试 \/ 工具|Studio 1\.4\.4/);
   const original = h.make(); h.baseFacts(original, detail);
   const originalFacts = h.walk(original).filter((node) => node.className === 'trace-detail-fact');
   const wrappedFacts = h.walk(metrics).filter((node) => node.className === 'trace-detail-fact');
-  assert.equal(originalFacts.length, 8); assert.equal(wrappedFacts.length, 8);
+  assert.equal(originalFacts.length, 6); assert.equal(wrappedFacts.length, 6);
   assert.deepEqual(wrappedFacts.map((node) => h.text(node)), originalFacts.map((node) => h.text(node)), 'the wrapper must render the original complete values');
   metrics.open = true;
   factLabels.forEach((label) => assert.match(h.visibleText(metrics), new RegExp(label.replace('/', '\\/'))));
@@ -132,11 +135,12 @@ test('actual Trace + RESTRAINT keeps primary dialogue readable and folds all eig
 });
 
 for (const [outcome, expected] of [['error', '失败'], ['unknown', 'unknown'], [null, '状态待确认']] as const) {
-  test(`closed Run metrics summary explicitly retains outcome ${String(outcome)}`, async () => {
+  test(`Run detail summary explicitly retains outcome ${String(outcome)}`, async () => {
     const detail = fixture(outcome); const h = harness(detail); h.hooks.render(); h.hooks.open(detail.run); await h.settle();
     const metrics = h.metrics(); assert.equal(metrics.open, false);
-    assert.match(h.visibleText(metrics), new RegExp(expected));
-    assert.doesNotMatch(h.visibleText(metrics), /成功|健康|正常/);
+    const summary = h.walk(h.byId('nativeTraceDetail')).find((node) => node.className === 'trace-run-summary');
+    assert.match(h.visibleText(summary), new RegExp(expected));
+    assert.doesNotMatch(h.visibleText(summary), /成功|健康|正常/);
     assert.match(h.visibleText(), /收敛测试的用户问题|收敛测试的助手回答/);
   });
 }
@@ -153,11 +157,12 @@ test('actual native detail refresh restores the stable Run metrics disclosure an
   assert.notEqual(after, before, 'a new backend snapshot rebuilds the detail body');
   assert.equal(after.dataset.traceDisclosureKey, 'detail:run-facts'); assert.equal(after.open, true);
   assert.equal(h.document.activeElement, after.children[0]);
-  assert.match(h.visibleText(after), /失败 · 3\.2 s · 2 次工具/);
+  const summary = () => h.walk(h.byId('nativeTraceDetail')).find((node) => node.className === 'trace-run-summary');
+  assert.match(h.visibleText(summary()), /失败\n总耗时 3\.2 s/);
   factLabels.forEach((label) => assert.ok(h.visibleText(after).includes(label)));
   after.open = false; h.setDetail(fixture('unknown', 4200)); h.hooks.retry(); await h.settle();
   assert.equal(h.metrics().open, false, 'the same native key also restores the user\'s collapsed choice');
-  assert.match(h.visibleText(h.metrics()), /unknown · 4\.2 s/);
+  assert.match(h.visibleText(summary()), /unknown\n总耗时 4\.2 s/);
   assert.doesNotMatch(h.visibleText(h.metrics()), /开始时间|完成时间/);
 });
 

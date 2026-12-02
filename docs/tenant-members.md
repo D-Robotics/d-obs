@@ -182,8 +182,13 @@ RDK_SSO_RELAY_BASE_URL=http://127.0.0.1:18090
 # RDK_FLYWHEEL_ADMIN_USER_IDS=<sso_user_id>
 ```
 
-> `RDK_FLYWHEEL_ADMIN_USER_IDS` 不配时，**任何纯 SSO 账号都不是管理员**：
-> 行动环（证据化行动/审批/自愈）会对所有人返回 403，界面只显示「当前账号没有
-> 运营配置权限」。要用 SSO 账号操作行动环，必须配这个白名单。
+独立 d-obs 服务可用 `RDK_OBSERVABILITY_OPERATOR_TENANT=studio` 让该活跃租户的
+SSO 成员使用平台运营权限。服务器按每次请求的会话和成员关系验证，现有 SSO
+管理员白名单继续有效。行动审批和资源所有权沿用各模块的规则。
+
+启用后，SSO 运营账号的编辑请求在执行前写入配置审计，响应结束后追加状态。
+两条记录使用相同的审计 ID，可从响应头 `X-RDK-Ops-Audit-Id` 核对。
+在「总览 → 检查与历史记录 → 配置审计」可查看账号、时间、目标和结果，
+也可在「平台配置 → 账号行为」按 SSO 账号查历史。
 
 改完 `systemctl restart d-obs`。

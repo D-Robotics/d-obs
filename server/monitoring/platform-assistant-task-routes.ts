@@ -15,6 +15,14 @@ import { runPlatformAssistant, validatePlatformAssistantInput, platformAssistant
   type PlatformAssistantInput, type PlatformAssistantDeps, type PlatformAssistantResult, type PlatformAssistantOperationResult } from '../observability/platform-assistant.js';
 import { loadPluginAssistantContext } from './plugin-assistant-context.js';
 import { platformAssistantExperience } from './platform-assistant-experience.js';
+import {
+  buildEvolvedAssistantContext,
+  buildEvolvedOperationFailureHint,
+  recordAssistantEvolutionOutcome,
+  resolveAssistantEvolutionOwner,
+  type AssistantEvolutionAttribution,
+} from './assistant-evolution-runtime.js';
+import type { AssistantEvolutionService } from '../evolution/assistant-evolution-store.js';
 
 const API = '/api/ops/observability/assistant';
 let configured: PlatformAssistantTaskService | undefined;
@@ -35,6 +43,7 @@ export function platformAssistantTaskScope(req: Request): string {
 
 export type PlatformAssistantTaskRouteOptions = {
   getTasks?: () => PlatformAssistantTaskService;
+  getEvolution?: () => AssistantEvolutionService;
   /** Trusted composition/test dependencies; callers cannot supply these through HTTP. */
   complete?: PlatformAssistantDeps['complete']; enabled?: () => boolean;
   claimMutation?: typeof claimPlatformMutation;
@@ -59,23 +68,43 @@ export function registerPlatformAssistantTaskRoutes(router: Router, requireAcces
       return { ...task, response: { ...task.response, proposal: { ...task.response.proposal, expiresAt: 0 } } };
     }
   };
-  const dependencies = async (req: Request, res: Response, task?: PlatformAssistantTaskDetail): Promise<PlatformAssistantDeps> => {
+  const dependencies = async (req: Request, res: Response, task?: PlatformAssistantTaskDetail, message?: string): Promise<{ deps: PlatformAssistantDeps; evolutionOwner: string | null; attribution?: AssistantEvolutionAttribution }> => {
     const target = !options.complete && copilotModelEnabled() ? await resolvePlatformAssistantChatTarget() : null;
     const readOnly = req.header('x-rdk-ops-read-only') === '1';
+    const evolutionService = options.getEvolution?.();
+    const useEvolution = Boolean(evolutionService) || (!req.opsTenantAccess && !options.complete);
+    const evolutionOwner = useEvolution ? resolveAssistantEvolutionOwner(req) : null;
+    const evolved = evolutionOwner
+      ? await buildEvolvedAssistantContext(evolutionOwner, { message: message ?? task?.goal, context: task?.context }, { service: evolutionService })
+      : null;
     return {
-      blockedMutationDigests: task ? await service().getMutationDigests(platformAssistantTaskScope(req), task.id) : [],
-      businessContext: [
-        ...(task ? await platformAssistantExperience(service(), platformAssistantTaskScope(req), task.context, task.id) : []),
-        ...(!req.opsTenantAccess && !options.complete ? await loadPluginAssistantContext(sessionOwner(req)) : []),
-      ],
-      operations: visiblePlatformOperations(router, req).filter((item) => !readOnly || !item.mutating),
-      enabled: options.enabled ?? (() => Boolean(target)),
-      complete: options.complete ?? ((messages) => {
-        if (!target) throw new Error('platform_assistant_model_unavailable');
-        return callGatewayChat(target, messages, 35_000, { maxTokens: 4_096 });
-      }),
-      proposeMutation: (operation, args) => proposePlatformMutation(req, operation, args),
-      execute: (id, args) => executePlatformOperation(router, req, res, id, args),
+      evolutionOwner,
+      attribution: evolved?.attribution,
+      deps: {
+        blockedMutationDigests: task ? await service().getMutationDigests(platformAssistantTaskScope(req), task.id) : [],
+        businessContext: [
+          ...(evolved?.fragments ?? []),
+          ...(task ? await platformAssistantExperience(service(), platformAssistantTaskScope(req), task.context, task.id) : []),
+          ...(!req.opsTenantAccess && !options.complete ? await loadPluginAssistantContext(sessionOwner(req)) : []),
+        ],
+        operations: visiblePlatformOperations(router, req).filter((item) => !readOnly || !item.mutating),
+        enabled: options.enabled ?? (() => Boolean(target)),
+        complete: options.complete ?? ((messages) => {
+          if (!target) throw new Error('platform_assistant_model_unavailable');
+          return callGatewayChat(target, messages, 35_000, { maxTokens: 4_096, retryTransient: true });
+        }),
+        proposeMutation: (operation, args) => proposePlatformMutation(req, operation, args),
+        execute: (id, args) => executePlatformOperation(router, req, res, id, args),
+        ...(evolutionOwner
+          ? {
+              onOperationFailure: (failureInfo) =>
+                buildEvolvedOperationFailureHint(evolutionOwner, failureInfo, {
+                  service: evolutionService,
+                  skipRsiFallback: Boolean(options.complete && !evolutionService),
+                }),
+            }
+          : {}),
+      },
     };
   };
   const enter = (req: Request, res: Response): string | undefined => {
@@ -113,6 +142,14 @@ export function registerPlatformAssistantTaskRoutes(router: Router, requireAcces
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !['rating', 'expectedRevision'].includes(key))
         || !['helpful', 'not_helpful'].includes(body.rating) || !Number.isSafeInteger(body.expectedRevision)) throw new Error('platform_assistant_invalid_feedback');
       const task = await service().feedback(platformAssistantTaskScope(req), String(req.params.taskId), body.expectedRevision, body.rating);
+      const evolutionService = options.getEvolution?.();
+      if (evolutionService || (!req.opsTenantAccess && !options.complete)) {
+        await recordAssistantEvolutionOutcome(
+          resolveAssistantEvolutionOwner(req),
+          { taskId: task.id, feedback: body.rating },
+          { service: evolutionService },
+        );
+      }
       res.json({ ok: true, task: await publicTask(req, task) });
     } catch (error) { failure(res, error); }
   });
@@ -135,8 +172,16 @@ export function registerPlatformAssistantTaskRoutes(router: Router, requireAcces
         input.history = task.history;
       }
       const history = [...task.history, { role: 'user' as const, content: input.message }].slice(-11);
-      const response = await runPlatformAssistant(input, await dependencies(req, res, task));
+      const runtime = await dependencies(req, res, task, input.message);
+      const response = await runPlatformAssistant(input, runtime.deps);
       task = await finish(scope, task, response, history);
+      if (runtime.evolutionOwner && task.status !== 'running') {
+        await recordAssistantEvolutionOutcome(
+          runtime.evolutionOwner,
+          { taskId: task.id, attribution: runtime.attribution, status: task.status },
+          { service: options.getEvolution?.() },
+        );
+      }
       res.json({ ok: true, ...response, task: await publicTask(req, task) });
     } catch (error) { await recordFailure(scope, task); failure(res, error); }
     finally { active.delete(scope); }
@@ -163,13 +208,20 @@ export function registerPlatformAssistantTaskRoutes(router: Router, requireAcces
       let response: PlatformAssistantResult;
       if (!receipt.ok || unknown) response = { reply: '变更结果未确认或未完成，已停止后续操作。请先查询当前状态，避免重复提交。', operations: receipts };
       else {
-        const deps = await dependencies(req, res, task);
         const latestRequest = [...task.history].reverse().find((item) => item.role === 'user')?.content ?? task.goal;
+        const runtime = await dependencies(req, res, task, latestRequest);
         response = await runPlatformAssistant({ message: latestRequest, history: task.history.slice(-12), context: task.context }, {
-          ...deps, continuation: { receipt, args: authorization.args, readback: platformAssistantReadback(operation, authorization.args, receipt, catalog) },
+          ...runtime.deps, continuation: { receipt, args: authorization.args, readback: platformAssistantReadback(operation, authorization.args, receipt, catalog) },
         });
       }
       task = await finish(scope, task, response);
+      if ((options.getEvolution || (!req.opsTenantAccess && !options.complete)) && task.status !== 'running') {
+        await recordAssistantEvolutionOutcome(
+          resolveAssistantEvolutionOwner(req),
+          { taskId: task.id, status: task.status },
+          { service: options.getEvolution?.() },
+        );
+      }
       res.json({ ok: true, ...response, task: await publicTask(req, task) });
     } catch (error) { await recordFailure(scope, task, receipts); failure(res, error); }
     finally { active.delete(scope); }

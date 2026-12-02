@@ -64,6 +64,111 @@ async function dark() {
 }
 const ledger = () => path.join(dir, 'calibration', hash('sso:alice'), experiment.id, 'ledger.json');
 
+test('optional ISPStudio unavailable is explicit and cannot accept client paths or fall back', async () => {
+  await stop(); await start({ ispstudioRoot: '/missing/ispstudio' });
+  const engines = (await json(await get('/engines'))).engines;
+  assert.equal(engines.find((row: any) => row.id === 'ispstudio').available, false);
+  assert.equal((await get('/engines', 'bob')).status, 404);
+  assert.equal((await post('/tasks', { ...await dark(), engine: 'ispstudio' })).status, 503);
+  assert.equal((await post('/tasks', { ...await dark(), engine: 'ispstudio', ispstudioRoot: '/client/path' })).status, 400);
+  assert.equal((await calibration.listTasks('sso:alice', experiment.id)).length, 0);
+});
+
+test('pinned isp-calibration-tool LSC computes an owned flat and preserves the exact source in MCP and export', { skip: !process.env.VISION_ISPCAL_TEST_REPOSITORY }, async () => {
+  await stop(); await start({ ispcalRepository: process.env.VISION_ISPCAL_TEST_REPOSITORY, pythonExecutable: process.env.VISION_ISPSTUDIO_TEST_PYTHON });
+  const engines = value(await tool('vision_calibration_engines', { experimentId: experiment.id })).engines;
+  const upstream = engines.find((row: any) => row.id === 'ispcal-lsc');
+  assert.equal(upstream.available, true);
+  assert.deepEqual(upstream.operations, ['lsc']);
+  assert.equal(upstream.sourceCommit, '889d1a02e8a4eaca16b4df44cc54b24ab7a100f0');
+  assert.equal((await post('/tasks', { ...await dark(), engine: 'ispcal-lsc' })).status, 400);
+  const size = 160;
+  const samples = [];
+  for (const jitter of [-1, 0, 1]) {
+    samples.push(await raw(mosaic((channel, x, y) => BLACK[channel] + 800 - ((x - 80) ** 2 + (y - 80) ** 2) * 0.014 + jitter, size, size), meta(size, size)));
+  }
+  const options = { grid: { rows: 9, cols: 9 }, blackLevels: BLACK };
+  const inputs = samples.map(sample => ({ sampleId: sample.id, capture: conditions('neutral_uniform_flat_field', {
+    illuminantId: 'D65-fixture', illuminationUniformity: { method: 'independent_meter_grid', luxSamples: [100, 101, 100, 100, 101] },
+  }) }));
+  const task = value(await tool('vision_calibration_task_create', { experimentId: experiment.id, operation: 'lsc', engine: 'ispcal-lsc', inputs, options })).task;
+  assert.equal(task.engineSourceSha256, upstream.sourceSha256);
+  assert.equal((await get('/tasks/' + task.id, 'bob')).status, 404);
+  const completed = value(await tool('vision_calibration_task_run', { experimentId: experiment.id, taskId: task.id })).task;
+  assert.equal(completed.status, 'completed', JSON.stringify(completed));
+  const result = (await json(await get('/tasks/' + task.id + '/result'))).result;
+  assert.equal(result.executor, 'cpu-offline-ispcal-lsc');
+  assert.equal(result.algorithm.sourceSha256, upstream.sourceSha256);
+  assert.equal(result.algorithm.sourceCommit, upstream.sourceCommit);
+  assert.equal(result.parameters.values.R[4][4], 1);
+  assert.ok(result.parameters.values.R[0][0] > 1.1);
+  assert.deepEqual(Object.keys(result.parameters.values).sort(), Object.keys(BLACK).sort());
+  assert.equal(result.hardwareVerification, 'unverified');
+  const plan = value(await tool('vision_calibration_apply_plan', { experimentId: experiment.id, taskId: task.id })).plan;
+  assert.equal(plan.lineage.algorithm.sourceCommit, upstream.sourceCommit);
+  assert.equal(plan.writesDevice, false);
+  const entries = await calibration.exportEntries('sso:alice', experiment.id);
+  assert.ok(entries.find(row => row.name.endsWith(task.id + '/result.json')));
+});
+
+test('actual ISPStudio BLC runs through REST/MCP with persisted engine source identity, export and SDK apply lineage', { skip: !process.env.VISION_ISPSTUDIO_TEST_ROOT }, async () => {
+  await stop(); await start({ ispstudioRoot: process.env.VISION_ISPSTUDIO_TEST_ROOT, pythonExecutable: process.env.VISION_ISPSTUDIO_TEST_PYTHON });
+  const engines = value(await tool('vision_calibration_engines', { experimentId: experiment.id })).engines;
+  const source = engines.find((row: any) => row.id === 'ispstudio'); assert.equal(source.available, true); assert.match(source.sourceSha256, /^[a-f0-9]{64}$/);
+  const input = await dark();
+  const task = value(await tool('vision_calibration_task_create', { experimentId: experiment.id, ...input, engine: 'ispstudio' })).task;
+  assert.equal(task.engineSourceSha256, source.sourceSha256);
+  const completed = value(await tool('vision_calibration_task_run', { experimentId: experiment.id, taskId: task.id })).task;
+  assert.equal(completed.execution.executor, 'cpu-offline-ispstudio');
+  const result = (await json(await get('/tasks/' + task.id + '/result'))).result;
+  assert.deepEqual(result.parameters.values, BLACK); assert.equal(result.algorithm.sourceSha256, source.sourceSha256);
+  const plan = value(await tool('vision_calibration_apply_plan', { experimentId: experiment.id, taskId: task.id })).plan;
+  assert.equal(plan.lineage.algorithm.sourceSha256, source.sourceSha256); assert.equal(plan.writesDevice, false);
+  const entries = await calibration.exportEntries('sso:alice', experiment.id);
+  assert.deepEqual(JSON.parse(entries.find(entry => entry.name.endsWith('/result.json'))!.data.toString()), result);
+  const corrupt = JSON.parse(await readFile(ledger(), 'utf8')); corrupt.tasks[0].engineSourceSha256 = '0'.repeat(64);
+  await writeFile(ledger(), JSON.stringify(corrupt));
+  assert.equal((await get('/tasks/' + task.id + '/result')).status, 502);
+});
+
+test('actual ISPStudio LSC CCM and gray-card WB execute through the owned platform job and MCP result paths', { skip: !process.env.VISION_ISPSTUDIO_TEST_ROOT }, async () => {
+  await stop(); await start({ ispstudioRoot: process.env.VISION_ISPSTUDIO_TEST_ROOT, pythonExecutable: process.env.VISION_ISPSTUDIO_TEST_PYTHON });
+  const run = async (input: Record<string, unknown>) => {
+    const task = (await json(await post('/tasks', { ...input, engine: 'ispstudio' }), 201)).task;
+    await json(await post('/tasks/' + task.id + '/run', {}));
+    const payload = value(await tool('vision_calibration_task_result', { experimentId: experiment.id, taskId: task.id }));
+    const result = (await json(await get('/tasks/' + task.id + '/result'))).result;
+    assert.equal(payload.result.outputSha256, result.outputSha256);
+    if (payload.projection) assert.equal(payload.result.parameters.valuesRef.sha256, hash(JSON.stringify(result.parameters.values)));
+    else assert.deepEqual(payload.result, result);
+    assert.equal(result.executor, 'cpu-offline-ispstudio'); assert.equal(result.hardwareVerification, 'unverified'); assert.equal(result.qualityVerification, 'unverified');
+    assert.equal(result.algorithm.sourceSha256, task.engineSourceSha256); return result;
+  };
+  const flatInputs = [];
+  for (let i = 0; i < 3; i++) {
+    const sample = await raw(mosaic((ch, x, y) => BLACK[ch] + 1200 / (1 + .25 * ((x / 127 - .5) ** 2 + (y / 127 - .5) ** 2)), 128, 128), meta(128, 128));
+    flatInputs.push({ sampleId: sample.id, capture: conditions('neutral_uniform_flat_field', { illuminantId: 'fixture-flat', illuminationUniformity: { method: 'independent_meter_grid', luxSamples: [100, 100, 100, 100, 100] } }) });
+  }
+  const lsc = await run({ operation: 'lsc', inputs: flatInputs, options: { blackLevels: BLACK, grid: { rows: 6, cols: 8 } } });
+  assert.equal(lsc.parameters.values.R.length, 6); assert.equal(lsc.parameters.values.R[0].length, 8); assert.equal(lsc.parameters.grid.xCentersNormalized[0], 0);
+  const wbInputs = [];
+  for (const [light, temp] of [['fixture-D65', 6500], ['fixture-A', 2856]] as const) for (let i = 0; i < 3; i++) {
+    const sample = await raw(mosaic((ch) => BLACK[ch] + ({ R: 400, Gr: 600, Gb: 600, B: 300 })[ch], 64, 64), meta(64, 64));
+    wbInputs.push({ sampleId: sample.id, capture: conditions('neutral_gray_card', { illuminantId: light, colorTemperatureK: temp, roi: { x: 8, y: 8, width: 32, height: 32 } }) });
+  }
+  const wb = await run({ operation: 'awb', inputs: wbInputs, options: { blackLevels: BLACK } });
+  assert.equal(wb.parameters.values.length, 2); assert.equal(wb.parameters.values[0].redGain, 1.5); assert.equal(wb.parameters.values[1].blueGain, 2);
+  const matrix = [[1.04, -.02, -.02], [-.01, 1.03, -.02], [-.02, -.01, 1.03]];
+  let seed = 47; const random = () => { seed = (1664525 * seed + 1013904223) >>> 0; return .1 + .55 * seed / 2 ** 32; };
+  const chart = await raw(mosaic(BLACK, 128, 32), meta(128, 32));
+  const measurement = { target: 'recorded_color_chart', measurementSpace: 'camera-linear-rgb', preprocessing: 'synthetic-fixed-wb-exposure', referenceEncoding: 'linear-srgb', referenceWhitePoint: 'D65', referenceIlluminantId: 'fixture-D65', imageWidth: 128, imageHeight: 32, illuminant: { id: 'fixture-D65', colorTemperatureK: 6500, source: 'synthetic-fixture' }, patches: Array.from({ length: 24 }, (_, i) => {
+    const rgb = [random(), random(), random()]; return { patchId: 'p' + i, sourceArtifactId: chart.id, roi: { x: i * 4, y: 0, width: 2, height: 2 }, measuredLinearRgb: rgb, referenceRgb: matrix.map(row => row.reduce((v, c, j) => v + c * rgb[j], 0)), split: i < 18 ? 'train' : 'heldout' };
+  }) };
+  const asset = (await json(await post('/assets', { measurement }), 201)).asset;
+  const ccm = await run({ operation: 'ccm', inputs: [{ artifactId: asset.id }] });
+  assert.equal(ccm.algorithm.entrypoint, 'ccm_exact.calibrate_ccm'); assert.ok(ccm.parameters.statistics.heldoutRmseLinear < .02);
+});
+
 test('real BLC Python math executes through typed MCP and REST, with persisted owned hash evidence and neutral apply plan', async () => {
   const input = await dark(); const task = value(await tool('vision_calibration_task_create', { experimentId: experiment.id, ...input })).task;
   assert.equal(task.status, 'queued'); assert.equal(task.inputs.length, 3); assert.deepEqual(task.inputs.map((row: any) => row.artifactId), input.inputs.map(row => row.sampleId));
@@ -82,6 +187,53 @@ test('real BLC Python math executes through typed MCP and REST, with persisted o
   assert.equal((await post('/tasks/' + task.id + '/run', {})).status, 409); // completed jobs are not replayed automatically
   await stop(); await start(); assert.equal((await json(await get('/tasks/' + task.id))).task.status, 'completed'); assert.deepEqual((await calibration.getResult('sso:alice', experiment.id, task.id)).parameters.values, BLACK);
   assert.equal(listPlatformOperations(router).length, Object.keys(VISION_CALIBRATION_OPERATIONS).length); assert.ok(listPlatformOperations(router).every(operation => !operation.tenantAccessible));
+});
+
+test('computed 33x33 LSC keeps full REST/export tables while typed MCP returns bounded identities and an intact admission plan', async () => {
+  const inputs = [];
+  for (const jitter of [-1, 0, 1]) {
+    const sample = await raw(mosaic((ch, x, y) => BLACK[ch] + jitter + 1200 / (1 + .2 * (Math.floor(x / 8) + Math.floor(y / 8)) / 64), 264, 264), meta(264, 264));
+    inputs.push({ sampleId: sample.id, capture: conditions('neutral_uniform_flat_field', { illuminantId: 'fixture-D65', illuminationUniformity: { method: 'independent_meter_grid', luxSamples: [1000, 1000, 1000, 1000, 1000] } }) });
+  }
+  const task = (await json(await post('/tasks', { operation: 'lsc', inputs, options: { blackLevels: BLACK, grid: { rows: 33, cols: 33 } } }), 201)).task;
+  const completed = (await json(await post('/tasks/' + task.id + '/run', {}))).task;
+  assert.equal(completed.status, 'completed');
+  const full = await json(await get('/tasks/' + task.id + '/result'));
+  assert.ok(JSON.stringify(full, null, 2).length > 11000);
+  assert.equal(full.result.parameters.values.R.length, 33); assert.equal(full.result.parameters.values.R[0].length, 33);
+  const args = { experimentId: experiment.id, taskId: task.id };
+  const response = await tool('vision_calibration_task_result', args);
+  assert.equal(response.result.isError, false);
+  assert.ok(response.result.content[0].text.length < 13000);
+  const projected = value(response);
+  assert.equal(projected.projection, 'bounded_calibration_mcp_receipt'); assert.equal(projected.coefficientsIncluded, false);
+  assert.equal(projected.sourcePayloadSha256, hash(JSON.stringify(full)));
+  assert.equal(projected.completeRecordUrl, route() + '/tasks/' + task.id + '/result');
+  assert.equal(projected.result.outputSha256, completed.result.outputSha256);
+  assert.equal(projected.result.parameters.valuesRef.sha256, hash(JSON.stringify(full.result.parameters.values)));
+  assert.equal(projected.result.parameters.valuesRef.numericElements, 4356);
+  assert.deepEqual(projected.result.parameters.valuesRef.channelShapes, { R: [33, 33], Gr: [33, 33], Gb: [33, 33], B: [33, 33] });
+  assert.equal(projected.result.parameters.values, undefined);
+  const planResponse = await tool('vision_calibration_apply_plan', args);
+  assert.ok(planResponse.result.content[0].text.length < 15000);
+  const projectedPlan = value(planResponse);
+  const plan = (await json(await get('/tasks/' + task.id + '/apply-plan'))).plan;
+  assert.equal(projectedPlan.plan.status, 'sdk_mapping_required'); assert.equal(projectedPlan.plan.writesDevice, false);
+  assert.deepEqual(projectedPlan.plan.runtimeMapping, plan.runtimeMapping);
+  assert.equal(projectedPlan.plan.calibration.inputProfileVerification, 'matched-owned-task-inputs');
+  assert.equal(projectedPlan.plan.calibration.inputProfile.completeProfileRef.sha256, hash(JSON.stringify(full.result.inputProfile)));
+  assert.equal(projectedPlan.plan.lineage.resultFileSha256, completed.result.sha256);
+  assert.equal(projectedPlan.plan.lineage.calibrationOutputSha256, full.result.outputSha256);
+  assert.equal(projectedPlan.plan.calibration.valuesRef.sha256, projected.result.parameters.valuesRef.sha256);
+  assert.equal(projectedPlan.plan.calibration.values, undefined);
+  assert.equal(projectedPlan.plan.qualityVerification, 'unverified');
+  assert.equal((await get('/tasks/' + task.id + '/result', 'bob')).status, 404);
+  const foreign = await tool('vision_calibration_task_result', args, 'bob'); assert.equal(foreign.result.isError, true);
+  const entries = await calibration.exportEntries('sso:alice', experiment.id);
+  const exported = entries.find(entry => entry.name.endsWith('/result.json'))!.data;
+  assert.equal(hash(exported), completed.result.sha256);
+  assert.deepEqual(JSON.parse(exported.toString()), full.result);
+  assert.equal((await service.getExperiment('sso:alice', experiment.id)).deviceRuns.length, 0);
 });
 
 test('CCM measurement upload binds actual owned image hashes and known train/heldout solution, with explicit sRGB decoding', async () => {
@@ -166,17 +318,21 @@ test('fixed server subprocess timeout/output errors are sanitized and corrupted 
 
 test('tampered real algorithm payload or echoed manifest digest cannot become a completed calibration', async () => {
   const realScript = path.resolve('tools/vision-x5-calibration.py');
-  for (const fault of ['payload', 'manifest']) {
+  for (const fault of ['payload', 'manifest', 'input-layout', 'missing-profile']) {
     await stop(); const wrapper = path.join(dir, 'trusted-proof-fault-' + fault + '.py');
     await writeFile(wrapper, [
-      'import json,pathlib,subprocess,sys',
+      'import json,pathlib,subprocess,sys,hashlib',
       'run=subprocess.run([sys.executable,' + JSON.stringify(realScript) + ',*sys.argv[1:]],capture_output=True,text=True)',
       'summary=json.loads(run.stdout)',
-      ...(fault === 'payload' ? ['output=pathlib.Path(sys.argv[sys.argv.index("--output")+1])', 'result=json.loads(output.read_text())', 'result["parameters"]["values"]["R"]=999', 'output.write_text(json.dumps(result,sort_keys=True,separators=(",",":")))'] : ['summary["submittedManifestSha256"]="0"*64']),
+      ...(fault === 'payload' ? ['output=pathlib.Path(sys.argv[sys.argv.index("--output")+1])', 'result=json.loads(output.read_text())', 'result["parameters"]["values"]["R"]=999', 'output.write_text(json.dumps(result,sort_keys=True,separators=(",",":")))'] : fault === 'manifest' ? ['summary["submittedManifestSha256"]="0"*64'] : [
+        'output=pathlib.Path(sys.argv[sys.argv.index("--output")+1])','result=json.loads(output.read_text())','result.pop("outputSha256")',
+        fault === 'input-layout' ? 'result["inputProfile"]["inputs"][0]["metadata"]["bitDepth"]=10' : 'result.pop("inputProfile")',
+        'result["outputSha256"]=hashlib.sha256(json.dumps(result,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()',
+        'summary["outputSha256"]=result["outputSha256"]','output.write_text(json.dumps(result,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False))']),
       'print(json.dumps(summary))', 'sys.exit(run.returncode)',
     ].join('\n') + '\n', { mode: 0o600 });
     await start({ scriptPath: wrapper }); const task = (await json(await post('/tasks', await dark()), 201)).task;
-    const failed = await json(await post('/tasks/' + task.id + '/run', {}), 422); assert.equal(failed.error, fault === 'payload' ? 'vision_calibration_output_hash_invalid' : 'vision_calibration_output_contract_invalid');
+    const failed = await json(await post('/tasks/' + task.id + '/run', {}), 422); assert.equal(failed.error, ({payload:'vision_calibration_output_hash_invalid',manifest:'vision_calibration_output_contract_invalid','input-layout':'vision_calibration_input_profile_mismatch','missing-profile':'vision_calibration_input_profile_required'} as Record<string,string>)[fault]);
     const stored = (await json(await get('/tasks/' + task.id))).task; assert.equal(stored.status, 'failed'); assert.equal(stored.result, undefined); assert.equal(stored.execution.exitCode, 0); assert.equal((await get('/tasks/' + task.id + '/result')).status, 409);
   }
 });
@@ -187,13 +343,24 @@ test('archived RAW bytes changed after task creation fail before Python and reta
   await json(await post('/tasks/' + task.id + '/run', {}), 422); const stored = (await json(await get('/tasks/' + task.id))).task;
   assert.equal(stored.status, 'failed'); assert.equal(stored.execution, undefined); assert.equal(stored.result, undefined); assert.equal(stored.error, 'asset_corrupt'); assert.equal((await get('/tasks/' + task.id + '/result')).status, 409);
 });
+test('legacy archived calibration stays readable without invented source units', async () => {
+  const task=(await json(await post('/tasks',await dark()),201)).task;await json(await post('/tasks/'+task.id+'/run',{}));
+  const filename=path.join(path.dirname(ledger()),task.id+'.result.json');const result=JSON.parse(await readFile(filename,'utf8'));
+  delete result.inputProfile;delete result.outputSha256;const outputSha256=hash(Buffer.from(JSON.stringify(result)));
+  const bytes=Buffer.from(JSON.stringify({...result,outputSha256}));await writeFile(filename,bytes);
+  const stored=JSON.parse(await readFile(ledger(),'utf8'));const row=stored.tasks.find((r:any)=>r.id===task.id);
+  row.result={sha256:hash(bytes),outputSha256,bytes:bytes.length};await writeFile(ledger(),JSON.stringify(stored));
+  const archived=(await json(await get('/tasks/'+task.id+'/result'))).result;assert.equal(archived.inputProfile,undefined);
+  const plan=(await json(await get('/tasks/'+task.id+'/apply-plan'))).plan;assert.equal(plan.calibration.inputProfile,null);assert.equal(plan.calibration.inputProfileVerification,'legacy-unavailable');
+  const exported=await calibration.exportEntries('sso:alice',experiment.id);assert.deepEqual(exported.find(entry=>entry.name.endsWith('/result.json'))!.data,bytes);
+});
 
 /** A stateful independent HTTP peer, explicitly a SDK protocol fixture. */
 async function mainRoutesFixture() {
   await stop();
   let snapshot = { brightness: 64, contrast: 1, saturation: 1, ccm: { matrix: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } };
   let effectBytes = Buffer.from(JSON.stringify({ fixtureEffectLibrary: { contrast: 1 }, source: 'sdk-protocol-fixture' }));
-  let mismatch = false; let exportCorrupt = false;
+  let mismatch = false; let exportCorrupt = false; let mappingRejected = false;
   const calls: Array<{ operation: VisionDeviceOperation; inputs: Record<string, any> }> = [];
   let getters = 0; let setters = 0;
   const readSnapshot = () => { getters++; return structuredClone(snapshot); };
@@ -206,6 +373,7 @@ async function mainRoutesFixture() {
   app.post('/execute', (req, res) => {
     assert.equal(req.header('authorization'), 'Bearer fixture-private-http-calibration-token');
     assert.equal(req.body.contract, VISION_DEVICE_CONTRACT); const { operation, context, inputs } = req.body; calls.push({ operation, inputs: structuredClone(inputs) });
+    if(operation==='calibration_apply' && mappingRejected){res.status(422).json({ok:false,error:'calibration_input_profile_mismatch',writeOutcome:'not_attempted',phase:'calibration_mapping'});return;}
     let result: Record<string, unknown>;
     if (operation === 'tuning_export') result = { source: 'sdk-protocol-fixture', filename: 'fixture-effect-library.json', mimeType: 'application/json', contentBase64: effectBytes.toString('base64'), sha256: exportCorrupt ? '0'.repeat(64) : hash(effectBytes), moduleReadbackHash: hash(JSON.stringify(readSnapshot())), verification: 'unverified' };
     else {
@@ -227,7 +395,7 @@ async function mainRoutesFixture() {
   platform.use(router); server = createServer(platform); await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); const platformAddress = server.address(); assert.ok(platformAddress && typeof platformAddress !== 'string'); origin = `http://127.0.0.1:${platformAddress.port}`;
   async function rpc(name: string, args: Record<string, unknown>, actor = 'alice') { return json(await fetch(origin + VISION_WORKSHOP_MCP, { method: 'POST', headers: headers(actor), body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }) })); }
   experiment = value(await rpc('vision_experiment_create', { title: 'SDK calibration integration fixture', goal: 'Software evidence only; no physical camera', targetId: profile.id })).experiment;
-  return { inflateSnapshot: () => { Object.assign(snapshot, { fixtureLut: Array.from({length:10_000},(_,i)=>i) }); }, calls, rpc, snapshot: () => structuredClone(snapshot), setters: () => setters, getters: () => getters, mismatch: (enabled: boolean) => { mismatch = enabled; }, exportCorrupt: (enabled: boolean) => { exportCorrupt = enabled; } };
+  return { inflateSnapshot: () => { Object.assign(snapshot, { fixtureLut: Array.from({length:10_000},(_,i)=>i) }); }, calls, rpc, snapshot: () => structuredClone(snapshot), setters: () => setters, getters: () => getters, mismatch: (enabled: boolean) => { mismatch = enabled; }, mappingRejected: (enabled:boolean) => { mappingRejected=enabled; }, exportCorrupt: (enabled: boolean) => { exportCorrupt = enabled; } };
 }
 async function ccmTaskMain() {
   const source = await raw(mosaic(BLACK, 128, 32), meta(128, 32)); const matrix = [[1.1, -.02, .01], [.02, .98, .03], [-.01, .04, 1.02]];
@@ -246,9 +414,66 @@ test('main typed MCP applies an owned real-computed CCM through stateful HTTP, i
   const actual = fixture.snapshot(); for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) assert.ok(Math.abs(actual.ccm.matrix[row][col] - Math.fround(matrix[row][col])) < 1e-6);
   assert.equal(applied.result.readbackHash, hash(JSON.stringify(actual))); assert.equal(applied.result.appliedHash, applied.result.readbackHash);
   assert.equal(fixture.calls.find(row => row.operation === 'calibration_apply')!.inputs.result.outputSha256, (await json(await get('/tasks/' + task.id + '/result'))).result.outputSha256);
+  const transported=fixture.calls.find(row=>row.operation==='calibration_apply')!.inputs.result;
+  assert.equal(transported.inputProfile.schema,'rdk.calibration-input-profile.v1');
+  assert.equal(transported.inputProfile.inputs[0].measurement.preprocessing,'synthetic-known-linear-fixed-wb');
+  assert.deepEqual(transported.inputProfile,(await json(await get('/tasks/'+task.id+'/result'))).result.inputProfile);
   const current = await service.getExperiment('sso:alice', experiment.id); assert.equal(current.baselineHistory.length, 2); assert.equal(current.baseline!.hash, applied.result.readbackHash); assert.equal(current.deviceRuns.at(-1)!.evidence.result && (current.deviceRuns.at(-1)!.evidence.result as any).source, 'sdk-protocol-fixture');
   const candidate = value(await fixture.rpc('vision_isp_generate', { experimentId: experiment.id })).candidate;
   assert.equal(candidate.baselineHash, current.baseline!.hash); assert.equal(candidate.verification, 'unverified'); assert.equal(candidate.model, 'explicit-calibration-test-fixture-planner'); assert.equal(candidate.tuning.contrast, Math.fround(1.3));
+});
+test('saved per-operation SDK binding evidence changes apply plan and readiness without invoking an SDK', async () => {
+  const fixture=await mainRoutesFixture();const {task}=await ccmTaskMain();
+  const saveProbe=async (bindings:string[])=>service.recordDeviceRun('sso:alice',experiment.id,{
+    operation:'probe',adapterId:experiment.targetId!,board:experiment.board,sensorModel:experiment.sensorModel!,sdkVersion:experiment.sdkVersion,
+    status:'completed',evidence:{result:{facts:{nativeSdkAvailable:true,calibrationBindings:bindings}}}});
+  const absent=await saveProbe([]);
+  const plan=value(await fixture.rpc('vision_calibration_apply_plan',{experimentId:experiment.id,taskId:task.id})).plan;
+  assert.equal(plan.mappingAvailability,'unavailable');assert.equal(plan.status,'sdk_mapping_required');
+  assert.equal(plan.runtimeMapping.reason,'saved_sdk_binding_missing');assert.equal(plan.runtimeMapping.probeRunId,absent.id);
+  assert.equal(fixture.setters(),0);assert.equal(fixture.getters(),0);
+  const declared=await saveProbe(['ccm']);
+  const readiness=value(await fixture.rpc('vision_camera_readiness',{experimentId:experiment.id})).readiness;
+  assert.equal(readiness.calibrationMapping.ccm.status,'declared');assert.equal(readiness.calibrationMapping.awb.status,'unavailable');
+  assert.equal(readiness.calibrationMapping.ccm.probeRunId,declared.id);assert.equal(readiness.hardwareVerification,'unverified');
+  const updated=value(await fixture.rpc('vision_calibration_apply_plan',{experimentId:experiment.id,taskId:task.id})).plan;
+  assert.equal(updated.mappingAvailability,'configured-adapter');assert.equal(updated.status,'mapping_requires_runtime_qualification');
+  assert.equal(fixture.setters(),0);assert.equal(fixture.getters(),0);
+  const foreign=await fixture.rpc('vision_calibration_apply_plan',{experimentId:experiment.id,taskId:task.id},'bob');
+  assert.ok(foreign.result?.isError || foreign.error);assert.equal(fixture.setters(),0);
+});
+test('LSC preparation declaration reaches apply-plan and REST/MCP adapter preconditions without fixture actuation',async()=>{
+  const fixture=await mainRoutesFixture();fixture.mappingRejected(true);
+  const inputs=[];for(const jitter of [-1,0,1]){
+    const sample=await raw(mosaic(ch=>BLACK[ch]+1200+jitter));
+    inputs.push({sampleId:sample.id,capture:conditions('neutral_uniform_flat_field',{illuminantId:'fixture-flat',illuminationUniformity:{method:'independent_meter_grid',luxSamples:[100,100,100,100,100]}})});
+  }
+  const task=(await json(await post('/tasks',{operation:'lsc',inputs,options:{blackLevels:BLACK,grid:{rows:2,cols:2}}}),201)).task;
+  await json(await post('/tasks/'+task.id+'/run',{}));
+  const declaration={schema:'rdk.calibration-preparation-declaration.v1',kind:'dpcc-auto-factory-then-bypass-ge-dpcc',profileSha256:'a'.repeat(64),qualification:'declared-not-qualified'};
+  await service.recordDeviceRun('sso:alice',experiment.id,{operation:'probe',adapterId:experiment.targetId!,board:experiment.board,sensorModel:experiment.sensorModel!,sdkVersion:experiment.sdkVersion,status:'completed',evidence:{result:{facts:{nativeSdkAvailable:true,calibrationBindings:['lsc'],calibrationPreparations:{lsc:declaration}}}}});
+  const args={experimentId:experiment.id,taskId:task.id};
+  const plan=value(await fixture.rpc('vision_calibration_apply_plan',args)).plan;
+  assert.equal(plan.runtimeMapping.preparation.profileSha256,declaration.profileSha256);
+  const readiness=value(await fixture.rpc('vision_camera_readiness',{experimentId:experiment.id})).readiness;
+  assert.equal(readiness.calibrationMapping.lsc.preparation.qualification,'declared-not-qualified');
+  for(const options of [undefined,{pipelinePreparationSha256:'b'.repeat(64)}]){
+    const rejected=await fixture.rpc('vision_calibration_apply',{...args,...(options?{options}:{})});assert.ok(rejected.result?.isError||rejected.error);
+    assert.equal(fixture.calls.at(-1)!.inputs.options.pipelinePreparationSha256,options?.pipelinePreparationSha256??declaration.profileSha256);
+  }
+  const rejected=await fetch(origin+API+'/experiments/'+experiment.id+'/device/calibration_apply',{method:'POST',headers:headers(),body:JSON.stringify({taskId:task.id,options:{pipelinePreparationSha256:'c'.repeat(64)}})});
+  assert.notEqual(rejected.status,200);assert.equal(fixture.calls.at(-1)!.inputs.options.pipelinePreparationSha256,'c'.repeat(64));
+  assert.equal(fixture.setters(),0);assert.equal(fixture.getters(),0);
+});
+test('mapping rejection has no-write evidence while a later actual SDK mismatch remains unconfirmed',async()=>{
+  const fixture=await mainRoutesFixture();const {task}=await ccmTaskMain();fixture.mappingRejected(true);
+  const rejected=await fixture.rpc('vision_calibration_apply',{experimentId:experiment.id,taskId:task.id});
+  assert.ok(rejected.result?.isError || rejected.error);assert.match(JSON.stringify(rejected),/vision_calibration_input_profile_mismatch/);
+  let run=(await service.getExperiment('sso:alice',experiment.id)).deviceRuns.at(-1)!;
+  assert.equal(run.evidence.outcome,'not_attempted');assert.equal(run.evidence.phase,'calibration_mapping');assert.equal(fixture.setters(),0);assert.equal(fixture.getters(),0);
+  fixture.mappingRejected(false);fixture.mismatch(true);
+  const failed=await fixture.rpc('vision_calibration_apply',{experimentId:experiment.id,taskId:task.id});assert.ok(failed.result?.isError||failed.error);
+  run=(await service.getExperiment('sso:alice',experiment.id)).deviceRuns.at(-1)!;assert.equal(run.evidence.outcome,'unconfirmed');assert.equal(fixture.setters(),1);
 });
 
 test('main SDK apply rejects foreign/uncomputed tasks before device; readback mismatch records unconfirmed failure; load/export verify actual bytes', async () => {
@@ -262,7 +487,9 @@ test('main SDK apply rejects foreign/uncomputed tasks before device; readback mi
   }
   const badHash = await fixture.rpc('vision_isp_tuning_load', { ...expArgs, contentBase64: sourceBytes.toString('base64'), sha256: '0'.repeat(64) }); assert.equal(badHash.result.isError, true); assert.equal(fixture.calls.length, 0);
   const loaded = value(await fixture.rpc('vision_isp_tuning_load', { ...expArgs, contentBase64: sourceBytes.toString('base64'), sha256: hash(sourceBytes) })); assert.equal(loaded.result.baseline.config.contrast, Math.fround(1.2)); assert.equal(fixture.setters(), 1);
-  const exported = value(await fixture.rpc('vision_isp_tuning_export', expArgs)); assert.equal(exported.artifact.mimeType, 'application/json'); assert.equal(exported.artifact.sha256, hash(sourceBytes)); assert.deepEqual(Buffer.from(exported.artifact.contentBase64, 'base64'), sourceBytes);
+  const exported = value(await fixture.rpc('vision_isp_tuning_export', expArgs)); assert.equal(exported.artifact.mimeType, 'application/json'); assert.equal(exported.artifact.sha256, hash(sourceBytes)); assert.equal(exported.artifact.contentBase64, undefined);
+  const actualExport = await json(await fetch(origin + API + '/experiments/' + experiment.id + '/device/tuning_export', { method: 'POST', headers: headers(), body: '{}' }));
+  assert.deepEqual(Buffer.from(actualExport.artifact.contentBase64, 'base64'), sourceBytes);
   fixture.exportCorrupt(true); const invalidExport = await fixture.rpc('vision_isp_tuning_export', expArgs); assert.equal(invalidExport.result.isError, true); fixture.exportCorrupt(false);
   const before = await service.getExperiment('sso:alice', experiment.id); fixture.mismatch(true);
   const rejected = await fixture.rpc('vision_calibration_apply', { ...expArgs, taskId: task.id }); assert.equal(rejected.result.isError, true); assert.match(rejected.result.content[0].text, /vision_device_readback_mismatch/);
@@ -271,10 +498,14 @@ test('main SDK apply rejects foreign/uncomputed tasks before device; readback mi
 });
 
 
-test('full SDK snapshots with a large LUT persist an actual baseline and bounded hash ledger without losing API values', async () => {
+test('large SDK LUTs retain full REST/storage values while MCP and operation ledgers carry hashes', async () => {
   const fixture=await mainRoutesFixture(); fixture.inflateSnapshot();
   const result=value(await fixture.rpc('vision_isp_tuning_get',{experimentId:experiment.id}));
-  assert.equal(result.result.baseline.config.fixtureLut.length,10_000);
+  assert.equal(result.projection,'bounded_mcp_receipt');
+  assert.equal(typeof result.result.baseline.configRef.sha256,'string');
+  assert.equal(result.result.baseline.config,undefined);
+  const actual = await json(await fetch(origin + API + '/experiments/' + experiment.id + '/device/tuning_get', { method:'POST', headers:headers(), body:'{}' }));
+  assert.equal(actual.result.baseline.config.fixtureLut.length,10_000);
   const stored=await service.getExperiment('sso:alice',experiment.id);
   assert.equal((stored.baseline!.tuning.fixtureLut as number[]).length,10_000);
   const receipt=stored.deviceRuns.at(-1)!.evidence.result as any;

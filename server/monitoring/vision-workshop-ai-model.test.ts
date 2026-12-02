@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { visionCrc32 } from './vision-workshop-export.js';
+import { applyVisionIspPatches } from './vision-workshop-model.js';
 import { analyzeVisionProcessedPng } from './vision-workshop-quality.js';
 import { planVisionCameraDebug, visionDebugImageHash, type VisionAiDebugInput, type VisionDebugModelCaller } from './vision-workshop-ai-model.js';
 
@@ -20,9 +21,31 @@ const valid = { action: 'adjust', values: { autoExposure: false, exposureUs: 800
   assessment: { improved: false, sceneUsable: true, goalSatisfied: false, issue: 'exposure', reason: '当前图像仍有局部反光，尚未调整。', regressions: [] }, done: false };
 const caller = (decision: unknown): VisionDebugModelCaller => async () => ({ model: 'explicit-fixture-vision', toolCalls: [{ name: 'camera_debug_decision', arguments: JSON.stringify(decision) }] });
 
+test('gateway decisions record the returned model identity instead of a configured routing alias', async () => {
+  const names = ['RDK_VISION_AI_ENABLED', 'RDK_VISION_AI_URL', 'RDK_VISION_AI_KEY', 'RDK_VISION_AI_MODEL'];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const originalFetch = globalThis.fetch;
+  process.env.RDK_VISION_AI_ENABLED = '1'; process.env.RDK_VISION_AI_URL = 'http://127.0.0.1:3217/v1';
+  process.env.RDK_VISION_AI_KEY = 'explicit-protocol-fixture-key'; process.env.RDK_VISION_AI_MODEL = 'configured-routing-alias';
+  try {
+    for (const returnedModel of ['actual-provider-vision', undefined, 'unsafe\nmodel']) {
+      globalThis.fetch = (async (_url, options) => {
+        assert.equal(JSON.parse(String(options?.body)).model, 'configured-routing-alias');
+        return new Response(JSON.stringify({ model: returnedModel, choices: [{ message: { tool_calls: [{ function: { name: 'camera_debug_decision', arguments: JSON.stringify({ ...valid, action: 'stop', values: undefined, done: true }) } }] } }] }), { status: 200 });
+      }) as typeof fetch;
+      const decision = await planVisionCameraDebug(input());
+      assert.equal(decision.model, returnedModel === 'actual-provider-vision' ? returnedModel : 'configured-routing-alias');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const name of names) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+  }
+});
+
 test('AI debug submits actual images and a supported bounded tool schema, never only text statistics', async () => {
   const result = await planVisionCameraDebug(input(), async request => {
     assert.equal(request.tool_choice, 'auto');
+    assert.doesNotMatch(String(request.messages[0].content), /X5 Gamma 带状变换/);
     const content = request.messages[1]!.content;
     assert.ok(Array.isArray(content));
     assert.equal(content.filter(part => part.type === 'image_url').length, 3);
@@ -145,6 +168,31 @@ test('native patches retain rule step checks and do not open inactive or absent 
 });
 
 const previewProvenance = { width: 2, height: 2, sourceWidth: 3840, sourceHeight: 2160, sourceSha256: '1'.repeat(64), sha256: visionDebugImageHash(image), method: 'area-average-png-preview' as const };
+test('Gamma model sees the direction and read-back strength without private curve or snapshot payloads', async () => {
+  const curve = Array.from({ length: 64 }, (_, i) => Math.round(92 + 931 * i / 63));
+  const gains = [1, 2, ...Array(18).fill(0)];
+  const config = { kind: 'x5-hbn-isp-v2', snapshotId: 'a'.repeat(32), layoutHash: 'b'.repeat(64), modules: { gamma: { mode: 0, 'auto_attr.auto_level': 2, 'auto_attr.gain': gains, 'auto_attr.curve': [...curve, ...curve, ...Array(1152).fill(0)] } } };
+  const rule = { path: '/modules/gamma/auto_attr.curve', label: 'Bound Gamma strength', min: 0, max: .95, step: .05,
+    transform: { kind: 'x5-common-auto-gamma-band-v1' as const, lower: 160, upper: 552, activeRows: 2, sourceCurve: curve, gainGrid: [...gains], snapshotId: config.snapshotId, layoutHash: config.layoutHash } };
+  const applied = applyVisionIspPatches(config, [rule], [{ path: rule.path, value: .8, reason: 'Explicit software fixture strength only' }]);
+  for (const [currentConfig, currentStrength, nextStrength] of [[config, 0, .8], [applied, .8, .3]] as const) {
+    const result = await planVisionCameraDebug(input({ tuning: { config: currentConfig, rules: [rule] } }), async request => {
+      const serialized = JSON.stringify(request);
+      for (const hidden of ['sourceCurve', 'gainGrid', config.snapshotId, config.layoutHash]) assert.equal(serialized.includes(hidden), false);
+      const prompt = String(request.messages[0].content);
+      assert.match(prompt, /增加强度只会在 lower 与 upper 之间降低原始曲线节点的输出码值/);
+      assert.match(prompt, /current 大于 0.*降低强度使输出靠近原始曲线/);
+      assert.match(prompt, /近黑和近白统计只描述处理后画面的码值.*Gamma 前丢失.*无法恢复/);
+      const content = request.messages[1].content; assert.ok(Array.isArray(content));
+      const evidence = JSON.parse(content.filter(part => part.type === 'text').at(-1)!.text);
+      assert.equal(evidence.tuning.values[0].current, currentStrength);
+      assert.deepEqual(evidence.tuning.values[0].transform, { kind: rule.transform.kind, lower: 160, upper: 552, activeRows: 2 });
+      return caller({ ...valid, values: undefined, patches: [{ path: rule.path, value: nextStrength, reason: 'Explicit software fixture strength only' }] })(request);
+    });
+    assert.equal(result.patches?.[0].value, nextStrength);
+  }
+  assert.deepEqual(config.modules.gamma['auto_attr.curve'].slice(0, 64), curve);
+});
 test('model image evidence binds bounded preview bytes to the original source and records dimensions', async () => {
   const preview = { ...image, provenance: previewProvenance };
   const stopped = { ...valid, action: 'stop', values: undefined, done: true };
@@ -164,4 +212,102 @@ test('model image evidence binds bounded preview bytes to the original source an
     { ...previewProvenance, privateBytes: 'not allowed' },
   ]) await assert.rejects(planVisionCameraDebug(input({ currentImage: { ...image, provenance } as any }), async request => { calls++; return caller(stopped)(request); }), /image_invalid/);
   assert.equal(calls, 0);
+});
+
+test('planner compares source-bound regions and sees unproductive directions for qualified paths only', async () => {
+  const originalImage = { ...image, provenance: previewProvenance };
+  const currentImage = { ...image, provenance: { ...previewProvenance, sourceSha256: '2'.repeat(64) } };
+  const original = { row: 0, column: 2, roi: { x: 2560, y: 0, width: 1280, height: 720 },
+    sampledPixels: 4096, meanLuma: 0.64, nearBlackRatio: 0, nearWhiteRatio: 0.22 };
+  const current = { ...original, meanLuma: 0.619873, nearWhiteRatio: 0.220912 };
+  const unproductive = { path: nativeTuning.rules[0].path, lastValue: 2, direction: 'increase' as const };
+  const restored = { ...valid, action: 'restore', values: undefined, done: true };
+  await planVisionCameraDebug(input({
+    originalImage, bestImage: originalImage, currentImage, tuning: nativeTuning,
+    regionalEvidence: { original: [original], best: [original], current: [current] },
+    unproductiveAdjustments: [unproductive, { ...unproductive, path: '/unqualified/parameter' }],
+  }), async request => {
+    const content = request.messages[1].content;
+    assert.ok(Array.isArray(content));
+    const evidence = JSON.parse(content.filter(part => part.type === 'text').at(-1)!.text);
+    assert.deepEqual(evidence.regionalEvidence, {
+      original: { sourceSha256: originalImage.provenance.sourceSha256, regions: [original] },
+      best: { sourceSha256: originalImage.provenance.sourceSha256, regions: [original] },
+      current: { sourceSha256: currentImage.provenance.sourceSha256,
+        regions: [{ ...current, meanLuma: 0.61987, nearWhiteRatio: 0.22091 }] },
+    });
+    assert.deepEqual(evidence.unproductiveAdjustments, [unproductive]);
+    assert.match(String(request.messages[0].content), /只试一个已获资格/);
+    assert.match(String(request.messages[0].content), /对应位置且内容相同/);
+    assert.match(String(request.messages[0].content), /不要继续沿该路径所列方向/);
+    return caller(restored)(request);
+  });
+});
+
+test('native model can request only separately qualified boolean modes before a new numeric-scope observation',async()=>{
+ const tuning={...nativeTuning,config:{...nativeTuning.config,modules:{...nativeTuning.config.modules,exposure:{mode:0},cproc:{mode:0}}}};
+ const controls={...input().controls,autoExposure:{value:true,writable:true},autoColorProcessing:{value:true,writable:true}};
+ const selected={...nativeValid,patches:undefined,values:{autoExposure:false}};
+ const result=await planVisionCameraDebug(input({tuning,controls,nativeModeControlsAllowed:true}),async request=>{
+  const schema=(request.tools[0] as any).function.parameters.properties;
+  assert.deepEqual(Object.keys(schema.values.properties),['autoExposure','autoColorProcessing']);assert.equal(schema.values.additionalProperties,false);
+  assert.ok(String(request.messages[0].content).includes('下一轮'));
+  assert.ok(String(request.messages[0].content).includes('正常初始状态'));
+  const content=request.messages[1].content;assert.ok(Array.isArray(content));
+  const evidence=JSON.parse(content.filter(part=>part.type==='text').at(-1)!.text);
+  assert.deepEqual(Object.keys(evidence.nativeModeControls),['autoExposure','autoColorProcessing']);
+  assert.match(evidence.limitations[0],/AUTO numeric fields being inactive does not make those switches read-only/);
+  return caller(selected)(request);
+ });
+ assert.deepEqual(result.values,{autoExposure:false});assert.equal(result.patches,undefined);
+ for(const values of [{autoExposure:0},{exposureUs:8000},{autoExposure:false,exposureUs:8000},{autoWhiteBalance:false}])await assert.rejects(planVisionCameraDebug(input({tuning,controls,nativeModeControlsAllowed:true}),caller({...selected,values})));
+ await assert.rejects(planVisionCameraDebug(input({tuning,controls,nativeModeControlsAllowed:true,assessmentOnly:true}),caller(selected)));
+ await assert.rejects(planVisionCameraDebug(input({tuning,controls,nativeModeControlsAllowed:true}),caller({...selected,patches:nativeValid.patches})));
+ for(const overrides of [{nativeModeControlsAllowed:false},{controls:{...controls,autoExposure:{value:true,writable:false}}},{controls:{...controls,autoExposure:{value:true,writable:true,active:false}}},{tuning:{...tuning,config:{...tuning.config,modules:{...tuning.config.modules,exposure:{mode:1}}}}}])await assert.rejects(planVisionCameraDebug(input({tuning,controls,nativeModeControlsAllowed:true,...overrides}),caller(selected)));
+});
+
+test('visualTelemetry exposes cross-round deltas, color-balance trends, regional deltas, and hotspots', async () => {
+  const baseStats = analyzeVisionProcessedPng(bytes);
+  const brighterStats = {
+    ...baseStats,
+    meanLuma: baseStats.meanLuma + 0.12,
+    stdLuma: baseStats.stdLuma + 0.03,
+    nearBlackRatio: Math.max(0, baseStats.nearBlackRatio - 0.05),
+    nearWhiteRatio: baseStats.nearWhiteRatio + 0.01,
+    channelMeans: { r: baseStats.channelMeans.r + 0.18, g: baseStats.channelMeans.g + 0.1, b: baseStats.channelMeans.b + 0.05 },
+  };
+  const bestRegions = [
+    { row: 0, column: 0, roi: { x: 0, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.4, nearBlackRatio: 0.12, nearWhiteRatio: 0.01 },
+    { row: 0, column: 2, roi: { x: 200, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.7, nearBlackRatio: 0.0, nearWhiteRatio: 0.15 },
+  ];
+  const currentRegions = [
+    { ...bestRegions[0], meanLuma: 0.46, nearBlackRatio: 0.08, nearWhiteRatio: 0.02 },
+    { ...bestRegions[1], meanLuma: 0.78, nearBlackRatio: 0.0, nearWhiteRatio: 0.28 },
+  ];
+  await planVisionCameraDebug(
+    input({
+      currentStatistics: brighterStats,
+      originalStatistics: baseStats,
+      bestStatistics: baseStats,
+      regionalEvidence: { original: bestRegions, best: bestRegions, current: currentRegions },
+    }),
+    async request => {
+      const content = request.messages[1].content;
+      assert.ok(Array.isArray(content));
+      const evidence = JSON.parse(content.filter(part => part.type === 'text').at(-1)!.text);
+      assert.equal(evidence.visualTelemetry.deltaVsOriginal.meanLuma, 0.12);
+      assert.equal(evidence.visualTelemetry.deltaVsBest.channelMeans.r, 0.18);
+      assert.ok(evidence.visualTelemetry.currentColorBalance.rOverG > 0);
+      assert.ok(evidence.visualTelemetry.currentColorBalance.bOverG > 0);
+      assert.ok(evidence.visualTelemetry.originalColorBalance.rOverG > 0);
+      assert.ok(evidence.visualTelemetry.bestColorBalance.bOverG > 0);
+      assert.equal(evidence.visualTelemetry.regionalDeltasVsBest.length, 2);
+      assert.equal(evidence.visualTelemetry.regionalDeltasVsBest[1].nearWhiteDelta, 0.13);
+      assert.deepEqual(evidence.visualTelemetry.hotspots.peakNearWhiteRegion, { row: 0, column: 2, nearWhiteRatio: 0.28 });
+      assert.deepEqual(evidence.visualTelemetry.hotspots.peakNearBlackRegion, { row: 0, column: 0, nearBlackRatio: 0.08 });
+      assert.match(String(request.messages[0].content), /visualTelemetry/);
+      assert.match(String(request.messages[0].content), /regionalDeltasVsBest/);
+      return caller({ ...valid, action: 'keep', values: undefined, done: true })(request);
+    },
+  );
 });

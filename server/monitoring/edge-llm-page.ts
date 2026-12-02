@@ -1,11 +1,13 @@
 /** CPU model deployment workspace. Every state and metric comes from a protected API. */
 export function renderEdgeLlmPage(): string {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>端侧大模型 · d-obs</title>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地听 · 端侧大模型</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f7fa;--paper:#fff;--ink:#182d3a;--muted:#627381;--line:#dce5ea;--accent:#08786d;--bad:#b33939}
-@media(prefers-color-scheme:dark){:root{--bg:#111a21;--paper:#1a2730;--ink:#e8eef2;--muted:#a6b7c2;--line:#35454f;--accent:#70d6c4;--bad:#ffb0ac}}
+:root{color-scheme:light dark;--bg:#faf9f6;--paper:#fffefa;--ink:#242521;--muted:#666861;--line:#e4e1d9;--accent:#c2410c;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1d1f;--paper:#222426;--ink:#eeece7;--muted:#aaa9a1;--line:#373a3a;--accent:#f97316;--bad:#fca5a5}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1b1d1f;--paper:#222426;--ink:#eeece7;--muted:#aaa9a1;--line:#373a3a;--accent:#f97316;--bad:#fca5a5}
+:root[data-theme=light]{color-scheme:light;--bg:#faf9f6;--paper:#fffefa;--ink:#242521;--muted:#666861;--line:#e4e1d9;--accent:#c2410c;--bad:#b42318}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);background:var(--paper);padding:18px 28px}main{max-width:1150px;margin:auto;padding:30px 24px}h1,h2,p{margin:0}h1{font-size:28px}h2{font-size:17px;margin-bottom:14px}a{color:var(--accent)}.muted{color:var(--muted)}.intro{margin:9px 0 24px}.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px}.panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:22px;margin-bottom:20px;min-width:0}label{display:block;margin:16px 0 6px}select,button{font:inherit;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);padding:9px 12px}select{width:100%}button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:var(--accent);color:var(--paper);border-color:var(--accent)}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:19px}.status{padding:13px 16px;margin-bottom:20px;border:1px solid var(--line);border-radius:8px;white-space:pre-wrap}.status.bad{color:var(--bad);border-color:var(--bad)}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}.fact{padding:12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}.fact small{display:block;color:var(--muted);margin-bottom:3px}.fact strong{font-size:17px}.job{width:100%;display:block;text-align:left;margin-bottom:9px;padding:13px;overflow-wrap:anywhere}.job[aria-pressed=true]{border-color:var(--accent)}.job small{display:block;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.7 ui-monospace,monospace;margin:14px 0 0}details{margin-top:16px}summary{cursor:pointer}.note{font-size:12px;color:var(--muted);margin-top:14px}[hidden]{display:none!important}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:22px 15px}header{padding:15px}}
-</style></head><body><header><strong>d-obs · 端侧大模型</strong><a id="consoleLink">返回工作台</a></header><main>
+</style></head><body><header><strong>地听 · 端侧大模型</strong><a id="consoleLink">返回工作台</a></header><main>
 <h1>在 RDK X5 上运行 Qwen</h1><p class="intro muted">选择模型，部署本地推理服务，再用同一组任务测量性能。当前后端为 CPU。</p>
 <div id="notice" class="status" role="status" aria-live="polite">正在读取设备与模型目录…</div>
 <div class="grid"><section><div class="panel"><h2>部署与验证</h2><label for="target">目标设备</label><select id="target" disabled></select><label for="model">模型</label><select id="model" disabled></select><div id="targetFacts" class="facts"></div>
@@ -32,6 +34,8 @@ export const EDGE_LLM_PAGE_SCRIPT = String.raw`
   let epoch = 0, loadedIdentity = '', busy = false, blocked = false, readOnly = false, timer = 0, targetRevision = 0;
   const controllers = new Set();
   const stored = (kind,key) => { try { return kind.getItem(key) || ''; } catch { return ''; } };
+  function syncOpsTheme() { try { const t = stored(localStorage,'ops-theme'); if ((t === 'dark' || t === 'light') && document.documentElement && document.documentElement.dataset) document.documentElement.dataset.theme = t; } catch {} }
+  syncOpsTheme();
   function headers(mutation) {
     const h = {};
     const admin = stored(sessionStorage,'d_obs_admin_token') || stored(localStorage,'d_obs_admin_token');
@@ -149,7 +153,7 @@ export const EDGE_LLM_PAGE_SCRIPT = String.raw`
   $('refresh').addEventListener('click',refresh);
   $('query').addEventListener('click',()=>queryJob().catch(e=>notice('状态查询失败：'+e.message,true)));
   $('report').addEventListener('click',async()=>{if(!selected || busy)return;busy=true;controls();const id=selected.id;try{const data=await request('/jobs/'+encodeURIComponent(id)+'/report');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=add(document.body,'a','');a.href=url;a.download='edge-llm-'+id+'.json';a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){notice('报告下载失败：'+e.message,true);}finally{busy=false;controls();}});
-  window.addEventListener('storage',()=>{if(loadedIdentity!==identity()){clear();loadedIdentity=identity();notice('身份已改变，请刷新记录。',true);}});
+  window.addEventListener('storage',()=>{syncOpsTheme();if(loadedIdentity!==identity()){clear();loadedIdentity=identity();notice('身份已改变，请刷新记录。',true);}});
   window.addEventListener('pagehide',clear);
   refresh();
 })();`;

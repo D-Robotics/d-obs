@@ -33,9 +33,6 @@ export const OPS_OBSERVABILITY_RESTRAINT_STYLE = `
   body.ops-observability .overview-restraint-supporting-metrics,body.ops-observability .overview-restraint-attention-metrics{gap:0;border:0;background:none;box-shadow:none;grid-template-columns:repeat(4,minmax(0,1fr))}
   body.ops-observability :is(.overview-restraint-supporting-metrics,.overview-restraint-attention-metrics)>.metric{border:0;border-right:1px solid var(--line);border-radius:0;background:none;padding:12px 18px;box-shadow:none}
   body.ops-observability :is(.overview-restraint-supporting-metrics,.overview-restraint-attention-metrics)>.metric:last-child{border-right:0}
-  body.ops-observability .ic-summary-priority{border-bottom:1px solid var(--line);margin-bottom:16px;background:none}
-  body.ops-observability .ic-filter-card{padding:12px 16px;background:none;border-radius:0}
-  body.ops-observability .ic-filter-card .summary-value{font-size:23px;line-height:1.4}
   body.ops-observability .signals-query-card{border:0;background:none;box-shadow:none;padding:0 0 16px}
   body.ops-observability .nl-hint{display:none}
   body.ops-observability .restraint-secondary-note{display:block;color:var(--muted);font-size:12px;line-height:1.7}
@@ -129,7 +126,7 @@ export const OPS_OBSERVABILITY_SCRIPT_RESTRAINT = OPS_OBSERVABILITY_SCRIPT_OVERV
         renderTraceRunFacts=function(parent,detail){
           const run=detail&&detail.run||{};const metrics=make('details','trace-detail-section trace-detail-disclosure restraint-run-facts');metrics.dataset.traceDisclosureKey='detail:run-facts';
           const summary=add(metrics,'summary','trace-section-head');add(summary,'strong','','运行指标');
-          add(summary,'span','',(run.outcome?outcomeName(run.outcome):'状态待确认')+' · '+traceDuration(run.elapsedMs)+' · '+fmt(run.toolCallCount)+' 次工具');
+          if(Number.isFinite(run.toolCallCount))add(summary,'span','',fmt(run.toolCallCount)+' 次工具');
           restraintBaseRunFacts(metrics,detail);parent.appendChild(metrics);return metrics;
         };
       }

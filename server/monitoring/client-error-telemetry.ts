@@ -31,7 +31,9 @@ const runtimeErrorSourceSet = new Set<ClientErrorSource>([
 ]);
 
 function text(value: unknown, maxLength: number): string {
-  return sanitizeOpsSummary(value, maxLength).replace(
+  return sanitizeOpsSummary(value, maxLength)
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[IP]')
+    .replace(/\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, '[MAC]').replace(
     /((?:(?:https?|file):\/\/|\/)[^\s?#]*)[?#][^\s),;]+/gi,
     '$1',
   );
@@ -101,7 +103,7 @@ export function normalizeClientErrorTelemetryEvent(
   const source = String(raw.source ?? '');
   if (!sourceSet.has(source)) return null;
   const message = text(raw.message, 400) || 'unknown client error';
-  const status = Number(raw.status);
+  const status = raw.status === undefined ? NaN : Number(raw.status);
   const occurrences = Number(raw.occurrences);
   const environment = slug(raw.environment, 32);
   return {
@@ -109,6 +111,8 @@ export function normalizeClientErrorTelemetryEvent(
     source: source as ClientErrorSource,
     occurredAt: occurredAt(raw.occurredAt),
     message,
+    ...(/^[a-z0-9-]{8,80}$/i.test(String(raw.eventId ?? '')) ? { eventId: String(raw.eventId) } : {}),
+    ...(['info', 'warning', 'error'].includes(String(raw.level)) ? { level: raw.level as 'info' | 'warning' | 'error' } : {}),
     ...(text(raw.errorName, 80) ? { errorName: text(raw.errorName, 80) } : {}),
     ...(topFrame(raw.stack) ? { stack: topFrame(raw.stack) } : {}),
     ...(route(raw.route) ? { route: route(raw.route) } : {}),
@@ -139,6 +143,8 @@ export function normalizeClientErrorTelemetryBatch(input: unknown): ClientErrorT
 }
 
 export function isOperationalClientError(event: ClientErrorTelemetryEvent): boolean {
+  if (['operation_log', 'ipc_failure', 'console_warning'].includes(event.source)) return false;
+  if (String(event.code).toUpperCase() === 'CLIENT_ABORT') return false;
   if (event.environment === 'development' || event.environment === 'test') return false;
   const message = String(event.message ?? '');
   const code = String(event.code ?? '').trim();
@@ -195,15 +201,14 @@ export function isOperationalClientError(event: ClientErrorTelemetryEvent): bool
 export type ClientErrorTelemetryPersistenceResult = CentralTelemetryReportResult;
 
 /** Normalize the batch once so the boolean and structured compatibility seams share the same policy. */
-function dedupeOperationalEvents(
+function dedupeCollectedEvents(
   events: ClientErrorTelemetryEvent[],
 ): ClientErrorTelemetryEvent[] | null {
   if (!events.length) return null;
-  const operationalEvents = events.filter(isOperationalClientError);
-  if (!operationalEvents.length) return [];
+  // Classification affects alerting, never retention. Keep expected device failures too.
   const uniqueEvents = new Map<string, ClientErrorTelemetryEvent>();
-  for (const event of operationalEvents) {
-    const key = JSON.stringify([
+  for (const event of events) {
+    const key = event.eventId || JSON.stringify([
       runtimeErrorSourceSet.has(event.source) ? 'runtime_error' : event.source,
       event.errorName,
       event.route,
@@ -225,7 +230,7 @@ function dedupeOperationalEvents(
   return [...uniqueEvents.values()];
 }
 
-async function persistOperationalEventsToOps(
+async function persistCollectedEventsToOps(
   dedupedEvents: ClientErrorTelemetryEvent[],
   ssoUserId: string,
 ): Promise<boolean> {
@@ -237,11 +242,12 @@ async function persistOperationalEventsToOps(
       const appVersion = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(release) ? release : null;
       return recordOpsEvent({
         component: `client-${event.clientType || 'unknown'}`,
-        eventCode: 'client_error',
-        outcome: 'error',
-        severityHint: event.fatal ? 'critical' : 'warning',
+        eventCode: isOperationalClientError(event) ? 'client_error' : 'client_observation',
+        outcome: event.level === 'info' ? 'ok' : event.level === 'warning' ? 'degraded' : 'error',
+        severityHint: event.fatal ? 'critical' : event.level === 'info' ? 'info' : 'warning',
         safeSummary: `${event.source}: ${event.message}`,
         fingerprintParts: [
+          event.eventId,
           runtimeErrorSourceSet.has(event.source) ? 'runtime_error' : event.source,
           event.errorName,
           event.route,
@@ -251,6 +257,8 @@ async function persistOperationalEventsToOps(
         ],
         metadata: {
           source: event.source,
+          event_id: event.eventId,
+          level: event.level,
           error_name: event.errorName,
           route: event.route,
           release: event.release,
@@ -270,7 +278,8 @@ async function persistOperationalEventsToOps(
           appVersion,
         },
         occurredAt: event.occurredAt,
-        dedupeWithinMs: 5 * 60_000,
+        dedupeWithinMs: event.eventId ? 60 * 60_000 : 5 * 60_000,
+        dedupeByReceipt: Boolean(event.eventId),
       });
     }),
   );
@@ -288,7 +297,7 @@ async function persistPreparedClientErrorTelemetryResult(
     return reportClientErrorsToCentralResult(ssoUserId, dedupedEvents);
   }
   try {
-    const ok = await persistOperationalEventsToOps(dedupedEvents, ssoUserId);
+    const ok = await persistCollectedEventsToOps(dedupedEvents, ssoUserId);
     return ok
       ? { ok: true, authExpired: false, retryable: false }
       : { ok: false, authExpired: false, retryable: true, reason: 'unavailable' };
@@ -304,7 +313,7 @@ export async function persistClientErrorTelemetryResult(
   events: ClientErrorTelemetryEvent[],
   ssoUserId: string,
 ): Promise<ClientErrorTelemetryPersistenceResult> {
-  const dedupedEvents = dedupeOperationalEvents(events);
+  const dedupedEvents = dedupeCollectedEvents(events);
   if (dedupedEvents === null) {
     return { ok: false, authExpired: false, retryable: false, reason: 'unavailable' };
   }
@@ -319,11 +328,11 @@ export async function persistClientErrorTelemetry(
   events: ClientErrorTelemetryEvent[],
   ssoUserId: string,
 ): Promise<boolean> {
-  const dedupedEvents = dedupeOperationalEvents(events);
+  const dedupedEvents = dedupeCollectedEvents(events);
   if (dedupedEvents === null) return false;
   if (!dedupedEvents.length) return true;
   if (!isOpsEventStoreConfigured()) {
     return reportClientErrorsToCentral(ssoUserId, dedupedEvents);
   }
-  return persistOperationalEventsToOps(dedupedEvents, ssoUserId);
+  return persistCollectedEventsToOps(dedupedEvents, ssoUserId);
 }

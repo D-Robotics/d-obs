@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the Auto Ontology gateway source every five minutes
+
+[Timer]
+OnActiveSec=15s
+OnUnitActiveSec=5min
+AccuracySec=5s
+Unit=dobs-ontology-source.service
+
+[Install]
+WantedBy=timers.target

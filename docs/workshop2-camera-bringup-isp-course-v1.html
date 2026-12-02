@@ -1,0 +1,988 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workshop 2｜相机 Bring-up 到 ISP 调优交付专场</title><style>
+:root{--ink:#20332c;--muted:#65736b;--green:#22664d;--orange:#dd652e;--line:#dce5de;--paper:#fff;--pale:#eff5ef;--wash:#f6f7f3}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:90px}body{margin:0;color:var(--ink);background:var(--wash);font:16px/1.9 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}a{color:var(--green);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,button:focus-visible,summary:focus-visible,.table-scroll:focus-visible{outline:3px solid #df743f;outline-offset:3px}button{font:inherit;cursor:pointer}.top{height:66px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100vw - 1280px)/2));gap:20px}.brand{font-size:15px;font-weight:700;letter-spacing:.01em;white-space:nowrap}.brand em{font-style:normal;color:var(--orange);margin-right:12px}.top-links{display:flex;gap:22px;font-size:13px;align-items:center}.print{border:1px solid var(--line);background:white;padding:6px 12px;border-radius:6px;color:var(--ink)}.hero{max-width:1280px;margin:0 auto;padding:56px 0 35px;display:grid;grid-template-columns:1fr 290px;gap:45px;align-items:center}.eyebrow{color:var(--orange);font-weight:700;font-size:12px;letter-spacing:.18em}.hero h1{font-size:clamp(30px,3.4vw,46px);line-height:1.3;letter-spacing:-.035em;margin:18px 0 20px;max-width:900px}.hero .intro{font-size:18px;line-height:1.85;color:var(--muted);max-width:760px;margin:0}.pills{display:flex;gap:9px;flex-wrap:wrap;margin:24px 0 0}.pills span{background:white;border:1px solid var(--line);border-radius:4px;padding:3px 10px;font-size:12px;color:var(--muted)}.hero-art{width:100%;max-width:290px}.layout{max-width:1280px;margin:0 auto 65px;display:grid;grid-template-columns:minmax(0,900px) 310px;gap:40px;align-items:start}.content{background:white;border:1px solid var(--line);padding:42px 46px;border-radius:10px;min-width:0}.content h2{font-size:26px;line-height:1.45;margin:55px 0 18px;font-weight:700;letter-spacing:-.02em;padding-top:12px;border-top:1px solid var(--line)}.content h2:first-child{border:0;padding-top:0;margin-top:0}.content h3{font-size:19px;line-height:1.6;margin:30px 0 12px}.content p{margin:0 0 17px}.content ul,.content ol{padding-left:24px;margin:12px 0 22px}.content li{padding-left:3px;margin:7px 0}.content strong{font-weight:700}.content blockquote{background:#eff6f1;border:1px solid #c8decf;border-left:4px solid var(--green);border-radius:0 8px 8px 0;margin:23px 0;padding:19px 20px;position:relative;font-size:15px;line-height:1.9}.content blockquote p{margin:0}.copy{display:block;border:1px solid #b9d3c3;background:white;color:var(--green);font-size:12px;padding:3px 11px;margin:12px 0 0 auto;border-radius:4px}.caption{color:var(--muted);font-size:12px;line-height:1.7}.table-scroll{overflow:auto;margin:20px 0 26px;border:1px solid var(--line);border-radius:6px}table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.75}thead{background:#edf2ed}th{font-weight:700;color:#234f3b;text-align:left}td,th{padding:12px 13px;vertical-align:top;border-bottom:1px solid var(--line)}tbody tr:last-child td{border-bottom:0}td:first-child{min-width:115px}tbody tr:nth-child(even){background:#fafbf9}code{background:#f0f3ed;padding:2px 4px;border-radius:3px;font-size:.86em;overflow-wrap:anywhere}pre{background:#233a30;color:#f0f6ee;padding:21px;border-radius:7px;overflow:auto;font:12px/1.9 ui-monospace,SFMono-Regular,Consolas,monospace}pre code{background:transparent;color:inherit;padding:0;overflow-wrap:normal}.course-flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:25px 0 13px}.course-flow>div{background:var(--pale);border-top:3px solid #4b8a67;border-radius:4px;padding:14px 9px}.course-flow b{display:block;font:600 12px/1.5 ui-monospace,monospace;color:#709079}.course-flow strong{display:block;font-size:15px;margin:8px 0 4px;white-space:nowrap}.course-flow span{font-size:11px;color:var(--muted);display:block}.sidebar{position:sticky;top:88px;display:flex;flex-direction:column;gap:20px}.side-card{border:1px solid var(--line);border-radius:9px;background:white;padding:25px}.side-card h2{font-size:19px;margin:0 0 20px}.side-card dl{margin:0;font-size:14px}.side-card dl>div{border-bottom:1px solid #edf0eb;margin-bottom:12px;padding-bottom:12px}.side-card dt{color:var(--muted);font-size:12px}.side-card dd{margin:4px 0 0;font-weight:600}.side-card .note{font-size:12px;color:var(--muted);line-height:1.8;margin:15px 0 0}.side-card .deliver{background:#f0f6ee;padding:12px;font-size:14px;line-height:1.8;border-radius:6px}.chapter-nav{max-height:37vh;overflow:auto;scrollbar-width:thin}.chapter-nav a{display:block;font-size:12px;line-height:1.6;padding:7px 0;border-bottom:1px solid #f0f2ee}.edition{padding:13px 16px;border:1px solid #e9d9bc;background:#fcf8ef;border-radius:7px;font-size:12px;color:#70572f;line-height:1.8;margin-bottom:28px}.reference{white-space:pre-wrap;overflow-wrap:anywhere;color:#42564a;background:#f4f6f0;font-size:11px}.source-section details{margin:13px 0;border:1px solid var(--line);border-radius:6px;padding:12px 15px}.source-section summary{cursor:pointer;font-size:13px;font-weight:600;overflow-wrap:anywhere}.source-section .caption{overflow-wrap:anywhere}.footer{max-width:1280px;margin:0 auto 45px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:20px;display:flex;justify-content:space-between;gap:25px}.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#20382e;color:white;padding:9px 20px;border-radius:7px;font-size:13px;z-index:30}.content h2[id^="任务"]:before{content:'LAB';font:700 10px/1 ui-monospace,monospace;letter-spacing:.1em;color:var(--orange);display:block;margin:5px 0 12px}.content h2[id^="任务"]{border-top:3px solid #d9e7d9;padding-top:22px}.backtop{position:fixed;bottom:22px;right:22px;background:white;border:1px solid var(--line);border-radius:6px;color:var(--green);padding:6px 12px;font-size:13px}@media(max-width:1340px){.hero,.layout,.footer{margin-left:25px;margin-right:25px}.layout{grid-template-columns:minmax(0,1fr) 290px;gap:25px}.content{padding:35px}.hero{grid-template-columns:1fr 230px}}@media(max-width:1000px){.layout{display:flex;flex-direction:column}.sidebar{position:static;order:-1;width:100%;display:grid;grid-template-columns:1fr 1fr}.sidebar .nav-card{display:none}.side-card{padding:20px}.side-card dl{display:grid;grid-template-columns:1fr 1fr;gap:10px}.content{width:100%}.hero{grid-template-columns:1fr 190px;gap:20px;padding-top:35px}.hero h1{font-size:34px}.top-links a:nth-child(3){display:none}}@media(max-width:600px){body{font-size:15px;line-height:1.85}.top{height:57px;padding:0 15px}.brand{font-size:12px}.top-links{gap:10px}.top-links a{display:none}.print{font-size:11px;padding:4px 9px}.hero{display:block;padding:29px 0 25px;margin-left:18px;margin-right:18px}.hero-art{display:none}.hero h1{font-size:30px}.hero .intro{font-size:15px}.layout{margin:0 10px 30px}.sidebar{grid-template-columns:1fr;gap:10px}.sidebar .outcome-card{display:none}.side-card{padding:17px}.side-card h2{font-size:17px;margin-bottom:13px}.side-card dl{font-size:12px;gap:4px 15px}.side-card dl>div{margin-bottom:4px;padding-bottom:7px}.content{padding:26px 18px;border-radius:7px}.content h2{font-size:22px;margin-top:42px}.content h3{font-size:18px}.course-flow{grid-template-columns:1fr;gap:5px}.course-flow>div{display:grid;grid-template-columns:27px 92px 1fr;align-items:center;padding:9px 11px;border-top:0;border-left:3px solid #4b8a67}.course-flow strong{font-size:14px;margin:0}.course-flow span{font-size:11px}table{min-width:570px;font-size:12px}.content blockquote{padding:15px;font-size:14px}.footer{display:block;margin:0 20px 30px}.footer span{display:block;margin:8px 0}.backtop{bottom:10px;right:10px;padding:4px 8px;font-size:11px}.edition{font-size:11px}}@media print{@page{size:A4;margin:15mm}body{background:white;font-size:10pt;line-height:1.65}.top,.sidebar,.hero-art,.copy,.backtop,.toast{display:none}.hero{display:block;padding:0 0 20px;margin:0}.hero h1{font-size:25pt}.hero .intro{font-size:11pt}.pills span{font-size:8pt}.layout{display:block;margin:0}.content{border:0;padding:0}.content h2{font-size:17pt;break-after:avoid;margin-top:28px}.content h3{font-size:13pt;break-after:avoid}.table-scroll{overflow:visible}table{font-size:8pt;min-width:0}thead{display:table-header-group}tr,blockquote,.course-flow{break-inside:avoid}td,th{padding:7px}pre{white-space:pre-wrap;color:#233a30;background:#f3f5f1;font-size:8pt}pre code{color:inherit}.source-section{display:none}.footer{margin:30px 0 0;font-size:8pt}.course-flow{grid-template-columns:repeat(5,1fr)}.course-flow>div{display:block;border-left:0;border-top:2px solid #4b8a67}.course-flow strong{font-size:10pt;white-space:normal}.course-flow span{font-size:8pt}.edition{font-size:8pt}}
+</style></head><body><header class="top"><a class="brand" href="#top"><em>RDK / WORKSHOP 02</em>相机视觉工程</a><nav class="top-links" aria-label="快捷导航"><a href="#学习目标">学习目标</a><a href="#五个任务一条主线">课程大纲</a><a href="#任务一三十秒找茬选一个值得改的问题">实操流程</a><button class="print">打印 / 另存 PDF</button></nav></header><section class="hero" id="top"><div><div class="eyebrow">COURSE DRAFT · V1.0 · 2026.10.20</div><h1>相机 Bring-up 到<br>ISP 调优交付专场</h1><p class="intro">把“相机亮了”变成“结果交得出去”。<br>在 RDK Studio 中说出目标，和 AI 一起完成点亮、采图、调优与复现。</p><div class="pills"><span>180 分钟主课</span><span>30 人 · 建议 3 人一组</span><span>X5 ＋ Sony IMX415</span><span>自然语言实操</span></div></div><svg class="hero-art" viewBox="0 0 290 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="相机、对话与交付流程示意"><rect x="14" y="17" width="262" height="196" rx="22" fill="#e5eee2"/><path d="M48 126h190" stroke="#8aab8c" stroke-width="2" stroke-dasharray="5 5"/><rect x="39" y="70" width="84" height="62" rx="12" fill="#fff" stroke="#94b39a"/><path d="M52 70l7-12h30l7 12" fill="#fff" stroke="#94b39a"/><circle cx="81" cy="99" r="21" fill="#2c6650"/><circle cx="81" cy="99" r="12" fill="#b8d0b1"/><circle cx="76" cy="94" r="4" fill="#fff"/><rect x="143" y="48" width="102" height="58" rx="10" fill="#fff" stroke="#94b39a"/><path d="M158 106v12l16-12" fill="#fff" stroke="#94b39a"/><path d="M159 65h48m-48 13h67m-67 13h35" stroke="#70967b" stroke-width="3" stroke-linecap="round"/><rect x="144" y="139" width="96" height="47" rx="8" fill="#fff" stroke="#94b39a"/><path d="M158 162l7 7 13-15" fill="none" stroke="#df713a" stroke-width="4" stroke-linecap="round"/><path d="M190 154h33m-33 14h25" stroke="#70967b" stroke-width="3" stroke-linecap="round"/><text x="42" y="173" font-size="11" fill="#4b7157" font-family="system-ui,sans-serif">SEE · TUNE</text><text x="42" y="188" font-size="11" fill="#4b7157" font-family="system-ui,sans-serif">VERIFY · DELIVER</text></svg></section><div class="layout"><main class="content"><div class="edition">本版为流程初稿，供课程对齐。主课按 09:00–12:00 编排；工具、RAW 与 tuning 交付须通过课堂环境预验收。</div>
+<h2 id="课程介绍">课程介绍</h2>
+<p>面对一块开发板和一颗 Sensor，工程师往往要同时查资料、核对驱动、追踪采流、调整参数，再解释“这张图到底好在哪里”。本课把这条链路拆成五个有明确结果的任务：学员提出目标，AI 调用插件完成受支持的操作；学员观察真实画面、判断取舍，最终交付能在本组指定环境复现的参数和手册。</p>
+<p>课堂主角是一张固定的桌面测试场景：小摆件、文字卡、白纸和几块彩色物体。先“找茬”，再让 AI 尝试改善一个问题，最后用 A/B 对照和一次恢复验证作答。我们追求可解释、可复现的结果；原始画面已经更好时，保留原值也是正确工程结论。</p>
+<p><strong>两件带走的成果：一份经过指定目标环境加载复验的 tuning 文件，以及一本记录本组过程的调优手册。</strong> 配套提供原始配置、前后图、版本与恢复说明。文件类型及适用范围写在交付清单上，不把仅能在当前会话恢复的引用当成可用 tuning。</p>
+<h3 id="课程详情">课程详情</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>本版安排</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>活动名称</td>
+<td>相机 Bring-up 到 ISP 调优交付专场</td>
+</tr>
+<tr>
+<td>日期与时段</td>
+<td>按提供的活动信息：10 月 29 日 09:00–12:00；最终以 DDC 工作坊文档确认为准</td>
+</tr>
+<tr>
+<td>课程时长</td>
+<td>180 分钟，含 10 分钟休息与 15 分钟答疑/机动</td>
+</tr>
+<tr>
+<td>对象</td>
+<td>商业客户技术负责人、一线工程师；具备基本嵌入式与驱动认知</td>
+</tr>
+<tr>
+<td>人数与分组</td>
+<td>上限 30 人；建议每组 3 人，共 10 组</td>
+</tr>
+<tr>
+<td>主要工具</td>
+<td>RDK Studio＋RDK Camera Workshop 插件；RDK X5＋指定批次 Sony IMX415 模组</td>
+</tr>
+<tr>
+<td>操作方式</td>
+<td>以 Studio 自然语言对话为主；接线、摆场、观察、点击授权与下载由学员完成</td>
+</tr>
+<tr>
+<td>报名</td>
+<td>筛选报名，填写推荐人；具体入口和规则由活动方确认</td>
+</tr>
+<tr>
+<td>考核</td>
+<td>实操交付检查与小组复现，不设未经确认的认证证书</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>时间口径说明：</strong> 材料同时出现“09:00–12:00 的三小时场次”和“四小时总窗口、有效授课约三至三点五小时”。两者尚未统一。本版选择能在已给定时段结束的 180 分钟主课，不把后面的挑战塞进 12:00 前。若活动方最终提供 240 分钟，采用文末扩展安排；开场、休息、交付与收尾均计入总时长。</p>
+<h2 id="学习目标">学习目标</h2>
+<p>完成本课后，学员能够：</p>
+<ol>
+<li>在 Studio 中确认本组板卡、相机、驱动/SDK、采集模式及插件能力，并点亮已适配的 IMX415。</li>
+<li>保存原始配置和真实新图，采集并核对一组 Bayer RAW 的来源与格式，理解 RAW 与显示图的区别。</li>
+<li>把“画面不舒服”改写为一个可比较的目标，让 AI 在已支持范围内提出、执行和验证参数调整。</li>
+<li>用同场景 A/B/A 对照，分别判断参数是否生效、画面是否改善、原始状态能否恢复。</li>
+<li>交付匹配本组环境的 tuning、调优手册与证据，并说明适用条件和剩余问题。</li>
+</ol>
+<h2 id="五个任务一条主线">五个任务，一条主线</h2>
+<div class="course-flow" aria-label="五环节课程流程">
+<div><b>01</b><strong>找问题</strong><span>约定一个目标</span></div>
+<div><b>02</b><strong>点亮相机</strong><span>拿到本轮新图</span></div>
+<div><b>03</b><strong>规范采图</strong><span>建立原始基线</span></div>
+<div><b>04</b><strong>AI 调优</strong><span>写入、回读、再采图</span></div>
+<div><b>05</b><strong>对照与交付</strong><span>能复现，也能恢复</span></div>
+</div>
+
+<p>图注：教学流程示意，表示课堂任务顺序，不是已完成的现场成绩。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>时间</th>
+<th>环节</th>
+<th>课堂怎么进行</th>
+<th>每组拿到什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>09:00–09:15 · 15 分钟</td>
+<td>① 痛点对齐</td>
+<td>看图找茬、分配角色、约定一个目标</td>
+<td>一句清楚的目标与比较标准</td>
+</tr>
+<tr>
+<td>09:15–09:45 · 30 分钟</td>
+<td>② Sensor Bring-up</td>
+<td>读规格关键项、对照已适配配置、自然语言点亮</td>
+<td>匹配的设备身份、原始快照、可辨认新图</td>
+</tr>
+<tr>
+<td>09:45–10:15 · 30 分钟</td>
+<td>③ RAW 图采集</td>
+<td>固定场景采主样本、核对 RAW 元数据、读困难场景样例</td>
+<td>RAW＋显示图＋采集条件卡</td>
+</tr>
+<tr>
+<td>10:15–10:25 · 10 分钟</td>
+<td>休息与助教巡检</td>
+<td>学员休息；助教只查询本组状态、处理落后组</td>
+<td>各组准备进入同一个调优任务</td>
+</tr>
+<tr>
+<td>10:25–11:10 · 45 分钟</td>
+<td>④ ISP 参数生成</td>
+<td>AI 看实际图像、有限调整、实际回读、新图比较</td>
+<td>有证据的候选，或保留原值的理由</td>
+</tr>
+<tr>
+<td>11:10–11:45 · 35 分钟</td>
+<td>⑤ 效果评估与迭代</td>
+<td>A/B 盲选、恢复与复载、同组接力复现、下载</td>
+<td>tuning＋本组手册＋图与恢复记录</td>
+</tr>
+<tr>
+<td>11:45–12:00 · 15 分钟</td>
+<td>答疑与机动收尾</td>
+<td>补齐交付检查、解释取舍、释放本组设备</td>
+<td>已知最终状态与后续问题清单</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>组织方式建议：</strong> 每组一套独立板卡/相机，三人轮换“操作、观察、记录”。操作员发对话，观察员看固定区域，记录员核对版本与结论。建议 1 名讲师＋3 名助教；设备为 10 套工作组＋2 套备机。这些是本版建议的资源量，不是已落实的库存或人员承诺。</p>
+<h2 id="参与前准备">参与前准备</h2>
+<ul>
+<li>建议会使用 SSH/终端，理解 Sensor、驱动与图像采集的基本关系；不要求会编写驱动或熟悉全部 ISP 参数。</li>
+<li>每位学员带笔记本电脑，课前安装活动指定的 RDK Studio 版本并完成正常账号登录；每组三人可共用一台电脑操作板卡。</li>
+<li>主办方提供并验收 X5/IMX415 套件、线材、电源、测试卡与课程包；接线采用本组模组图示，先断电再由助教核对，不现场试插不同接口。</li>
+<li>课前确认 Studio 可调用课堂模型服务、下载成果和访问必要资料；主办方提前缓存讲义、样例与所需依赖。</li>
+<li>进入课堂后不临时安装驱动、更新系统、开通 GPU 或配置机器人学习平台；这些不属于学员准备项。</li>
+</ul>
+<h2 id="全程主要停留在-rdk-studio">全程主要停留在 RDK Studio</h2>
+<p>学员的固定入口是 Studio 对话；相机工作区只承担看图、对照和下载等可视操作。需要时进入“AI → 扩展中心 → RDK Camera Workshop → 相机插件工作区”。前提是课堂指定发行版确实提供这个入口和同源相机服务，而不只是插件中心显示了名字。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>学员用它做什么</th>
+<th>是否主课必需</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Studio 对话</td>
+<td>说明目标、请求检查、点亮、采图、AI 调优、查询、恢复与导出</td>
+<td>是，主操作入口</td>
+</tr>
+<tr>
+<td>Studio 相机工作区</td>
+<td>看本轮新图、查看候选/A/B、必要的授权与文件下载</td>
+<td>是，作为对话旁的结果区</td>
+</tr>
+<tr>
+<td>Studio 设备/终端</td>
+<td>设备连接；助教排障时查实际日志</td>
+<td>正常学员流程只需连接，不抄终端命令</td>
+</tr>
+<tr>
+<td>RoboGo 云端</td>
+<td>课程资料、受控资料检索或实际已接入的 AI 服务；由 Studio 发起访问</td>
+<td>后台或资料支撑；不另安排平台操作练习</td>
+</tr>
+<tr>
+<td>机器人学习平台/其他平台页</td>
+<td>插件确实无法呈现的诊断，交给讲师或助教处理</td>
+<td>不作为学员必经页面</td>
+</tr>
+</tbody>
+</table></div>
+<p>RDK 的作用是实际采流、ISP 执行与参数回读；Studio 的作用是把自然语言、工具结果和实验交付放到同一工作台。RoboGo 若尚未接入课堂环境，就保留为架构与资料说明，不演示不存在的上传、账号贯通或远程控制功能。</p>
+<p><strong>工具口径：</strong> 本课使用相机执行插件 RDK Camera Workshop。此前制作的 <code>rdk-vision-workshop</code> 课程编排插件只有课程计划等只读工具，不能代替相机执行插件。历史资料的“1 个技能＋25 个 MCP 工具”是当时版本说明；课堂按实际工具发现结果确认，不要求学员背工具名或数量。</p>
+<h2 id="任务一三十秒找茬选一个值得改的问题">任务一：三十秒找茬，选一个值得改的问题</h2>
+<p><strong>时间：09:00–09:15｜目标：把模糊诉求变成可验证任务。</strong></p>
+<p>讲师展示一张具有可辨认内容的画面，让每组在 30 秒内指出最想解决的一处问题：纸面偏色、文字显示对比不足，或者暗部细节不易观察。用课前审查的同场景样例解释“更亮不一定更好”“边缘更硬也可能更吵”。不为制造反差而现场故意写入恶劣参数。</p>
+<p>操作员连接本组设备，观察员固定画面中的文字卡与白纸区域，记录员填写目标卡。目标由组员确认；AI 可以建议观察方法，但不能替人填写“我认为通过”。</p>
+<blockquote>
+<p>请先只读检查本组板卡、IMX415 模组、当前模式、相机插件和实际工具是否就绪。列出现在能做的操作及缺项，不启动相机，不修改参数。我要完成一次“点亮、采图、AI 调优、对照、恢复、交付”的练习。</p>
+</blockquote>
+<p><strong>目标卡示例：</strong> 固定当前桌面与照明，尝试减轻白纸偏蓝；同时保留文字可读性，不接受明显增加的颗粒和亮部大片截断。这是一项课堂观察目标，不是色差或光学分辨率的标定承诺。</p>
+<p><strong>阶段出口：</strong> 组号、操作设备、比较区域和目标已经确定；有权限且已验证的执行链路可用。缺相机工具时举手由助教处理，不在十组之间共享同一个相机 adapter。</p>
+<h2 id="任务二从规格到已适配配置让相机点亮">任务二：从规格到已适配配置，让相机点亮</h2>
+<p><strong>时间：09:15–09:45｜目标：理解配置依据，并取得自己的第一张新图。</strong></p>
+<p>前 5 分钟由讲师带大家读“相机身份证”：Sensor/模组、接口与连接器、分辨率/模式、Bayer/位深以及配套驱动/SDK。把规格中的关键项与课前审查的配置逐项对应。剩余时间由学员通过对话完成检查、启动和保存结果。</p>
+<p>这里的 Bring-up 是<strong>让已有驱动和已验证模式实际启动</strong>。从规格理解配置是必修；现场生成新驱动、写寄存器、编译内核或更换设备树，放到课后或挑战讨论。IMX415 同名 Sensor 不代表任意模组和镜头都可直接互换。</p>
+<ol>
+<li>在 Studio 选择本组 X5，核对相机实验绑定的设备身份；电脑端 SSH 在线与相机服务可用分别确认。</li>
+<li>让插件读取实际能力和当前占用；有其他采集者时先交接，不杀不明进程。</li>
+<li>使用本组已验证的 profile 点亮相机，在结果区看到连续更新的实际画面。</li>
+<li>保存完整原始控制、原效果库来源、恢复引用和至少 3 张同场景新图，作为 A1 基线。此后才进入参数写入。</li>
+</ol>
+<blockquote>
+<p>请在本组设备上创建 Workshop 2 实验，使用课前已验收的 IMX415 配置。先核对 Pipeline 和独占状态，再启动已有驱动与预览。保存完整原始状态和恢复版本，归档三张新的基线图；返回实验标识、设备/模式摘要和实际图像。缺驱动或恢复条件时停下，不自行生成驱动或猜寄存器。</p>
+</blockquote>
+<p><strong>一起观察：</strong> 图片是否真的更新？卡片文字是否可辨认？取景是否合适？实际尺寸和采集模式是否对应？讲师演示一次用时间或 SDK 帧证据区分“新画面”和“页面上留着的旧图”。不把 I²C 有地址、终端已连接或黑色预览框当作点亮成功。</p>
+<p><strong>阶段出口：</strong> 本组设备点亮且有可辨认新图，原始快照与恢复版本已保存。单组排障超过 3 分钟交给助教；无法在节点前解决时换预验收备机并创建新实验，不混用旧设备配置。</p>
+<h2 id="任务三给图像办身份证规范采集-raw">任务三：给图像办身份证，规范采集 RAW</h2>
+<p><strong>时间：09:45–10:15｜目标：把“拍到了”变成“来源和条件讲得清”。</strong></p>
+<p>主课只要求现场完成<strong>一个固定、正常照明场景的一组真实 Bayer RAW</strong>。眩光、逆光、短曝光三个困难场景使用讲师课前归档、来源清楚的样例作对照；时间有余再由具备资格的组尝试其中一个。短曝光的手动模式切换和复杂照明控制不作为所有人的必过项。</p>
+<ol>
+<li>固定相机、焦点、目标和照明，记录当前采集条件，不在这一步顺手改变曝光或白平衡。</li>
+<li>由已验收的 RAW 操作采集约定的小批样本，建议 3 张；同时归档关联的 ISP 显示图。</li>
+<li>让插件返回 Bayer 排列、位深、packing、尺寸、stride、字节数、采集时间/帧关联与哈希。行填充和打包方式会影响大小，不用统一的“宽×高×字节数”公式猜所有 RAW。</li>
+<li>在 Studio 看显示图，查看一份采集条件卡，再比较困难场景样例。只有实际 SDK 证据能关联同一帧时才称 RAW/ISP 配对，否则说明是相邻采集的同场景素材。</li>
+</ol>
+<blockquote>
+<p>请先确认本组具有已验收的 Bayer RAW 采集能力。在不改变当前相机参数和场景的情况下采集三张 RAW，并归档关联显示图与采集条件。核对实际格式、字节数、来源和哈希；没有同帧关联证据时请标明。若当前模式不支持 RAW，明确返回缺口，不把 PNG、NV12 或 ROS image_raw 当成 Bayer RAW。</p>
+</blockquote>
+<p><strong>趣味小练习：哪一个才是 RAW？</strong> 给每组看 RAW 原文件、它的可视化渲染图、相机输出 PNG 三张“文件名卡”，让大家判断哪个是原始数据、哪个只是看图入口。保留原文件，渲染图用于理解，不篡改原始字节来消除异常。</p>
+<p><strong>RAW 与 AI 的接口：</strong> 保存 RAW 不等于看图模型直接理解了 Bayer 字节。当前真实看图调优使用实际 ISP 图像、控制范围与历史；RAW 及其元数据提供来源和诊断依据。如果使用 RAW 候选生成或回灌分支，必须核对该版本工具的真实输入和能力，不把统计量建议描述成模型直接看了 RAW，也不把 live 新采图称为同 RAW 重处理。</p>
+<p><strong>阶段出口：</strong> 真实 RAW、显示图、采集条件可追溯，学员能说明它们的差别。若现场 RAW 不可用，讲师可用标为“课前实采”的固定样例继续讲方法；该组 RAW 实操记为未完成，不影响继续学习，但不能作为完整实机课程通过。这一风险必须在开课前解决，不能靠备用素材掩盖。</p>
+<h2 id="任务四让-ai-动手学员决定接受什么">任务四：让 AI 动手，学员决定接受什么</h2>
+<p><strong>时间：10:25–11:10｜目标：完成一次有界、可恢复的 AI 参数实验。</strong></p>
+<p>建议分配：5 分钟确认目标与基线，20 分钟运行和观察，10 分钟比较，10 分钟处理退化或收敛。优先选择课前已在本组模式验证的颜色或色调目标；不承诺某个固定 Gamma、曝光或白平衡值适合所有组。</p>
+<ol>
+<li>对话明确问题、需要保住的细节，以及不允许出现的退化。</li>
+<li>模型看到本轮实际原始/当前/最佳图像、实际参数范围与历史，再决定调整、保留、恢复或停止。</li>
+<li>插件执行适配器允许的参数写入，独立回读，再采新图。AI 的文字“已调整”本身不是写入证据。</li>
+<li>学员观察自己选定的区域，检查颜色、亮部、暗部颗粒、文字与边缘。如果更差，恢复并核对新图。</li>
+<li>课堂先给一个短预算，不穷举全部 ISP。以下提示词将本次 Run 限为最多 2 次调整；宿主仍须实际支持并执行这个预算。系统上限是每次最多改 3 个已支持字段、单 Run 最多 6 次调整，不是要求用满。</li>
+</ol>
+<blockquote>
+<p>目标：减轻当前白纸偏蓝，同时保留文字可读性，不增加明显颗粒或高光截断。请先确认本实验已有完整原始状态、恢复路径和当前新图，再让 AI 依据原始、当前、最佳图像与真实参数范围自主选择操作。本次最多两次参数调整，每次最多三个已支持字段；每次执行后独立回读并采新图。预算无法实际设置时先说明，不无上限运行。没有可靠改善就保留原值；失败或取消时恢复并核对实际回读与终态新图。</p>
+</blockquote>
+<p><strong>只读追问：</strong> 后台返回 Run ID 后查询同一个 Run，不连续发送“再开始一次”。模型延迟时助教查状态，学员可以先比较基线；是否重试必须先确认上一轮终态和恢复状态。</p>
+<blockquote>
+<p>请查询刚才这一个 Run，展示它使用的实际图像、已执行变化、回读结果和退化项。现在是在运行、完成、失败还是恢复未确认？不要启动新 Run，不要用旧图代替当前画面。</p>
+</blockquote>
+<p><strong>模型也会犯错。</strong> 我们的历史实验中出现过“模型认为更好，独立看图却发现颗粒增加”；也出现过“配置恢复了，但仍需确认复开和新帧”。课堂把这种分歧做成一道判断题：先找证据，再决定保留或恢复，不把 AI 的评分当成裁判。<a href="#资料与证据来源">技术背景与历史边界见附录</a>。</p>
+<p><strong>阶段出口：</strong> 至少一轮真实执行及其回读/新图可追溯，或有依据地停止并保留原始版本；明确哪一版在设备上、哪一版只是历史候选。若 AI 服务不可用，可看课前实录解释方法，但不能宣称现场完成了 AI 调优。</p>
+<h2 id="任务五ab-盲选交付接力把结果带走">任务五：A/B 盲选、交付接力，把结果带走</h2>
+<p><strong>时间：11:10–11:45｜目标：让另一位组员能按手册复现。</strong></p>
+<p>建议分配：8 分钟盲选与评价、12 分钟恢复/复载、10 分钟导出和接力核对、5 分钟状态签收。只选择已预验收为能在此预算内稳定恢复与重载的配置路径。</p>
+<h3 id="第一步不看参数先看图">第一步：不看参数，先看图</h3>
+<p>在同场景、同区域、相同显示缩放下看 A（原始）和 B（候选），先不展示参数名，让观察员说明偏好与理由，再揭晓版本。可以选“原始更好”或“没有明显区别”；不按改动字段多、图片更亮或 AI 自信程度排名。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>观察项</th>
+<th>学员具体看什么</th>
+<th>记录方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标问题</td>
+<td>约定纸面区域偏色是否减轻，或文字显示对比是否更合适</td>
+<td>改善 / 无明显变化 / 变差，并写一句依据</td>
+</tr>
+<tr>
+<td>细节</td>
+<td>同一文字与边缘是否仍可辨认，有没有过度涂抹或光边</td>
+<td>具体区域与现象</td>
+</tr>
+<tr>
+<td>噪点与颜色</td>
+<td>暗部是否明显多颗粒、出现彩噪或新的偏色</td>
+<td>退化项不能被总体好评分掩盖</td>
+</tr>
+<tr>
+<td>曝光</td>
+<td>亮部是否大片丢失、暗部是否被压黑</td>
+<td>写实际观察，不把均值当画质</td>
+</tr>
+<tr>
+<td>稳定与恢复</td>
+<td>新帧继续更新；恢复后配置及终态画面是否已确认</td>
+<td>SDK 回执与新图分别核对</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些是本课约定场景下的观察。颜色比值、灰度跨度和少量帧差可以辅助解释，但不替代 SNR、MTF、色差或量产画质认证。</p>
+<h3 id="第二步a--b--a确认能回来">第二步：A → B → A，确认能回来</h3>
+<p>恢复本轮 A1 的完整原始配置，核对实际 getter 和 A2 新图。若最终选 B，再从交付文件按说明重新加载 B、回读并取终态新图；独立部署交付还须完成真实关闭/新 SDK 会话重载，不能用同会话引用替代。每次开流都确认参数是否被初始化重置。</p>
+<blockquote>
+<p>请将原始 A1、候选 B 和恢复后的 A2 放在同一比较条件下，列出目标收益与退化。先恢复本轮完整原始配置，核对真实回读和新图；恢复未确认就停止新操作。只有我们明确选定 B 后，再按本组已验证的加载路径复载 B 并取终态新图，说明当前实际生效版本。</p>
+</blockquote>
+<h3 id="第三步同组换人交付接力">第三步：同组换人，交付接力</h3>
+<p>由刚才没有发指令的组员接手，用同一组设备、同一模式和手册找回实验、核对参数文件、阅读加载/恢复步骤。不是把某组 tuning 直接套到另一块板上。</p>
+<blockquote>
+<p>请先只读汇总本实验可交付版本、适用设备/SDK/模式、来源、已完成的加载/回读/新帧和剩余缺口。生成本组调优手册草稿与交付清单，所有未执行和未确认项保留原状。不要代替组员填写人工好评，也不要把会话快照引用写成可独立部署 tuning。</p>
+</blockquote>
+<p>选择和观察由组员明确确认。对话导出可复用现有平台能力；宿主若只能通过按钮下载，就在 Studio 相机工作区点击一次下载，不因此要求学员跳到平台重新操作。</p>
+<p><strong>趣味收尾：</strong> 每组用 30 秒解释“改了什么、凭什么保留、如何恢复”。最好的展示是说清取舍；没有改善也可以提交一份完整、诚实的实验记录。</p>
+<h3 id="两件交付物的验收定义">两件交付物的验收定义</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>交付物</th>
+<th>本课要求</th>
+<th>不满足时怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>可用 tuning 文件</td>
+<td>文件字节真实，格式/版本/适用范围清楚；所需非秘密依赖齐备；在指定目标环境按文档加载、独立回读与新图复验；承诺独立部署时补齐新会话重载</td>
+<td>只交候选和缺口清单，状态为待复验；不能宣布“可用 tuning 已交付”</td>
+</tr>
+<tr>
+<td>本组调优手册</td>
+<td>包含实际目标、设备模式、原始版本、采图条件、每轮变化与理由、对照结论、实际加载/恢复步骤、最终状态与未完成项</td>
+<td>允许草稿，但不冒充已验收成稿；标出待补负责人</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>建议交付目录（教学组织示例，按真实导出内容整理）：</strong></p>
+<pre><code class="language-text">Workshop2-组号/
+  manifest.json             设备/SDK/模式、版本、文件与哈希
+  tuning/                   原始与最终参数；注明真实格式
+  handbook.md               本组调优手册
+  evidence/                 A1/B/A2 新图、Run 与回读记录
+  raw/ 或 raw-manifest.json 真实 RAW 字节或可取回的归档索引
+  delivery.json             实际完成、待补、最终设备状态
+</code></pre>
+<p>实际导出可能使用 <code>candidate_tuning.json</code>、<code>ai-debug/&lt;runId&gt;/</code> 或 <code>vendor-tuning/&lt;id&gt;.json</code>。以插件真实文件为准；纯记录导出、SDK 模块快照、归档原效果库和新厂商候选库不是同一种 tuning。RAW 若未随 ZIP 提供，手册说明取回位置与权限，不能让接收方只拿到失效索引。</p>
+<blockquote>
+<p>请导出我们已选定且有实际证据的 tuning、调优手册和实验包，核对下载文件清单与哈希，注明原始/最终版本及依赖。若尚不满足可用 tuning 的复验条件，请如实列缺项。最后按约定恢复原始状态并回读、采终态新图，只停止本组拥有的采集与预览，记录设备已释放还是恢复未确认。</p>
+</blockquote>
+<p><strong>阶段出口：</strong> 两件成果及证据可打开、可核对；接收人知道能在哪个环境使用、怎么加载、怎么恢复。课程结束默认设备回到已确认原始状态，选定候选保存在交付包中，避免下一组继承不明参数。</p>
+<h2 id="如何保证流畅完成">如何保证流畅完成</h2>
+<p>下面是讲师与助教的执行约定，正常学员只需按五个任务推进。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>现场处理</th>
+<th>对完成口径的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单组连接或点亮卡住</td>
+<td>3 分钟内由助教定位；到阶段节点仍未解决则换备机、新建实验</td>
+<td>新设备重新保存基线，不复用旧身份</td>
+</tr>
+<tr>
+<td>RAW 操作不支持或身份校验失败</td>
+<td>停止该采集；助教查模式/SDK；可看标为课前实采的样例继续学习</td>
+<td>RAW 实操未完成；不能用 PNG 顶替</td>
+</tr>
+<tr>
+<td>模型响应慢</td>
+<td>查询已有 Run，先讲解原始图与评价；不重复提交</td>
+<td>调优时间受预算约束，不挤占恢复与交付</td>
+</tr>
+<tr>
+<td>候选没收益或更差</td>
+<td>恢复原值并验证；讨论“为什么不保留”</td>
+<td>方法练习可完成，但不登记改善或候选画质通过</td>
+</tr>
+<tr>
+<td>写入超时或恢复未确认</td>
+<td>查设备账本和真实状态，停止新写入，助教接管</td>
+<td>不猜原值、不盲重试、不签收可用 tuning</td>
+</tr>
+<tr>
+<td>时间落后</td>
+<td>放弃额外候选和困难场景，保留原始基线、回读、恢复、下载</td>
+<td>不删必要证据来赶进度</td>
+</tr>
+<tr>
+<td>Studio 缺工具/入口</td>
+<td>助教核对课堂版本、MCP 与服务；必要时由助教进入诊断页</td>
+<td>平台手动代做不能记为 Studio 自然语言链路通过</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="可选挑战主线和交付完成后再选">可选挑战：主线和交付完成后再选</h2>
+<p>每组最多选一项，前提是对应能力在课前已通过实机验证；主课没有额外时间时不启动。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>挑战</th>
+<th>趣味与收获</th>
+<th>为什么不放进必修</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>换一种照明，再问 AI</td>
+<td>观察一份 tuning 的场景边界</td>
+<td>需要可控照明与重新采样，不能只换图就复用结论</td>
+</tr>
+<tr>
+<td>短曝光、逆光或眩光样例</td>
+<td>判断问题来自源端还是 ISP 放大</td>
+<td>手动模式、实际范围和物理场景有额外要求；不把光晕唯一归因</td>
+</tr>
+<tr>
+<td>同一 RAW 重处理</td>
+<td>用完全相同输入比较两个候选</td>
+<td>需要已验证的回灌、映射与结果绑定</td>
+</tr>
+<tr>
+<td>同一调优相机跑一个 BPU 示例</td>
+<td>看画质变化如何影响真实下游任务</td>
+<td>必须复用所选 tuning，并在检测新管线回读与取新帧；只用课前模型，不现场训练</td>
+</tr>
+<tr>
+<td>新 Sensor 接入桌面推演</td>
+<td>从 datasheet 找配置缺口</td>
+<td>只做资料和配置对照，不现场改内核/驱动；<code>sensor_adapter_workflow</code> 包待工程师提供与审查</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>若最终批准四小时：</strong> 在 180 分钟主课之外增加 20 分钟受控困难场景、20 分钟已验收挑战、10 分钟小组展示、10 分钟额外机动，共 240 分钟。实际起止时间需由活动方重新确认；没有扩大场地时段时不默认延长。训练、量化工具链安装、多模型部署和机器人学习平台操作仍不进入本专场必修。</p>
+<h2 id="讲师准备与开课条件">讲师准备与开课条件</h2>
+<p>本节是研发和活动方的准备清单，不让学员在课堂补平台接入工程。</p>
+<h3 id="开课前必须跑完的最小排练">开课前必须跑完的最小排练</h3>
+<p>对课堂选定发行包、账号、每套 X5/IMX415、SDK 和目标模式，执行同一条链路：<strong>Studio 新对话发现工具 → 点亮 → 原始快照/新图 → 真 RAW → 真模型看图与有界写入 → 独立回读/新图 → 恢复 → 可用 tuning 复载 → 下载手册/证据 → 释放。</strong> 保存每段实际耗时。把模型服务按 10 组同时请求的峰值做预演，核验组间设备、实验与文件隔离；不能让十组相机都指向同一个 adapter。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>准备项</th>
+<th>完成标准</th>
+<th>建议责任角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Studio 与相机插件</td>
+<td>冻结发行包，实际入口、技能、当轮工具、身份与服务连通；跨轮调用稳定</td>
+<td>Studio/插件研发</td>
+</tr>
+<tr>
+<td>现场硬件</td>
+<td>同批次模组、镜头、排线、供电与散热；明确端口；冷启动与稳定采图</td>
+<td>板端/相机工程师</td>
+</tr>
+<tr>
+<td>驱动与 SDK</td>
+<td>固定哈希/版本、模式和基础效果库；不现场更新驱动或系统</td>
+<td>相机工程师</td>
+</tr>
+<tr>
+<td>RAW 正式路径</td>
+<td>原始字节、布局、帧关联与元数据通过；无嵌入帧号污染等未处理问题</td>
+<td>SDK/采图研发</td>
+</tr>
+<tr>
+<td>AI 可执行字段</td>
+<td>真实原始/当前/最佳图像输入；可写范围、短预算、超时/取消恢复与真实回读</td>
+<td>AI/相机插件研发</td>
+</tr>
+<tr>
+<td>tuning 交付</td>
+<td>选定实际格式、全部依赖与装载路径；接收人按手册重载、回读、新图及恢复</td>
+<td>ISP 工程师＋复核人</td>
+</tr>
+<tr>
+<td>教学场景</td>
+<td>固定一项目标、一套观察卡；正常场景主采，困难场景留课前样例</td>
+<td>讲师</td>
+</tr>
+<tr>
+<td>并发与助教</td>
+<td>10 组独立资源、模型服务容量、备机、恢复和下载演练</td>
+<td>活动运营＋技术助教</td>
+</tr>
+<tr>
+<td>云端资料</td>
+<td>实际可访问的课程/资料来源和权限；缓存必要资料，说明哪些能力真实接入</td>
+<td>RoboGo/Studio 对接人</td>
+</tr>
+<tr>
+<td>物料与信息源</td>
+<td>课程页、提示词卡、组号卡、手册模板、交付清单与排练记录统一回写 DDC</td>
+<td>课程负责人；华哥把关</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>建议排期：</strong> 10 月 21 日 15:00 前形成流程初稿、15:00–16:00 对齐内容（来自本次“明天下午”安排的日期化建议）；10 月 22–23 日确认能力与交付格式，10 月 26–27 日完成整课/并发排练，10 月 28 日冻结课堂包，10 月 29 日按确认时段授课。责任人由组织方指派，本稿没有替他人确认工期。</p>
+<p>筹备材料另有“11 月前全流程与物料完成、11 月 15 日前核心研发完成”的里程碑，与 10 月 29 日要现场使用尚在研发的 ISP 能力存在依赖冲突。<strong>若 10 月 29 日场次确认举行，必修依赖必须提前完成并验收，不能等 11 月里程碑。</strong> 10 月 27 日前仍未通过 Studio→真 RAW→AI→可用 tuning 的排练时，负责人应调整场次或明确改成演示/观摩课，不能继续按全员实机交付宣传。</p>
+<h3 id="当前证据怎么用">当前证据怎么用</h3>
+<p>用户提供的 10 月 13 日能力描述和近期工程记录分别保留：S100 USB 的历史采图/控制试验不能证明 Bayer RAW 或 X5 ISP；也不宜把旧的“USB 未接通”“云桥不可用”作为所有环境的最新结论。已有后续 SDK、账号桥软件和 X5 局部实机记录，应逐项复核。</p>
+<p>截至本版参考的 10 月 20 日记录，X5/IMX415 存在局部参数写入、回读、采图、恢复及 RAW 诊断证据，但完整画质认证未通过；实际安装版 Studio 1.4.4 的相机同源入口曾返回 404，课程插件的真实对话调用不能补足它。当前仍没有“课堂发行版＋多组资源＋真 RAW＋可用 tuning 交付”的整课通过证据。本稿是流程初稿，不是开课验收回执。</p>
+<h2 id="可直接套用的本组调优手册目录">可直接套用的本组调优手册目录</h2>
+<ol>
+<li>本组任务：场景、问题、目标、观察区域与接受条件。</li>
+<li>环境身份证：板卡、模组/镜头、驱动、SDK、模式、插件与 Studio 版本。</li>
+<li>起点：原始参数、基础效果库、A1 图、RAW 来源/格式和恢复版本。</li>
+<li>本轮过程：每次模型理由、实际变化、回读、新图、收益与退化；没有改善也如实写。</li>
+<li>最终选择：保留原值还是候选；实际生效版本与文件 SHA-256。</li>
+<li>怎么复现：必要依赖、加载路径、观察步骤、已验证的新会话/同环境范围。</li>
+<li>怎么恢复：原始版本、实际操作与验证；未知状态的处理人。</li>
+<li>交付结论：本场景观察、未测项、适用边界、文件清单、交接人和剩余问题。</li>
+</ol>
+<p>模板中的数值、分数和“通过”不能预填；手册必须来自本组真实 Run 与文件。</p>
+<h2 id="本版待对齐的五个问题">本版待对齐的五个问题</h2>
+<ol>
+<li>场次最终是 09:00–12:00，还是另有四小时窗口？主课按本稿 180 分钟可独立结束。</li>
+<li>课堂用哪一个已验收的 Studio 发行包、相机插件/服务及账号形态？不能直接沿用当前安装版的缺入口状态。</li>
+<li>固定哪一个 IMX415 模组、镜头、SDK/模式与主调优目标？正式 RAW 路径能否在所有工作组重复完成？</li>
+<li>“可用 tuning”的确切格式、依赖、加载工具和目标范围是什么？是否承诺新会话/独立加载？这决定交付准入。</li>
+<li>每组独立设备、并发模型容量、备机、助教及最终负责人是否落实？</li>
+</ol>
+<p>以上问题不阻碍评审流程初稿；它们是冻结课堂版本和对外承诺前必须关闭的事项。DDC 工作坊文档继续作为活动名称、时间与更新的统一信息源；本稿提供可同步正文，尚未代替负责人回写或获得审核。</p>
+<h2 id="资料与证据来源">资料与证据来源</h2>
+<ul>
+<li>课程定位、最新名称、30 人规模、五环节、组织时间与 DDC 信息源要求：以本次用户提供的筹备汇总为依据；未另行核验会议纪要或修改外部文档。</li>
+<li><a href="https://learn.nvidia.com/courses/course-detail?course_id=course-v1:DLI+C-FX-25+V1-ZH">NVIDIA DLI C-FX-25 中文课程参考页</a>：只参考课程介绍、学习目标、大纲与详情的组织形式；页面正文未完整返回，版式细节同时参考用户附图，不借用其认证、学时或课程内容。</li>
+<li><a href="#source-fffd3e3396ef">已有 Workshop 2 工程手册</a>：点亮、采图、候选、恢复与交付文件角色。</li>
+<li><a href="#source-3c2d7455f7f3">相机原子能力与 AI 契约</a>：模型实际输入、最大调整边界、回读、新帧与导出。</li>
+<li><a href="#source-de968dd8efc6">X5/IMX415 10 月 20 日实机记录</a>：局部实测和未完成画质范围。</li>
+<li><a href="#source-79742a7395f8">Studio 10 月 20 日实跑记录</a>：真实课程工具调用、安装版相机入口缺口与 Agent 工具装配失败。</li>
+</ul>
+<p>旧版“四小时相机＋模型训练/BPU 全链路手册”保留为技术扩展资料；本版以最新专场定位重新编排，不把训练环境尚待定变成本专场的前置阻塞。</p><section class="source-section"><h2 id="离线引用副本">离线引用副本</h2><p>以下为构建时读取的资料快照，供评审核对。原始文档中的历史状态不自动代表课堂已就绪。</p><details id="source-fffd3e3396ef"><summary>vision-workshop-workshop2.md</summary><p class="caption">SHA-256 a5e3b85923a8cd7dcbf52a5869825bf0ac30679e10640566c5fecc012acfb2ad</p><pre class="reference"># Workshop 2：从相机工程调试到测试交付
+
+适用对象是商业客户工程师与测试人员。平台和 Studio 插件负责保留实验、工具回执、图像、配置和交付证据；现场活动以指定硬件和已确认的软件版本为边界。主办方课前准备并验收相机环境，课堂不把首次驱动适配当作已经具备的条件。
+
+## 课前准备与进入条件
+
+主办方先确认板卡、模组批次、镜头、排线和供电，固定实际 OS、驱动/相机包、SDK、原生库构建版本和 Sensor 模式。登记宽高、帧率、Bayer、位深、packing、stride、CSI 配置及基础效果库版本；按对应模组资料核对，不套用其他环境的最低版本或接线结论。
+
+课前完成一次冷启动点亮、真实新帧归档、受控参数写入/回读、恢复回读和成果导出。确认账号权限、设备分配和所用 Studio Runtime；正常对话仍须满足该部署实际的板卡准入条件。资料检索与无设备文件实验可先进行，但不把这类练习写成实机验证。
+
+准备可辨认的固定测试场景、合适照明、灰卡/色卡或实际需要的测量工具、同场景基线素材以及明确标为合成数据的离线备用练习。RAW 来源、采集条件与测量条件必须真实记录。SDK 模式 getter、字段范围和标定映射没有资格证据时，对应项保持不可用。
+
+建议由工程操作员执行，测试人员复核，主办方工程师处理环境问题，客户代表确认场景和交付范围。事先约定一项可完成的调优目标、测试方法、阈值、样本与责任人；不要在课末依据结果临时降低阈值。
+
+## 225 分钟可裁剪安排
+
+225 分钟为 3 小时 45 分钟，适用于课前设备已预验收的活动。未完成预验收、出现驱动/SDK 适配缺口或硬件问题时，暂停对应实机环节，或转入明确标注的离线教学；不承诺仍按原时间完成点亮、调优和质量验收。
+
+| 时间 | 环节 | 阶段出口 |
+| --- | --- | --- |
+| 0–15 分钟 | 目标与验收约定 | 实际场景、问题、评价方法、阈值、负责人 |
+| 15–40 分钟 | 环境与版本预检 | 设备、接线、软件版本、模式、授权和恢复条件 |
+| 40–70 分钟 | 点亮与稳定出图 | 真实探测、链路与点亮回执，可辨认的新帧 |
+| 70–100 分钟 | 采图与原始基线 | 原始配置、RAW/视频帧来源、场景条件与哈希 |
+| 100–160 分钟 | 受控调优与比较 | 有限参数变化、独立回读、新图和退化记录 |
+| 160–195 分钟 | 工程到测试评估 | 约定方法下逐项结果、未知和失败项 |
+| 195–225 分钟 | 恢复、复现与签收 | 最终设备状态、复现步骤、交付包和补测责任 |
+
+可以减少已通过预检的重复演示，收窄为一个场景和一个目标，把复杂标定或其他模式移至课后。不要省略原始基线、独立回读、恢复、来源校验与签收边界来赶进度。
+
+## 现场执行
+
+1. 创建归属正确账号的实验，登记设备、SDK、接口和模式；录入验收计划与约定范围。没有适配器时保存资料与文件实验。
+2. 读取实际能力，执行 `probe`、`pipeline_validate`，再使用已适配驱动 `bringup`。设备树、新驱动、寄存器初始化和 SDK 构建属于另行工程接入；I²C 有地址不代表出图。
+3. 启动预览并归档新帧，检查可辨认的场景、尺寸、时间和连续性。保存原始控制、效果库来源、参数快照及恢复版本。读 readiness 是查看存量记录，不能代替本次探测。
+4. 采集或导入 RAW，核对 Bayer、位深、packing、stride、字节数与 SHA-256；PNG/JPEG 是处理后图像，不能作为 Bayer RAW。记录照明、距离、焦点、曝光、增益和自动模式。
+5. 仅调整适配器支持、有范围且有回读资格的字段。手动项 inactive 时先确认相应模式；模式无资格时不写。每轮先保存理由和输入，再核对实际回读和新采图，不为旧队列帧重标候选版本。
+6. 支持回灌时用同一 RAW 和同一基础版本比较 ISP 输出；否则固定取景与照明，并标明运动、AE/AWB 等混杂因素。分别观察曝光、暗部噪点、彩噪、雾感、颜色和边缘/纹理退化。
+7. 测试人员按预先约定的条件复测。PNG ROI 的亮度、通道均值和近黑/近白比例是输出码值观察；亮度标准差不能当作 SNR。人工评分、AI `goalSatisfied`、离线标定成功和回读一致均不自动代表画质合格。校准 SNR、MTF、色差及动态稳定性需要适当测量与测试流程。
+8. 确认最终保留哪一版，恢复原始状态或应用约定版本后重新回读并归档终态图。在约定环境独立复现，停止本组启动的预览，完成交付检查。
+
+## 故障与未知状态
+
+缺驱动、库、权限或模式时停在预检；黑屏、错色、无新帧和链路失败时保留日志、真实检查项与元数据。不要盲扫 I²C 或写寄存器，不使用示例图冒充采图。
+
+写入超时、断连、帧哈希不符或回读不符时，先查看实验设备账本与实际状态；结果未确认不自动重放。恢复失败须保留 `unconfirmed`，停止新调参并由负责人处理，不能猜原值或仅凭模型文字声称已恢复。
+
+当参数减少高光却增加噪点或损失细节时，保留退化证据，恢复已验证基线并重新回读/采图。时间不足时交付已完成内容及未完成清单，明确补测负责人和日期。
+
+## 交付文件的角色
+
+| 交付项 | 实际作用与限制 |
+| --- | --- |
+| `manifest.json`、原始基线与版本记录 | 追溯资产、配置、设备操作和恢复版本；不是新调优效果库 |
+| `candidate_tuning.json` | 选定候选的适配器配置。格式、SDK、Sensor 模式与回读条件必须匹配 |
+| `ai-debug/&lt;runId&gt;/` | 原始与曾推荐参数、模型判断、图像与回读报告；best 配置可能已经恢复而未保留在设备上 |
+| SDK 效果库归档 | 原 SDK 输入字节及哈希，配合公开模块回读；不自动包含后续全部模块修改，也不证明未公开字段全值读回 |
+| `vendorCandidate` 厂商效果库候选 | 仅在可信 SDK/profile/layout、模板、原始模块基线与全部变更映射齐备时生成，角色为 `vendor_effect_library_candidate`；`blocked` 不返回候选字节，生成成功仍为 `generated_requires_target_validation` |
+| `vendor-tuning/&lt;id&gt;.json` | 实验实际归档的候选原字节，保留文件哈希、字节数、映射绑定与导出配置哈希；显式选择交付目标后按该版本验收，归档成功本身不代表装载成功 |
+| native 模块候选及 `snapshotId` | 可依赖适配器私有快照、ABI/layout 和软件版本；不能直接当成通用厂商效果库 |
+| 可独立部署候选 | 仅按实际支持的部署格式和已包含的依赖交付；需列出版本、格式与哈希，并完成独立加载、回读、恢复和约定场景复测。没有这些证据时保留待验证 |
+| `calibration/` | 标定任务和已校验原始结果字节、哈希；SDK 中立计算需匹配私有映射才能实际应用，不能当作量产 tuning binary 或质量证书 |
+| `handbook.md`、`delivery.json` | 本次操作指南、真实记录及验收/交付状态；保留未知、未执行、失败与限制 |
+
+完整 MIPI 厂商效果库、普通参数候选和实验元数据是不同交付物。平台导出元数据不会自动生成完整可移植库；也不能把归档的原效果库当成包含本轮所有修改的新库。私有快照/依赖由授权工程人员按交付格式管理，不能把令牌、SSH 凭据或模型密钥塞入共享手册与 ZIP。
+
+厂商候选库通过显式 `tuning_load` 提交 `artifactRole`，服务先验证私有生成回执，实际 SDK 加载后独立读取模块并获取新帧。`target_reload_recorded` 表示已记录这次加载，不直接表示可独立交付；还要核对真实原生来源、`freshSessionObserved`、模式资格、恢复和约定场景画质。合成后端换实例不算新原生会话；同会话加载和旧版无角色加载也不能补授独立候选证明。原效果库归档的角色保持 `sdk_configuration_with_archived_declared_library`、`independentlyDeployable: false`。
+
+验收计划和验收记录按实验归属保存；`delivery.json` 汇总当前选定配置、计划、匹配记录及历史记录。记录必须引用本实验已归档的图像和参数版本。更新计划、场景、输入或配置后重新测试，不沿用旧通过结论；操作者录入的测量值仍标为真实性待核验，不能替代校准报告或独立验收。
+
+图像与配置的最小关联为：实验、设备/模式、场景条件、原始 RAW ID/哈希、基线与候选 ID/哈希、结果图 ID/哈希及实际回读证据。测试人员确认比较输入相同或已明确说明混杂因素；只凭相同尺寸、相近时间或 PNG 统计无法补齐这些关联。
+
+## 最终签收清单
+
+交付状态区分未配置、待记录、场景不匹配、记录失败、必测项不完整与操作者记录满足。厂商目标另区分未装载、目标装载已记录和匹配原生新会话装载已记录。`workshopReady` 仅在当前规则要求的点亮、真实归档候选、匹配装载/新帧、当前计划验收、原始状态恢复和恢复栅栏证据全部齐备时成立，规则范围是 `project_recorded_acceptance_and_target_reload`；该投影不把硬件或画质独立认证从 `unverified` 改成通过。
+
+- [ ] 设备、镜头/模组、版本、模式和场景条件齐全，与实际操作一致。
+- [ ] 原始与候选图像、配置、版本和 SHA-256 可关联；外部导入与板端采集已区分。
+- [ ] 最终参数实际加载且独立回读，设备最终状态和恢复路径已确认。
+- [ ] 按验收计划逐项记录方法、实测值和结论；未测、失败与不适用项有理由。
+- [ ] 曝光、颜色、噪点/彩噪、细节、运动、帧率与稳定性按约定范围复测。
+- [ ] 交付项明确属于候选、归档库或独立部署产物；接收方核对依赖、格式、适用版本与哈希。
+- [ ] 手册、`delivery.json`、约定样本、原始配置和恢复记录已交接。
+- [ ] 工程、测试和客户确认人、日期、剩余问题、补测责任已填写。
+
+清单由实际责任人填写，不随文件生成自动勾选。只有真实验收计划、记录和设备证据满足约定范围时，才签收该范围；一次 Workshop 产出不自动扩大到其他镜头、模式、光照、场景或量产环境。
+</pre></details><details id="source-3c2d7455f7f3"><summary>vision-workshop-atomics.md</summary><p class="caption">SHA-256 337db6aa7b6cbd44b4cf82a0cc249cbcf2cf15307187c3285673f1afc88fec71</p><pre class="reference"># 通用视觉工程原子能力
+
+本模块将相机点亮、采图、调优、评估和交付拆为公共原子接口，网页和 Agent 调用同一业务服务。相机、板卡与 SDK 的差异由服务端适配器和工作模式配置描述，实验和候选不预设厂商或型号。代码开发及本地协议验证不需要连接当前设备。
+
+工作台：`/ops-observability/vision-workshop`。日志调查页有「视觉 Workshop」入口。
+
+REST 契约 `rdk.vision-workshop.v1`，前缀 `/api/ops/observability/vision-workshop`。
+
+MCP endpoint：`/api/ops/vision-workshop/mcp`。生产反代部署在 `/dobs` 下时，以上地址均增加 `/dobs` 前缀。
+
+## 点亮范围与接入引导
+
+`bringup` 启动已适配的传感器驱动和采集模式；平台当前不会根据说明书生成新 Sensor 驱动、设备树或自动编译部署。新增相机需先完成这些工程准备，再接入本模块。
+
+工作台首先显示本实验的接入检查、缺少能力和具体下一步，区分文件导入、连接未登记、身份不匹配与最近探测失败。检查连接由显式按钮调用 probe；加载页面不会自动操作设备。新建时只有一个已登记相机可预选，设备信息自动填入并折叠，仍可明确选择文件导入。
+
+AI 按同一设备的 probe、controls_get、controls_set、capture_frame、restore_tuning 与看图模型状态启用，准入列表与后台执行器共享。接口已配置、设备在线、实际出图和画质通过分别报告。
+
+结果先展示目标结论、最终参数、终态新图、AI 观察与退化项。历史推荐和每轮明细折叠。恢复错误或缺少最终回读覆盖旧成功状态，终态采图失败不使用历史图替代。人工恢复成功后重新采图；配置回读、图像失败及目标结果分别记录，成功重试清除旧恢复错误。
+
+## AI 看图调试入口
+
+新型号接入先使用 `vision_camera_workflow`（GET `/experiments/:id/workflow`）：
+按本身份实验、匹配 profile 和保存的探测、采流、参数、恢复证据返回阶段、阻塞、下一步真实工具及必要证据。
+它不执行硬件；恢复未确认优先于新调参，无驱动时返回资料、时序、源码、编译及实机验证缺口。
+AI 宿主按用户已授权范围调用原子工具，不把此只读流程投影当成已启动的后台任务。
+
+`vision_camera_stream_analyze`（GET `/experiments/:id/stream-analysis`）只分析本实验 deviceRuns 和 AI Run 保存的 SDK 帧证据，
+可选 runIds、expectedFps、tolerancePercent、minimumDurationSeconds。按配置、身份、重启和故障分组，不接收客户端帧或统计。
+结果是帧号和时间增长率及资格限制；expectedFps 是比较目标，不能当已测外部时钟，短窗口不能证明长期稳定。
+
+原生 `x5-hbn-isp-v2` 的 AI 决策使用当前 probe 返回的完整配置与实际可写 rules，每次最多 3 个数值 patches，
+由 SDK apply_tuning、应用和独立回读完整哈希、新采图确认；缺少规则或应用能力时不降级绕过。
+UVC 保留 controls values 路径。动作仍受当前 SDK 资格、字段范围、精度与恢复状态约束。
+4K 原始 PNG 保留为证据；模型观察图由实际像素区域均值生成，最大 1280×720 和 1 MiB，
+分别记录 sourceSha256、derivative sha256、原始和观察尺寸、方法。观察图不是精细纹理或标定质量的独立验收。
+
+工作台默认先展示自然语言目标与「让 AI 开始调试」，手动设备、采图、参数和人工评价工具位于折叠区。开始前不要求用户填写 tuning JSON 或手工准备样本：后端在已绑定的设备上读取完整原始配置，采集实际 PNG，向看图模型提供原始、当前、最佳图像、真实控制范围和历史动作，由模型选择 adjust / keep / restore / stop。
+
+看图调试与旧的统计参数候选分开展示和能力发现，复用已经配置的模型网关，没有新增独立模型凭据。`capabilities.aiDebug.status` 表示模型配置及所需设备原子能力是否准备好；`modelEnabled` 为 true 不能证明采图、控制与完整恢复能力齐备，实际看图和工具调用还需运行验证。模型输入标记 `camera_images_controls_and_history`，每轮来源明确为 `source:model`。AI 的 improved、sceneUsable、goalSatisfied、issue 和文字解释不写入人工评分表。画面没有可识别内容时，应停止并说明场景问题，不能仅因亮度下降就宣布调优成功。
+
+每轮还检查噪点/颗粒、文字及边缘细节、颜色和曝光回退，模型将观察写入 `assessment.regressions`，issue 可以为 noise。存在这些退化时不能同时声称 improved 或 goalSatisfied，也不应选为新的 best。AI 曾选出的 best 仍可能判断错误；操作者发现整体更差时应恢复原始配置，保留模型历史决定供复盘。已恢复后，旧 best 只作为历史推荐图展示，最终设备画面使用恢复并回读后的新采集图；新采图失败必须显示 imageError，不能用历史图片替代当前状态。
+
+异步运行保留原始完整配置、每次实际采集的文件及哈希、模型决定、请求变化、真实回读和最终恢复状态。最多 6 次参数调整；额外的最终观察不算一次调整。运行期间独占绑定设备，网页继续读取进度；手动写入在任务结束后开放。正常结束保留经过采图和回读的最佳版本；没有可用改善时保留原始参数。停止或失败时尝试恢复原始完整配置；恢复失败明确显示 `restorationError`，不能把停止请求当作已经恢复成功。
+
+| 请求 | 功能 |
+| --- | --- |
+| POST `/experiments/:id/ai-debug` | `{goal,maxRounds?}` 开始后台看图调试；返回 202 与 run，不等同于任务完成 |
+| GET `/experiments/:id/ai-debug/runs` | 读取该实验的持久运行记录 |
+| GET `/experiments/:id/ai-debug/runs/:runId` | 查询状态、各轮图片/判断/回读、最佳和最终设备状态 |
+| POST `/experiments/:id/ai-debug/runs/:runId/cancel` | `{}` 请求停止；`cancelRequested:true` 表示等待当前操作结束与参数恢复回执 |
+| POST `/experiments/:id/ai-debug/runs/:runId/restore-original` | `{}` 在任务结束后恢复本次运行前保存的完整配置，并核对实际回读；不把控制快照随意拆成普通设置请求 |
+
+状态为 queued / running / completed / failed / canceled / interrupted。刷新或重新打开实验可以找回进度与证据；页面离开不自动停止后台任务。网页仅在可见时轮询状态，网络错误显示「任务状态未确认」并继续查询，不能制造完成结果。所有接口沿用现有身份、实验隔离和修改守卫，后台运行使用开始请求确定的身份。
+
+## 能力与真实性
+
+| 原子工具 | 输入与结果 |
+| --- | --- |
+| `vision_ai_debug_start` | 用 goal 与可选 maxRounds 启动真实图像、控制与工具调用的自主调试运行；202 仅表示已经启动 |
+| `vision_ai_debug_status` | 读取 runId 的真实帧、模型判断、请求变化、实际回读和最终恢复状态 |
+| `vision_ai_debug_cancel` | 请求取消后等待后台恢复回执；不会把 cancelRequested 当作完成 |
+| `vision_ai_debug_restore_original` | 运行结束后恢复本次保存的完整原始配置并核对实际回读 |
+| `vision_camera_probe` | 按实验选定的服务端 SDK adapter 探测相机，归档非空事实回执 |
+| `vision_pipeline_validate` | 检查当前 SDK 的媒体 Pipeline，保留每项检查；失败返回实际失败状态 |
+| `vision_camera_bringup` | 调用与相机及 SDK 匹配的预配置初始化/编译/启动适配，记录验证结果 |
+| `vision_camera_preview_start` / `vision_camera_preview_stop` / `vision_camera_preview_frame` | 启停实际设备预览，读取实际 PNG/JPEG 帧字节；不把设备私有 URL 交给浏览器 |
+| `vision_camera_controls_get` / `vision_camera_controls_set` | 读取相机支持的参数、范围和实际值，设置后回读；不支持的控制不会显示为可用 |
+| `vision_camera_capture_frame` | 保存处理后的实际视频帧、相机身份、控制快照和文件哈希，与 Bayer RAW 分开归档 |
+| `vision_camera_response_analyze` | 只读同实验A1/B/A2各3–8张归档PNG，核对实际哈希、配置、记录的场景与采集顺序，返回可选ROI的多帧输出码变化；不接硬件，不授予画质、物理曝光或完整恢复资格 |
+| `vision_raw_capture` | 采集场景 Raw，核对真实文件、格式和 SHA-256，保存采集信息 |
+| `vision_isp_generate` | 根据保存 Raw 的统计、基础 tuning、数值参数规则和目标生成 AI 候选 |
+| `vision_isp_process_raw` | 将已保存 Raw 和确切参数版本交给 SDK 处理，归档实际 PNG/JPEG 输出 |
+| `vision_isp_apply` | 应用确切候选版本，要求应用和回读哈希都匹配；参数已应用不等于画质验收 |
+| `vision_isp_restore` | 恢复已保存的基础配置或候选版本，同样要求真实应用与回读哈希匹配 |
+| `vision_isp_tuning_get` / `vision_isp_tuning_export` | 读取实际 SDK 全模块快照及规则；导出输入效果库JSON和独立公开模块读回，未公开字段保留限制 |
+| `vision_isp_tuning_load` | `{contentBase64,sha256}` 加载有界SDK JSON，不接受文件路径；存原版后SDK scene调用、独立getter并更新实际baseline |
+| `vision_calibration_asset_import/list` | 导入或列举有本身份原资产哈希与ROI依据的色卡线性测量 |
+| `vision_calibration_task_create/list/get/run/result` | 从拥有RAW/测量资产创建BLC/LSC/CCM/AWB任务，实际运行CPU NumPy，持久manifest、输出哈希和失败/中断状态 |
+| `vision_calibration_apply_plan` / `vision_calibration_apply` | 只读计划与实际应用分开；应用从已完成任务读取可信结果，经私有SDK绑定进入setter/效果库并独立getter；画质未经验证 |
+| `vision_image_evaluate` | 对已保存图像记录人工 1–5 分与说明，来源明确为 manual |
+| `vision_image_compare` | 同一 Raw、同一基础参数版本下，对 PNG 输出计算客观码值统计 |
+| `vision_workshop_export` | 导出候选 tuning、调优手册、版本清单、实际图像与评价 ZIP |
+
+这些工具都要求 `experimentId`；具体参数以 `tools/list` 的类型定义为准。`vision_workshop_capabilities` 可发现操作目录，`vision_workshop_execute` 可调用目录中的完整 REST operationId。新接口也注册进现有平台助手能力目录。
+
+设备操作只有在服务端配置匹配的 adapter 后可执行。没有 adapter 时返回明确的 unavailable；缺失 SDK command 时不会运行替代脚本或制造成功结果。初始化寄存器序列、驱动和媒体链路由实际相机及固定版本 SDK 实现负责。配置了 adapter 不等于设备在线或已经完成点亮。
+
+手动工具中的旧 AI 参数候选输入是 **真实样本统计和已有数值参数的投影**。有 Bayer RAW 时使用 RAW 统计；只有视频帧时使用保存的实际 PNG 输出统计，`modelInput` 为 `processed_frame_statistics_and_baseline`。默认只选择当前基础配置哈希匹配的最新最多 16 张 PNG，旧基础版本的帧不会混入新基线；可用 `{frameIds:[...]}` 明确选择匹配帧。没有匹配输入时必须重新采集。视频帧输入、RAW 输入分别保留 ID 和哈希，没有声明通用模型直接理解 Bayer 文件或已经完成专业画质标定。模型的可选 `cameraContext` 由服务器从保存的实验或选定 profile 读取实际事实，不能由生成候选的请求任意覆盖。缺失上下文时仍可生成受限候选，不推测板卡、厂商、型号、SDK、接口或模式。候选只修改数值规则允许的现有路径、范围与步长；模型失败直接报错。基础 JSON 的其他字段原样保留；数值规则并不能替代完整厂商 SDK 格式验证，仍须经实际 SDK 加载与回读。
+
+Raw PNG 预览只用于查看采集输入，不能充当 ISP 输出。上传的处理图明确标记 uploaded；由 SDK runner 返回的图标记 runner。人工评分、客观统计、配置回读与完整画质验收分别记录。
+
+## 相机接入知识
+
+工作台的「相机接入知识与验收证据」折叠区按需读取审定资料；打开页面不会额外查询知识或执行硬件。
+REST 契约为 `rdk.vision-knowledge.v1`，沿用本模块前缀和现有运营权限。
+
+| 请求 / MCP 工具 | 功能 |
+| --- | --- |
+| GET `/knowledge` / `vision_camera_knowledge_search` | 可选 `q`（≤160 字符）、`board`、`sensorModel`（各≤100 字符）；返回知识摘要及当前适配器配置状态，无需实验 ID |
+| GET `/knowledge/:knowledgeId` / `vision_camera_knowledge_get` | 读取系统/接线条件、来源与原文件哈希、调试顺序、原子操作前提/回执和能力缺口；MCP 参数为 `knowledgeId` |
+
+两项只读操作显式注册进平台助手能力目录，也可通过 `vision_workshop_execute` 调用。
+知识查询不会创建实验、探测板卡、启动预览或写入配置。`capabilities.knowledge` 提供契约与检索路径。
+
+首份知识 `x5-yahboom-imx415` 覆盖亚博 IMX415 与 RDK X5，保存厂商镜像/包条件、22pin 同向排线、
+I²C 地址、IR-CUT/手动调焦、旧镜像限制、工具主机及 SDK 版本边界。
+来源区分厂商和官方，附 PDF 页码、表格定位及此次核查文件的 SHA-256；不保存提取码、主机、token 或本机路径。
+
+`verification.documentation=verified` 只表示资料核对，`verification.hardware=unverified` 表示本知识没有实机验收证据。
+`readiness.status=adapter_unavailable` 表示当前未配置板型、Sensor、MIPI 接口一致的适配器；
+`configured_unverified` 只表示配置匹配，不证明 SDK/模式正确、相机在线、RAW/ISP 已生效或画质通过。
+每项 `readiness.atomics` 单独报告 `unavailable`、`configured_unverified` 或 `manual_required`，
+同一组操作必须由一个匹配 adapter 完整实现，不能跨设备拼出可执行链路。
+
+X5 原生适配器首版已实现，见 [原生原子能力与接入说明](vision-workshop-x5-native.md)。
+HBN 管线/帧采集与 MANUAL CPROC 读写/恢复通过官方头文件编译及软件测试；
+v2 已实现 AE/AWB、效果库与 RAW 回灌的软件调用链；目标板链接、真实 RAW 布局、SDK 模式资格与 ISP 生效仍待实机验收；
+知识记录不是设备 profile，不进入新建实验的执行适配器选项，也不开放设备按钮。
+BLC/LSC/CCM/AWB 离线计算已实现；实际测量条件、SDK 字段绑定与画质仍需验证。真实 RAW 回灌及模式资格通过后才开放 `process_raw`。
+后续升级知识事实时保留来源和核查版本，实机成功需引用本次实验/运行回执，不能改写文档状态代替操作证据。
+
+## 七项功能在网页中的实现
+
+| DDC 功能 | 工作台入口与证据 | 设备前提 |
+| --- | --- | --- |
+| 启动已有驱动与出图验证 | 实验绑定 profile，执行探测、媒体链路检查、点亮验证；主视图展示简短事实，原始驱动输出折叠；失败记录保留 | 对应驱动与 SDK 包装器已经实现，不能从规格资料直接保证任意新相机点亮 |
+| 预览与曝光控制 | 鉴权读取实际预览帧，按设备回读的范围调整控制并再次回读 | adapter 声明 preview 与 controls 操作；自动曝光/白平衡下 inactive 的手动项不可编辑 |
+| 多场景 RAW 采集 | 填写实际场景后执行 capture_raw，保存 SDK 元数据与真实字节；可导入外部 RAW | 相机/SDK 能导出 Bayer RAW；仅提供 YUYV/MJPEG 的 UVC 相机不启用此按钮 |
+| AI 参数候选 | 保存真实基线与数值规则，再用 RAW 或视频帧统计生成有限候选；逐项展示原值、候选值和理由 | 模型网关明确启用，实际参数路径、范围、步长与当前自动模式一致 |
+| 应用与前后对比 | 应用并回读候选，同一 RAW 可在 SDK 分别处理基础/候选；视频相机应用后重新采集；并排图支持局部 ROI、适应窗口与原始像素放大，支持恢复版本 | SDK/相机实现 apply/restore；视频前后两次采集不保证同一输入，不能冒充同一 RAW 对比 |
+| 评估与反复调整 | 保存人工评分、依据和剩余问题，再继续下一轮；匹配版本的同一 RAW PNG 可以保存 ROI 统计，视频帧可单独读取码值统计 | 真实结果图、参数与场景证据；统计不是校准噪声、色差、MTF 或自动达标判定 |
+| 导出成果 | 可随时下载实验记录 ZIP，保存实际帧、输出图、版本清单、控制快照、执行记录及手册；完成评价并选择候选后导出 tuning | 输出格式以 adapter 为准；`uvc-controls-v1` 是 UVC 控制配置，不是 MIPI ISP 全模块 tuning |
+
+创建或打开实验不会自动执行硬件操作。按钮仅按本实验绑定的 adapter.operations 开放。预览必须由用户点击启动；切换实验时先停止旧设备预览，离开页面前应点击停止。高频 preview_frame 与只读 controls_get 返回实际回执，不逐帧增加持久账本；写入、采集与检查会归档操作结果。失败/超时后刷新设备执行账本，写入结果未确认时不自动重试。
+
+## 实验与资产接口
+
+| 请求 | 功能 |
+| --- | --- |
+| GET `/capabilities` | 模型状态、已配置 adapter、额度与原子操作目录 |
+| GET/POST `/experiments` | 列出/创建当前账号实验；创建字段 title、goal、可选 board、sensorVendor、sensorModel、sdkVersion、cameraInterface、cameraMode、targetId |
+| GET `/experiments/:id` | 查询 Raw、基线历史、候选、图像、评价、比较和设备执行账本 |
+| POST `/experiments/:id/baseline` | `{config,rules:[{path,label,min,max,step?}]}` 导入真实基础配置与允许调参路径；网页也可重新探测并保存设备当前参数 |
+| POST `/experiments/:id/samples` | 上传真实 Raw |
+| GET `/experiments/:id/samples/:sampleId` | 服务端解包统计与受保护预览/下载地址 |
+| POST `/experiments/:id/candidates` | `{goal?}` 生成 AI 候选，不自动应用 |
+| POST `/experiments/:id/results` | 上传实际结果图并绑定 sampleId 和可选 candidateId；省略 candidateId 表示基础配置输出 |
+| GET `/experiments/:id/frames/:frameId` | 鉴权读取已保存实际视频帧，和 RAW / ISP 处理结果分开存储 |
+| GET `/experiments/:id/frames/:frameId/analysis` | 对实际保存的 PNG 计算码值统计；可选 `?roi=&lt;JSON&gt;` 指定区域；不表示同一 RAW 的前后对比 |
+| POST `/experiments/:id/evaluations` | `{imageId,rating,notes}` 记录人工评价，imageId 可以是 ISP 结果或保存的视频帧 |
+| POST `/experiments/:id/comparisons` | `{baselineImageId,candidateImageId,roi?}` 客观对比同一 Raw 的基础/候选 PNG |
+| POST `/experiments/:id/selection` | `{candidateId}` 选择已有结果图和人工评价的候选 |
+| GET `/experiments/:id/tuning` | 可用 `?candidateId=...` 指定版本，否则下载选定候选 |
+| GET `/experiments/:id/bundle` | ZIP；`?includeRaw=1` 包含原 Raw，默认以清单记录大文件 |
+| POST `/experiments/:id/device/:operation` | probe、pipeline_validate、bringup、preview_start、preview_stop、preview_frame、controls_get、controls_set、capture_frame、capture_raw、process_raw、apply_tuning、restore_tuning |
+
+典型编排：创建实验 → 导入已验证基础配置 → 探测/校验/点亮 → 采集 Raw → 生成候选 → 基础/候选分别处理同一 Raw → 客观比较和人工评价 → 选择候选 → 参数应用与回读 → 导出。
+
+UVC 编排：创建并绑定相机实验 → 探测/检查/预览 → 读取控制 → 必要时关闭自动模式并回读 → 重新探测保存实际基线 → 保存场景视频帧 → AI 生成支持范围内的候选 → 应用并回读 → 重新采集候选效果 → 人工评价并选择 → 导出控制配置、图像与手册 → 恢复原参数。该流程不声明 Bayer RAW 或板卡原生 ISP 全模块调优已经验证。
+
+设备请求：preview_start/stop/frame、probe、pipeline_validate、bringup、controls_get 使用 `{}`；controls_set 使用 `{values:{exposureUs?,gain?,brightness?,contrast?,saturation?,gamma?,sharpness?,whiteBalanceTemperature?,autoExposure?,autoWhiteBalance?}}`，具体项以实际控制描述符为准；capture_frame 使用 `{scene?,candidateId?}`；capture_raw 使用 `{scene}`；process_raw 使用 `{sampleId,candidateId?}`；apply_tuning 使用 `{candidateId}`；restore_tuning 使用 `{baselineId?}` 或 `{candidateId?}`，空对象恢复当前基础参数，两种版本不能同时指定。
+
+控制回执是 `{controls:{字段:{value,min?,max?,step?,writable,active?,unit?,nativeName?}}}`。布尔项没有数值范围。自动模式下 `active:false` 的手动项保持禁用，必须先关闭自动模式并应用，再以新回读和新基线调节。网页不会把请求值回显当作实际值，应用/恢复也不会自动把候选选为交付版本。
+
+`targetId` 是服务端 adapter 的 ID，不能提交 SSH 地址、URL 或任意命令。未填写相机上下文的导入实验保持「未记录」，不存在默认相机或板卡。选择 adapter 时由后端填入并核对已声明的相机、平台、SDK、接口和工作模式；网页发送选定的 `targetId`，不会上传私有 endpoint 或自行拼接执行命令。底层执行不自动重试；超时或断开后的写入结果可能未确认，应查询账本与实际 SDK 状态，不能盲目重复提交。
+
+相机上下文字段均为可选文本：`board` 是实际设备平台，`sensorVendor` 是相机厂商，`sensorModel` 是实际型号，`sdkVersion` 是确切 SDK 版本，`cameraInterface` 是接口，`cameraMode` 是本次经过确认的工作模式。更换相机或模式应创建具有相应 profile 的实验。型号不会自动决定 Bayer、位深、Stride、驱动或 ISP 参数字段。
+
+## Raw 与结果图上传
+
+大文件使用 `application/octet-stream`，同一路由的小文件也接受 `{filename?,metadata,contentBase64}`。JSON 方式限 decoded 512 KiB；大 Raw 用二进制传输。
+
+二进制 Raw 的 `x-vision-sample` header 为 `encodeURIComponent(JSON.stringify({filename,...metadata}))`。必须填写 scene、width、height、bitDepth、bayer、packing、stride、blackLevel、whiteLevel，可选 exposureUs、gain。单帧字节数必须等于 `stride * height`。
+
+当前实际解包支持 `unpacked16le`、`mipi-raw10`、`mipi-raw12`；Bayer 支持 RGGB/BGGR/GRBG/GBRG。真实 bitDepth、Bayer、打包和 stride 由实际 SDK 确认，不能仅依据 Sensor 名称推断。典型 3840×2160 的 16 位容器 Raw 占 16,588,800 字节，但这不是默认采集格式。以 `/capabilities` 返回的 `supportedFormats` 为准；公共契约不意味着任意 USB 视频、YUV 或其他厂商 Raw 格式已经有解包实现。
+
+结果图的 `x-vision-result` header 为 `encodeURIComponent(JSON.stringify({filename?,sampleId,candidateId?}))`。实际文件限 PNG/JPEG，尺寸须匹配对应 Raw。基础配置输出的参数哈希由服务端固定保存，后续更新基线不会改变既有图片记录。
+
+客观比较第一版仅支持 8 位、非交错 PNG。JPEG 仍可人工评价；进行客观比较前应保留或导出匹配的 PNG。返回亮度均值/变化、近黑/近白输出码值比例与 RGB 均值；比例、标准差和对比变化不等于校准噪声、色差、MTF 或画质总分。ROI 可选 `{x,y,width,height}`；测试环境和验收目标仍须由实验记录明确。
+
+## 模型配置
+
+显式设置 `RDK_VISION_AI_ENABLED=1`。专用配置 `RDK_VISION_AI_KEY`、`RDK_VISION_AI_MODEL`、`RDK_VISION_AI_URL`；对应项可以复用已有 `RDK_LOG_AI_GATEWAY_KEY`、`RDK_LOG_AI_MODEL`、`RDK_LOG_AI_GATEWAY_URL`。
+
+模型 endpoint 只由服务器配置，接受 HTTPS 或本机 loopback HTTP。凭据不进入浏览器、MCP 能力目录或导出包。请求有超时/正文额度；并发最多 2 次候选生成。规则只允许 baseline 中已有、有限数值字段，并校验范围及重复路径；基线在生成过程中变更时拒绝保存过期候选。
+
+## SDK adapter 接入
+
+平台 adapter 协议：`rdk.vision-device-runner.v1`。随仓库提供 [SDK runner](../tools/vision-workshop-device-runner.mjs)，默认绑定 `127.0.0.1`，所有 HTTP 路由使用私有 bearer token。
+
+X5/IMX415 的已实现路径是 [Python 原生服务](../tools/vision-x5-camera.py) 与 [真实 HBN C backend](../tools/vision-x5-native/README.md)，
+它直接实现同一 HTTP 协议，不需再套固定 argv runner；依赖匹配板端 SDK 构建，首版调参范围为 MANUAL CPROC。
+以下固定 argv 示例仍用于其他 operator-configured SDK 包装器，不作为已经部署的 X5 命令。
+
+在能调用目标 SDK 的环境安装 Node.js 22+，使用私有配置文件启动：
+
+```sh
+chmod 600 /private/vision-sdk-runner.json
+node tools/vision-workshop-device-runner.mjs --config /private/vision-sdk-runner.json
+```
+
+私有配置示意 A：Sony IMX415 / RDK X5 仅作为一种接入案例，既不是默认值，也不是这台设备已验证的证据。命令路径与模式须替换为实际 SDK 包装器和真实配置：
+
+```json
+{
+  &quot;token&quot;: &quot;REPLACE_WITH_A_PRIVATE_RANDOM_TOKEN_OF_AT_LEAST_24_CHARACTERS&quot;,
+  &quot;board&quot;: &quot;RDK X5&quot;,
+  &quot;sensorVendor&quot;: &quot;Sony&quot;,
+  &quot;sensorModel&quot;: &quot;IMX415&quot;,
+  &quot;sdkVersion&quot;: &quot;YOUR_VERIFIED_SDK_VERSION&quot;,
+  &quot;cameraInterface&quot;: &quot;MIPI CSI-2&quot;,
+  &quot;cameraMode&quot;: &quot;YOUR_VERIFIED_CAMERA_MODE&quot;,
+  &quot;host&quot;: &quot;127.0.0.1&quot;,
+  &quot;port&quot;: 49381,
+  &quot;jobRoot&quot;: &quot;/private/vision-sdk-jobs&quot;,
+  &quot;commands&quot;: {
+    &quot;probe&quot;: {
+      &quot;argv&quot;: [&quot;/opt/camera-sdk/adapter&quot;, &quot;probe&quot;, &quot;{requestFile}&quot;, &quot;{jobDir}&quot;]
+    }
+  }
+}
+```
+
+只配置已实现的操作。`argv[0]` 必须为固定的绝对可执行路径；操作通过 spawn argv 执行，客户端不能指定 command、shell、路径或 URL。允许占位 `{jobDir}`、`{requestFile}`、`{rawFile}`、`{tuningFile}`，仅指向 runner 创建的私有任务文件。`process_raw` 的 Raw 字节在 `{rawFile}`，tuning 在 `{tuningFile}`；request.json 保留元数据、原始哈希与操作上下文。
+
+SDK 包装器必须在 `{jobDir}/result.json` 写实际结果，stdout 不是成功证据：
+
+| 操作 | result.json 内容 |
+| --- | --- |
+| probe | `{facts:{...},evidence?}`，facts 必须非空 |
+| pipeline_validate / bringup | `{passed:boolean,checks?,evidence?}`；失败不能写成通过 |
+| capture_raw | `{filename,metadata,artifactFile:&quot;capture.raw&quot;}`；runner 读取真实文件并计算 SHA-256 |
+| process_raw | `{filename,mimeType,artifactFile:&quot;result.png&quot;,rawHash,tuningHash,readbackHash}`；返回与输入 Raw 尺寸一致的真实 PNG/JPEG，哈希须来自实际输入、已应用参数及独立 SDK 回读，并分别匹配请求 Raw 与 tuning 哈希，不能直接回显请求补齐证据 |
+| apply_tuning | `{appliedHash,readbackHash,evidence?}`；两个哈希来自实际应用及回读的配置，不得直接回显请求冒充读取 |
+| restore_tuning | 与 apply_tuning 相同，从对应保存版本执行真实写入和回读 |
+| preview_start / preview_stop | `{running:boolean,...}`；返回实际启动/停止状态 |
+| preview_frame | 返回实际 PNG/JPEG artifactFile；平台传输已核验帧字节，不公开设备 URL |
+| controls_get / controls_set | 返回 controls 描述符与实际回读值；不支持或未激活的字段不能写成可操作 |
+| capture_frame | `{filename,mimeType,artifactFile,scene?,controls?,tuningHash?,capturedAt?}`；真实视频帧独立归档，不标记为 RAW |
+
+artifactFile 仅能引用任务目录中的普通文件，拒绝绝对路径、越界和符号链接。退出码非零、缺失 result.json、超时、断开或额度超限都会使操作失败。每个 SDK runner 串行使用设备；平台另有跨请求的 adapter 使用锁。
+
+runner 私有配置必须声明实际 `board`、`sensorModel` 与 `sdkVersion`；`sensorVendor`、`cameraInterface` 和 `cameraMode` 可选，未声明不推测。相同 SDK 的不同相机模式可使用不同 profile ID，包装器须执行和回执自己声明的模式。
+
+平台服务器私有环境配置 `RDK_VISION_DEVICE_ADAPTERS` 为数组。以下同时展示上述案例 A 和另一厂商案例 B 的配置形状；案例 B 的平台、模式和 SDK 也必须替换并实际实现，不是开箱支持声明：
+
+```json
+[
+  {
+    &quot;id&quot;: &quot;x5-imx415&quot;,
+    &quot;label&quot;: &quot;X5 / IMX415&quot;,
+    &quot;board&quot;: &quot;RDK X5&quot;,
+    &quot;sensorVendor&quot;: &quot;Sony&quot;,
+    &quot;sensorModel&quot;: &quot;IMX415&quot;,
+    &quot;sdkVersion&quot;: &quot;YOUR_VERIFIED_SDK_VERSION&quot;,
+    &quot;cameraInterface&quot;: &quot;MIPI CSI-2&quot;,
+    &quot;cameraMode&quot;: &quot;YOUR_VERIFIED_CAMERA_MODE&quot;,
+    &quot;operations&quot;: [&quot;probe&quot;],
+    &quot;url&quot;: &quot;http://127.0.0.1:49381&quot;,
+    &quot;token&quot;: &quot;SAME_PRIVATE_RUNNER_TOKEN&quot;
+  },
+  {
+    &quot;id&quot;: &quot;example-ov5647&quot;,
+    &quot;label&quot;: &quot;案例 B / OmniVision OV5647&quot;,
+    &quot;board&quot;: &quot;YOUR_ACTUAL_BOARD&quot;,
+    &quot;sensorVendor&quot;: &quot;OmniVision&quot;,
+    &quot;sensorModel&quot;: &quot;OV5647&quot;,
+    &quot;sdkVersion&quot;: &quot;YOUR_OTHER_VERIFIED_SDK_VERSION&quot;,
+    &quot;cameraInterface&quot;: &quot;MIPI CSI-2&quot;,
+    &quot;cameraMode&quot;: &quot;YOUR_OTHER_VERIFIED_CAMERA_MODE&quot;,
+    &quot;operations&quot;: [&quot;probe&quot;],
+    &quot;url&quot;: &quot;http://127.0.0.1:49382&quot;,
+    &quot;token&quot;: &quot;OTHER_PRIVATE_RUNNER_TOKEN&quot;
+  }
+]
+```
+
+SDK 操作能力列表必须与 runner 实现一致。远程 endpoint 需 HTTPS，或使用已有 SSH tunnel 连接 loopback HTTP。地址、token、命令和 SDK 文件路径不对客户端公开。仓库没有内置各厂商的寄存器初始化、特定 SDK 驱动生成或完整 ISP 全模块适配；这些由对应 SDK 包装器实现。
+
+新增相机时新增匹配的 **adapter / mode / format / 参数 schema**，公共原子契约及编排保持不变。已经实现的 Raw 布局可以复用真实解包器；新布局必须新增实际解包实现，或由 SDK 导出已经支持的布局，不能仅写一个格式名称就宣称支持。ISP 模块以真实基础 tuning 与允许修改的 JSON Pointer、数值范围声明；厂商专有 XML、二进制格式和完整参数校验需由适配层处理。没有对应 SDK 和驱动，不会自动支持所有相机。
+
+## 保存、身份与交付
+
+`RDK_VISION_STATE_DIR` 指定持久目录，默认 `~/.local/state/d-obs/vision-workshop`。元数据原子落盘，Raw/图像读回校验 SHA-256。额度包含文件与元数据；单 Raw 最大 64 MiB、每实验 128 MiB，具体以 capabilities.limits 为准。不可变候选保留各自基础配置和 Raw 版本；更换基础配置会清除当前选定状态。
+
+沿用运营管理员 SSO 或 `x-admin-token`，所有 POST 需要 `x-rdk-ops-action: observability` 与既有同源守卫。`x-rdk-ops-read-only:1` 禁止修改。账号身份由请求确定，不能从 body 覆盖；所有实验、样本、回执和下载按身份隔离。共享运营令牌仍意味着共享账号，Workshop 分组应配置独立身份。
+
+ZIP 包包含 manifest.json、handbook.md、选定候选的 candidate_tuning.json、实际结果图与视频帧；可选择包含 Raw。AI 自主运行独立保存 `ai-debug/&lt;runId&gt;/original_tuning.json`、`best_tuning.json` 和 `report.json`，不要求手动选择候选，不创建人工分数。配置字节保留对应 SHA-256，报告保存模型判断、回退项、真实图像哈希、请求与回读以及最终恢复状态，不复制私有 adapter/model 配置或任意原始 SDK 回执。没有选定候选仍可导出实验记录，不会捏造最终 tuning。手册包括基础版本、场景、视频帧控制回读、每轮人工评价或 AI 判断和设备操作状态，区分 UVC 控制配置与 RAW / ISP 复现条件。已恢复的旧 best 明确标记为历史推荐；目标未达成和恢复/采图失败分别记录。即使选定候选或参数回读匹配，视觉验收仍为 unverified，直到另行完成动态画质和项目验收。
+
+## 本地验证
+
+```sh
+npm run typecheck
+npm run test:vision-workshop
+```
+
+本地测试使用真实字节、文件和 HTTP 协议、明确的测试模型与不同相机上下文的 SDK fixture；不能据此宣称任何具体相机的真机或真实模型质量已验证。
+
+
+X5 v2 软件、SDK 模式资格、原生回灌与静态标定接入细节见 [X5 原生说明](vision-workshop-x5-native.md)。
+效果库原始 JSON 最多 16 MiB；其 Base64 HTTP/MCP 请求使用独立 24 MiB parser，其余应用 JSON 保持原预算。
+完整 tuning/baseline 的公开配置不接受原生 SDK binary 结构；服务器私有 snapshotId 绑定编译 layout、SDK、模式和 CSI。
+大型 SDK LUT 的完整数值保存在实验 baseline；deviceRuns 保存配置摘要、真实配置哈希及字段目录，避免重复完整LUT超过账本预算。
+RAW 回灌回执必须含实际 rawHash、tuningHash、readbackHash，三个值不匹配不归档图像。
+
+X5 VIN 开启像素帧号注入时，原生正式RAW导出返回`raw_embedded_frame_id`阶段的unsupported：本ABI没有无效像素掩码，不能把覆盖的首像素当Bayer数据，即使其数值尚未超过10bit范围。NV12采集不受此保护影响。取消注入后的SDK帧号可实际为0，不能伪造编号或直接继承原帧身份资格；仅做时间戳配对的隔离诊断不得成为RAW回灌/标定输入。
+</pre></details><details id="source-de968dd8efc6"><summary>report.md</summary><p class="caption">SHA-256 b6be680428e6a7ca4e0dca36d3c53773e5844010615f5039583d71b6159e20fe</p><pre class="reference"># IMX415 现场验收进展：2026-10-20
+
+整体：**未通过完整画质验收**。本轮重新连接并实际采集，没有用昨日图片替代，也没有新增真实模型调用。
+
+| 验证项 | 实测 | 判定 |
+| --- | --- | --- |
+| 当前30fps兼容开流 | 原值/候选/恢复连续125/126/125帧；稳态约30.000fps | 当前配置可重复工作 |
+| 文字显示对比 | 固定两ROI首张灰度跨度60→67→60、45→50→47 | 当前Gamma0.8有对比收益；不等于分辨率改善 |
+| 二维码任务 | 三组9/9解码；另3份RAW匹配ISP图均解码 | 当前明场任务可用；基线也已可用 |
+| 帧间变化 | 空白桌面相邻图差标准差/√2：0.646→0.652→0.660 | 这组稀疏样本未出现热加载式大幅恶化；不能替代夜间测试 |
+| RAW/ISP分层 | 12 RAW，11份SDK时间戳匹配；下载核验3对 | 单独保留RAW身份/Bayer未标定边界 |
+| 高光饱和 | 选定灯区RAW满量程约11.7%–12.2% | ISP前已截断部分亮部；未唯一定位全部光晕原因 |
+| MIPI | 本次RAW采集末公开错误计数全0 | 仅本次观察；不能排除其它时段故障 |
+| 恢复 | 两实验原值恢复、正常关闭、独立原管线前后复开通过 | 当前无相机占用，系统驱动/效果文件原指纹未改 |
+| 暗光偶发彩条 | 本轮为照明开启场景，没有真实暗场/照明因果对照 | **未验收** |
+| 光晕、完整清晰度 | 直射灯仍入镜；RAW已有饱和和软边 | **未验收** |
+
+## 需要区分的假设
+
+保持相机、目标、焦环不动，仅改变照明，保留原场景/替换照明/原场景回程及曝光、增益回读。优先区分光源变化、源端噪声和ISP放大；不能用短曝光弱信号代替真实遮光，也不把用户说的无频闪当仪器测量。已向用户请求此替代对照，尚未收到实际切换确认。未经现场对照，不给出唯一物理根因、不将Gamma候选冒充全部调好。
+
+官方SDK文档对anti_flicker_status/flicker_freq仅列状态/频率字段，未给足本SDK安全枚举与范围；不能凭零值就推断错误配置，更不能猜值写入：[X5 ISP API](https://developer.d-robotics.cc/x5_sdk_doc_v2.0.0/multimedia_development/5-ISP_Tune_API_zh_CN.html)。历史读取是antiFlicker=0/flickerFreq=0，只作历史原值观察。
+
+## 证据范围
+
+工程受控A/B/A：d83be82d6f7345a4；正常曝光RAW诊断：b1d0c450c9434aee。完整原始字节仍在板卡独立诊断目录及本机私有目录；本目录为回执、分析和查看图子集，不是完整重放包。插件方法文档已加入此次判定和替代照明对照流程。插件源码包未安装到生产，板卡无常驻预览/自动重启任务。
+</pre></details><details id="source-79742a7395f8"><summary>vision-workshop-e2e-rehearsal-2026-10-20.md</summary><p class="caption">SHA-256 c1ed7a894af0b8f90782e49e213f359d229fb34d3ef3afa3dde51615df4fd094</p><pre class="reference"># 四小时视觉 Workshop：真实环境实跑记录
+
+日期：2026-10-20。整体状态：**未跑通完整主线，已完成真实 Studio Agent 接入和官方模型 BPU 静态图支线**。不是四小时整课通过回执。
+
+## 本轮执行环境
+
+使用用户正在运行的 RDK Studio 1.4.4、真实登录会话和已在线的 X5 SSH。板端 Ubuntu 22.04.5、RDK 3.5.0、内核 6.1.83。本轮没有合成登录或 fixture 硬件。
+
+将 `rdk-vision-workshop` 0.1.0 实际导入当前用户插件目录，并通过 Studio 已认证 MCP 配置接口新增只读课程连接。原有 duck-lab、学习平台云连接与 d-obs-agent 配置逐项比对保留，禁用列表保持原值。
+
+## 按阶段核对的实际结果
+
+| 环节 | 本轮结果 | 证据与限制 |
+| --- | --- | --- |
+| 课程插件 | 通过 | 当前用户实例已安装并启用；原生检测发现 2 个只读工具 |
+| 真实 Studio Agent | 部分通过 | Run `7a1f4632-de69-4bb8-b5c6-c903ba41b687` 实际调用课程计划、live 阶段、算力、数据集与板端命令，终态 completed_partial |
+| X5 连接 | 通过 | 经过 Studio 同账号的板端执行接口实读系统、依赖和文件，不只看 UI 在线灯 |
+| 相机点亮与 ISP | 未执行 | 检查时 host2 为 user/init/start=0；随后确认另一活跃任务“检查局域网开发板相机”正在处理同一设备曝光/增益实验，不能由短暂空闲推断已经交接独占 |
+| 相机原生入口 | 未接通 | 当前安装实例的 `/api/vision-workshop/capabilities` 返回 404；课程插件本身不增加原生相机工作区或相机 SDK 服务 |
+| 检测数据 | 未就绪 | 当前 Studio 本地 Duck Lab 数据集列表为空，没有选定本课已标注检测数据；不拿机器人轨迹或旧现场图冒充训练集 |
+| GPU 微调 | 未执行 | 两个登记资源只声明 microduck-rl。实际健康测试一个在线、一个离线；在线资源 CUDA/GPU/显存字段仍为 null。说明尚无选定的 YOLO 训练环境，不代表物理 GPU 不存在 |
+| 导出与 PTQ | 未执行 | Mac 为 arm64，无 Docker 命令和 horizon_tc_ui；X5 无 torch/ultralytics/onnx，未找到转换工程。尚未选定兼容 X5 的转换主机和模型制品 |
+| BPU 静态图 | **备用模型支线通过** | 经 Studio 板端命令接口运行已有官方 YOLO11n，11 个检测框，实际输出/前后处理/文件哈希均留证；不是本组训练模型 |
+| 调优相机实时检测 | 未执行 | 尚未交接相机独占，也没有本轮 ISP→检测管线回读与新帧证据 |
+| 交付与释放 | 部分完成 | 图、日志、哈希与阻塞回执已保存；本轮未启动相机或常驻推流，BPU 单次进程已结束，未修改系统模型和官方示例 |
+
+## 实际 BPU 检测结果
+
+![X5 BPU 官方预训练 YOLO11n 静态图输出](assets/workshop-handbook/x5-bpu-static-20261020.jpg)
+
+图注：本轮真实 X5 BPU 输出。输入为板端官方 `kite.jpg`，不是现场相机帧；5 个 person、6 个 kite，共 11 框。它只能验证备用模型推理支线，不证明现场相机、训练、量化或任务精度通过。
+
+- 实际模型：`yolo11n_detect_bayese_640x640_nv12.bin`，输入为 NV12，逻辑尺寸 640×640，6 个输出头。
+- Python 实际输入 buffer 为 uint8 `[1, 960, 640, 1]`，与 NV12 的 1.5 倍平面布局对应；不能把 buffer 布局误写成网络 RGB 输入尺寸。
+- BPU Platform 1.3.6，HBRT 3.15.55.0，DNN Runtime 1.24.5；日志实际报告 X5，绑 BPU core 0。
+- 单次模型 `forward` 测得约 **15.8 ms**，不含采集、预处理、后处理、编码与传输，不据此换算实时 FPS。
+- 模型 SHA-256：`1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4`。
+- 结果图 SHA-256：`089e8a397852748aea3ec1cbe48f412325fb7d50638bcd1a87fd6e05442a1c20`；经 Studio 文件下载接口取回后独立核验相同。
+
+实际复用板端官方 `YoloV11` 类的预处理、forward、解码、NMS 与画框；没有重写输出头，也没有修改 `/app`。审查原脚本后确认 nashe 下载分支是“模型路径不存在时”才触发，并非无条件覆盖。传入已经存在的 bayese 绝对路径即可；不需要凭先前摘要盲改官方脚本。
+
+## 真实 Agent 的执行失败也保留
+
+第二轮 Studio Run `a3ab94c5-fabb-4e1c-b5d7-ce460694a2fc` 没有完成 BPU 推理，终态 completed_partial：
+
+1. 当前轮工具装配不含 `device_exec`，实际调用得到 Unknown tool；上一轮能用不能证明下一轮仍可用。
+2. 转到本机 `exec` 后报 `sandbox-exec: sandbox_apply: Operation not permitted`，退出码 71。没有关闭沙箱或放宽保护来绕过。
+3. Duck Lab 板端 Agent 返回 `SIM2REAL_BOARD_AGENT_NOT_CONFIGURED`；临时设备登记连接被拒后，该 Agent 已删除其创建的登记。
+
+随后由本次操作员通过同一真实账号的 Studio `/api/devices/:id/exec` 和文件下载接口执行 BPU 支线，保留该 API 自身的权限和命令检查。这是 **Studio 设备接口执行成功**，不能写成 **第二轮原生 Agent 自主完成推理**。相机、训练、PTQ 的缺口也没有因此消失。
+
+## 原始证据与继续条件
+
+[机器可读的实跑回执](assets/workshop-handbook/e2e-receipt-20261020.json)记录阶段状态、Run ID、模型与图哈希、清理范围。完整本机证据位于 `~/.codex/task-artifacts/vision-workshop-e2e-20261020/`，包括 `static-report.json`、`static-execution.json`、`studio-agent-bpu-failure.json`、`e2e-receipt.json` 和执行脚本。会话凭据仅在内存读取，没有复制到证据或插件。
+
+继续主线需要明确三项：同一相机的独占交接；已有视觉训练 GPU 项目和标注数据位置；匹配 X5 的 PTQ 环境。还需修复 Studio 每轮工具装配，重新验收真实 Agent 的执行路径。当前不能承诺四小时内整课完成；环境准备应在课前完成，再测一次同一组合的逐段耗时。
+</pre></details></section></main><aside class="sidebar" aria-label="课程信息"><section class="side-card"><h2>Course Details <small style="font-size:12px;color:#65736b">课程详情</small></h2><dl><div><dt>时段 · 待最终统一</dt><dd>10 月 29 日<br>09:00—12:00</dd></div><div><dt>建议基础</dt><dd>嵌入式 / 驱动基本认知</dd></div><div><dt>主要入口</dt><dd>RDK Studio 自然语言对话</dd></div><div><dt>实操硬件</dt><dd>RDK X5 ＋ IMX415</dd></div><div><dt>报名方式</dt><dd>筛选报名 · 填写推荐人</dd></div></dl><p class="note">活动名称、时间与更新以 DDC 工作坊文档为统一信息源。本地初稿尚未替代负责人回写或审核。</p></section><section class="side-card outcome-card"><h2>带走两件成果</h2><div class="deliver">01 一份可复验的 tuning<br>02 一本本组调优手册</div><p class="note">配套原始状态、前后图、版本及恢复说明。承诺范围以实际加载复验为准。</p></section><section class="side-card nav-card"><h2>阅读导航</h2><nav class="chapter-nav" aria-label="章节导航"><a href="#课程介绍">课程介绍</a><a href="#学习目标">学习目标</a><a href="#五个任务一条主线">五个任务，一条主线</a><a href="#参与前准备">参与前准备</a><a href="#全程主要停留在-rdk-studio">全程主要停留在 RDK Studio</a><a href="#任务一三十秒找茬选一个值得改的问题">任务一：三十秒找茬，选一个值得改的问题</a><a href="#任务二从规格到已适配配置让相机点亮">任务二：从规格到已适配配置，让相机点亮</a><a href="#任务三给图像办身份证规范采集-raw">任务三：给图像办身份证，规范采集 RAW</a><a href="#任务四让-ai-动手学员决定接受什么">任务四：让 AI 动手，学员决定接受什么</a><a href="#任务五ab-盲选交付接力把结果带走">任务五：A/B 盲选、交付接力，把结果带走</a><a href="#如何保证流畅完成">如何保证流畅完成</a><a href="#可选挑战主线和交付完成后再选">可选挑战：主线和交付完成后再选</a><a href="#讲师准备与开课条件">讲师准备与开课条件</a><a href="#可直接套用的本组调优手册目录">可直接套用的本组调优手册目录</a><a href="#本版待对齐的五个问题">本版待对齐的五个问题</a><a href="#资料与证据来源">资料与证据来源</a></nav></section></aside></div><footer class="footer"><span>流程初稿 v1.0 · 2026-10-20<br>课程设计与历史证据分开；本页不构成整课实机通过回执。</span><span>参考 NVIDIA DLI 的课程信息组织形式<br>课程名称、流程、提示词与交付设计为本专场编排。</span></footer><button class="backtop" aria-label="回到页面顶部">↑ 顶部</button><script>document.querySelectorAll('blockquote').forEach((q,i)=>{let b=document.createElement('button');b.className='copy';b.type='button';b.textContent='复制到 Studio';b.setAttribute('aria-label','复制提示词 '+(i+1));b.onclick=async()=>{const t=Array.from(q.querySelectorAll('p')).map(p=>p.innerText).join('\n');try{await navigator.clipboard.writeText(t);b.textContent='已复制'}catch{const r=document.createRange();r.selectNodeContents(q.querySelector('p'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='已选中，请复制'}setTimeout(()=>b.textContent='复制到 Studio',2500)};q.appendChild(b)});document.querySelectorAll('p').forEach(p=>{if(p.textContent.startsWith('图注：'))p.classList.add('caption')});function openRef(){const x=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(x?.tagName==='DETAILS')x.open=true}window.addEventListener('hashchange',openRef);openRef();document.querySelector('.print').onclick=()=>window.print();document.querySelector('.backtop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});</script></body></html>

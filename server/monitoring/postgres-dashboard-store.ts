@@ -464,6 +464,7 @@ export const DEFAULT_POSTGRES_DASHBOARD_TABLES: readonly string[] = [
   'studio_alert_config',
   'studio_alert_configuration_audit',
   'studio_alert_incident_activity',
+  'studio_alert_incident_occurrences',
   'studio_alert_incidents',
   'studio_alert_maintenance_windows',
   'studio_alert_notifications',

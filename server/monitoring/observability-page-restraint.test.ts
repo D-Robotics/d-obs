@@ -8,6 +8,9 @@ import vm from 'node:vm';
 import { integrateCollectionScriptA } from './observability-page-collection-integration.js';
 import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
 import { OPS_OBSERVABILITY_SCRIPT_A } from './observability-page-script-a.js';
+import { OPS_OBSERVABILITY_SCRIPT_B } from './observability-page-script-b.js';
+import { DEFAULT_ALERT_CONFIG, toPublicAlertConfig, mergeAndValidateAlertConfig } from './alert-config.js';
+import { OPS_OBSERVABILITY_SCRIPT_OBJECTS } from './observability-page-script-objects.js';
 import { OPS_OBSERVABILITY_SCRIPT_C } from './observability-page-script-c.js';
 import { OPS_OBSERVABILITY_SCRIPT_UI } from './observability-page-ui.js';
 import { OPS_OBSERVABILITY_SCRIPT_HIERARCHY } from './observability-page-hierarchy.js';
@@ -139,7 +142,7 @@ function parseShell(create: (tag: string) => ShellNode) {
   return root;
 }
 
-function setup(options: { tenantToken?: string; member?: boolean } = {}) {
+function setup(options: { tenantToken?: string; member?: boolean; rules?: boolean; metrics?: boolean; objects?: boolean; notifications?: boolean; settings?: boolean } = {}) {
   let active: ShellNode | null = null;
   let body: ShellNode;
   const create = (tag: string): ShellNode => new ShellNode(tag.toUpperCase(), node => { active = node; }, node => { if (active && node.contains(active)) active = body; });
@@ -156,30 +159,410 @@ function setup(options: { tenantToken?: string; member?: boolean } = {}) {
     getElementById: (id: string) => shell.querySelector('#' + id), querySelector: shell.querySelector.bind(shell), querySelectorAll: shell.querySelectorAll.bind(shell),
     addEventListener: shell.addEventListener.bind(shell), removeEventListener: shell.removeEventListener.bind(shell),
   };
+  const calls: Array<{path:string;options?:{method?:string;body?:string}}> = [];
+  let serve: (path:string,options?:{method?:string;body?:string}) => Promise<any> = async () => ({ ok:true,status:200,json:async()=>({ok:true}) });
   const context = vm.createContext({
     document, window: { addEventListener(name: string, callback: () => void) { windowListeners.set(name, [...windowListeners.get(name) ?? [], callback]); } }, location: { pathname: '/ops-observability', href: 'http://localhost/ops-observability#overview', reload() {} }, history: { replaceState() {} },
     sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, String(value)), removeItem: (key: string) => storage.delete(key) },
     localStorage: { getItem: () => null, setItem() {} }, URL, console: { warn() {} },
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
+    fetch: async (path:string,options?:{method?:string;body?:string}) => { calls.push({path,options});return serve(path,options); },
     setTimeout: () => 0, clearTimeout() {}, markRender: (name: string) => renders.push(name),
   });
   const c = OPS_OBSERVABILITY_SCRIPT_C;
   const accountStart = c.indexOf('function renderObsAccountBar('); const pruneEnd = c.indexOf('function renderObsNoTenantScreen(');
   const bindingsStart = c.indexOf("if(typeof initNavGroups==='function')"); const bindingsEnd = c.indexOf('const hashRaw=', bindingsStart);
   assert.ok(accountStart > 0 && pruneEnd > accountStart && bindingsStart > pruneEnd && bindingsEnd > bindingsStart);
-  const dataStubs = ['renderRules', 'renderChannels', 'renderSettings', 'renderEvolution', 'renderServiceLevels', 'bindTenantPanel', 'loadTenants', 'loadIncidentCenter', 'renderObjects', 'renderMetrics', 'renderSignalsView', 'renderModelPool', 'loadDevicesView'];
-  const bindingsStubs = ['saveSettings', 'closeEditor', 'testRule', 'saveRule'];
-  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A) + '\n' + c.slice(0, pruneEnd) + '\n' + dataStubs.map(name => 'function ' + name + '(){markRender(' + JSON.stringify(name) + ')}').join('\n') + '\n' + bindingsStubs.map(name => 'function ' + name + '(){}').join('\n') + '\nfunction renderOverview(){}\nfunction renderActionLoopMount(){}\nasync function loadAll(){}\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_RESTRAINT + '\n' + c.slice(bindingsStart, bindingsEnd) + `
-    globalThis.hooks={setView,state,pruneMemberNav,applyAuthMode};
+  const dataStubs = ['renderRules', 'renderChannels', 'renderSettings', 'renderEvolution', 'renderServiceLevels', 'bindTenantPanel', 'loadTenants', 'loadIncidentCenter', 'renderObjects', 'renderMetrics', 'renderSignalsView', 'renderModelPool', 'loadDevicesView'].filter(name => (!options.rules || name !== 'renderRules') && (!options.metrics || name !== 'renderMetrics') && (!options.objects || name !== 'renderObjects') && (!options.notifications || name !== 'renderChannels') && (!options.settings || name !== 'renderSettings'));
+  const bindingsStubs = ['saveSettings', 'closeEditor', 'testRule', 'saveRule'].filter(name => !options.settings || name !== 'saveSettings');
+  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A) + '\n' + (options.objects ? OPS_OBSERVABILITY_SCRIPT_OBJECTS : '') + '\n' + (options.notifications || options.settings ? OPS_OBSERVABILITY_SCRIPT_B : '') + '\n' + c.slice(0, pruneEnd) + '\n' + dataStubs.map(name => 'function ' + name + '(){markRender(' + JSON.stringify(name) + ')}').join('\n') + '\n' + bindingsStubs.map(name => 'function ' + name + '(){}').join('\n') + '\nfunction renderOverview(){}\nfunction renderActionLoopMount(){}\nasync function loadAll(){}\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_RESTRAINT + '\n' + c.slice(bindingsStart, bindingsEnd) + `
+    globalThis.hooks={setView,state,pruneMemberNav,applyAuthMode,run:(script)=>eval(script)};
   })();`, context);
-  const hooks = context.hooks as { setView(view: string, hash?: boolean): void; state: { viewSource: string }; pruneMemberNav(): void; applyAuthMode(me: unknown): void };
+  const hooks = context.hooks as { setView(view: string, hash?: boolean): void; state: { viewSource: string }; pruneMemberNav(): void; applyAuthMode(me: unknown): void; run(script: string): unknown };
   if (options.member) { hooks.applyAuthMode({ user: { id: 'synthetic-member' }, admin: false, tenants: [{ tenantId: 'synthetic-team' }] }); hooks.pruneMemberNav(); }
   const list = (name: string) => shell.querySelector('#view-' + name + ' .module-switcher')!;
   const tab = (route: string) => shell.querySelector('[data-module-tab="' + route + '"]')!;
   const directRoutes = (name: string) => list(name).querySelectorAll('[data-module-tab]').filter(node => !node.closest('details') && !node.hidden && !node.classList.contains('hidden')).map(node => node.dataset.moduleTab);
   const menu = (name: string) => list(name).querySelector('details')!;
-  return { shell, body, hooks, renders, originalTabs, list, tab, directRoutes, menu, active: () => active, byId: document.getElementById, resize: () => windowListeners.get('resize')?.forEach(callback => callback()) };
+  return { shell, body, hooks, renders, originalTabs, list, tab, directRoutes, menu, active: () => active, byId: document.getElementById, resize: () => windowListeners.get('resize')?.forEach(callback => callback()), run: hooks.run, calls, serve:(fn:typeof serve)=>{serve=fn} };
 }
+
+test('策略列表使用实际节点筛选状态，缺少评估与保存后的旧结果保持待评估', () => {
+  const h = setup({ rules: true });
+  const keys = ['normal', 'old', 'missing', 'paused', 'stale', 'pending', 'warning', 'critical'];
+  const definitions = keys.map(key => ({ key, title: key, category: key === 'warning' ? 'log' : 'metric', description: 'fixture' }));
+  const rules = Object.fromEntries(keys.map(key => [key, { enabled: key !== 'paused', windowMinutes: 5, threshold: 3 }]));
+  Object.assign(rules.old, { updatedAt: '2026-11-17T12:02:00Z' });
+  const checks = keys.filter(key => key !== 'missing').map(key => ({ key, status: ({ critical: 'critical', warning: 'warning', pending: 'observing', stale: 'stale', paused: 'warning' } as Record<string, string>)[key] || 'healthy', checkedAt: '2026-11-17T12:01:00Z' }));
+  h.run(`state.config=${JSON.stringify({ definitions, rules })};state.overview=${JSON.stringify({ checks, alerting: { lastCheckedAt: '2026-11-17T12:01:00Z' } })};renderRules();`);
+  const root = h.byId('rulesList')!;
+  assert.deepEqual(root.children.map(row => row.dataset.ruleKey), ['critical', 'warning', 'pending', 'stale', 'old', 'missing', 'normal', 'paused']);
+  const stateText = (key: string) => root.children.find(row => row.dataset.ruleKey === key)!.querySelector('.rule-list-state')!.textContent;
+  assert.equal(stateText('missing'), '待评估');
+  assert.equal(stateText('old'), '待评估');
+  assert.equal(stateText('paused'), '已停用');
+  assert.equal(h.byId('ruleCount')!.textContent, '2');
+
+  const input = h.byId('ruleSearch')!; input.value = 'warn'; input.emit('input');
+  assert.deepEqual(root.children.map(row => row.dataset.ruleKey), ['warning']);
+  assert.equal(h.byId('clearFilters')!.hidden, false);
+  h.byId('clearFilters')!.click();
+  assert.equal(h.active(), input); assert.equal(input.value, '');
+  const state = h.byId('ruleStateFilter')!, type = h.byId('ruleTypeFilter')!;
+  state.value = 'firing'; state.emit('change');
+  type.value = 'log'; type.emit('change');
+  assert.deepEqual(root.children.map(row => row.dataset.ruleKey), ['warning']);
+  assert.equal(h.byId('ruleSummary')!.textContent, '显示 1 / 8 条策略');
+  assert.equal(h.byId('ruleCount')!.textContent, '2');
+});
+
+test('策略刷新复用实际列表节点、保留编辑焦点，点击使用新定义', () => {
+  const h = setup({ rules: true });
+  h.run(`state.config={definitions:[{key:'fixture',title:'旧标题',category:'log'}],rules:{fixture:{enabled:true,windowMinutes:5,threshold:3}}};renderRules();`);
+  const root = h.byId('rulesList')!, row = root.children[0], edit = row.querySelector('.btn')!;
+  edit.focus();
+  h.run(`state.config={definitions:[{key:'fixture',title:'新标题',category:'log'}],rules:{fixture:{enabled:true,windowMinutes:5,threshold:4}}};renderRules();`);
+  assert.equal(root.children[0], row); assert.equal(h.active(), edit);
+  assert.equal(row.querySelector('.rule-list-threshold')!.textContent, '5 分钟窗口内计数 ≥ 4');
+  h.run(`openAlertDetail=def=>{globalThis.selectedTitle=def.title};`);
+  row.querySelector('.rule-list-name')!.click();
+  assert.equal(h.run('selectedTitle'), '新标题');
+  h.run('setRuleWorkspaceReadFailed(true)');
+  assert.match(h.byId('ruleReadStatus')!.textContent, /刷新失败.*上次/);
+  h.run('setRuleWorkspaceReadFailed(false)');
+  assert.equal(h.byId('ruleReadStatus')!.textContent, '');
+});
+
+test('指标目录优先异常、保留展开与焦点，刷新失败明确标记上次数据', () => {
+  const h = setup({ metrics: true });
+  const definitions = ['normal', 'warning', 'missing', 'paused', 'no-rule'].map(key => ({ key, title: key, category: 'metric', description: '数据源说明' }));
+  const rules = Object.fromEntries(definitions.filter(def => def.key !== 'no-rule').map(({ key }) => [key, { enabled: key !== 'paused', threshold: 3, criticalThreshold: 6, windowMinutes: 5 }]));
+  h.run(`state.config=${JSON.stringify({ definitions, rules })};state.overview={checks:[{key:'normal',status:'healthy'},{key:'warning',status:'warning'}]};renderMetrics();`);
+  const list = h.byId('metricWorkspaceList')!;
+  assert.deepEqual(list.children.map(row => row.dataset.metricKey), ['warning', 'missing', 'no-rule', 'normal', 'paused']);
+  assert.equal(list.children[1].querySelector('.metric-entry-state')!.textContent, '待评估');
+  assert.equal(list.children.at(-1)!.querySelector('.metric-entry-state')!.textContent, '已停用');
+  assert.equal(list.children[2].querySelector('.btn')!.hidden, true);
+  assert.ok(list.children.every(row => !row.querySelector('details')!.open));
+  const row = list.children[0], summary = row.querySelector('summary')!;
+  summary.click(); summary.focus();
+  assert.equal(row.querySelector('details')!.open, true);
+  h.run(`state.config.rules.warning.threshold=4;state.config.definitions[1].title='新标题';renderMetrics();setRuleWorkspaceReadFailed(true);`);
+  assert.equal(list.children[0], row);
+  assert.equal(h.active(), summary);
+  assert.equal(row.querySelector('details')!.open, true);
+  assert.match(row.textContent, /5 分钟窗口内计数 ≥ 4/);
+  assert.match(h.byId('metricReadStatus')!.textContent, /刷新失败.*上次/);
+  h.run(`openEditor=key=>{globalThis.metricEdited=key};`);
+  row.querySelector('.btn')!.click();
+  assert.equal(h.run('metricEdited'), 'warning');
+  h.run(`state.config={definitions:[],rules:{}};setRuleWorkspaceReadFailed(false);renderMetrics();`);
+  assert.equal(h.byId('metricReadStatus')!.textContent, '');
+  assert.match(list.textContent, /暂无指标定义/);
+});
+
+test('指标统计范围遵循实际计算口径，不把日级快照配置当成七天样本窗口', () => {
+  const h = setup({ metrics: true });
+  assert.equal(h.run(`metricStatisticsWindow({key:'north-star-skill-hit-rate'},{windowMinutes:360})`), '近 7 天 skill_matched 样本');
+  assert.equal(h.run(`metricStatisticsWindow({key:'north-star-retention-d1'},{windowMinutes:360})`), '近 30 天注册账号 cohort');
+  assert.equal(h.run(`conditionText({key:'north-star-retention-d1',title:'新账号次日留存回落'},{threshold:5,minSamples:30})`), '新账号次日留存低于 5%，且样本 ≥ 30');
+  assert.equal(h.run(`criticalText({key:'north-star-retention-d1'},{criticalThreshold:2.5,minSamples:30})`), '低于 2.5%（样本 ≥ 30）');
+  assert.equal(h.run(`conditionText({key:'metric-anomaly'},{threshold:6})`), '偏离基线 z-score ≥ 6');
+});
+
+const objectReply = (value: object, status = 200) => ({ ok: status < 400, status, json: async () => ({ ok: status < 400, ...value }) });
+const registeredFixture = [{ owner: 'fixture', objectId: 'service/studio', objectType: 'service', displayName: 'Studio 服务', labels: { team: 'studio' }, signalKinds: ['logs'], lastSeenAt: '2026-11-17T12:01:00Z' }];
+const fixtureObjectConfig = { definitions: [{ key: 'fixture', title: '示例策略', category: 'metric' }], rules: { fixture: { enabled: true, threshold: 3 } } };
+
+test('对象首层区分失败与空列表，数据源无巡检结果保持未确认，刷新保留筛选和展开', async () => {
+  const h = setup({ objects: true });
+  h.run(`state.config=${JSON.stringify(fixtureObjectConfig)};renderObjects();`);
+  h.serve(async () => objectReply({ error: 'object_registry_unavailable' }, 503));
+  await h.run('loadObjectRegistry(true)');
+  assert.match(h.byId('aoRegistryNotice')!.textContent, /读取失败/);
+  assert.equal(h.byId('aoRegistryList')!.textContent, '');
+  assert.doesNotMatch(h.byId('aoCoverageList')!.textContent, /本轮无告警/);
+  assert.match(h.byId('aoCoverageList')!.textContent, /状态未确认/);
+  h.serve(async path => objectReply(path.includes('object-registry') ? { objects: registeredFixture } : { bindings: [{ ruleKey: 'fixture', objectId: 'service/default', source: 'default' }] }));
+  await h.run('loadObjectRegistry(true)');
+  const list = h.byId('aoRegistryList')!, row = list.children[0], summary = row.querySelector('summary')!;
+  summary.click(); summary.focus();
+  h.byId('aoSearch')!.value = 'studio'; h.byId('aoSearch')!.emit('input');
+  h.serve(async () => objectReply({ error: 'object_registry_unavailable' }, 503));
+  await h.run('loadObjectRegistry(true)');
+  assert.equal(list.children[0], row); assert.equal(row.querySelector('details')!.open, true);
+  assert.equal(h.active(), summary); assert.equal(h.byId('aoSearch')!.value, 'studio');
+  assert.match(h.byId('aoRegistryNotice')!.textContent, /上次读取/);
+  assert.match(h.byId('aoBindingsSummary')!.textContent, /读取失败/);
+  assert.equal(h.byId('aoSaveBindings')!.disabled, true);
+  h.serve(async path => objectReply(path.includes('object-registry') ? { objects: [] } : { bindings: [] }));
+  await h.run('loadObjectRegistry(true)');
+  assert.match(list.textContent, /暂无接入对象/);
+  assert.equal(h.byId('aoRegistryNotice')!.textContent, '');
+});
+
+test('对象覆盖不会把任意远端主机当成本机，绑定失权撤下已读取对象', async () => {
+  const h = setup({ objects: true });
+  h.run(`state.config={definitions:[{key:'node-cpu-load',title:'CPU',category:'metric'}],rules:{'node-cpu-load':{enabled:true}}};renderObjects();`);
+  h.serve(async path => objectReply(path.includes('object-registry') ? { objects: [{ ...registeredFixture[0], objectId: 'host/remote', objectType: 'host', displayName: '远端设备主机' }] } : { bindings: [] }));
+  await h.run('loadObjectRegistry(true)');
+  assert.match(h.byId('aoCoverageList')!.textContent, /服务器 · 本机/);
+  assert.doesNotMatch(h.byId('aoCoverageList')!.textContent, /远端设备主机/);
+  h.serve(async () => objectReply({ error: 'not_authorized' }, 403));
+  await h.run('loadObjectRegistry(true)');
+  assert.equal(h.byId('aoRegistryList')!.textContent, '');
+  assert.match(h.byId('aoRegistryNotice')!.textContent, /没有读取.*权限/);
+  assert.equal(h.byId('aoCreate')!.hidden, true);
+});
+
+test('对象异步读回绑定身份，切换到组员后丢弃迟到响应且清空旧对象', async () => {
+  const h = setup({ objects: true });
+  h.run(`state.config=${JSON.stringify(fixtureObjectConfig)};renderObjects();`);
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; });
+  h.serve(async path => path.includes('object-registry') ? pending : objectReply({ bindings: [] }));
+  const reading = h.run('loadObjectRegistry(true)');
+  h.run(`obsScopeVersion++;opsMemberMode=true;state.config=null;renderObjects();`);
+  resolve(objectReply({ objects: registeredFixture })); await reading;
+  assert.equal(h.byId('aoRegistryList')!.textContent, '');
+  assert.equal(h.byId('aoCreate')!.hidden, true);
+});
+
+test('绑定保存只提交变更；在途新选择保留，服务端读回核对后才确认', async () => {
+  const h = setup({ objects: true });
+  h.run(`state.config=${JSON.stringify(fixtureObjectConfig)};renderObjects();`);
+  let binding = { ruleKey: 'fixture', objectId: 'service/default', source: 'default' };
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; });
+  h.serve(async (path, options) => {
+    if (options?.method === 'PUT') { binding = { ...binding, objectId: 'service/studio', source: 'custom' }; return pending; }
+    return objectReply(path.includes('object-registry') ? { objects: registeredFixture } : { bindings: [binding] });
+  });
+  await h.run('loadObjectRegistry(true)');
+  const select = h.byId('aoBindingList')!.querySelector('select')!;
+  select.value = 'service/studio'; select.emit('change');
+  const saving = h.run('saveObjectBindings()');
+  select.value = ''; select.emit('change');
+  resolve(objectReply({})); await saving;
+  const writes = h.calls.filter(call => call.options?.method === 'PUT');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0].options!.body!), { bindings: { fixture: 'service/studio' } });
+  assert.equal(select.value, ''); assert.equal(select.dataset.initial, 'service/studio');
+  assert.match(h.byId('aoBindingFeedback')!.textContent, /当前新选择尚未保存/);
+});
+
+function notificationFixture() {
+  const raw = structuredClone(DEFAULT_ALERT_CONFIG);
+  raw.notification.feishuWebhookUrl = 'https://hooks.example.invalid/synthetic';
+  raw.notification.shadowMode = true; raw.notification.enabled = true;
+  raw.notification.escalation = { ackTimeoutMinutes: 17, maxEscalations: 4, channel: 'feishu' };
+  raw.global.cooldownMinutes = 37;
+  return raw;
+}
+
+test('通知概览取消单模板搜索和宽表；编辑保留非预设数值、展开、焦点及唯一字段', () => {
+  const h = setup({ notifications: true }), config = toPublicAlertConfig(notificationFixture());
+  h.run(`state.config=${JSON.stringify(config)};renderChannels();`);
+  const summary = h.byId('templateSummary')!;
+  assert.match(summary.textContent, /影子模式/);
+  assert.equal(summary.querySelector('input'), null);
+  assert.equal(summary.querySelector('.template-row'), null);
+  assert.equal(summary.querySelectorAll('.notification-contact-row').length, 6);
+  h.byId('notificationEdit')!.click();
+  assert.equal(h.byId('escalationAckMinutes')!.value, '17');
+  assert.equal(h.byId('escalationMax')!.value, '4');
+  assert.equal(h.byId('policyCooldown')!.value, '37');
+  assert.equal(h.shell.querySelectorAll('#criticalChannel').length, 1);
+  assert.equal(h.shell.querySelectorAll('#warningChannel').length, 1);
+  const input = h.byId('templateTitlePrefix')!, disclosure = input.closest('details')!;
+  disclosure.open = true; input.value = '当前新草稿'; input.focus(); input.emit('input');
+  h.run('renderChannels();setRuleWorkspaceReadFailed(true)');
+  assert.equal(input.value, '当前新草稿'); assert.equal(h.active(), input); assert.equal(disclosure.open, true);
+  assert.match(h.byId('notificationReadStatus')!.textContent, /上次读取/);
+  h.byId('closeTemplateEditor')!.click();
+  assert.equal(summary.hidden, false); assert.equal(h.active(), h.byId('notificationEdit'));
+  h.byId('notificationEdit')!.click(); assert.equal(input.value, '当前新草稿');
+});
+
+test('通知保存只提交变更，拒绝重复提交且保留在途新输入', async () => {
+  const h = setup({ notifications: true }); let raw = notificationFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};renderChannels();revealNotificationEditor();`);
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; });
+  h.serve(async (_path, options) => {
+    raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return pending;
+  });
+  const prefix = h.byId('templateTitlePrefix')!; prefix.value = '已提交内容'; prefix.emit('input');
+  const saving = h.run('saveChannels()');
+  await h.run('saveChannels()');
+  prefix.value = '之后的新输入'; prefix.emit('input');
+  resolve(objectReply({ config: toPublicAlertConfig(raw) })); await saving;
+  const writes = h.calls.filter(call => call.options?.method === 'PUT');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0].options!.body!), { notification: { titlePrefix: '已提交内容' } });
+  assert.equal(prefix.value, '之后的新输入');
+  assert.equal(h.byId('escalationAckMinutes')!.value, '17');
+  assert.match(h.byId('channelFeedback')!.textContent, /当前新输入尚未保存/);
+});
+
+test('通知地址与密钥留空不重写；失败和不完整保存回执保留草稿，确认后清空已提交密钥', async () => {
+  const h = setup({ notifications: true }); let raw = notificationFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};renderChannels();revealNotificationEditor();`);
+  const secret = h.byId('feishuSign')!; secret.value = 'synthetic-new-sign'; secret.emit('input');
+  h.serve(async () => objectReply({ error: 'fixture_save_unavailable' }, 503));
+  await h.run('saveChannels()'); assert.equal(secret.value, 'synthetic-new-sign');
+  h.serve(async () => objectReply({ config: { notification: { enabled: true } } }));
+  await h.run('saveChannels()'); assert.equal(secret.value, 'synthetic-new-sign');
+  assert.match(h.byId('channelFeedback')!.textContent, /保存结果未确认/);
+  h.serve(async (_path, options) => { raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return objectReply({ config: toPublicAlertConfig(raw) }); });
+  await h.run('saveChannels()');
+  assert.equal(secret.value, '');
+  const last = JSON.parse(h.calls.at(-1)!.options!.body!);
+  assert.deepEqual(last, { notification: { feishuSignSecret: 'synthetic-new-sign' } });
+  assert.equal(h.byId('feishuUrl')!.value, '');
+});
+
+test('测试通知不隐式保存：有草稿不发送，已投递必须核对真实回执且失败单独保留', async () => {
+  const h = setup({ notifications: true });
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(notificationFixture()))};renderChannels();revealNotificationEditor();`);
+  const prefix = h.byId('templateTitlePrefix')!; prefix.value = '未保存'; prefix.emit('input');
+  await h.run("testNotificationChannel('feishu')"); assert.equal(h.calls.length, 0);
+  prefix.value = DEFAULT_ALERT_CONFIG.notification.titlePrefix; prefix.emit('input');
+  h.serve(async () => objectReply({ result: { delivered: true, channel: 'slack' } }));
+  await h.run("testNotificationChannel('feishu')");
+  assert.match(h.byId('templateSummary')!.textContent, /本次测试未确认/);
+  h.serve(async () => objectReply({ result: { delivered: true, channel: 'feishu' } }));
+  await h.run("testNotificationChannel('feishu')");
+  assert.ok(h.calls.every(call => call.options?.method === 'POST' && call.path.endsWith('/test-notification')));
+  assert.match(h.byId('templateSummary')!.textContent, /本次测试已投递/);
+});
+
+test('通知保存迟到响应不能恢复已切换身份的设置或密钥草稿', async () => {
+  const h = setup({ notifications: true });
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(notificationFixture()))};renderChannels();revealNotificationEditor();`);
+  h.byId('feishuSign')!.value = 'synthetic-private-draft';
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; });
+  h.serve(async () => pending); const saving = h.run('saveChannels()');
+  h.run('obsScopeVersion++;opsMemberMode=true;state.config=null;renderChannels();');
+  resolve(objectReply({ config: toPublicAlertConfig(notificationFixture()) })); await saving;
+  assert.equal(h.byId('policyContent')!.textContent, '');
+  assert.equal(h.byId('channelContent')!.textContent, '');
+  assert.equal(h.byId('templateSummary')!.textContent, '');
+});
+
+test('通知隐藏字段校验会展开所有祖先，空数字不能默认为0并提交', async () => {
+  const h = setup({ notifications: true });
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(notificationFixture()))};renderChannels();revealNotificationEditor();`);
+  const url = h.byId('feishuUrl')!, inner = url.closest('details')!, outer = inner.parentElement!.closest('details')!;
+  url.value = 'invalid-url'; url.emit('input'); inner.open = false; outer.open = false;
+  await h.run('saveChannels()');
+  assert.equal(inner.open, true); assert.equal(outer.open, true); assert.equal(h.active(), url);
+  assert.equal(h.calls.length, 0);
+  url.value = ''; h.byId('policyCooldown')!.value = '';
+  await h.run('saveChannels()');
+  assert.match(h.byId('channelFeedback')!.textContent, /5–1440/);
+  assert.equal(h.calls.length, 0);
+});
+
+function settingsFixture() {
+  const raw = notificationFixture(); raw.synthetic.username = 'canary-fixture'; raw.synthetic.password = 'synthetic-password'; raw.synthetic.intervalMinutes = 17; return raw;
+}
+
+test('平台配置刷新复用字段，保留密码草稿、焦点和展开，非配置模块不出现系统保存', () => {
+  const h = setup({ settings: true });
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(settingsFixture()))};setView('platform/probing');`);
+  const password = h.byId('syntheticPassword')!, disclosure = password.closest('details')!;
+  disclosure.open = true; password.value = 'synthetic-private-draft'; password.focus(); password.emit('input');
+  h.run('renderSettings();setRuleWorkspaceReadFailed(true)');
+  assert.equal(h.byId('syntheticPassword'), password);
+  assert.equal(password.value, 'synthetic-private-draft'); assert.equal(h.active(), password); assert.equal(disclosure.open, true);
+  assert.match(h.byId('settingsReadStatus')!.textContent, /上次读取/);
+  assert.equal(h.byId('syntheticInterval')!.value, '17');
+  h.hooks.setView('platform/model-pool');
+  assert.equal(h.byId('settingsActions')!.hidden, true); assert.equal(h.byId('settingsNotices')!.hidden, true);
+  h.hooks.setView('platform/accounts'); assert.equal(h.byId('settingsActions')!.hidden, true);
+});
+
+test('平台设置只保存当前子页的修改，其它子页草稿和空白密码不会夹带提交', async () => {
+  const h = setup({ settings: true }); let raw = settingsFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};setView('platform/general');`);
+  const environment = h.byId('globalEnvironment')!; environment.value = 'local-environment-draft'; environment.emit('input');
+  h.hooks.setView('platform/probing'); const user = h.byId('syntheticUser')!; user.value = 'canary-next'; user.emit('input');
+  h.serve(async (_path, options) => { raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return objectReply({ config: toPublicAlertConfig(raw) }); });
+  await h.run('saveSettings()');
+  assert.deepEqual(JSON.parse(h.calls[0].options!.body!), { synthetic: { username: 'canary-next' } });
+  assert.equal(environment.value, 'local-environment-draft'); assert.equal(raw.global.environmentLabel, 'production');
+  assert.equal(h.byId('syntheticPassword')!.value, ''); assert.equal(raw.synthetic.password, 'synthetic-password');
+  assert.equal(h.byId('saveSettings')!.textContent, '保存拨测设置');
+});
+
+test('其它页的无效草稿不阻止日志签名保存，当前页的空数字不会当作0提交', async () => {
+  const h = setup({ settings: true }); let raw = settingsFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};setView('platform/probing');`);
+  const interval = h.byId('syntheticInterval')!; interval.value = ''; interval.emit('input');
+  await h.run('saveSettings()'); assert.equal(h.calls.length, 0); assert.match(h.byId('settingsFeedback')!.textContent, /5–1440/);
+  h.hooks.setView('platform/logs'); const signatures = h.byId('appSignatures')!; signatures.value = '  SyntheticError\n\nfixture failure  '; signatures.emit('input');
+  h.serve(async (_path, options) => { raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return objectReply({ config: toPublicAlertConfig(raw) }); });
+  await h.run('saveSettings()');
+  assert.deepEqual(JSON.parse(h.calls[0].options!.body!), { logSignatures: { application: ['SyntheticError', 'fixture failure'] } });
+  assert.equal(interval.value, '');
+});
+
+test('安全白名单设置支持校验非法 IP 并仅提交改动的 security 字段', async () => {
+  const h = setup({ settings: true }); let raw = settingsFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};setView('platform/logs');`);
+  const ssh = h.byId('sshTrustedIps')!; ssh.value = 'not-an-ip!!'; ssh.emit('input');
+  await h.run('saveSettings()');
+  assert.equal(h.calls.length, 0);
+  assert.match(h.byId('settingsFeedback')!.textContent, /IPv4\/IPv6/);
+  ssh.value = '10.20.0.0/16\n203.0.113.5'; ssh.emit('input');
+  h.serve(async (_path, options) => { raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return objectReply({ config: toPublicAlertConfig(raw) }); });
+  await h.run('saveSettings()');
+  assert.deepEqual(JSON.parse(h.calls[0].options!.body!), { security: { sshTrustedIps: ['10.20.0.0/16', '203.0.113.5'] } });
+  assert.deepEqual(raw.security.sshTrustedIps, ['10.20.0.0/16', '203.0.113.5']);
+});
+
+test('平台保存期间的新输入和切换后的其它页草稿保留，重复提交被拒绝', async () => {
+  const h = setup({ settings: true }); let raw = settingsFixture();
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(raw))};setView('platform/probing');`);
+  const password = h.byId('syntheticPassword')!; password.value = 'synthetic-submitted'; password.emit('input');
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; });
+  h.serve(async (_path, options) => { raw = mergeAndValidateAlertConfig(raw, JSON.parse(options!.body!)); return pending; });
+  const saving = h.run('saveSettings()'); await h.run('saveSettings()');
+  password.value = 'synthetic-new-draft'; password.emit('input');
+  h.hooks.setView('platform/general'); h.byId('globalEnvironment')!.value = 'new-other-page'; h.byId('globalEnvironment')!.emit('input');
+  resolve(objectReply({ config: toPublicAlertConfig(raw) })); await saving;
+  assert.equal(h.calls.length, 1); assert.equal(password.value, 'synthetic-new-draft');
+  assert.equal(h.byId('globalEnvironment')!.value, 'new-other-page');
+  assert.match(h.byId('settingsFeedback')!.textContent, /本页有未保存修改/);
+  h.hooks.setView('platform/probing'); assert.match(h.byId('settingsFeedback')!.textContent, /本页新输入尚未保存/);
+});
+
+test('平台保存失败或不完整回执保留草稿，失权后迟到响应不恢复表单', async () => {
+  const h = setup({ settings: true });
+  h.run(`state.config=${JSON.stringify(toPublicAlertConfig(settingsFixture()))};setView('platform/general');`);
+  const environment = h.byId('globalEnvironment')!; environment.value = 'saved-if-confirmed'; environment.emit('input');
+  h.serve(async () => objectReply({ config: { global: { environmentLabel: 'saved-if-confirmed' } } }));
+  await h.run('saveSettings()'); assert.equal(environment.value, 'saved-if-confirmed'); assert.match(h.byId('settingsFeedback')!.textContent, /保存结果未确认/);
+  let resolve!: (value: ReturnType<typeof objectReply>) => void;
+  const pending = new Promise<ReturnType<typeof objectReply>>(done => { resolve = done; }); h.serve(async () => pending);
+  const saving = h.run('saveSettings()'); h.run('obsScopeVersion++;opsMemberMode=true;state.config=null;renderSettings();');
+  resolve(objectReply({ config: toPublicAlertConfig(settingsFixture()) })); await saving;
+  assert.equal(h.byId('settingsContentGeneral')!.textContent, ''); assert.equal(h.byId('settingsContentProbing')!.textContent, '');
+  assert.equal(h.byId('settingsActions')!.hidden, true);
+});
+
+test('固定内置规则只提交当前来源键，并保留其它设置草稿', async () => {
+  const h = setup({ settings: true }); const config = toPublicAlertConfig(settingsFixture());
+  const custom = { ...config, configFilePresent: true, defaultOnlyRuleKeys: ['node-cpu-load'] };
+  h.run(`state.config=${JSON.stringify(custom)};setView('platform/general');`);
+  const environment = h.byId('globalEnvironment')!; environment.value = 'retained-draft'; environment.emit('input');
+  h.serve(async () => objectReply({ config: { ...custom, defaultOnlyRuleKeys: [] } }));
+  await h.run('pinSettingsDefaults()');
+  assert.deepEqual(JSON.parse(h.calls[0].options!.body!), { pinRuleKeys: ['node-cpu-load'] });
+  assert.equal(environment.value, 'retained-draft'); assert.match(h.byId('settingsPinFeedback')!.textContent, /1 条规则固定/);
+});
 
 test('实际页面默认只铺开三个查询入口、一个平台配置入口和一个告警入口', () => {
   const h = setup();

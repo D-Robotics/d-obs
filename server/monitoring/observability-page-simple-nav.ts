@@ -13,24 +13,11 @@ export const OPS_OBSERVABILITY_SIMPLE_NAV_STYLE = `
   }
 `;
 
-/** Adapt only the verified mobile task list on the actual compiled baseline. */
-export function simplifyMobileTourScript(script: string): string {
-  const previous = "const MOBILE_PRIMARY=['overview','investigate','alerts/center','traces','signals/panels'];";
-  const desired = "const MOBILE_PRIMARY=['overview','alerts/center','traces','signals','devices'];";
-  if ((script.match(/\bconst\s+MOBILE_PRIMARY\s*=/g) || []).length !== 1) {
-    throw new Error('simple_navigation_mobile_primary_count');
-  }
-  if (script.includes(desired)) return script;
-  if (!script.includes(previous)) throw new Error('simple_navigation_mobile_primary_unrecognized');
-  return script.replace(previous, desired);
-}
-
 export const OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT = String.raw`
       (function simplifyExistingNavigation(){
         const nav=document.querySelector('.module-tabs');
         if(!nav||nav.dataset.simpleNavVersion==='1')return;
         if(!nav.id&&!document.getElementById('moduleTabs'))nav.id='moduleTabs';
-        const primaryRoutes=['overview','alerts/center','traces','gateway','signals','devices'];
         const groupedRoutes={
           data:['investigate','operator-metrics','signals/panels','signals/quality','service-levels','skill-loop','evolution'],
           infra:['data-health','database'],
@@ -39,6 +26,7 @@ export const OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT = String.raw`
         const labels={data:'分析与洞察',infra:'数据与资产',advanced:'配置与管理'};
         const oldGroups=Array.from(nav.querySelectorAll('.nav-group'));
         const originalTabs=Array.from(nav.querySelectorAll('.module-tab'));
+        const primaryRoutes=originalTabs.filter(tab=>tab.getAttribute('data-search-primary')!==null).map(tab=>tab.dataset.view);
         const originalHidden=new Map();
         // Moving a control out of a permission-hidden ancestor must not reveal it.
         originalTabs.forEach(tab=>{
@@ -89,7 +77,9 @@ export const OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT = String.raw`
         originalTabs.filter(tab=>!assigned.has(route(tab))).forEach(tab=>{
           // Future application links and unknown modules remain reachable.
           const href=String(tab.getAttribute('href')||'');
-          const key=/grafana|data-center|vision-workshop/.test(href)?'infra':'advanced';
+          const semanticInvestigation=tab.id==='semanticInvestigationWorkspaceLink';
+          if(semanticInvestigation)tab.href=(typeof location!=='undefined'&&location&&typeof location.pathname==='string'?location.pathname:'').replace(/\/$/,'')+'/semantic-investigation';
+          const key=semanticInvestigation?'data':/grafana|data-center|vision-workshop/.test(href)?'infra':'advanced';
           move(tab,groups[key].items);
         });
         let after=moreLabel;

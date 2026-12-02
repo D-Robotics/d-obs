@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { VisionWorkshopError } from './vision-workshop-service.js';
+import { VisionWorkshopError, type VisionJsonObject, type VisionRawMetadata } from './vision-workshop-service.js';
 import { quantizeVisionNumericValue, type VisionNumericPrecision } from './vision-workshop-model.js';
 
 export const VISION_DEVICE_OPERATIONS = ['probe', 'pipeline_validate', 'bringup', 'capture_raw', 'process_raw', 'apply_tuning', 'preview_start', 'preview_stop', 'preview_frame', 'capture_frame', 'controls_get', 'controls_set', 'restore_tuning', 'tuning_get', 'tuning_load', 'tuning_export', 'calibration_apply'] as const;
 export type VisionDeviceOperation = typeof VISION_DEVICE_OPERATIONS[number];
+/** Match the native replay prerequisites before handing immutable evidence to an SDK. */
+export function visionRawReplayPreflight(tuning: VisionJsonObject, metadata: VisionRawMetadata): { code: string; message: string } | null {
+  if (tuning.kind !== 'x5-hbn-isp-v2') return null;
+  if (![metadata.exposureUs, metadata.gain].every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)) {
+    return { code: 'vision_raw_replay_capture_metadata_required', message: '这份RAW没有回放所需的可信曝光和增益记录。请先确认手动曝光参数，再重新采集RAW；不能为旧RAW补写或猜测参数。' };
+  }
+  const modules = tuning.modules as VisionJsonObject | undefined;
+  const exposure = modules?.exposure as VisionJsonObject | undefined;
+  if (exposure?.mode !== 1) return { code: 'vision_raw_replay_manual_exposure_required', message: '当前回放参数仍为自动曝光。请使用与RAW采集时一致、已确认的手动曝光基线，再执行回放。' };
+  const awb = modules?.awb as VisionJsonObject | undefined;
+  if (awb?.mode !== 1) return { code: 'vision_raw_replay_manual_white_balance_required', message: '当前回放参数仍为自动白平衡。请先确认手动白平衡及曝光基线，再采集并回放RAW，避免自动算法改变同RAW对比条件。' };
+  if (typeof exposure['manual_attr.exp_time'] !== 'number' || metadata.exposureUs !== exposure['manual_attr.exp_time'] * 1e6 || metadata.gain !== exposure['manual_attr.again']) {
+    return { code: 'vision_raw_replay_capture_settings_mismatch', message: '回放参数的曝光或增益与RAW采集记录不一致。请选择匹配的基线或候选；需要新参数时重新采集RAW。' };
+  }
+  return null;
+}
 export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; qualificationRequired?: string; boundsSource?: 'operator-policy'; evidenceRef?: string } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string; qualificationRequired?: string };
 export type VisionCameraControls = Record<string, VisionCameraControl>;
 const CONTROL_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -96,6 +112,7 @@ export function validateVisionControlValues(input: unknown, controls?: VisionCam
 export interface VisionDeviceProfile {
   id: string; label: string; board: string; sensorModel: string; sdkVersion: string; operations: VisionDeviceOperation[];
   sensorVendor?: string; cameraInterface?: string; cameraMode?: string;
+  previewModes?: Array<'camera' | 'bpu-detection'>;
 }
 export interface VisionDeviceContext {
   jobId: string; experimentId: string; board: string; sensorModel: string; sdkVersion?: string;
@@ -111,7 +128,27 @@ export class VisionDeviceExecutionError extends VisionWorkshopError {
     super(code, message, status);
   }
 }
-async function failureCode(response: Response): Promise<{ adapterCode?: string; sdkCode?: number }> {
+
+/** Keep the recovery-relevant fields of a failed SDK receipt without copying its message or private context. */
+export function visionDeviceFailureReceipt(receipt: Record<string, unknown>): Record<string, string | number> {
+  const safe: Record<string, string | number> = {};
+  for (const key of ['code', 'adapterCode']) {
+    const value = receipt[key];
+    if (typeof value === 'string' && /^[a-z][a-z0-9_]{0,100}$/.test(value)) safe[key] = value;
+  }
+  for (const key of ['operation', 'requestedOperation']) {
+    const value = receipt[key] as VisionDeviceOperation;
+    if (VISION_DEVICE_OPERATIONS.includes(value)) safe[key] = value;
+  }
+  const { sdkCode, jobId, outcome, phase } = receipt;
+  if (typeof sdkCode === 'number' && Number.isSafeInteger(sdkCode) && Math.abs(sdkCode) <= 2 ** 31) safe.sdkCode = sdkCode;
+  if (typeof jobId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(jobId)) safe.jobId = jobId;
+  if (outcome === 'not_attempted' || outcome === 'unconfirmed') safe.outcome = outcome;
+  if (phase === 'controls_preflight' || phase === 'calibration_mapping') safe.phase = phase;
+  return safe;
+}
+
+async function failureCode(response: Response): Promise<{ adapterCode?: string; sdkCode?: number; calibrationMappingRejected?: true }> {
   const reader = response.body?.getReader();
   if (!reader) return {};
   const chunks: Uint8Array[] = []; let bytes = 0;
@@ -124,6 +161,7 @@ async function failureCode(response: Response): Promise<{ adapterCode?: string; 
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     return { ...(typeof body?.error === 'string' && /^[a-z][a-z0-9_]{0,100}$/.test(body.error) ? { adapterCode: body.error } : {}),
+      ...(body?.writeOutcome === 'not_attempted' && body?.phase === 'calibration_mapping' ? { calibrationMappingRejected: true as const } : {}),
       ...(Number.isSafeInteger(body?.sdkCode) && Math.abs(body.sdkCode) <= 2 ** 31 ? { sdkCode: body.sdkCode } : {}) };
   } catch { return {}; } finally { reader.releaseLock(); }
 }
@@ -149,11 +187,12 @@ export class VisionDeviceRegistry {
         || !identityFields.slice(0, 3).every(key => identityText(profile[key]))
         || !identityFields.slice(3).every(key => profile[key] === undefined || identityText(profile[key]))
         || !Array.isArray(profile.operations) || !profile.operations.length || new Set(profile.operations).size !== profile.operations.length || profile.operations.some((operation) => !VISION_DEVICE_OPERATIONS.includes(operation))) invalid();
-      const snapshot = { ...profile, operations: [...profile.operations] };
+      if (profile.previewModes !== undefined && (!Array.isArray(profile.previewModes) || !profile.previewModes.length || new Set(profile.previewModes).size !== profile.previewModes.length || profile.previewModes.some(mode => !['camera', 'bpu-detection'].includes(mode)) || !['preview_start', 'preview_frame', 'preview_stop'].every(op => profile.operations.includes(op as VisionDeviceOperation)))) invalid();
+      const snapshot = { ...profile, operations: [...profile.operations], ...(profile.previewModes ? { previewModes: [...profile.previewModes] } : {}) };
       this.adapters.set(profile.id, { profile: snapshot, execute: adapter.execute.bind(adapter) });
     }
   }
-  list(): VisionDeviceProfile[] { return [...this.adapters.values()].map((adapter) => ({ ...adapter.profile, operations: [...adapter.profile.operations] })); }
+  list(): VisionDeviceProfile[] { return [...this.adapters.values()].map((adapter) => ({ ...adapter.profile, operations: [...adapter.profile.operations], ...(adapter.profile.previewModes ? { previewModes: [...adapter.profile.previewModes] } : {}) })); }
   get(id: string): VisionDeviceAdapter {
     const adapter = this.adapters.get(id);
     if (!adapter) throw new VisionWorkshopError('vision_device_adapter_unavailable', 'Configure a matching camera SDK adapter before device operations', 503);
@@ -171,6 +210,7 @@ export class VisionDeviceRegistry {
   private async executeLeased(id: string, operation: VisionDeviceOperation, context: Omit<VisionDeviceContext, 'jobId'>, inputs: Record<string, unknown>, session?: symbol): ReturnType<VisionDeviceRegistry['execute']> {
     const adapter = this.get(id);
     if (!adapter.profile.operations.includes(operation)) throw new VisionWorkshopError('vision_device_operation_unavailable', 'This SDK adapter does not implement the operation', 503);
+    if (operation === 'preview_start' && inputs.mode !== undefined && !(adapter.profile.previewModes ?? ['camera']).includes(inputs.mode as 'camera' | 'bpu-detection')) throw new VisionWorkshopError('vision_device_preview_mode_unavailable', 'This adapter does not provide the requested preview mode', 409);
     if (!context.sdkVersion) throw new VisionWorkshopError('vision_device_sdk_required', 'Record the matching SDK version before execution', 409);
     if (!identityFields.every(key => context[key] === adapter.profile[key])) throw new VisionWorkshopError('vision_device_profile_mismatch', 'Experiment board, camera, SDK or pipeline differs from the configured adapter', 409);
     if (session ? activeDeviceOperations.get(id) !== session : activeDeviceOperations.has(id)) throw new VisionWorkshopError('vision_device_busy', 'Another operation is using this device adapter', 429);
@@ -181,9 +221,20 @@ export class VisionDeviceRegistry {
       let rawControlValues: Record<string, unknown> | undefined;
       if (operation === 'controls_set') {
         if (!adapter.profile.operations.includes('controls_get')) throw new VisionWorkshopError('vision_camera_control_unavailable', 'Read supported camera controls before setting values', 409);
-        const before = await adapter.execute('controls_get', { ...context, jobId: randomUUID() }, {});
-        rawControlValues = inputs.values && typeof inputs.values === 'object' && !Array.isArray(inputs.values) ? inputs.values as Record<string, unknown> : undefined;
-        requestedControls = validateVisionControlValues(inputs.values, validateVisionCameraControls(before.controls));
+        try {
+          const before = await adapter.execute('controls_get', { ...context, jobId: randomUUID() }, {});
+          rawControlValues = inputs.values && typeof inputs.values === 'object' && !Array.isArray(inputs.values) ? inputs.values as Record<string, unknown> : undefined;
+          requestedControls = validateVisionControlValues(inputs.values, validateVisionCameraControls(before.controls));
+        } catch (error) {
+          // The write adapter has not been called. A failed read/validation
+          // must not be recorded as an uncertain hardware write.
+          const detail = error instanceof VisionDeviceExecutionError ? error.receipt : {};
+          const cold = detail.adapterCode === 'camera_bringup_required';
+          throw new VisionDeviceExecutionError(cold ? 'vision_camera_bringup_required' : error instanceof VisionWorkshopError ? error.code : 'vision_device_execution_failed',
+            cold ? 'Bring up the camera before changing controls' : error instanceof VisionWorkshopError ? error.message : 'Camera controls could not be checked before writing',
+            cold ? 409 : error instanceof VisionWorkshopError ? error.status : 502,
+            { ...detail, outcome: 'not_attempted', phase: 'controls_preflight', requestedOperation: operation });
+        }
         inputs = { values: requestedControls };
       }
       const result = await adapter.execute(operation, { ...context, jobId }, inputs);
@@ -208,9 +259,14 @@ export class VisionDeviceRegistry {
         }
       }
       if (operation === 'preview_start' && (result.running !== true || ![result.width, result.height].every(value => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 16384) || result.fps !== undefined && (typeof result.fps !== 'number' || !Number.isFinite(result.fps) || result.fps <= 0 || result.fps > 1000))) throw new VisionWorkshopError('vision_device_invalid_receipt', 'Preview start requires actual dimensions and running state', 502);
+      if (operation === 'preview_start' && inputs.mode === 'bpu-detection' && (result.mode !== 'bpu-detection' || typeof result.modelSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(result.modelSha256))) throw new VisionWorkshopError('vision_device_invalid_receipt', 'BPU preview requires actual mode and model identity', 502);
       if (operation === 'preview_stop' && result.running !== false) throw new VisionWorkshopError('vision_device_invalid_receipt', 'Preview stop requires a stopped receipt', 502);
       if ((operation === 'capture_frame' || operation === 'preview_frame') && result.controls !== undefined) result.controls = validateVisionCameraControls(result.controls);
-      return { jobId, profile: { ...adapter.profile, operations: [...adapter.profile.operations] }, result };
+      if (operation === 'preview_frame' && inputs.afterSdkTimestampNs !== undefined) {
+        const actual = (result.evidence as Record<string, unknown> | undefined)?.sdkTimestampNs;
+        if (typeof inputs.afterSdkTimestampNs !== 'string' || !/^[1-9][0-9]{0,19}$/.test(inputs.afterSdkTimestampNs) || typeof actual !== 'string' || !/^[1-9][0-9]{0,19}$/.test(actual) || BigInt(actual) <= BigInt(inputs.afterSdkTimestampNs)) throw new VisionWorkshopError('vision_device_preview_frame_stale', 'Preview must be newer than the requested SDK timestamp', 502);
+      }
+      return { jobId, profile: { ...adapter.profile, operations: [...adapter.profile.operations], ...(adapter.profile.previewModes ? { previewModes: [...adapter.profile.previewModes] } : {}) }, result };
     } finally { if (!session) activeDeviceOperations.delete(id); }
   }
 }
@@ -221,7 +277,7 @@ export function configuredVisionDevices(env: NodeJS.ProcessEnv = process.env, fe
   try { input = JSON.parse(env.RDK_VISION_DEVICE_ADAPTERS || '[]'); } catch { invalid(); }
   if (!Array.isArray(input)) invalid();
   const adapters: VisionDeviceAdapter[] = input.map((item) => {
-    const row = strictRecord(item, ['id', 'label', 'board', 'sensorModel', 'sdkVersion', 'sensorVendor', 'cameraInterface', 'cameraMode', 'operations', 'url', 'token']);
+    const row = strictRecord(item, ['id', 'label', 'board', 'sensorModel', 'sdkVersion', 'sensorVendor', 'cameraInterface', 'cameraMode', 'operations', 'previewModes', 'url', 'token']);
     if (typeof row.id !== 'string' || !identityText(row.label) || !identityFields.slice(0, 3).every(key => identityText(row[key]))
       || !identityFields.slice(3).every(key => row[key] === undefined || identityText(row[key]))
       || typeof row.url !== 'string' || typeof row.token !== 'string' || row.token.length < 24 || row.token.length > 4096 || /[\r\n]/.test(row.token) || !Array.isArray(row.operations)) invalid();
@@ -232,17 +288,21 @@ export function configuredVisionDevices(env: NodeJS.ProcessEnv = process.env, fe
     if (url.username || url.password || url.search || url.hash || !['https:', 'http:'].includes(url.protocol) || (url.protocol === 'http:' && !loopback)) invalid();
     const endpoint = url.toString().replace(/\/$/, '') + '/execute'; const token = row.token;
     const profile: VisionDeviceProfile = { id: row.id, label: row.label as string, board: row.board as string, sensorModel: row.sensorModel as string, sdkVersion: row.sdkVersion as string,
-      ...Object.fromEntries(identityFields.slice(3).flatMap(key => row[key] === undefined ? [] : [[key, row[key]]])), operations: row.operations as VisionDeviceOperation[] };
+      ...Object.fromEntries(identityFields.slice(3).flatMap(key => row[key] === undefined ? [] : [[key, row[key]]])), operations: row.operations as VisionDeviceOperation[], ...(row.previewModes === undefined ? {} : { previewModes: row.previewModes as VisionDeviceProfile['previewModes'] }) };
     return { profile, execute: async (operation, context, inputs) => {
       const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 120_000);
       try {
         const response = await fetcher(endpoint, { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
           body: JSON.stringify({ contract: VISION_DEVICE_CONTRACT, operation, context, inputs }), signal: controller.signal });
         if (!response.ok) {
-          const detail = await failureCode(response);
-          throw new VisionDeviceExecutionError(response.status === 429 ? 'vision_device_busy' : 'vision_device_execution_failed',
-            'Device adapter request failed', response.status === 429 ? 429 : 502,
-            { jobId: context.jobId, operation, outcome: 'unconfirmed', ...detail });
+          const { calibrationMappingRejected, ...detail } = await failureCode(response);
+          const prewrite = operation === 'calibration_apply' && calibrationMappingRejected === true;
+          const busy = !prewrite && response.status === 429;
+          const code = prewrite ? detail.adapterCode?.startsWith('calibration_') ? 'vision_' + detail.adapterCode : 'vision_calibration_mapping_rejected' : busy ? 'vision_device_busy' : 'vision_device_execution_failed';
+          throw new VisionDeviceExecutionError(code,
+            'Device adapter request failed', prewrite && detail.sdkCode === undefined ? 409 : busy ? 429 : 502,
+            { jobId: context.jobId, operation, outcome: prewrite || busy ? 'not_attempted' : 'unconfirmed',
+              ...(prewrite ? { phase: 'calibration_mapping' } : {}), ...detail });
         }
         if (Number(response.headers.get('content-length')) > 96 * 1024 * 1024) { await response.body?.cancel(); throw new VisionWorkshopError('vision_device_result_limit', 'Device output exceeds the response budget', 502); }
         const reader = response.body?.getReader(); if (!reader) throw new VisionWorkshopError('vision_device_empty_result', 'Missing device result', 502);

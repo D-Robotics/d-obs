@@ -1,13 +1,13 @@
-/** Reviewed documentation, not a device profile or an executable SDK adapter. */
+/** Reviewed documentation and scoped trial notes, never automatic device admission. */
 import { VISION_CAMERA_FIELD_EXPERIENCE } from './vision-workshop-field-experience.js';
 
 export const VISION_X5_IMX415_KNOWLEDGE = {
   id: 'x5-yahboom-imx415',
-  version: '2.0.2',
+  version: '2.0.3',
   teamExperience: VISION_CAMERA_FIELD_EXPERIENCE,
-  reviewDate: '2026-10-15',
+  reviewDate: '2026-10-19',
   title: 'RDK X5 / 亚博 IMX415 点亮与原生 ISP 调试资料',
-  summary: '厂商 PDF 已复核：直接支持路径要求镜像 >=3.5.0 与指定 TROS 包 >=2.4.1；旧 ROS 镜像升级步骤有适用范围。本次旧板曾通过官方链路取得新帧，后续开流出现 MIPI PHY 等待失败。原生软件 v2 的板端 SDK 兼容、实际生效/恢复及画质仍未验收。',
+  summary: '厂商 PDF 已复核：直接支持路径要求镜像 >=3.5.0 与指定 TROS 包 >=2.4.1；旧 ROS 镜像升级步骤有适用范围。当前指定 X5/IMX415 已验证正式 Gamma 写入/回读/恢复和真实模型闭环；另在独立驱动绑定的接收兼容配置下复现30fps。结论仅限已记录配置，暗光彩条唯一根因、光晕和完整画质仍未验收。',
   target: { board: 'RDK X5', sensorModel: 'IMX415', cameraInterface: 'MIPI CSI-2', moduleVendor: 'Yahboom' },
   keywords: ['RDK X5', 'IMX415', 'Yahboom', '亚博', '相机点亮', 'ISP', 'Bayer RAW', 'MIPI CSI-2', '22pin', 'IR-CUT', '镜像兼容', '旧 ROS 镜像', 'PHY stop state', '-36', '-37', '闪连', 'USB 网络', 'ADB', 'CDC-ECM', 'RNDIS'],
   verification: {
@@ -15,13 +15,41 @@ export const VISION_X5_IMX415_KNOWLEDGE = {
     hardware: 'unverified',
     documentationStatus: 'documentation_verified',
     hardwareStatus: 'hardware_unverified',
-    scope: 'documentation_and_software_protocol',
-    hardwareState: 'historical_capture_observed_bringup_unstable',
+    scope: 'documentation_software_and_scoped_hardware_observation',
+    hardwareState: 'scoped_gamma_and_receiver_observed_full_quality_incomplete',
     executable: false,
-    reason: '资料、原生头文件编译与软件协议已核查；已有官方采集的有限实机证据，但当前旧 SDK 不匹配原生 v2 接口，稳定开流、RAW、原生适配器及画质仍未验收。',
+    reason: '通用知识条目不授予任意设备准入。当前指定配置的Gamma/接收路径实机观察见scopedHardwareObservations；不能扩展为全模块、RAW、其它SDK/模组或完整画质验收。',
+  },
+  scopedHardwareObservations: {
+    recordedAt: '2026-10-19',
+    automaticallySelectForUnknownModules: false,
+    fullObjectiveComplete: false,
+    sdkProfile: 'RDKOS3.5.0 multimedia3.0.5-dev3.0.4',
+    gamma: {
+      evidenceIds: ['4500462a848741ca', 'bd41799805804032', '7aa2015765ff4d8c'],
+      format: 'x5-hbn-isp-v2', commonActiveIsoRows: 10, nodesPerRow: 64,
+      actualTableAndCurrentCurveReadback: 'observed', originalRestoreAndReopen: 'observed',
+      realModelCalls: 2, realModelAdjustments: 1, realModelGoalSatisfied: false,
+      candidate: { kind: 'x5-common-auto-gamma-band-v1', strength: 0.8, lower: 160, upper: 552 },
+      scope: '当前静态文字显示对比收益；不能称光学分辨率、暗光或光晕通过。数值不作为新模组默认。',
+    },
+    receiverCompatibility: {
+      evidenceId: '055c4c1dba9a40b3', kind: 'imx415-host2-stop-check-v1',
+      sensorConfig: 'imx415-30fps-4lane', csiPort: 2,
+      driverSha256: '152a27e394759a1ec771b4930e65cb200ccaa963f95fd3996b7e8c32e8054f2d',
+      nativeSha256: '6d4fd6f954a76fb5320d6a55dce9ed012e6a8cc77dc0c730373be049f00db23c',
+      originalDeclaredFps: 30, originalObservedFpsApprox: 46.435,
+      compatibleObservedFpsApprox: 30, observedNv12Frames: 1096,
+      realModelEvidenceId: '0e5f9faae99140d0', realModelCalls: 2,
+      realModelAdjustments: 1, realModelGoalSatisfied: false,
+      realModelSceneScope: '本轮新构图中主标语出画，仅网站文字和卡片下部可见；模型评价不能替代先前主文字ROI或清晰度验收。',
+      independentOriginalReopen: 'observed', requiresIndependentDriverProvisioning: true,
+      systemDriverReplaced: false, physicalInckMeasured: false, qualityAccepted: false,
+      scope: '仅限哈希绑定驱动、匹配SDK与独占硬件的接收兼容配置；原驱动路径不自动获得30fps，不能称实测晶振。',
+    },
   },
   implementation: {
-    status: 'sdk_headers_and_protocol_verified',
+    status: 'sdk_headers_protocol_and_scoped_hardware_observed',
     entry: 'tools/vision-x5-camera.py',
     nativeBackend: 'tools/vision-x5-native/x5_camera_backend.c',
     contract: 'rdk.vision-device-runner.v1',
@@ -36,7 +64,7 @@ export const VISION_X5_IMX415_KNOWLEDGE = {
     calibration: { computations: ['blc', 'lsc', 'ccm', 'awb'], inputOwnershipRequired: true, output: 'sdk-neutral-calibration-values-v1', privateSdkBindingRequired: true, bindingMissingStatus: 'unavailable', publicModuleReadback: 'independent_hbn_isp_get', unexposedLibraryFieldsReadback: 'unverified' },
     replay: { backend: 'actual_hbn_vnode_sendframe_and_getframe', timestampSource: 'host_submission', sensorExposureTimestampClaimed: false, liveStateRestorationRequired: true },
     remainingQualification: ['目标板 SDK 链接与版本/schema', 'AE/HDR/AWB 模式独立读回', '私有 SDK 字段与效果库模板绑定', '真实相机采集/RAW 回灌/写入/恢复', 'BLC 等未公开 JSON 字段有效值', '标定与画质'],
-    validation: { sdkHeaderCompile: 'passed', nativeSdkShim: 'passed', protocolFixtures: 'software_only', boardSdkLink: 'unverified', hardware: 'unverified', quality: 'unverified' },
+    validation: { sdkHeaderCompile: 'passed', nativeSdkShim: 'passed', protocolFixtures: 'software_only', boardSdkLink: 'passed_recorded_sdk_profile', hardware: 'scoped_observations_only', quality: 'unverified' },
     note: '这些是软件实现范围。能力目录取自实际 daemon /capabilities，控制/标定还依赖实际 getter 与私有资格；无 adapter、限值、绑定或硬件证据时保留未就绪，本条目不会自动注册或启动设备。',
   },
   board: {
@@ -201,7 +229,7 @@ export const VISION_X5_IMX415_KNOWLEDGE = {
   ],
   limitations: [
     '资料已验证且有官方链路历史采集证据；稳定开流尚未通过，文档条目不提供当前 runtime adapter readiness。',
-    '本模组的实际 Bayer RAW、平台原生 ISP 适配器、RAW 回灌及完整控制写入与恢复仍未验收；临时诊断程序的有限回读不能补齐整链路资格。',
+    '已记录配置的正式Gamma写入/当前曲线回读/恢复/新图已观察通过；实际Bayer RAW资格、RAW回灌及全模块完整控制验收仍未完成，不能从局部成功补齐整链路资格。',
     'RDKOS 3.5.0 不能等同 X5 SDK v2.0.0；工具版本必须与板端实际安装匹配。',
     '板端连接器针距与随包 FFC 实物映射仍待核对；X5 EVB 的 24-pin / 4+2+2 lane 接线不能套用。',
     '预览 image_raw/NV12/JPEG/PNG、UVC 控制与模型候选不能冒充 Bayer RAW 或原生 ISP 成功。',

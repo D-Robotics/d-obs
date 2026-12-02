@@ -1,10 +1,23 @@
+import { OPS_OBSERVABILITY_SETTINGS_WORKSPACE_STYLE } from './observability-page-settings-workspace.js';
+import { OPS_OBSERVABILITY_NOTIFICATION_WORKSPACE_STYLE } from './observability-page-notification-workspace.js';
+import { OPS_OBSERVABILITY_OBJECT_WORKSPACE_STYLE } from './observability-page-object-workspace.js';
+import { OPS_OBSERVABILITY_METRICS_WORKSPACE_STYLE } from './observability-page-metrics-workspace.js';
+import { OPS_OBSERVABILITY_SIGNAL_LOGS_STYLE } from './observability-page-signal-logs.js';
+import { OPS_OBSERVABILITY_RULES_WORKSPACE_STYLE } from './observability-page-rules-workspace.js';
+import { OPS_OBSERVABILITY_SILENCE_STYLE } from './observability-page-silence-workspace.js';
+import { OPS_OBSERVABILITY_TOKEN_BUDGET_SCRIPT, OPS_OBSERVABILITY_TOKEN_BUDGET_STYLE } from './observability-page-token-budget.js';
 import { OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT, OPS_OBSERVABILITY_ALERT_EVIDENCE_STYLE } from './observability-page-alert-evidence.js';
 import { PLUGIN_CENTER_HTML, PLUGIN_CENTER_STYLE, PLUGIN_CENTER_SCRIPT } from './observability-page-plugins.js';
 import { PLUGIN_CENTER_SHELL_SCRIPT } from './observability-page-plugin-shell.js';
+import {
+  OPS_OBSERVABILITY_CONSOLIDATION_BOOT_SCRIPT,
+  OPS_OBSERVABILITY_CONSOLIDATION_STYLE,
+  OPS_OBSERVABILITY_CONSOLIDATION_SCRIPT,
+} from './observability-page-consolidation.js';
 import { COLLECTION_WORKSPACE_HTML, COLLECTION_WORKSPACE_STYLE, COLLECTION_WORKSPACE_SCRIPT } from './collection-workspace-page.js';
 import { DATA_CENTER_WORKSPACE_HTML, DATA_CENTER_WORKSPACE_STYLE, DATA_CENTER_WORKSPACE_SCRIPT } from './data-center-page.js';
-import { integrateCollectionScriptA, integrateCollectionNavScript, COLLECTION_SHELL_IDENTITY_SCRIPT, COLLECTION_SHELL_STYLE } from './observability-page-collection-integration.js';
-import { OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT, OPS_OBSERVABILITY_SIMPLE_NAV_STYLE, simplifyMobileTourScript } from './observability-page-simple-nav.js';
+import { integrateCollectionScriptA, COLLECTION_SHELL_IDENTITY_SCRIPT, COLLECTION_SHELL_STYLE, DATA_WORKSPACE_NAV_HTML } from './observability-page-collection-integration.js';
+import { OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT, OPS_OBSERVABILITY_SIMPLE_NAV_STYLE } from './observability-page-simple-nav.js';
 import { OPS_OBSERVABILITY_SIMPLE_OVERVIEW_SCRIPT, OPS_OBSERVABILITY_SIMPLE_OVERVIEW_STYLE } from './observability-page-simple-overview.js';
 import { OPS_OBSERVABILITY_SIMPLE_PRESENTATION_SCRIPT, OPS_OBSERVABILITY_SIMPLE_STYLE } from './observability-page-simple-presentation.js';
 import { OPS_OBSERVABILITY_FOCUS_STYLE } from './observability-page-focus-style.js';
@@ -17,7 +30,7 @@ import {
   OPS_OBSERVABILITY_PALETTE_LIGHT,
 } from './observability-page-palette.js';
 import { OPS_OBSERVABILITY_SCRIPT_A } from './observability-page-script-a.js';
-import { OPS_OBSERVABILITY_SCRIPT_STRATEGIES } from './observability-page-script-strategies.js';
+import { OPS_OBSERVABILITY_SCRIPT_STRATEGIES, OPS_OBSERVABILITY_STRATEGIES_STYLE } from './observability-page-script-strategies.js';
 import { OPS_OBSERVABILITY_SCRIPT_OVERVIEW } from './observability-page-script-overview.js';
 import { OPS_OBSERVABILITY_SCRIPT_B } from './observability-page-script-b.js';
 import { OPS_OBSERVABILITY_SCRIPT_C } from './observability-page-script-c.js';
@@ -32,7 +45,7 @@ import { OPS_TENANT_SCOPE_JS } from './observability-page-tenant-scope.js';
 import { OPS_OBSERVABILITY_COPILOT_STYLE } from './observability-page-copilot-style.js';
 import { OPS_OBSERVABILITY_INVESTIGATION_STYLE } from './observability-page-investigation-style.js';
 import { OPS_OBSERVABILITY_ACTION_LOOP_STYLE } from './observability-page-action-loop-style.js';
-import { OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT } from './observability-page-action-loop.js';
+import { OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT, OPS_OBSERVABILITY_INCIDENT_WORKSPACE_SCRIPT } from './observability-page-action-loop.js';
 import { OPS_OBSERVABILITY_SLO_STYLE } from './observability-page-slo-style.js';
 import { OPS_OBSERVABILITY_SCRIPT_TRACES } from './observability-page-script-traces.js';
 import { OPS_OBSERVABILITY_SCRIPT_OBJECTS } from './observability-page-script-objects.js';
@@ -88,12 +101,14 @@ import {
  * HTML 壳不包含运维数据；所有动态内容通过受运营权限保护的 API 获取。
  * 页面只使用安全 DOM API 渲染服务端数据，避免把告警摘要当作 HTML 执行。
  */
+export const DITING_LOGO_FILE = 'diting-logo-elephant-orange.png';
+
 export const OPS_OBSERVABILITY_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>d-obs · 总览</title>
+  <title>地听 · 总览</title>
   <script>
     // 这是唯一的可观测工作台入口；无 hash 时只补上默认总览锚点，不再跳回第二套 UI。
     (function () {
@@ -106,20 +121,22 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
           document.documentElement.dataset.theme = 'dark';
         }
       } catch (e) { /* localStorage 不可用（隐私模式等）则默认亮色 */ }
+      ${OPS_OBSERVABILITY_CONSOLIDATION_BOOT_SCRIPT}
     })();
   </script>
   <style>${OPS_OBSERVABILITY_PALETTE_LIGHT + '\n' + OPS_OBSERVABILITY_PALETTE_DARK + '\n' + OPS_OBSERVABILITY_STYLE + '\n' + OPS_OBSERVABILITY_SLO_STYLE + '\n' + OPS_OBSERVABILITY_GATEWAY_STYLE + '\n' + OPS_OBSERVABILITY_UNIFIED_STYLE + '\n' + OPS_OBSERVABILITY_INVESTIGATION_STYLE + '\n' + OPS_OBSERVABILITY_COPILOT_STYLE + '\n' + OPS_OBSERVABILITY_TRACES_STYLE + '\n' + OPS_OBSERVABILITY_DATABASE_STYLE + '\n' + OPS_OBSERVABILITY_VERSION_DISTRIBUTION_STYLE + '\n' + OPS_OBSERVABILITY_LEARNING_STYLE + '\n' + OPS_OBSERVABILITY_OPERATOR_METRICS_STYLE + '\n' + OPS_OBSERVABILITY_COCKPIT_STYLE + '\n' + OPS_OBSERVABILITY_UX_STYLE + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_STYLE + '\n.detail-sections{margin-top:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}.detail-summary{cursor:pointer;display:flex;align-items:center;gap:9px;padding:12px 16px;color:var(--text);font-size:12px}.detail-summary span{color:var(--muted);font-weight:400}.detail-sections[open]>.detail-summary{border-bottom:1px solid var(--line)}.detail-sections>*:not(.detail-summary){margin:12px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.model-pool-toolbar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px}.model-pool-toolbar h2{margin:0 0 4px}.model-pool-toolbar p{margin:0;color:var(--muted);font-size:11px}.model-pool-editor{padding:16px}.model-pool-editor .section-head{margin-bottom:12px}.model-pool-editor .fields{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px}.model-pool-editor .field.full{grid-column:1/-1}.model-pool-summary{margin-bottom:12px}.model-pool-actions{display:flex;gap:8px;flex-wrap:wrap}.model-pool-actions .danger,.model-pool-editor .danger,.table-panel .danger{color:var(--danger,#b42318);border-color:color-mix(in srgb,var(--danger,#b42318) 35%,var(--line))}.model-pool-filter{min-width:116px;margin-left:auto}.model-pool-unused{display:inline-flex;padding:3px 7px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:10px}.model-pool-advanced{padding:0;overflow:hidden}.model-pool-advanced-summary{display:flex;align-items:center;gap:10px;padding:14px 16px;cursor:pointer;list-style:none}.model-pool-advanced-summary::-webkit-details-marker{display:none}.model-pool-advanced-summary:before{content:"+";color:var(--green);font-size:15px}.model-pool-advanced[open] .model-pool-advanced-summary:before{content:"-"}.model-pool-advanced-summary span{color:var(--muted);font-size:11px;font-weight:400}.model-pool-advanced-body{padding:0 16px 16px;border-top:1px solid var(--line)}.model-pool-subsection{padding-top:16px}.model-pool-subsection+.model-pool-subsection{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}.model-pool-subsection h3{margin:0 0 4px;font-size:14px}.model-pool-subsection .fields{margin-top:12px}.domain-switcher{display:flex;align-items:center;gap:4px;margin-left:auto;margin-right:12px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}.domain-tab{border:0;border-radius:7px;padding:7px 12px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}.domain-tab[aria-selected="true"]{background:var(--green);color:var(--c2);font-weight:700}.domain-hint{color:var(--muted);font-size:11px;white-space:nowrap}.domain-note{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--muted);font-size:12px}.domain-note strong{color:var(--text)}.module-switcher{display:flex;gap:4px;margin:0 0 14px;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);flex-wrap:wrap}.module-switch-tab{flex:1 1 130px;border:0;border-radius:8px;padding:8px 12px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;text-align:left}.module-switch-tab small{display:block;margin-top:2px;font-size:10px;font-weight:400;color:inherit;opacity:.75}.module-switch-tab:hover{color:var(--text)}.module-switch-tab.is-active{background:var(--c23);color:var(--green);font-weight:600;box-shadow:inset 0 0 0 1px var(--c56)}.view-module{display:none}.view-module.is-active{display:block}#settingsNotices{display:none;flex-direction:column;gap:8px;margin:0 0 12px}#settingsNotices:empty{margin:0}#settingsActions{display:none}#view-platform[data-active-module="platform/general"] #settingsActions,#view-platform[data-active-module="platform/probing"] #settingsActions,#view-platform[data-active-module="platform/logs"] #settingsActions,#view-platform[data-active-module="platform/heal"] #settingsActions,#view-platform[data-active-module="platform/general"] #settingsNotices,#view-platform[data-active-module="platform/probing"] #settingsNotices,#view-platform[data-active-module="platform/logs"] #settingsNotices,#view-platform[data-active-module="platform/heal"] #settingsNotices{display:flex}@media (max-width:720px){.module-switch-tab{flex:1 1 100%}}' + OPS_OBSERVABILITY_PRODUCT_STYLE + '\n' + OPS_OBSERVABILITY_MOBILE_TOUR_STYLE + '\n' + OPS_OBSERVABILITY_TENANTS_STYLE + '\n' + OPS_OBSERVABILITY_SIGNALS_STYLE + '\n' + OPS_OBSERVABILITY_SSH_LOGS_STYLE}</style>
-  <style>${OPS_OBSERVABILITY_HIERARCHY_STYLE + '\n' + OPS_OBSERVABILITY_FOCUS_STYLE + '\n' + OPS_OBSERVABILITY_UI_STYLE + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_STYLE}</style>
+  <style>${OPS_OBSERVABILITY_HIERARCHY_STYLE + '\n' + OPS_OBSERVABILITY_FOCUS_STYLE + '\n' + OPS_OBSERVABILITY_UI_STYLE + '\n' + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_STYLE + '\n' + OPS_OBSERVABILITY_TOKEN_BUDGET_STYLE + '\n' + OPS_OBSERVABILITY_SIGNAL_LOGS_STYLE + '\n' + OPS_OBSERVABILITY_RULES_WORKSPACE_STYLE + '\n' + OPS_OBSERVABILITY_STRATEGIES_STYLE + '\n' + OPS_OBSERVABILITY_SILENCE_STYLE + '\n' + OPS_OBSERVABILITY_METRICS_WORKSPACE_STYLE + '\n' + OPS_OBSERVABILITY_OBJECT_WORKSPACE_STYLE + '\n' + OPS_OBSERVABILITY_NOTIFICATION_WORKSPACE_STYLE + '\n' + OPS_OBSERVABILITY_SETTINGS_WORKSPACE_STYLE}</style>
   <style>${OPS_OBSERVABILITY_ASSISTANT_STYLE}</style>
   <style>${OPS_OBSERVABILITY_RESTRAINT_STYLE}</style>
 <style>${OPS_OBSERVABILITY_SIMPLE_NAV_STYLE + OPS_OBSERVABILITY_SIMPLE_STYLE + OPS_OBSERVABILITY_SIMPLE_OVERVIEW_STYLE}</style>
 <style>${COLLECTION_WORKSPACE_STYLE + DATA_CENTER_WORKSPACE_STYLE + COLLECTION_SHELL_STYLE}</style>
 <style>${PLUGIN_CENTER_STYLE}</style>
+<style>${OPS_OBSERVABILITY_CONSOLIDATION_STYLE}</style>
 </head>
 <body class="ops-observability">
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <header>
-    <div class="brand"><div class="brand-mark" aria-hidden="true">d</div><div class="brand-copy">d-obs<small>数据与可观测中心</small></div></div>
+    <div class="brand"><img id="ditingBrandLogo" class="diting-brand-logo" src="./ops-observability/brand/${DITING_LOGO_FILE}" width="2012" height="782" alt="地听" decoding="async"><div class="brand-copy"><small>数据与可观测中心</small></div></div>
     <button id="globalSearchTrigger" class="global-search-trigger" type="button" aria-label="搜索工作台模块、对象与事故" aria-haspopup="dialog" aria-controls="commandPaletteBackdrop"><span class="global-search-copy"><strong>搜索或跳转…</strong><small>按名称、ID 或任务查找已注册对象、事故和工作台模块</small></span><kbd>⌘ K</kbd></button>
     <button id="themeToggle" class="theme-toggle" type="button" title="切换亮色 / 暗色主题" aria-label="切换主题">◐</button>
     <div id="headerTelemetryStatus" class="header-live unknown" role="status" aria-live="polite">Telemetry 未确认</div>
@@ -129,20 +146,20 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
       <nav class="module-tabs" id="moduleTabs" aria-label="可观测中心模块">
         <div class="nav-primary"></div>
         <div class="nav-main" aria-label="常用工作区">
-          <button class="module-tab" data-view="overview" aria-controls="view-overview" aria-label="总览" title="查看生产状态与待处理事项">总览</button>
-          <button class="module-tab" data-view="collection/tasks" aria-controls="view-collection" aria-label="采集工作区" title="配置云端与终端采集流程、查看来源和运行记录">采集工作区</button>
-          <button class="module-tab" data-view="data/assets" aria-controls="view-data" aria-label="数据资产与闭环" title="管理数据资产、数据集版本和改善闭环">数据资产与闭环</button>
-          <button class="module-tab" data-view="alerts/center" aria-controls="view-alerts" aria-label="告警中心" title="认领、处理与跟进告警">告警中心<span id="incidentCount" class="tab-count" title="进行中事故数" hidden>—</span></button>
-          <button class="module-tab" data-view="traces" aria-controls="view-traces" aria-label="链路追踪" title="查看运行、模型与工具调用证据">链路追踪</button>
-          <button class="module-tab" data-view="gateway" aria-controls="view-gateway" title="检查公网入口和模型网关">网关</button>
-          <button class="module-tab" data-view="signals" aria-controls="view-signals" aria-label="观测查询" title="查询指标与日志">观测查询</button>
-          <button class="module-tab" data-view="devices" aria-controls="view-devices" aria-label="边缘设备" title="查看设备状态与端侧日志">边缘设备</button>
+          <button class="module-tab" data-view="overview" data-search-primary="" data-search-keywords="运营总览 生产影响 北极星" data-search-icon="▦" data-mobile-primary="true" aria-controls="view-overview" aria-label="总览" title="查看生产状态与待处理事项">总览</button>
+          <button class="module-tab" data-view="alerts/center" data-search-primary="" data-search-keywords="事故处置 认领 MTTA MTTR" data-search-icon="◫" data-mobile-primary="true" aria-controls="view-alerts" aria-label="告警中心" title="认领、处理与跟进告警">告警中心<span id="incidentCount" class="tab-count" title="进行中事故数" hidden>—</span></button>
+          <button class="module-tab" data-view="traces" data-search-primary="" data-search-keywords="Agent Trace 会话 Trace 调用瀑布 工具调用" data-search-icon="⌁" data-mobile-primary="true" aria-controls="view-traces" aria-label="链路追踪" title="查看运行、模型与工具调用证据">链路追踪</button>
+          <button class="module-tab" data-view="gateway" data-search-primary="" data-search-keywords="模型 网关 DNS TLS 主备 5xx" data-search-icon="◈" aria-controls="view-gateway" aria-label="网关" title="检查公网入口和模型网关">网关</button>
+          <button class="module-tab" data-view="signals" data-search-primary="" data-search-keywords="OTLP metrics 指标 日志" data-search-icon="⌕" data-mobile-primary="true" aria-controls="view-signals" aria-label="观测查询" title="查询指标与日志">观测查询</button>
+          <button class="module-tab" data-view="devices" data-search-primary="" data-search-keywords="设备清单 心跳 RDK 板" data-search-icon="◉" data-mobile-primary="true" aria-controls="view-devices" aria-label="边缘设备" title="查看设备状态与端侧日志">边缘设备</button>
+          <button class="module-tab" data-view="collection/tasks" data-search-primary="" data-search-keywords="采集工作区 采集流程 数据资产与闭环 文件 数据集 改善验收" data-search-icon="▤" aria-controls="view-collection" aria-label="数据工作区" title="配置采集、管理资产和数据集、提交改善验收">数据工作区</button>
         </div>
         <div class="nav-secondary-label">更多工作区</div>
         <details class="nav-group" id="nav-group-data" data-nav-group="data">
           <summary class="nav-section-toggle" aria-controls="nav-group-data-items"><span class="nav-toggle-caret" aria-hidden="true"></span><span class="nav-toggle-label">分析与洞察</span><span id="navReviewNotice" class="tab-count" hidden>待审核</span></summary>
           <div class="nav-group-items" id="nav-group-data-items">
             <button class="module-tab" data-view="investigate" aria-controls="view-investigate" aria-label="事故调查" title="关联异常、证据与影响范围">事故调查</button>
+            <a class="module-tab" id="semanticInvestigationWorkspaceLink" href="./ops-observability/semantic-investigation" title="查看网关请求、切换记录与告警证据">语义排查<span aria-hidden="true">↗</span></a>
             <button class="module-tab" data-view="operator-metrics" aria-controls="view-operator-metrics" aria-label="用户增长" title="查看用户活跃与模型用量">用户增长</button>
             <button class="module-tab" data-view="signals/panels" aria-controls="view-signals" aria-label="自定义看板" title="搭建与查看指标看板">自定义看板</button>
             <button class="module-tab" data-view="signals/quality" aria-controls="view-signals" aria-label="质量与反馈" title="查看运行评分与用户反馈">质量与反馈</button>
@@ -187,6 +204,7 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
         </div>
       </div>
     </div>
+    ${DATA_WORKSPACE_NAV_HTML}
     <section id="view-overview" class="view hidden" aria-label="当前态势与行动">
       <div id="overviewContent" class="overview-stack" aria-live="polite"><div class="shell-status" role="status"><span class="shell-spinner" aria-hidden="true"></span><strong>正在汇总生产态势</strong><small>读取检查、事故、通知与审计数据…</small></div></div>
     </section>
@@ -196,25 +214,28 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
     <section id="view-signals" class="view hidden" aria-label="指标、日志与自定义看板">
       <div class="module-switcher" role="tablist" aria-label="观测查询子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/metrics" aria-selected="true">指标查询<small>OTLP metrics 平台内查询</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/logs" aria-selected="false">日志查询<small>低敏感字段检索</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/promql" aria-selected="false">PromQL 查询<small>深度历史 · 直查 Prometheus</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/panels" aria-selected="false">自定义看板<small>多看板 · 拖拽排序 · 模板导入导出</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/quality" aria-selected="false">质量与反馈<small>评分与反馈按天趋势</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/catalog" aria-selected="false">指标字典<small>有哪些指标、都是啥意思</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="signals/tokens" aria-selected="false">接入凭据<small>按人/服务/租户签发上报凭据</small></button></div>
       <div class="view-module is-active" data-view-module="signals/metrics" role="tabpanel" aria-label="指标查询">
-        <div class="signals-query-card">
+        <div class="metric-query-form">
+          <div class="metric-query-fields">
+            <label>指标名<input id="signalMetricInput" list="signalMetricList" type="text" autocomplete="off" spellcheck="false" maxlength="96" placeholder="选择或输入指标名" /><datalist id="signalMetricList"></datalist></label>
+            <label>时间窗口<select id="signalMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option><option value="10080">最近 7 天</option></select></label>
+            <button id="signalQueryBtn" class="btn primary" type="button">查询指标</button>
+          </div>
+          <div class="metric-query-tools">
+            <details class="metric-query-account"><summary id="metricAccountSummary">按账号筛选</summary><label>SSO 账号<input id="signalSsoUser" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="留空查询全部账号" /></label></details>
+            <a class="metric-catalog-link" href="#signals/catalog">指标字典</a>
+            <button id="signalSavePanelBtn" class="btn" type="button" title="以指标名和时长添加，使用看板的筛选条件">添加为看板指标</button>
+          </div>
+          <div id="signalMetricListFeedback" class="metric-query-notice" aria-live="polite"></div>
+        </div>
+        <div id="signalsMetricNotice" class="metric-query-notice" aria-live="polite"></div>
+        <div id="signalsMetricChart" class="metric-query-result" aria-live="polite"></div>
+        <details class="detail-sections metric-query-alternatives"><summary class="detail-summary"><strong>自然语言查询</strong></summary>
           <div class="nl-hero">
-            <span class="nl-hero-mark" aria-hidden="true">⌕</span>
             <input id="nlQueryInput" type="text" autocomplete="off" spellcheck="false" aria-label="自然语言查询" placeholder="想查看什么？如：最近一小时的请求量" />
             <button id="nlQueryBtn" class="btn primary" type="button">智能查询</button>
           </div>
-          <p class="nl-hint">输入问题查看指标，也可以按指标名查询。</p>
           <div id="nlQueryResult" aria-live="polite"></div>
-          <details class="query-manual" id="metricManualQuery"><summary>按指标名精确查询<span>选择指标、时间范围与账号</span></summary>
-          <div class="signals-toolbar">
-            <label class="grow">指标名<input id="signalMetricInput" list="signalMetricList" type="text" autocomplete="off" spellcheck="false" placeholder="如 rdk_ai_otlp_spans_received_total" /><datalist id="signalMetricList"></datalist></label>
-            <label>时间窗口<select id="signalMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option><option value="10080">最近 7 天</option></select></label>
-            <label>账号（可选）<input id="signalSsoUser" type="text" autocomplete="off" spellcheck="false" placeholder="留空查看全部账号" /></label>
-            <button id="signalQueryBtn" class="btn primary" type="button">查询</button>
-            <button id="signalSavePanelBtn" class="btn" type="button">存入看板</button>
-          </div>
-          </details>
-        </div>
-        <div id="signalsMetricChart" class="signals-chart-wrap" aria-live="polite"><div class="signals-empty">输入问题或选择指标，查询结果会显示在这里。</div></div>
+        </details>
         <details id="signals-anomalies" class="detail-sections"><summary class="detail-summary"><strong>统计异常检测</strong><span>对落库序列做 z-score 粗筛（最新值偏离基线 ≥3.5 个标准差），命中后请下钻确认</span></summary>
           <div class="signals-toolbar">
             <label>时间窗口<select id="anomalyMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option></select></label>
@@ -224,29 +245,35 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
         </details>
       </div>
       <div class="view-module" data-view-module="signals/logs" role="tabpanel" aria-label="日志查询" hidden>
-        <div class="signals-query-card">
-          <div class="signals-toolbar">
+        <div id="signalLogAlertContext" class="signal-log-alert-context"></div>
+        <div class="signal-log-form">
+          <div class="metric-query-fields signal-log-fields">
             <label>应用<select id="signalLogService"><option value="">全部应用</option></select></label>
-            <label>归属<select id="signalLogOwner"><option value="">全部来源</option></select></label>
             <label>最低级别<select id="signalLogSeverity"><option value="1">全部</option><option value="9" selected>INFO+</option><option value="13">WARN+</option><option value="17">ERROR+</option></select></label>
             <label>时间窗口<select id="signalLogMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option></select></label>
-            <button id="signalLogQueryBtn" class="btn primary" type="button">查询</button>
+            <button id="signalLogQueryBtn" class="btn primary" type="button">查询日志</button>
           </div>
-          <p class="domain-note">应用与归属清单来自近 14 天落库聚合；按应用隔离视图，归属对应接入凭据（d-obs 平台自身 / rdkstudio 主站等）。</p>
+          <details class="metric-query-account">
+            <summary id="signalLogOwnerSummary">按来源筛选</summary>
+            <label>来源<select id="signalLogOwner"><option value="">全部来源</option></select></label>
+          </details>
+          <div id="signalLogFacetsNotice" class="metric-query-notice" aria-live="polite"></div>
         </div>
-        <div id="signalsLogTable" aria-live="polite"><div class="signals-empty">设置条件并点击查询</div></div>
+        <section id="signalsLogTrend" class="signal-log-trend" aria-label="错误量趋势"></section>
+        <div id="signalLogNotice" class="metric-query-notice" role="status"></div>
+        <div id="signalsLogTable" aria-live="polite"></div>
       </div>
       <div class="view-module" data-view-module="signals/promql" role="tabpanel" aria-label="PromQL 查询" hidden>
-        <p class="signals-note">PromQL 直查 Prometheus 深度历史（服务端代理、表达式经校验）；平台内 OTLP 落库序列请用「指标查询」。</p>
-        <div class="signals-query-card">
-          <div class="signals-toolbar">
-            <label class="grow">PromQL<input id="promqlInput" type="text" autocomplete="off" spellcheck="false" placeholder="如 sum(rate(http_requests_total[5m])) by (service)" /></label>
+        <div class="metric-query-form">
+          <div class="metric-query-fields">
+            <label>PromQL 表达式<input id="promqlInput" type="text" autocomplete="off" spellcheck="false" placeholder="如 sum(rate(http_requests_total[5m])) by (service)" /></label>
             <label>时间窗口<select id="promqlMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option><option value="10080">最近 7 天</option></select></label>
             <button id="promqlRunBtn" class="btn primary" type="button">执行查询</button>
-            <a id="promqlNativeLink" class="btn" href="/dobs/prometheus/graph" target="_blank" rel="noopener noreferrer">原生界面打开</a>
           </div>
+          <div class="metric-query-tools"><a id="promqlNativeLink" class="btn" href="/dobs/prometheus/graph" target="_blank" rel="noopener noreferrer">在 Prometheus 中打开</a></div>
         </div>
-        <div id="promqlResult" class="signals-chart-wrap" aria-live="polite"><div class="signals-empty">输入 PromQL 并点击「执行查询」；超过 14 天的深度历史，可到原生界面按当前表达式与时间范围继续查询</div></div>
+        <div id="promqlNotice" class="metric-query-notice" role="status"></div>
+        <div id="promqlResult" class="metric-query-result" aria-live="polite"></div>
       </div>
       <div class="view-module" data-view-module="signals/panels" role="tabpanel" aria-label="自定义看板" hidden>
         <div class="board-workspace-head">
@@ -291,7 +318,7 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
         </div>
         <input id="boardImportFile" type="file" accept=".json,application/json" class="hidden" />
         <div class="board-filter-row"><div id="boardVariables" class="board-variables" aria-label="看板变量"></div><button id="boardResetFiltersBtn" class="btn" type="button" hidden>重置筛选</button></div>
-        <div class="board-status-bar"><p id="boardHelp" class="board-help hint">查看模式 · 筛选仅影响当前展示。</p><span id="boardSaveStatus" class="board-save-status" role="status" aria-live="polite"></span><button id="boardSaveRetryBtn" class="btn" type="button">重试保存</button></div>
+        <div class="board-status-bar"><p id="boardHelp" class="board-help hint">查看模式 · 筛选仅影响当前展示。</p><span id="boardSaveStatus" class="board-save-status" role="status" aria-live="polite"></span><button id="boardSaveRetryBtn" class="btn" type="button" hidden>重试保存</button><button id="boardSaveCopyBtn" class="btn" type="button" hidden>草稿另存为新看板</button><button id="boardSaveReloadBtn" class="btn" type="button" hidden>放弃草稿、读取最新</button></div>
         <div id="signalsPanelGrid" class="signals-panel-grid" aria-live="polite"><div class="signals-empty">正在读取看板…</div></div>
       </div>
       <div class="view-module" data-view-module="signals/quality" role="tabpanel" aria-label="质量与反馈" hidden>
@@ -392,44 +419,98 @@ ${OPS_OBSERVABILITY_SSH_LOGS_HTML}
     ${OPS_OBSERVABILITY_GATEWAY_HTML}
     <section id="view-platform" class="view hidden" aria-label="全局巡检与运行配置">
       <div class="module-switcher" role="tablist" aria-label="系统配置子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="platform/general" aria-selected="true">评估器<small>评估开关与环境标签</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="platform/probing" aria-selected="false">业务拨测<small>Canary 真实探测</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="platform/logs" aria-selected="false">日志签名<small>错误识别规则</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="platform/heal" aria-selected="false">自愈策略<small>自动恢复与冷却</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="platform/accounts" aria-selected="false">账号行为<small>SSO 账号行为审计</small></button></div>
+      <div id="settingsNotices" aria-live="polite" hidden></div>
       <div class="view-module is-active" data-view-module="platform/general" role="tabpanel" aria-label="评估器设置"><div id="settingsContentGeneral"></div></div>
       <div class="view-module" data-view-module="platform/probing" role="tabpanel" aria-label="真实业务拨测" hidden><div id="settingsContentProbing"></div></div>
       <div class="view-module" data-view-module="platform/logs" role="tabpanel" aria-label="日志错误签名" hidden><div id="settingsContentLogs"></div></div>
       <div class="view-module" data-view-module="platform/heal" role="tabpanel" aria-label="自愈策略" hidden><div id="settingsContentHeal"></div></div>
       <div class="view-module" data-view-module="platform/accounts" role="tabpanel" aria-label="账号行为视角" hidden><div class="panel"><div class="toolbar"><div><strong>账号行为视角</strong><small style="display:block;color:var(--muted)">按 SSO 账号聚合 Agent Run、会话轮次、活跃天数、配置变更、事故处置与事件流水；只读审计，不含对话正文。</small></div></div><div class="fields" style="grid-template-columns:2fr 1fr auto;align-items:end;padding:12px"><div><label style="font-size:11px;color:var(--muted)">账号 ID 或用户名</label><input id="accountIdentifier" type="text" placeholder="如 lx199710" style="width:100%" /></div><div><label style="font-size:11px;color:var(--muted)">时间窗</label><select id="accountHours" style="width:100%"><option value="24">最近 24 小时</option><option value="168" selected>最近 7 天</option><option value="720">最近 30 天</option><option value="2160">最近 90 天</option><option value="8760">最近 1 年</option></select></div><button id="accountSearchBtn" class="btn primary" type="button">检索</button></div><div id="accountActivityResult"></div></div></div>
-      <div id="settingsNotices" aria-live="polite"></div>
-      <div class="form-actions" id="settingsActions"><button class="btn primary" id="saveSettings" type="button">保存系统设置</button><span class="feedback" id="settingsFeedback"></span></div>
+      <div class="form-actions" id="settingsActions" hidden><button class="btn primary" id="saveSettings" type="button">保存系统设置</button><span class="feedback" id="settingsFeedback"></span></div>
     </section>
     <section id="view-alerts" class="view hidden" aria-label="告警中心与策略">
-      <div class="module-switcher" role="tablist" aria-label="告警子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/center" aria-selected="true">告警中心<small>处置队列 · MTTA / MTTR</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/rules" aria-selected="false">告警策略<small>指标 / 日志 / 拨测阈值</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/strategies" aria-selected="false">自定义策略<small>PromQL 阈值 · 公共与租户</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/metrics" aria-selected="false">指标与数据源<span id="metricCount" class="tab-count">—</span></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/objects" aria-selected="false">告警对象<span id="objectCount" class="tab-count">—</span></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/channels" aria-selected="false">通知模板<span id="channelCount" class="tab-count">—</span></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/silence" aria-selected="false">告警屏蔽<small>计划内维护窗口</small></button></div>
+      <div class="module-switcher" role="tablist" aria-label="告警子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/center" aria-selected="true">告警中心<small>处置队列 · MTTA / MTTR</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/rules" aria-selected="false">告警策略<small>指标 / 日志 / 拨测阈值</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/strategies" aria-selected="false">自定义策略<small>PromQL 阈值 · 公共与租户</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/metrics" aria-selected="false">指标与数据源</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/objects" aria-selected="false">告警对象</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/channels" aria-selected="false">通知模板</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/silence" aria-selected="false">告警屏蔽<small>计划内维护窗口</small></button></div>
       <div class="view-module" data-view-module="alerts/rules" role="tabpanel" aria-label="告警策略" hidden>
-        <div class="panel strategy-card"><div class="toolbar"><label class="search-wrap" aria-label="策略搜索"><input id="ruleSearch" class="search" type="text" name="ops-observability-rule-filter" autocomplete="off" data-lpignore="true" data-1p-ignore="true" readonly placeholder="请输入策略名称或数据源" /></label><div class="filter-anchor"><button id="filterTrigger" class="btn filter-trigger" type="button">⌁ <span id="filterText">筛选</span></button><div id="ruleFilters" class="filter-popover hidden"><div class="filter-row"><span>监控类型</span><div id="categoryFilter" class="segmented" aria-label="规则类型筛选"><button data-category="all" class="active">全部</button><button data-category="metric">指标</button><button data-category="log">日志</button><button data-category="probe">拨测</button></div></div><div class="filter-row"><span>策略状态</span><div id="statusFilter" class="segmented" aria-label="策略状态筛选"><button data-status="all" class="active">全部</button><button data-status="enabled">生效</button><button data-status="disabled">停用</button></div></div><div class="filter-footer"><button id="clearFilters" class="filter-clear" type="button">清空全部条件</button><button id="closeFilters" class="btn primary" type="button">关闭</button></div></div></div></div>
-          <div id="ruleSummary" class="rule-summary" aria-label="告警策略摘要"></div><div class="rules-panel"><div class="rules-head"><div>策略名称 / 数据源</div><div>监控类型</div><div>触发条件</div><div>执行周期</div><div>通知模板</div><div>创建人 / 创建时间</div><div>告警启停</div><div>操作</div></div><div id="rulesList"></div></div>
+        <div class="rule-workspace">
+          <div class="rule-workspace-filters">
+            <label>搜索策略<input id="ruleSearch" type="search" name="ops-observability-rule-filter" autocomplete="off" data-lpignore="true" data-1p-ignore="true" readonly placeholder="名称、规则键或数据源" /></label>
+            <label>状态<select id="ruleStateFilter"><option value="all">全部状态</option><option value="firing">告警中（含严重）</option><option value="observing">观察中</option><option value="stale">数据过期</option><option value="unknown">待评估</option><option value="healthy">正常</option><option value="enabled">全部启用</option><option value="disabled">已停用</option></select></label>
+            <label>类型<select id="ruleTypeFilter"><option value="all">全部类型</option><option value="metric">指标</option><option value="log">日志</option><option value="probe">拨测</option></select></label>
+          </div>
+          <div class="rule-workspace-status"><span id="ruleSummary" role="status"></span><span id="ruleLastChecked"></span><button id="clearFilters" type="button" hidden>清除筛选</button></div>
+          <div id="ruleReadStatus" class="rule-workspace-read" role="status"></div>
+          <div class="rule-list-labels" aria-hidden="true"><span>策略</span><span>评估状态</span><span>触发条件</span><span>操作</span></div>
+          <div id="rulesList" role="list" aria-label="告警策略列表"></div>
         </div>
       </div>
       <div class="view-module is-active" data-view-module="alerts/center" role="tabpanel" aria-label="告警中心">
-        <div class="panel"><div id="incidentSummary" class="rule-summary" aria-label="处置概览"></div><div class="ic-toolbar"><div class="ic-tabs" id="incidentTabs"><button class="ic-tab is-active" data-ic-scope="all" data-ic-state="active" type="button">全部待处置</button><button class="ic-tab" data-ic-scope="mine" data-ic-state="active" type="button">我的</button><button class="ic-tab" data-ic-scope="all" data-ic-state="closed" type="button">已关闭</button></div><div class="ic-tabs" id="incidentSev"><button class="ic-tab is-active" data-ic-sev="" type="button">全部级别</button><button class="ic-tab" data-ic-sev="critical" type="button">严重</button><button class="ic-tab" data-ic-sev="warning" type="button">告警</button></div></div><div id="incidentList" role="region" aria-label="事故处置队列，可横向滚动查看完整字段" tabindex="0"></div></div>
+        <div class="panel ic-queue">
+          <div class="ic-filters">
+            <div id="incidentTabs" class="ic-states" role="group" aria-label="处置阶段">
+              <button class="ic-state-tab" type="button" data-ic-state="active" aria-pressed="true">进行中 <span class="ic-count" hidden></span></button>
+              <button class="ic-state-tab" type="button" data-ic-state="pending" aria-pressed="false">待认领 <span class="ic-count" hidden></span></button>
+              <button class="ic-state-tab" type="button" data-ic-state="processing" aria-pressed="false">处理中 <span class="ic-count" hidden></span></button>
+              <button class="ic-state-tab" type="button" data-ic-state="closed" aria-pressed="false">已关闭</button>
+            </div>
+            <div class="ic-filter-selects">
+              <select id="incidentScope" aria-label="负责人范围"><option value="all">所有负责人</option><option value="mine">仅我的</option></select>
+              <select id="incidentSeverity" aria-label="告警级别"><option value="">全部级别</option><option value="critical">严重</option><option value="warning">警告</option></select>
+            </div>
+          </div>
+          <div id="incidentList" role="region" aria-label="告警处置队列" aria-busy="true"></div>
+          <div id="incidentSummary"></div>
+        </div>
       </div>
       <div class="view-module" data-view-module="alerts/strategies" role="tabpanel" aria-label="自定义策略" hidden>
-        <div class="panel"><div class="toolbar"><div><strong>自定义策略</strong><small style="display:block;color:var(--muted)">PromQL 阈值策略：公共层（平台）对所有租户可见，租户策略只在本租户触发。</small></div><div style="flex:1"></div><button id="strategyCreateBtn" class="btn primary" type="button">新建策略</button></div><div id="strategyList" class="rules-panel"></div><div class="hint" style="margin:8px 12px 12px">评估每分钟执行：PromQL 查询 → 持续时长判定 → 触发/恢复事故；恢复无需配置，查询回到阈值内自动闭环。</div></div>
+        <div class="strategy-workspace">
+          <div class="strategy-workspace-toolbar">
+            <span id="strategyListSummary" role="status"></span>
+            <button id="strategyCreateBtn" class="btn primary" type="button" hidden>新建策略</button>
+          </div>
+          <div id="strategyListNotice" class="metric-query-notice" role="status"></div>
+          <div id="strategyList" role="list" aria-label="自定义策略列表"></div>
+        </div>
       </div>
       <div class="view-module" data-view-module="alerts/metrics" role="tabpanel" aria-label="指标管理与数据源" hidden><div id="metricsContent"></div></div>
-      <div class="view-module" data-view-module="alerts/objects" role="tabpanel" aria-label="告警对象" hidden><div class="notice">这里是对象注册表和对象选择入口；点击左侧对象即可查看最近 run、标签与归属信息。</div><div class="hint" style="margin:0 12px 12px">最近同步：<span id="objectLoadedAt">—</span></div><div id="objectsContent"></div></div>
+      <div class="view-module" data-view-module="alerts/objects" role="tabpanel" aria-label="告警对象" hidden><div id="objectsContent"></div></div>
       <div class="view-module" data-view-module="alerts/silence" role="tabpanel" aria-label="告警屏蔽" hidden>
-        <div class="panel"><div class="toolbar"><div><strong>告警屏蔽</strong><small style="display:block;color:var(--muted)">计划内维护期间不投递通知（事故照常记录）；窗口结束后下一轮自动补发。</small></div></div><div class="fields" style="grid-template-columns:2fr 1fr 2fr auto;align-items:end;padding:12px"><div><label style="font-size:11px;color:var(--muted)">规则键（留空=全部规则）</label><input id="silenceAlertKey" type="text" placeholder="如 disk-space" style="width:100%" /></div><div><label style="font-size:11px;color:var(--muted)">屏蔽时长</label><select id="silenceMinutes" style="width:100%"><option value="30">30 分钟</option><option value="60" selected>1 小时</option><option value="120">2 小时</option><option value="360">6 小时</option><option value="720">12 小时</option><option value="1440">24 小时</option></select></div><div><label style="font-size:11px;color:var(--muted)">屏蔽原因（必填）</label><input id="silenceReason" type="text" placeholder="如：数据库计划升级" style="width:100%" /></div><button id="silenceCreateBtn" class="btn primary" type="button">创建屏蔽窗口</button></div><div id="silenceList" class="rules-panel"></div><span class="feedback" id="silenceFeedback"></span></div>
+        <div class="silence-workspace">
+          <p class="silence-workspace-note">平台维护窗口控制通知投递，告警评估与事故记录持续运行。</p>
+          <details id="silenceCreate" hidden>
+            <summary id="silenceCreateSummary">创建屏蔽窗口</summary>
+            <div class="silence-create-fields">
+              <label>屏蔽范围<select id="silenceScope"><option value="all">全部规则</option><option value="rule">指定规则</option></select></label>
+              <label>持续时间<select id="silenceMinutes"><option value="30">30 分钟</option><option value="60" selected>1 小时</option><option value="120">2 小时</option><option value="360">6 小时</option><option value="720">12 小时</option><option value="1440">24 小时</option></select></label>
+              <label id="silenceRuleField" class="silence-create-wide" hidden>规则<input id="silenceAlertKey" type="text" placeholder="选择或输入规则键" list="silenceRuleOptions" autocomplete="off" maxlength="160" /><datalist id="silenceRuleOptions"></datalist></label>
+              <label class="silence-create-wide">屏蔽原因<textarea id="silenceReason" rows="2" maxlength="400" placeholder="如数据库计划升级"></textarea></label>
+            </div>
+            <div class="silence-create-actions"><button id="silenceCreateBtn" class="btn primary" type="button">创建并立即生效</button><span id="silenceFeedback" class="feedback" role="status"></span></div>
+          </details>
+          <p id="silenceSummary" class="silence-workspace-summary" role="status"></p>
+          <div id="silenceNotice" class="metric-query-notice" role="status"></div>
+          <div id="silenceList" role="list" aria-label="当前屏蔽窗口"></div>
+          <details id="silenceHistory" hidden><summary id="silenceHistorySummary">已结束的窗口</summary><div id="silenceHistoryList" role="list" aria-label="已结束的屏蔽窗口"></div></details>
+        </div>
       </div>
-      <div class="view-module" data-view-module="alerts/channels" role="tabpanel" aria-label="通知模板" hidden><div id="templateSummary"></div><div class="notice">策略可继承默认发送模板，也可直接绑定指定渠道；模板未配置时只评估和记录，不会误判为已投递。</div><div id="templateEditorZone" class="template-editor-zone hidden"><div class="template-editor-head"><div><h3>编辑通知模板</h3><span>修改发送策略、降噪规则和渠道凭据</span></div><button id="closeTemplateEditor" class="btn" type="button">收起编辑</button></div><div id="policyContent"></div><div class="level-routing"><strong>分级路由</strong><label>严重级渠道<select id="criticalChannel"><option value="">继承规则设置</option><option value="default">默认渠道</option><option value="feishu">飞书机器人</option><option value="dingtalk">钉钉机器人</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="telegram">Telegram</option><option value="webhook">通用 Webhook</option><option value="none">不发送</option></select></label><label>告警级渠道<select id="warningChannel"><option value="">继承规则设置</option><option value="default">默认渠道</option><option value="feishu">飞书机器人</option><option value="dingtalk">钉钉机器人</option><option value="wecom">企业微信</option><option value="slack">Slack</option><option value="telegram">Telegram</option><option value="webhook">通用 Webhook</option><option value="none">不发送</option></select></label><small>覆盖各策略自身渠道：严重级可路由到值班群，留空=继承；选“不发送”则该级别静默</small></div><div id="channelContent" class="channel-grid"></div></div></div>
+      <div class="view-module" data-view-module="alerts/channels" role="tabpanel" aria-label="通知模板" hidden>
+        <p id="notificationReadStatus" class="notification-read" role="status"></p>
+        <div id="templateSummary"></div>
+        <div id="templateEditorZone" class="template-editor-zone hidden">
+          <div class="template-editor-head"><h2 id="templateEditTitle" tabindex="-1">通知设置</h2><button id="closeTemplateEditor" class="btn" type="button">返回通知概览</button></div>
+          <div id="policyContent"></div>
+          <div id="channelContent" class="channel-grid"></div>
+        </div>
+      </div>
     </section>
     ${COLLECTION_WORKSPACE_HTML}
     ${DATA_CENTER_WORKSPACE_HTML}
     ${PLUGIN_CENTER_HTML}
     </main>
   </div>
-  <div id="ruleDrawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-label="编辑告警策略">
+  <div id="ruleDrawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="editorTitle" aria-hidden="true">
     <aside class="drawer">
       <div class="drawer-head"><div><h2 id="editorTitle">编辑告警策略</h2><p id="editorSubtitle"></p></div><button id="closeEditor" class="btn">关闭</button></div>
       <div id="editorBody" class="drawer-body"></div>
-      <div class="drawer-foot"><span id="editorFeedback" class="feedback"></span><button id="testRule" class="btn">测试已保存规则</button><button id="cancelEditor" class="btn">取消</button><button id="saveRule" class="btn primary">保存策略</button></div>
+      <div class="drawer-foot"><span id="editorFeedback" class="feedback" role="status"></span><button id="cancelEditor" class="btn">取消</button><button id="saveRule" class="btn primary">保存策略</button></div>
     </aside>
   </div>
   <div id="eventDrawer" class="event-drawer-backdrop" role="dialog" aria-modal="true" aria-label="事件调查详情" aria-hidden="true">
@@ -442,6 +523,6 @@ ${OPS_OBSERVABILITY_SSH_LOGS_HTML}
     <section class="command-palette"><div class="command-palette-head"><div class="command-palette-head-copy"><h2 id="commandPaletteTitle">搜索对象、事故或模块</h2><p>输入至少两个字符查找已注册对象和可见事故；模块结果始终保留。</p></div><button id="closeCommandPalette" class="btn command-palette-close" type="button">关闭</button></div><label class="command-search-wrap" aria-label="搜索对象、事故或模块"><input id="commandPaletteSearch" class="command-search" type="search" autocomplete="off" placeholder="搜索对象、事故、告警、Trace、SLO…" /></label><div id="commandPaletteResults" class="command-results" role="listbox" aria-label="对象、事故和工作台模块结果"></div><div class="command-palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>选择</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span></div></section>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script>${OPS_TENANT_SCOPE_JS + OPS_OBSERVABILITY_SCRIPT_UI + integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A) + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_STRATEGIES + '\n' + OPS_OBSERVABILITY_SCRIPT_INVESTIGATION + '\n' + OPS_OBSERVABILITY_SCRIPT_USABILITY + '\n' + OPS_OBSERVABILITY_SCRIPT_COPILOT + '\n' + OPS_OBSERVABILITY_SCRIPT_TRACES + '\n' + OPS_OBSERVABILITY_SCRIPT_DATABASE + '\n' + OPS_OBSERVABILITY_SCRIPT_DATABASE_GRAPH + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_SCRIPT_MODEL_POOL + '\n' + OPS_OBSERVABILITY_GATEWAY_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_SLO + '\n' + OPS_OBSERVABILITY_SCRIPT_OBJECTS + '\n' + OPS_OBSERVABILITY_SCRIPT_B + '\n' + OPS_OBSERVABILITY_SCRIPT_OPERATOR_METRICS + '\n' + OPS_OBSERVABILITY_SCRIPT_LEARNING + '\n' + OPS_OBSERVABILITY_VERSION_DISTRIBUTION_SCRIPT + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_UX + '\n' + OPS_OBSERVABILITY_SCRIPT_SIGNALS + '\n' + OPS_OBSERVABILITY_SCRIPT_SSH_LOGS + '\n' + integrateCollectionNavScript(OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT) + '\n' + simplifyMobileTourScript(OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR) + '\n' + OPS_OBSERVABILITY_SCRIPT_TENANTS + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_RESTRAINT + '\n' + OPS_OBSERVABILITY_SCRIPT_ASSISTANT + '\n' + OPS_OBSERVABILITY_SIMPLE_OVERVIEW_SCRIPT + '\n' + OPS_OBSERVABILITY_SIMPLE_PRESENTATION_SCRIPT + '\n' + COLLECTION_WORKSPACE_SCRIPT + '\n' + DATA_CENTER_WORKSPACE_SCRIPT + '\n' + COLLECTION_SHELL_IDENTITY_SCRIPT + '\n' + PLUGIN_CENTER_SCRIPT + '\n' + PLUGIN_CENTER_SHELL_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_C}</script>
+  <script>${OPS_TENANT_SCOPE_JS + OPS_OBSERVABILITY_SCRIPT_UI + integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A) + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT + '\n' + OPS_OBSERVABILITY_TOKEN_BUDGET_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_STRATEGIES + '\n' + OPS_OBSERVABILITY_SCRIPT_INVESTIGATION + '\n' + OPS_OBSERVABILITY_SCRIPT_USABILITY + '\n' + OPS_OBSERVABILITY_SCRIPT_COPILOT + '\n' + OPS_OBSERVABILITY_SCRIPT_TRACES + '\n' + OPS_OBSERVABILITY_SCRIPT_DATABASE + '\n' + OPS_OBSERVABILITY_SCRIPT_DATABASE_GRAPH + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_SCRIPT_MODEL_POOL + '\n' + OPS_OBSERVABILITY_GATEWAY_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_SLO + '\n' + OPS_OBSERVABILITY_SCRIPT_OBJECTS + '\n' + OPS_OBSERVABILITY_SCRIPT_B + '\n' + OPS_OBSERVABILITY_SCRIPT_OPERATOR_METRICS + '\n' + OPS_OBSERVABILITY_SCRIPT_LEARNING + '\n' + OPS_OBSERVABILITY_VERSION_DISTRIBUTION_SCRIPT + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_UX + '\n' + OPS_OBSERVABILITY_SCRIPT_SIGNALS + '\n' + OPS_OBSERVABILITY_SCRIPT_SSH_LOGS + '\n' + OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR + '\n' + OPS_OBSERVABILITY_SCRIPT_TENANTS + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_RESTRAINT + '\n' + OPS_OBSERVABILITY_SCRIPT_ASSISTANT + '\n' + OPS_OBSERVABILITY_SIMPLE_OVERVIEW_SCRIPT + '\n' + OPS_OBSERVABILITY_SIMPLE_PRESENTATION_SCRIPT + '\n' + COLLECTION_WORKSPACE_SCRIPT + '\n' + DATA_CENTER_WORKSPACE_SCRIPT + '\n' + COLLECTION_SHELL_IDENTITY_SCRIPT + '\n' + OPS_OBSERVABILITY_INCIDENT_WORKSPACE_SCRIPT + '\n' + PLUGIN_CENTER_SCRIPT + '\n' + PLUGIN_CENTER_SHELL_SCRIPT + '\n' + OPS_OBSERVABILITY_CONSOLIDATION_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_C}</script>
 </body>
 </html>`;

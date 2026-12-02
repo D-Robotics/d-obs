@@ -1,0 +1,23 @@
+[Unit]
+Description=Private CPU models for d-obs NVIDIA Auto Ontology
+After=docker.service d-obs.service
+Requires=docker.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/opt/dobs-auto-ontology/models.env
+Environment=PYTHONPATH=/opt/dobs-auto-ontology/runtime
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/dobs-auto-ontology/model-service.py
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=4G
+CPUQuota=350%
+
+[Install]
+WantedBy=multi-user.target

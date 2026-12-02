@@ -27,6 +27,13 @@ export interface StrategyTransition {
   transition: AlertTransition;
   /** 策略级渠道覆盖：'default' 交回平台默认/分级路由，'none' 由 worker 抑制。 */
   channel?: AlertDeliveryChannel | 'none';
+  /** 策略触发时的 PromQL 元数据，用于采集趋势曲线快照。 */
+  promql?: {
+    query: string;
+    threshold?: number;
+    durationSeconds?: number;
+    lowerIsWorse?: boolean;
+  };
 }
 
 interface PromSeries {
@@ -308,6 +315,12 @@ async function evaluateOneStrategy(
     const title = `${strategy.name}`;
     const summary = `${ruleConditionText(fire.topRule)}：${labelSummary(fire.labels)}，当前值 ${valueText}（级别 ${fire.topRule.severity === 'critical' ? '严重' : '告警'}）`;
 
+    const promql = {
+      query: fire.topRule.query,
+      threshold: fire.topRule.threshold,
+      durationSeconds: fire.topRule.durationSeconds,
+      lowerIsWorse: fire.topRule.comparator === 'lt' || fire.topRule.comparator === 'lte',
+    };
     if (!activeKeys.has(incidentKey)) {
       transitions.push({
         transition: {
@@ -320,6 +333,7 @@ async function evaluateOneStrategy(
           firstSeenAt: firstHitAt instanceof Date ? firstHitAt.toISOString() : undefined,
         },
         channel: resolveStrategyChannel(strategy.notificationChannel),
+        promql,
       });
       await p
         .query(
@@ -340,6 +354,7 @@ async function evaluateOneStrategy(
           at: checkedAt.toISOString(),
         },
         channel: resolveStrategyChannel(strategy.notificationChannel),
+        promql,
       });
       await p
         .query(

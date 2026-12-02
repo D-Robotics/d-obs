@@ -75,6 +75,7 @@ function appendDeliveryHandbook(lines: string[], delivery: VisionWorkshopDeliver
     '| 参数交付类型 | ' + inline(tuningLabels[delivery.tuning.status] || delivery.tuning.status) + '（' + inline(delivery.tuning.kind) + '） |',
     '| 配置 SHA-256 | ' + inline(delivery.tuning.hash || '未记录') + ' |',
     '| 独立部署验证 | ' + inline(reloadLabels[delivery.tuning.independentDeployment] || delivery.tuning.independentDeployment) + '（' + inline(delivery.tuning.independentDeployment) + '） |',
+    '| SDK 配置回读范围 | ' + inline(delivery.tuning.readbackScope || '尚未记录；不推断为全部字段') + ' |',
     '| 独立画质验证 | ' + inline(delivery.quality.independentVerification) + ' |',
     '| 硬件 / 画质验证状态 | ' + inline(delivery.hardwareVerification) + ' / ' + inline(delivery.qualityVerification) + ' |',
     '| Workshop 就绪投影 | ' + (delivery.workshopReady ? '满足当前交付规则；仍限所列范围' : '尚未满足当前交付规则') + ' |', '',
@@ -206,7 +207,9 @@ function snapshotReport(snapshot: VisionAiDebugSnapshot | undefined, file: strin
 }
 function observationReport(observation: VisionAiDebugObservation | undefined) {
   if (!observation) return undefined;
-  return { frameId: observation.frameId, frameHash: observation.frameHash, frameFile: '../../frames/' + observation.frameId + '.png', tuningHash: observation.tuningHash, controls: observation.controls, statistics: observation.statistics };
+  const preview = observation.modelPreview;
+  return { frameId: observation.frameId, frameHash: observation.frameHash, frameFile: '../../frames/' + observation.frameId + '.png', tuningHash: observation.tuningHash, controls: observation.controls, statistics: observation.statistics, regions: observation.regions,
+    modelPreview: preview ? { width: preview.width, height: preview.height, sourceWidth: preview.sourceWidth, sourceHeight: preview.sourceHeight, sourceSha256: preview.sourceSha256, sha256: preview.sha256, method: preview.method } : undefined };
 }
 
 /** Public camera snapshots are exported verbatim; private adapter/model configuration and raw receipts are excluded. */
@@ -222,14 +225,17 @@ export function buildVisionAiDebugExport(experiment: Pick<VisionExperiment, 'aiD
       schemaVersion: 1, runId: run.id, source: 'model', tool: run.tool, modelInput: 'camera_images_controls_and_history', status: run.status, goal: run.goal,
       maxAdjustments: run.maxRounds, actualAdjustments: run.adjustmentCount, visualDecisions: run.iterations.length,
       goalSatisfied: run.goalSatisfied, visualVerification: 'unverified', humanEvaluation: 'not_recorded_by_ai_debug', cancelRequested: run.cancelRequested,
-      stopReason: run.stopReason, error: run.error, restorationError: run.restorationError, createdAt: run.createdAt, updatedAt: run.updatedAt, completedAt: run.completedAt,
+      stopReason: run.stopReason, error: run.error, failurePhase: run.failurePhase, restorationError: run.restorationError, createdAt: run.createdAt, updatedAt: run.updatedAt, completedAt: run.completedAt,
       original: snapshotReport(run.original, 'original_tuning.json'), best: snapshotReport(run.best, 'best_tuning.json'),
       final: run.final ? { controls: run.final.controls, tuningHash: run.final.hash, restored: run.final.restored, reason: run.final.reason,
         frameId: run.final.frameId, frameHash: run.final.frameHash, frameFile: run.final.frameId ? '../../frames/' + run.final.frameId + '.png' : undefined,
-        imageError: run.final.imageError, visualVerification: 'unverified' } : undefined,
+        imageError: run.final.imageError, streamVerification: run.final.streamVerification ?? 'unverified', visualVerification: 'unverified' } : undefined,
       iterations: run.iterations.map(iteration => ({ index: iteration.index, source: 'model', model: iteration.model, tool: iteration.tool, modelInput: iteration.modelInput,
         action: iteration.action, notes: iteration.notes, assessment: iteration.assessment, validationWarnings: iteration.validationWarnings,
-        before: observationReport(iteration.before), requestedValues: iteration.requestedValues, readback: iteration.readback, after: observationReport(iteration.after), createdAt: iteration.createdAt })),
+        before: observationReport(iteration.before), requestedValues: iteration.requestedValues,
+        requestedPatches: iteration.requestedPatches?.map(patch => ({ path: patch.path, value: patch.value, reason: patch.reason })),
+        blockedRepeatedAdjustments: iteration.blockedRepeatedAdjustments,
+        readback: iteration.readback, readbackHash: iteration.readbackHash, after: observationReport(iteration.after), createdAt: iteration.createdAt })),
       operations: run.operations.map(operation => ({ operationId: operation.operationId, jobId: operation.jobId, status: operation.status, error: operation.error, createdAt: operation.createdAt,
         appliedHash: typeof operation.receipt?.appliedHash === 'string' ? operation.receipt.appliedHash : undefined,
         readbackHash: typeof operation.receipt?.readbackHash === 'string' ? operation.receipt.readbackHash : undefined })),
@@ -251,14 +257,16 @@ function appendAiDebugHandbook(lines: string[], runs: VisionAiDebugRun[]): void 
       '停止原因：' + inline(run.stopReason || '未记录') + '；错误：' + inline(run.error || '无记录') + '；恢复错误：' + inline(run.restorationError || '无记录'), '',
       '详细报告：' + prefix + 'report.json');
     if (run.original) lines.push('', '运行前参数：' + prefix + 'original_tuning.json；配置 SHA-256：' + run.original.hash + '；实际图像：' + inline(run.original.frameId || '未采集') + '；图像 SHA-256：' + inline(run.original.frameHash || '未采集'));
-    if (run.best) lines.push('', (run.final?.restored ? 'AI 曾推荐的历史参数（当前设备已恢复原始参数）：' : 'AI 推荐的观察参数（未完成画质验收）：') + prefix + 'best_tuning.json；配置 SHA-256：' + run.best.hash + '；实际图像：' + inline(run.best.frameId || '未采集') + '；图像 SHA-256：' + inline(run.best.frameHash || '未采集'), '', 'AI 选择理由：' + inline(run.best.reason || '未记录'));
+    if (run.best) lines.push('', (run.final?.restored ? 'AI 曾推荐的历史参数（本次运行终态已恢复原始参数）：' : 'AI 推荐的观察参数（未完成画质验收）：') + prefix + 'best_tuning.json；配置 SHA-256：' + run.best.hash + '；实际图像：' + inline(run.best.frameId || '未采集') + '；图像 SHA-256：' + inline(run.best.frameHash || '未采集'), '', 'AI 选择理由：' + inline(run.best.reason || '未记录'));
     if (run.final) lines.push('', '最终设备状态：' + (run.final.restored ? '恢复原始参数' : '保留选定参数') + '；实际回读版本：' + inline(run.final.hash || '未记录') + '；原因：' + inline(run.final.reason), '',
-      '最终现场图像：' + inline(run.final.frameId || '未获得新图像') + '；图像 SHA-256：' + inline(run.final.frameHash || '未获得新图像') + '；图像采集错误：' + inline(run.final.imageError || '无记录') + '；视觉验收：unverified。');
+      '最终现场图像：' + inline(run.final.frameId || '未获得新图像') + '；图像 SHA-256：' + inline(run.final.frameHash || '未获得新图像') + '；图像采集错误：' + inline(run.final.imageError || '无记录') + '；本次采流验证：' + (run.final.streamVerification === 'verified' ? '已验证' : run.final.streamVerification === 'failed' ? '失败' : '未确认') + '；视觉验收：unverified。');
     else lines.push('', '最终设备回读尚未确认，不能声称恢复或参数应用已经完成。');
     lines.push('', '| 模型判断轮次 | 动作 | 模型 | AI 观察与决定依据 | AI 观察到的画质回退 | 请求变化 / 实际回读 | 实际图像哈希（前 / 后） |', '| --- | --- | --- | --- | --- | --- | --- |');
     for (const iteration of run.iterations) {
       const readback = iteration.readback || iteration.after?.controls;
-      const values = Object.entries(iteration.requestedValues || {}).map(([key, value]) => key + '=' + value + ' / ' + (readback?.[key]?.value ?? '未回读')).join('; ') || '没有新参数写入';
+      const controls = Object.entries(iteration.requestedValues || {}).map(([key, value]) => key + '=' + value + ' / ' + (readback?.[key]?.value ?? '未回读'));
+      const patches = (iteration.requestedPatches || []).map(patch => patch.path + '=' + patch.value);
+      const values = [...controls, ...patches, ...(patches.length ? ['配置回读 SHA-256：' + (iteration.readbackHash || '未记录')] : [])].join('; ') || '未记录请求变化';
       const names = { noise: '噪点/颗粒', detail: '文字/边缘细节', color: '颜色', exposure: '曝光' }; const regressions = (iteration.assessment.regressions || []).map(item => names[item]).join('、') || '没有记录';
       lines.push('| ' + iteration.index + ' | ' + inline(iteration.action) + ' | ' + inline(iteration.model) + ' | ' + inline(iteration.notes) + '；' + inline(iteration.assessment.reason) + ' | ' + regressions + ' | ' + inline(values) + ' | ' + iteration.before.frameHash + ' / ' + inline(iteration.after?.frameHash || '没有新采集') + ' |');
     }

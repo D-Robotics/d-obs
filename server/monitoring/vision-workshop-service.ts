@@ -1,16 +1,18 @@
+import { VISION_DEVICE_EVIDENCE_MAX_BYTES, VISION_DEVICE_RECEIPT_MAX_BYTES, visionAiDeviceRunBudget, type VisionAiArchiveCapacity } from './vision-workshop-capacity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { validateVisionBaseline, validateVisionIspPatches } from './vision-workshop-model.js';
+import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, VISION_BASELINE_MAX_NODES, VISION_BASELINE_MAX_BYTES } from './vision-workshop-model.js';
 import { validateVisionRaw } from './vision-workshop-raw.js';
 import type { VisionCameraControls, VisionDeviceOperation } from './vision-workshop-device.js';
+import type { VisionGammaBandTransform } from './vision-workshop-gamma-transform.js';
 import type { VisionAiDebugRun } from './vision-workshop-ai-debug.js';
 import { visionAcceptancePlanInput, visionAcceptanceRecordInput, evaluateVisionAcceptance, visionDeliveryTargets, type VisionAcceptancePlan, type VisionAcceptanceRecord, type VisionAcceptanceImage } from './vision-workshop-delivery.js';
 
 export type VisionJsonValue = null | boolean | number | string | VisionJsonValue[] | VisionJsonObject;
 export interface VisionJsonObject { [key: string]: VisionJsonValue }
-export interface VisionNumericRule { path: string; label: string; min: number; max: number; step?: number; precision?: 'float32' | 'seconds-float32-us' }
+export interface VisionNumericRule { path: string; label: string; min: number; max: number; step?: number; precision?: 'float32' | 'seconds-float32-us'; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; transform?: VisionGammaBandTransform }
 export interface VisionParameterPatch { path: string; value: number; reason: string }
 export interface VisionRawMetadata {
   scene: string;
@@ -38,7 +40,7 @@ export interface VisionCameraFrame extends VisionCameraIdentity {
 export interface VisionCandidate {
   id: string; title: string; hash: string; tuning: VisionJsonObject; patches: VisionParameterPatch[];
   baselineId: string; baselineHash: string; sampleIds: string[]; sampleHashes: string[]; frameIds: string[]; frameHashes: string[]; modelInput?: string;
-  source: 'model' | 'manual'; model?: string; verification: 'unverified'; createdAt: string;
+  source: 'model' | 'manual' | 'diagnostic'; model?: string; diagnosticSource?: string; verification: 'unverified'; createdAt: string;
 }
 export interface VisionProcessedImage {
   id: string; sampleId: string; candidateId?: string; filename: string; mimeType: 'image/png' | 'image/jpeg';
@@ -63,12 +65,19 @@ export interface VisionExperiment extends VisionCameraIdentity {
   evaluations: VisionEvaluation[]; comparisons: VisionComparison[]; deviceRuns: VisionDeviceRun[]; aiDebugRuns: VisionAiDebugRun[]; selectedCandidateId: string | null; bytesStored: number; createdAt: string; updatedAt: string;
   acceptancePlan?: VisionAcceptancePlan; acceptancePlans?: VisionAcceptancePlan[]; acceptanceRecords?: VisionAcceptanceRecord[];
   deliveryTargetId?: string; vendorArtifacts?: VisionVendorArtifact[];
+  archivedEffectLibraries?: VisionArchivedEffectLibrary[];
 }
-export interface VisionVendorArtifact { id: string; filename: string; hash: string; byteLength: number; bindingHash: string; sourceReadbackHash: string; createdAt: string; artifactRole: 'vendor_effect_library_candidate' }
+interface VisionEffectLibraryFile { id: string; filename: string; hash: string; byteLength: number; createdAt: string }
+export interface VisionVendorArtifact extends VisionEffectLibraryFile { bindingHash: string; sourceReadbackHash: string; artifactRole: 'vendor_effect_library_candidate' }
+interface VisionArchivedEffectLibrary extends VisionEffectLibraryFile { artifactRole: 'sdk_archived_effect_library' }
+export type VisionExperimentIndexEntry = Pick<VisionExperiment, 'id' | 'title' | 'targetId' | 'sensorModel' | 'createdAt' | 'updatedAt' | 'selectedCandidateId'> & {
+  counts: { samples: number; cameraFrames: number; candidates: number };
+};
 export interface VisionCapabilities {
   bringup: VisionDeviceCapability; capture: VisionDeviceCapability; apply: VisionDeviceCapability;
+  rawCapture?: VisionDeviceCapability;
   rawUpload: { status: 'available' }; candidateGeneration: { status: 'available'; verification: 'unverified' } | { status: 'unavailable'; reason: string };
-  limits: { maxRawBytes: number; maxExperimentBytes: number; maxTotalBytes: number; maxExperiments: number; maxImageBytes: number };
+  limits: { maxRawBytes: number; maxExperimentBytes: number; maxTotalBytes: number; maxExperiments: number; maxExperimentsPerAccount?: number; maxImageBytes: number };
   modelEnabled?: boolean; modelInput?: string;
   deviceAdapters?: Array<{ id: string; label: string; board: string; sensorModel: string; sensorVendor?: string; sdkVersion: string; cameraInterface?: string; cameraMode?: string; operations: string[] }>;
   supportedFormats: {
@@ -88,8 +97,21 @@ export interface VisionHandbookData extends VisionCameraIdentity {
   selectedCandidate: VisionCandidate | null; samples: VisionRawSample[]; processedImages: VisionProcessedImage[]; cameraFrames: VisionCameraFrame[];
   evaluations: VisionEvaluation[]; comparisons: VisionComparison[]; cautions: string[];
 }
-export interface VisionWorkshopOptions { dataDir?: string; maxRawBytes?: number; maxExperimentBytes?: number; maxTotalBytes?: number; maxExperiments?: number; maxImageBytes?: number }
-export interface VisionCandidateInput { title?: string; baselineHash: string; baselineId?: string; patches: VisionParameterPatch[]; sampleIds: string[]; frameIds?: string[]; modelInput?: string; source: 'model' | 'manual'; model?: string }
+export interface VisionWorkshopOptions { dataDir?: string; maxRawBytes?: number; maxExperimentBytes?: number; maxTotalBytes?: number; maxExperiments?: number; maxExperimentsPerAccount?: number; maxImageBytes?: number }
+export interface VisionExperimentCreationCapacity {
+  status: 'available' | 'blocked';
+  reason?: 'account_experiment_limit' | 'global_experiment_limit' | 'global_storage_limit' | 'experiment_storage_limit';
+  globalRemaining: number;
+  accountRemaining?: number;
+  nextAction?: string;
+}
+const creationCapacityHelp = {
+  account_experiment_limit: '本账号的实验数量已达上限。可继续使用已有实验；如果需要新建，请联系助教核对本账号额度。',
+  global_experiment_limit: '相机服务的实验数量已达上限。可继续使用已有实验；如果需要新建，请联系助教核对服务额度。',
+  global_storage_limit: '相机服务的归档容量已用满。请联系助教核对存储额度，保留已有实验和证据。',
+  experiment_storage_limit: '服务中的归档超过单实验额度。请联系助教核对存储配置，保留已有实验和证据。',
+} as const;
+export interface VisionCandidateInput { title?: string; baselineHash: string; baselineId?: string; patches: VisionParameterPatch[]; sampleIds: string[]; frameIds?: string[]; modelInput?: string; source: 'model' | 'manual' | 'diagnostic'; model?: string; diagnosticSource?: string }
 export interface VisionProcessedImageInput { sampleId: string; candidateId?: string; filename?: string; mimeType: 'image/png' | 'image/jpeg' }
 export class VisionWorkshopError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 400) { super(message); this.name = 'VisionWorkshopError'; }
@@ -98,6 +120,9 @@ export class VisionWorkshopError extends Error {
 type Store = { schemaVersion: 1; experiments: Array<{ accountId: string; experiment: VisionExperiment }> };
 const MIB = 1024 * 1024;
 const MAX_METADATA_BYTES = 8 * MIB;
+// One original and one best full native configuration, plus the existing bounded run history.
+const AI_RUN_MAX_NODES = 2 * VISION_BASELINE_MAX_NODES + 40_000;
+const AI_RUN_MAX_BYTES = 2 * VISION_BASELINE_MAX_BYTES + 512 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const queues = new Map<string, Promise<void>>();
 
@@ -108,6 +133,11 @@ function text(value: unknown, field: string, max = 256, optional = false): strin
     return fail('invalid_input', `${field} 必须是 1–${max} 字符的文本，且不能包含控制字符`);
   }
   return value.trim();
+}
+function checkedOwner(accountId: string): string {
+  const owner = text(accountId, 'authenticated accountId', 500)!;
+  if (/[\n\r\t]/.test(owner)) fail('invalid_input', 'authenticated accountId 不能包含空白控制字符');
+  return owner;
 }
 const CAMERA_FIELDS = ['board', 'sensorVendor', 'sensorModel', 'sdkVersion', 'cameraInterface', 'cameraMode'] as const;
 function cameraIdentity(input: Record<string, unknown>): VisionCameraIdentity {
@@ -141,7 +171,7 @@ function clone<T>(value: T): T {
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clone(entry)])) as T;
   return value;
 }
-function assetName(assetId: string, kind: 'raw' | 'png' | 'jpeg' | 'json'): string { return `${id(assetId)}.${kind}`; }
+function assetName(assetId: string, kind: 'raw' | 'png' | 'jpeg' | 'json' | 'sdk-json'): string { return `${id(assetId)}.${kind}`; }
 function configuredLimit(value: number | undefined, fallback: number, ceiling: number): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 1 || value > ceiling) throw new Error(`Vision Workshop limit must be an integer between 1 and ${ceiling}`);
@@ -157,10 +187,14 @@ function envInteger(name: string, ceiling: number, env: NodeJS.ProcessEnv): numb
   if (value < 1 || value > ceiling) throw new Error(`${name} must be an integer between 1 and ${ceiling}`);
   return value;
 }
-export function visionWorkshopLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): Pick<VisionWorkshopOptions, 'maxExperimentBytes' | 'maxExperiments'> {
+export function visionWorkshopLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): Pick<VisionWorkshopOptions, 'maxExperimentBytes' | 'maxExperiments' | 'maxTotalBytes' | 'maxExperimentsPerAccount'> {
+  const maxTotalBytes = envInteger('RDK_VISION_MAX_TOTAL_BYTES', VISION_WORKSHOP_LIMIT_CEILINGS.maxTotalBytes, env);
+  const maxExperimentsPerAccount = envInteger('RDK_VISION_MAX_EXPERIMENTS_PER_ACCOUNT', VISION_WORKSHOP_LIMIT_CEILINGS.maxExperiments, env);
   return {
     maxExperimentBytes: envInteger('RDK_VISION_MAX_EXPERIMENT_BYTES', VISION_WORKSHOP_LIMIT_CEILINGS.maxExperimentBytes, env),
     maxExperiments: envInteger('RDK_VISION_MAX_EXPERIMENTS', VISION_WORKSHOP_LIMIT_CEILINGS.maxExperiments, env),
+    ...(maxTotalBytes === undefined ? {} : { maxTotalBytes }),
+    ...(maxExperimentsPerAccount === undefined ? {} : { maxExperimentsPerAccount }),
   };
 }
 function sleep(ms: number): Promise<void> { return new Promise((done) => setTimeout(done, ms)); }
@@ -187,6 +221,7 @@ export class VisionWorkshopService {
       // Raising the per-experiment limit must not multiply the host disk budget by the experiment count.
       maxTotalBytes: configuredLimit(options.maxTotalBytes, Math.min(maxExperimentBytes * maxExperiments, VISION_WORKSHOP_LIMIT_CEILINGS.maxTotalBytes), VISION_WORKSHOP_LIMIT_CEILINGS.maxTotalBytes),
       maxExperiments,
+      ...(options.maxExperimentsPerAccount === undefined ? {} : { maxExperimentsPerAccount: configuredLimit(options.maxExperimentsPerAccount, maxExperiments, VISION_WORKSHOP_LIMIT_CEILINGS.maxExperiments) }),
       maxImageBytes: configuredLimit(options.maxImageBytes, 16 * MIB, 16 * MIB),
     };
   }
@@ -207,10 +242,50 @@ export class VisionWorkshopService {
     return this.transaction(accountId, (store, owner) => store.experiments.filter((entry) => entry.accountId === owner).map((entry) => entry.experiment).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   }
 
+  async listExperimentIndex(accountId: string, limit = 100, offset = 0) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 100) fail('invalid_input', '实验目录分页参数无效');
+    return this.transaction(accountId, (store, owner) => {
+      const owned = store.experiments.filter(entry => entry.accountId === owner).map(entry => entry.experiment).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const experiments: VisionExperimentIndexEntry[] = owned.slice(offset, offset + limit).map(item => ({
+        id: item.id, title: item.title, targetId: item.targetId, sensorModel: item.sensorModel,
+        createdAt: item.createdAt, updatedAt: item.updatedAt, selectedCandidateId: item.selectedCandidateId,
+        counts: { samples: item.samples.length, cameraFrames: item.cameraFrames.length, candidates: item.candidates.length },
+      }));
+      return { experiments, total: owned.length, offset, limit, nextOffset: offset + experiments.length < owned.length ? offset + experiments.length : null,
+        projection: 'experiment-index' as const, detailTool: 'vision_experiment_get' };
+    });
+  }
+
+  /** An admission hint from the current ledger snapshot, not a slot reservation. */
+  async experimentCreationCapacity(accountId: string): Promise<VisionExperimentCreationCapacity> {
+    const owner = checkedOwner(accountId);
+    const store = await this.load(false);
+    const slots = this.experimentSlots(store, owner);
+    const countReason = this.experimentCountReason(slots);
+    if (countReason) return { ...slots, status: 'blocked', reason: countReason, nextAction: creationCapacityHelp[countReason] };
+    const { totalBytes, experimentExceeded } = this.quotaUsage(store);
+    const reason = experimentExceeded ? 'experiment_storage_limit' : totalBytes >= this.limits.maxTotalBytes ? 'global_storage_limit' : undefined;
+    return reason ? { ...slots, status: 'blocked', reason, nextAction: creationCapacityHelp[reason] } : { ...slots, status: 'available' };
+  }
+
+  private experimentSlots(store: Store, owner: string): Pick<VisionExperimentCreationCapacity, 'globalRemaining' | 'accountRemaining'> {
+    const accountLimit = this.limits.maxExperimentsPerAccount;
+    return {
+      globalRemaining: Math.max(0, this.limits.maxExperiments - store.experiments.length),
+      ...(accountLimit === undefined ? {} : { accountRemaining: Math.max(0, accountLimit - store.experiments.filter(entry => entry.accountId === owner).length) }),
+    };
+  }
+
+  private experimentCountReason(slots: Pick<VisionExperimentCreationCapacity, 'globalRemaining' | 'accountRemaining'>) {
+    if (slots.globalRemaining === 0) return 'global_experiment_limit';
+    if (slots.accountRemaining === 0) return 'account_experiment_limit';
+  }
+
   async createExperiment(accountId: string, input: VisionExperimentInput): Promise<VisionExperiment> {
     return this.transaction(accountId, async (store, owner) => {
       const parsed = object(input, ['title', 'goal', ...CAMERA_FIELDS, 'targetId'], 'experiment');
-      if (store.experiments.length >= this.limits.maxExperiments) fail('quota_exceeded', '实验数量已达到全局上限', 409);
+      const reason = this.experimentCountReason(this.experimentSlots(store, owner));
+      if (reason) fail('quota_exceeded', creationCapacityHelp[reason], 409);
       const now = new Date().toISOString();
       const experiment: VisionExperiment = {
         id: randomUUID(), title: text(parsed.title, 'title', 120)!, goal: text(parsed.goal, 'goal', 2000)!,
@@ -227,6 +302,63 @@ export class VisionWorkshopService {
 
   async getExperiment(accountId: string, experimentId: string): Promise<VisionExperiment> {
     return this.transaction(accountId, (store, owner) => this.owned(store, owner, experimentId));
+  }
+
+  /** Recovery must remain possible without creating a lock or persisting migrations.
+   * The manifest is replaced atomically; read one complete, validated owned snapshot.
+   * Only explicit stop/restore routes use this path, never normal writes or AI admission.
+   */
+  async getRecoveryExperiment(accountId: string, experimentId: string): Promise<VisionExperiment> {
+    const owner = checkedOwner(accountId);
+    await queues.get(this.dataDir);
+    return clone(this.owned(await this.load(false), owner, experimentId));
+  }
+
+  /** Call while holding the device session, before any SDK operation. */
+  async assertDeviceRunCapacity(accountId: string, experimentId: string, operation: VisionDeviceOperation): Promise<void> {
+    // Recovery must reach the SDK even when a full archive cannot record it.
+    if (operation === 'restore_tuning' || operation === 'preview_stop') return;
+    await this.transaction(accountId, (store, owner) => {
+      const experiment = this.owned(store, owner, experimentId);
+      try {
+        this.assertQuota(store, experiment, 0, 2 * VISION_DEVICE_RECEIPT_MAX_BYTES);
+      } catch (error) {
+        if (error instanceof VisionWorkshopError && error.code === 'quota_exceeded') fail('vision_device_archive_capacity', '实验存储额度不足，尚未执行设备操作。请释放存储额度后重试；恢复和停流仍可尝试。', 409);
+        throw error;
+      }
+    });
+  }
+
+  /** Check configured image and metadata budgets before taking a lease. */
+  async assertAiDebugArchiveCapacity(accountId: string, experimentId: string, frames: number, operations: readonly VisionDeviceOperation[]): Promise<void> {
+    if (!Number.isSafeInteger(frames) || frames < 2 || frames > 8) fail('invalid_input', 'AI 图像预算无效');
+    await this.transaction(accountId, (store, owner) => this.checkAiDebugArchiveCapacity(store, this.owned(store, owner, experimentId), frames, operations));
+  }
+
+  /** Read-only admission estimate; it never reserves space, acquires a device, or calls a model. */
+  async aiDebugArchiveCapacity(accountId: string, experimentId: string, operations: readonly VisionDeviceOperation[]): Promise<VisionAiArchiveCapacity> {
+    return this.transaction(accountId, (store, owner) => {
+      const experiment = this.owned(store, owner, experimentId);
+      const rounds = [1, 2, 3, 4, 5, 6].map(maxRounds => {
+        const budget = { maxRounds, requiredFrames: maxRounds + 2, requiredDeviceRecords: visionAiDeviceRunBudget(maxRounds, operations) };
+        try { this.checkAiDebugArchiveCapacity(store, experiment, budget.requiredFrames, operations); return budget; }
+        catch (error) {
+          if (!(error instanceof VisionWorkshopError) || error.code !== 'vision_ai_debug_archive_capacity') throw error;
+          return { ...budget, reason: error.code };
+        }
+      });
+      return { maxRoundsAvailable: rounds.filter(round => !('reason' in round)).at(-1)?.maxRounds ?? 0, rounds, evidenceSource: 'persisted-store-and-configured-limits' };
+    });
+  }
+
+  private checkAiDebugArchiveCapacity(store: Store, experiment: VisionExperiment, frames: number, operations: readonly VisionDeviceOperation[]): void {
+    if (experiment.cameraFrames.length + frames > 128) fail('vision_ai_debug_archive_capacity', '请新建实验后开始调优，当前实验不足以保存原图、候选与恢复终态图', 409);
+    const receiptMetadataBytes = (visionAiDeviceRunBudget(frames - 2, operations) + 2) * VISION_DEVICE_RECEIPT_MAX_BYTES;
+    try { this.assertQuota(store, experiment, frames * this.limits.maxImageBytes, AI_RUN_MAX_BYTES + receiptMetadataBytes); }
+    catch (error) {
+      if (error instanceof VisionWorkshopError && error.code === 'quota_exceeded') fail('vision_ai_debug_archive_capacity', '请新建实验或减少调整轮数，当前存储额度不足以保存本轮原图、候选与恢复终态图', 409);
+      throw error;
+    }
   }
 
   async setDeliveryTarget(accountId: string, experimentId: string, targetId: string): Promise<VisionExperiment> {
@@ -261,6 +393,39 @@ export class VisionWorkshopService {
       const experiment = this.owned(store, owner, experimentId), artifact = experiment.vendorArtifacts?.find(item => item.id === id(artifactId));
       if (!artifact) fail('not_found', '候选效果库不存在', 404);
       return { artifact, data: await this.readAsset(assetName(artifact.id, 'json'), artifact.hash, artifact.byteLength) };
+    });
+  }
+
+  async archiveSdkEffectLibrary(accountId: string, experimentId: string, data: Buffer): Promise<VisionArchivedEffectLibrary> {
+    return this.transaction(accountId, async (store, owner) => {
+      const experiment = this.owned(store, owner, experimentId);
+      this.buffer(data, 16 * MIB, 'SDK 归档效果库');
+      const archives = experiment.archivedEffectLibraries ??= [];
+      const hash = sha256(data);
+      const existing = archives.find(artifact => artifact.hash === hash);
+      if (existing) {
+        await this.readAsset(assetName(existing.id, 'sdk-json'), existing.hash, existing.byteLength);
+        return existing;
+      }
+      if (archives.length >= 16) fail('quota_exceeded', 'SDK 效果库归档数量已达到上限', 409);
+      const artifact: VisionArchivedEffectLibrary = { id: randomUUID(), filename: 'sdk-archived-effect-library.json', hash,
+        byteLength: data.length, artifactRole: 'sdk_archived_effect_library', createdAt: new Date().toISOString() };
+      this.assertQuota(store, experiment, data.length);
+      // Older releases only sweep known asset extensions during rollback.
+      await this.storeAsset(store, experiment, assetName(artifact.id, 'sdk-json'), data, () => archives.push(artifact));
+      return artifact;
+    });
+  }
+
+  async downloadEffectLibrary(accountId: string, experimentId: string, artifactId: string): Promise<{ artifact: VisionEffectLibraryFile; data: Buffer }> {
+    return this.transaction(accountId, async (store, owner) => {
+      const experiment = this.owned(store, owner, experimentId);
+      const wanted = id(artifactId);
+      const artifact = experiment.vendorArtifacts?.find(item => item.id === wanted)
+        ?? experiment.archivedEffectLibraries?.find(item => item.id === wanted);
+      if (!artifact) fail('not_found', '已归档的效果库不存在', 404);
+      const kind = artifact.artifactRole === 'sdk_archived_effect_library' ? 'sdk-json' : 'json';
+      return { artifact, data: await this.readAsset(assetName(artifact.id, kind), artifact.hash, artifact.byteLength) };
     });
   }
 
@@ -362,15 +527,17 @@ export class VisionWorkshopService {
   async createCandidate(accountId: string, experimentId: string, input: VisionCandidateInput): Promise<VisionCandidate> {
     return this.transaction(accountId, async (store, owner) => {
       const experiment = this.owned(store, owner, experimentId);
-      object(input, ['title', 'baselineHash', 'baselineId', 'patches', 'sampleIds', 'frameIds', 'modelInput', 'source', 'model'], 'candidate');
+      object(input, ['title', 'baselineHash', 'baselineId', 'patches', 'sampleIds', 'frameIds', 'modelInput', 'source', 'model', 'diagnosticSource'], 'candidate');
       const baseline = experiment.baseline;
       if (!baseline) fail('baseline_required', '请先上传真实 ISP 基线和可调数值规则', 409);
       if (input.baselineHash !== baseline.hash) fail('stale_baseline', '基线已更新，请重新生成候选', 409);
       if (input.baselineId !== undefined && input.baselineId !== baseline.id) fail('stale_baseline', '基线规则或版本已更新，请重新生成候选', 409);
       if (experiment.candidates.length >= 64) fail('quota_exceeded', '参数候选数量已达到上限', 409);
-      if (input.source !== 'model' && input.source !== 'manual') fail('invalid_input', '候选来源必须是 model 或 manual');
+      if (!['model', 'manual', 'diagnostic'].includes(input.source)) fail('invalid_input', '候选来源必须是 model、manual 或 diagnostic');
       const model = input.source === 'model' ? text(input.model, 'model', 160)! : undefined;
-      if (input.source === 'manual' && input.model !== undefined) fail('invalid_input', '人工候选不能声明模型来源');
+      const diagnosticSource = input.source === 'diagnostic' ? text(input.diagnosticSource, 'diagnosticSource', 160)! : undefined;
+      if (input.source === 'manual' && (input.model !== undefined || input.diagnosticSource !== undefined)) fail('invalid_input', '人工候选不能声明模型或诊断来源');
+      if (input.source === 'model' && input.diagnosticSource !== undefined || input.source === 'diagnostic' && input.model !== undefined) fail('invalid_input', '模型候选和诊断候选的来源字段不能混用');
       if (!Array.isArray(input.sampleIds) || input.sampleIds.length > 64 || new Set(input.sampleIds).size !== input.sampleIds.length || input.frameIds !== undefined && (!Array.isArray(input.frameIds) || input.frameIds.length > 64 || new Set(input.frameIds).size !== input.frameIds.length) || input.sampleIds.length + (input.frameIds?.length ?? 0) < 1) fail('invalid_input', '候选必须关联真实 Raw 样本或相机帧，且关联不重复');
       const samples = input.sampleIds.map((sampleId) => {
         const sample = experiment.samples.find((entry) => entry.id === id(sampleId));
@@ -384,18 +551,12 @@ export class VisionWorkshopService {
       });
       if (input.modelInput !== undefined && !['raw_statistics_and_baseline', 'processed_frame_statistics_and_baseline'].includes(input.modelInput)) fail('invalid_input', '未知模型输入来源');
       const patches = this.validate(() => validateVisionIspPatches(baseline.tuning, baseline.rules, input.patches));
-      const tuning = clone(baseline.tuning);
-      for (const patch of patches) {
-        const segments = patch.path.slice(1).split('/').map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
-        let node: VisionJsonObject | VisionJsonValue[] = tuning;
-        for (const segment of segments.slice(0, -1)) node = (node as VisionJsonObject)[segment] as VisionJsonObject | VisionJsonValue[];
-        (node as VisionJsonObject)[segments.at(-1)!] = patch.value;
-      }
+      const tuning = this.validate(() => applyVisionIspPatches(baseline.tuning, baseline.rules, patches)) as VisionJsonObject;
       const candidate: VisionCandidate = {
         id: randomUUID(), title: text(input.title, 'title', 120, true) ?? `候选 ${experiment.candidates.length + 1}`,
         hash: sha256(JSON.stringify(tuning)), tuning, patches, baselineId: baseline.id, baselineHash: baseline.hash,
         sampleIds: samples.map((entry) => entry.id), sampleHashes: samples.map((entry) => entry.hash), frameIds: frames.map(entry => entry.id), frameHashes: frames.map(entry => entry.hash), ...(input.modelInput ? { modelInput: input.modelInput } : {}),
-        source: input.source, ...(model ? { model } : {}), verification: 'unverified', createdAt: new Date().toISOString(),
+        source: input.source, ...(model ? { model } : {}), ...(diagnosticSource ? { diagnosticSource } : {}), verification: 'unverified', createdAt: new Date().toISOString(),
       };
       experiment.candidates.push(candidate);
       await this.save(store, experiment);
@@ -566,6 +727,7 @@ export class VisionWorkshopService {
       const experiment = this.owned(store, owner, experimentId);
       const candidate = experiment.candidates.find((entry) => entry.id === id(candidateId));
       if (!candidate) fail('not_found', '参数候选不存在', 404);
+      if (candidate.source === 'diagnostic') fail('diagnostic_candidate_not_selectable', '硬件诊断桩不能作为 AI 候选或交付配置选择', 409);
       if (!experiment.evaluations.some((evaluation) => [...experiment.processedImages, ...experiment.cameraFrames].some((image) => image.id === evaluation.imageId && image.candidateId === candidate.id))) {
         fail('evaluation_required', '请先上传该候选的真实处理图像并完成人工评价', 409);
       }
@@ -582,10 +744,9 @@ export class VisionWorkshopService {
       const experiment = this.owned(store, owner, experimentId);
       const parsed = object(input, ['operation', 'adapterId', ...CAMERA_FIELDS, 'status', 'candidateId', 'sampleId', 'evidence'], 'device run');
       if (!['probe', 'pipeline_validate', 'bringup', 'capture_raw', 'process_raw', 'apply_tuning', 'preview_start', 'preview_stop', 'preview_frame', 'capture_frame', 'controls_get', 'controls_set', 'restore_tuning', 'tuning_get', 'tuning_load', 'tuning_export', 'calibration_apply'].includes(input.operation) || !['completed', 'failed'].includes(input.status)) fail('invalid_input', '板端操作类型或状态无效');
-      if (experiment.deviceRuns.length >= 128) fail('quota_exceeded', '板端操作记录已达到上限', 409);
       if (input.candidateId !== undefined && !experiment.candidates.some((entry) => entry.id === id(input.candidateId))) fail('not_found', '板端操作引用的候选不存在', 404);
       if (input.sampleId !== undefined && !experiment.samples.some((entry) => entry.id === id(input.sampleId))) fail('not_found', '板端操作引用的样本不存在', 404);
-      const evidence = boundedEvidence(input.evidence);
+      const evidence = boundedEvidence(input.evidence, 4096, VISION_DEVICE_EVIDENCE_MAX_BYTES);
       const run: VisionDeviceRun = {
         id: randomUUID(), operation: input.operation, adapterId: text(input.adapterId, 'adapterId', 120)!, ...cameraIdentity(parsed), sensorModel: text(input.sensorModel, 'sensorModel', 120)!,
         status: input.status, ...(input.candidateId ? { candidateId: input.candidateId } : {}), ...(input.sampleId ? { sampleId: input.sampleId } : {}), evidence, createdAt: new Date().toISOString(),
@@ -602,7 +763,7 @@ export class VisionWorkshopService {
       const experiment = this.owned(store, owner, experimentId);
       id(run.id);
       if (run.source !== 'model' || !['queued', 'running', 'completed', 'failed', 'canceled', 'interrupted'].includes(run.status) || !Number.isSafeInteger(run.maxRounds) || run.maxRounds < 1 || run.maxRounds > 6 || !Array.isArray(run.iterations) || run.iterations.length > 7 || !Array.isArray(run.operations) || run.operations.length > 80) fail('invalid_input', 'AI 调试运行状态超出受限协议');
-      const entry = boundedEvidence(JSON.parse(JSON.stringify(run)), 40_000, 512 * 1024) as unknown as VisionAiDebugRun;
+      const entry = boundedEvidence(JSON.parse(JSON.stringify(run)), AI_RUN_MAX_NODES, AI_RUN_MAX_BYTES) as unknown as VisionAiDebugRun;
       const index = experiment.aiDebugRuns.findIndex(existing => existing.id === run.id);
       if (index < 0) { if (experiment.aiDebugRuns.length >= 16) fail('quota_exceeded', 'AI 调试历史达到上限', 409); experiment.aiDebugRuns.push(entry); }
       else experiment.aiDebugRuns[index] = entry;
@@ -641,8 +802,7 @@ export class VisionWorkshopService {
   }
 
   private async transaction<T>(accountId: string, operation: (store: Store, owner: string) => Promise<T> | T): Promise<T> {
-    const owner = text(accountId, 'authenticated accountId', 500)!;
-    if (/[\n\r\t]/.test(owner)) fail('invalid_input', 'authenticated accountId 不能包含空白控制字符');
+    const owner = checkedOwner(accountId);
     const previous = queues.get(this.dataDir) ?? Promise.resolve();
     let finish!: () => void;
     const tail = new Promise<void>((done) => { finish = done; });
@@ -656,6 +816,9 @@ export class VisionWorkshopService {
       const store = await this.load();
       if (!this.recovered) { await this.recoverOrphans(store); this.recovered = true; }
       return clone(await operation(store, owner));
+    } catch (error) {
+      if (isCode(error, 'ENOSPC') || isCode(error, 'EDQUOT')) fail('vision_storage_full', '相机服务存储空间不足，请恢复空间后刷新实验核对已有记录', 503);
+      throw error;
     } finally {
       try { await release?.(); } finally { finish(); if (queues.get(this.dataDir) === tail) queues.delete(this.dataDir); }
     }
@@ -757,26 +920,49 @@ export class VisionWorkshopService {
     } finally { await claim.release(); }
   }
 
-  private async load(): Promise<Store> {
+  private async load(persistMigrations = true): Promise<Store> {
     let contents: string;
     try { contents = await readFile(join(this.dataDir, 'manifest.json'), 'utf8'); } catch (error) { if (isCode(error, 'ENOENT')) return { schemaVersion: 1, experiments: [] }; throw error; }
+    let store: Store;
+    let migratedDiagnosticCandidate = false;
     try {
-      const store = JSON.parse(contents) as Store;
+      store = JSON.parse(contents) as Store;
       if (store.schemaVersion !== 1 || !Array.isArray(store.experiments) || store.experiments.some((entry) => typeof entry.accountId !== 'string' || !entry.experiment || !UUID.test(entry.experiment.id) || !Array.isArray(entry.experiment.samples) || !Array.isArray(entry.experiment.processedImages) || !Number.isSafeInteger(entry.experiment.bytesStored))) throw new Error('invalid store');
-      for (const { experiment } of store.experiments) { experiment.deviceRuns ??= []; experiment.comparisons ??= []; experiment.cameraFrames ??= []; experiment.aiDebugRuns ??= []; for (const candidate of experiment.candidates) { candidate.frameIds ??= []; candidate.frameHashes ??= []; } }
-      return store;
+      for (const { experiment } of store.experiments) {
+        experiment.deviceRuns ??= []; experiment.comparisons ??= []; experiment.cameraFrames ??= []; experiment.aiDebugRuns ??= [];
+        for (const candidate of experiment.candidates) {
+          candidate.frameIds ??= []; candidate.frameHashes ??= [];
+          if (candidate.source === 'model' && candidate.model === 'deterministic-hw-probe') {
+            candidate.source = 'diagnostic'; candidate.diagnosticSource = candidate.model; delete candidate.model;
+            if (experiment.selectedCandidateId === candidate.id) experiment.selectedCandidateId = null;
+            if (experiment.deliveryTargetId === candidate.id) experiment.deliveryTargetId = undefined;
+            migratedDiagnosticCandidate = true;
+          }
+        }
+      }
     } catch { return fail('store_corrupt', '实验存储损坏，已停止读取和修改', 503); }
+    // A valid manifest can fail to persist during migration. I/O failure is
+    // not proof of corrupt data; preserve the original error and stored bytes.
+    if (migratedDiagnosticCandidate && persistMigrations) await this.atomicFile(join(this.dataDir, 'manifest.json'), Buffer.from(JSON.stringify(store)));
+    return store;
   }
 
-  private assertQuota(store: Store, experiment?: VisionExperiment, additionalBytes = 0): void {
-    let total = 0;
+  private quotaUsage(store: Store, experiment?: VisionExperiment, additionalBytes = 0, additionalMetadataBytes = 0) {
+    let totalBytes = 0;
     for (const entry of store.experiments) {
-      const metadataBytes = Buffer.byteLength(JSON.stringify(entry.experiment));
-      const bytes = entry.experiment.bytesStored + metadataBytes + (entry.experiment === experiment ? additionalBytes : 0);
-      if (metadataBytes > MAX_METADATA_BYTES || bytes > this.limits.maxExperimentBytes) fail('quota_exceeded', '实验存储额度不足', 409);
-      total += bytes;
+      const target = entry.experiment === experiment;
+      const metadataBytes = Buffer.byteLength(JSON.stringify(entry.experiment)) + (target ? additionalMetadataBytes : 0);
+      const bytes = entry.experiment.bytesStored + metadataBytes + (target ? additionalBytes : 0);
+      if (metadataBytes > MAX_METADATA_BYTES || bytes > this.limits.maxExperimentBytes) return { totalBytes, experimentExceeded: true };
+      totalBytes += bytes;
     }
-    if (store.experiments.length > this.limits.maxExperiments || total > this.limits.maxTotalBytes) fail('quota_exceeded', '平台实验总存储额度不足', 409);
+    return { totalBytes, experimentExceeded: false };
+  }
+
+  private assertQuota(store: Store, experiment?: VisionExperiment, additionalBytes = 0, additionalMetadataBytes = 0): void {
+    const { totalBytes, experimentExceeded } = this.quotaUsage(store, experiment, additionalBytes, additionalMetadataBytes);
+    if (experimentExceeded) fail('quota_exceeded', '实验存储额度不足', 409);
+    if (store.experiments.length > this.limits.maxExperiments || totalBytes > this.limits.maxTotalBytes) fail('quota_exceeded', '平台实验总存储额度不足', 409);
   }
 
   private async save(store: Store, experiment?: VisionExperiment): Promise<void> {
@@ -824,8 +1010,9 @@ export class VisionWorkshopService {
       for (const sample of experiment.samples) known.add(assetName(sample.id, 'raw'));
       for (const image of [...experiment.processedImages, ...experiment.cameraFrames]) known.add(assetName(image.id, image.mimeType === 'image/png' ? 'png' : 'jpeg'));
       for (const artifact of experiment.vendorArtifacts ?? []) known.add(assetName(artifact.id, 'json'));
+      for (const artifact of experiment.archivedEffectLibraries ?? []) known.add(assetName(artifact.id, 'sdk-json'));
     }
-    for (const file of await readdir(join(this.dataDir, 'assets'))) if (/^[0-9a-f-]+\.(raw|png|jpeg|json)(\.[0-9a-f-]+\.tmp)?$/.test(file) && !known.has(file)) await unlink(join(this.dataDir, 'assets', file));
+    for (const file of await readdir(join(this.dataDir, 'assets'))) if (/^[0-9a-f-]+\.(raw|png|jpeg|json|sdk-json)(\.[0-9a-f-]+\.tmp)?$/.test(file) && !known.has(file)) await unlink(join(this.dataDir, 'assets', file));
     for (const file of await readdir(this.dataDir)) if (/^manifest\.json\.[0-9a-f-]+\.tmp$/.test(file)) await unlink(join(this.dataDir, file));
   }
 
@@ -865,7 +1052,7 @@ export function buildVisionHandbook(experiment: VisionExperiment, capabilities: 
       { title: '相机点亮', status: bringup ? 'recorded' : capabilities.bringup.status === 'available' ? 'pending' : 'unavailable', detail: bringup ? `已保存适配器 ${bringup.adapterId} 的点亮检查通过回执（${bringup.id}）；具体检查见设备执行记录。` : capabilities.bringup.status === 'unavailable' ? capabilities.bringup.reason : '已配置 SDK 适配器，尚未保存点亮检查通过回执；配置存在不能代替设备探测。' },
       { title: 'Raw 采集归档', status: experiment.samples.length ? 'recorded' : rawUnavailable ? 'unavailable' : 'pending', detail: rawUnavailable ? '当前绑定适配器没有 Bayer Raw 采集能力；PNG/JPEG 相机帧作为独立的处理输出归档，不能作为 Raw。' : `${experiment.samples.length} 个 Raw 样本（上传 ${experiment.samples.filter((entry) => entry.source === 'uploaded').length}，执行器归档 ${experiment.samples.filter((entry) => entry.source === 'runner').length}）；每个样本保留来源、元数据和 SHA-256。` },
       { title: '相机帧采集归档', status: experiment.cameraFrames.length ? 'recorded' : profile?.operations.includes('capture_frame') ? 'pending' : 'unavailable', detail: `${experiment.cameraFrames.length} 张实际 PNG/JPEG 相机处理帧；保留场景、控制快照、配置哈希和 SHA-256，不是 Bayer Raw。` },
-      { title: 'ISP 参数候选', status: experiment.candidates.length ? 'recorded' : 'pending', detail: `${experiment.candidates.length} 个基于真实基线和允许规则生成的候选；候选选择与参数应用均不能代替画质验收。` },
+      { title: 'ISP 参数候选', status: experiment.candidates.length ? 'recorded' : 'pending', detail: `${experiment.candidates.filter(candidate => candidate.source === 'model').length} 个模型候选、${experiment.candidates.filter(candidate => candidate.source === 'manual').length} 个人工候选、${experiment.candidates.filter(candidate => candidate.source === 'diagnostic').length} 个诊断桩；诊断桩不证明模型运行，候选选择与参数应用均不能代替画质验收。` },
       { title: '效果评估', status: experiment.evaluations.length || experiment.comparisons.length ? 'recorded' : 'pending', detail: `${experiment.processedImages.length} 张处理图像（上传 ${experiment.processedImages.filter((entry) => entry.source === 'uploaded').length}，执行器归档 ${experiment.processedImages.filter((entry) => entry.source === 'runner').length}），${experiment.cameraFrames.length} 张独立采集的相机处理帧，${experiment.evaluations.length} 次人工评价，${experiment.comparisons.length} 次同 Raw 客观比较；相机帧的输出码值统计与人工观察另行记录。` },
       { title: '参数应用与回读', status: applied ? 'recorded' : 'pending', detail: applied ? '已保存与候选配置哈希一致的应用及回读回执；画质验收仍未完成。' : '尚无哈希一致的参数应用与回读回执。' },
     ],

@@ -6,8 +6,62 @@ export const OPS_OBSERVABILITY_VERSION_DISTRIBUTION_STYLE = `
 `;
 
 export const OPS_OBSERVABILITY_VERSION_DISTRIBUTION_SCRIPT = `
-      function clientVersionLabel(value){const version=String(value||'').trim();if(!version||version==='(unreported)')return '未上报';return version.startsWith('v')?version:('v'+version)}
-      function renderClientVersionDistribution(o){const data=o&&o.clientVersions?o.clientVersions:{};const items=Array.isArray(data.items)?data.items:[];const total=Number(data.activeClients)||0;const panel=make('section','panel client-version-panel');const head=make('div','section-head');const title=make('div');add(title,'h2','','最近 7 天客户端版本');add(title,'div','hint','按账号 / 匿名标识最近一次打开去重；反映活跃使用，不等于安装量。');head.appendChild(title);add(head,'div','right',total?fmt(total)+' 个活跃标识':'暂无活跃样本');panel.appendChild(head);if(!items.length){panel.appendChild(make('div','client-version-empty','最近 7 天没有可用的客户端版本上报。'));return panel}const body=make('div','client-version-layout');const summary=make('div','client-version-summary');add(summary,'span','','活跃标识');add(summary,'strong','',fmt(total));add(summary,'small','',items.length+' 个版本档位');const coverage=make('div','client-version-coverage');add(coverage,'span','','版本上报覆盖率');add(coverage,'strong','',pct(data.coverageRate));add(coverage,'small','',fmt(data.reportedClients)+' 已上报 · '+fmt(data.unknownClients)+' 未上报');summary.appendChild(coverage);body.appendChild(summary);const list=make('div','client-version-list');items.slice(0,12).forEach(item=>{const share=Math.max(0,Math.min(1,Number(item.share)||0));const row=make('div','client-version-row');const meta=make('div','client-version-meta');add(meta,'strong','',clientVersionLabel(item.version));add(meta,'span','',fmt(item.clients)+' · '+pct(share));row.appendChild(meta);const track=make('div','client-version-bar');const fill=make('span','client-version-bar-fill');fill.style.width=(share*100).toFixed(1)+'%';track.appendChild(fill);row.appendChild(track);add(row,'small','client-version-last','最近 '+when(item.lastSeenAt));list.appendChild(row)});if(items.length>12)add(list,'div','client-version-more','其余 '+(items.length-12)+' 个版本档位已折叠');body.appendChild(list);panel.appendChild(body);return panel}
+      function renderClientVersionDistribution(data,desktopRuns=false){
+        const panel=make('section','panel client-version-panel');
+        const head=add(panel,'div','section-head');
+        const title=add(head,'div','');
+        add(title,'h2','',desktopRuns?'最近 7 天桌面运行版本':'最近 7 天客户端打开版本');
+        add(title,'div','hint',desktopRuns?'按账号去重，取最近一次桌面版 Studio 的 Agent 运行版本。':'按账号或匿名标识去重，取最近一次打开时的版本。');
+        if(data?.status!=='ok'){
+          add(panel,'div','client-version-empty','暂时无法读取客户端版本数据，请刷新重试。');
+          return panel;
+        }
+        if(!data.activeClients){
+          add(panel,'div','client-version-empty',desktopRuns?'最近 7 天没有符合统计口径的桌面运行。':'最近 7 天没有符合统计口径的打开记录。');
+          return panel;
+        }
+        const body=add(panel,'div','client-version-layout');
+        const summary=add(body,'div','client-version-summary');
+        add(summary,'span','',desktopRuns?'桌面运行账号':'活跃标识');
+        add(summary,'strong','',fmt(data.activeClients));
+        const coverage=add(summary,'div','client-version-coverage');
+        add(coverage,'span','','版本上报覆盖率');
+        add(coverage,'strong','',pct(data.coverageRate));
+        add(coverage,'small','',fmt(data.reportedClients)+' 已上报 · '+fmt(data.unknownClients)+' 未上报');
+
+        const list=add(body,'div','client-version-list');
+        data.items.slice(0,12).forEach(item=>{
+          const share=Math.max(0,Math.min(1,Number(item.share)||0));
+          const row=add(list,'div','client-version-row');
+          const meta=add(row,'div','client-version-meta');
+          add(meta,'strong','',item.version?'v'+item.version:'未上报');
+          add(meta,'span','',fmt(item.clients)+' · '+pct(share));
+          const track=add(row,'div','client-version-bar');
+          add(track,'span','client-version-bar-fill').style.width=(share*100).toFixed(1)+'%';
+          add(row,'small','client-version-last','最近 '+when(item.lastSeenAt));
+        });
+        if(data.items.length>12)add(list,'div','client-version-more','另有 '+(data.items.length-12)+' 个分组');
+        return panel;
+      }
       const renderOverviewWithoutVersionDistribution=renderOverview;
-      renderOverview=function(){renderOverviewWithoutVersionDistribution();const root=$('overviewContent');const data=state.overview&&state.overview.clientVersions?state.overview.clientVersions:{};const details=make('details','detail-sections overview-supporting-detail');const summary=make('summary','detail-summary');add(summary,'strong','','发布与客户端版本');add(summary,'span','',Number(data.activeClients||0)?(fmt(data.activeClients)+' 个活跃标识 · 上报覆盖 '+pct(data.coverageRate)):'最近 7 天暂无活跃样本');details.appendChild(summary);details.appendChild(renderClientVersionDistribution(state.overview));const diagnostic=root.querySelector('.detail-sections');if(diagnostic)root.insertBefore(details,diagnostic);else root.appendChild(details)};
+      renderOverview=function(){
+        const previous=$('overviewClientVersions');
+        const summaryFocused=previous?.querySelector('summary')===document.activeElement;
+        renderOverviewWithoutVersionDistribution();
+        const overview=state.overview;
+        if(!overview||overview.tenantScope)return;
+        const root=$('overviewContent');
+        const data=overview.clientVersions;
+        const desktop=overview.desktopRunVersions;
+        const counts=[];
+        if(data?.status==='ok')counts.push(fmt(data.activeClients)+' 个打开标识');
+        if(desktop?.status==='ok')counts.push(fmt(desktop.activeClients)+' 个桌面运行账号');
+        const description=counts.join(' · ')||'版本数据暂不可用';
+        const details=overviewDisclosure('overviewClientVersions','发布与客户端版本',description);
+        if(previous)details.open=previous.open;
+        details.appendChild(renderClientVersionDistribution(data));
+        details.appendChild(renderClientVersionDistribution(desktop,true));
+        root.insertBefore(details,root.querySelector('.detail-sections'));
+        if(summaryFocused)details.querySelector('summary')?.focus({preventScroll:true});
+      };
 `;

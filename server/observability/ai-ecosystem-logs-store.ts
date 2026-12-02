@@ -24,6 +24,8 @@ export type LogQueryOptions = {
   severityMin?: number;
   fromMs?: number;
   toMs?: number;
+  endExclusive?: boolean;
+  http5xx?: boolean;
   limit?: number;
 };
 
@@ -168,9 +170,7 @@ function rowToLog(row: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-export async function queryLogs(options: LogQueryOptions = {}): Promise<Record<string, unknown>[]> {
-  const p = await pool();
-  await ensureSchema(p);
+function logQueryConditions(options: LogQueryOptions) {
   const conditions: string[] = [];
   const params: unknown[] = [];
   if (options.owner) {
@@ -191,20 +191,55 @@ export async function queryLogs(options: LogQueryOptions = {}): Promise<Record<s
   }
   if (options.toMs !== undefined) {
     params.push(Math.trunc(options.toMs));
-    conditions.push(`timestamp_ms <= $${params.length}`);
+    conditions.push(`timestamp_ms ${options.endExclusive ? '<' : '<='} $${params.length}`);
   }
-  params.push(Math.max(1, Math.min(500, Math.floor(options.limit ?? 100))));
+  if (options.http5xx) {
+    conditions.push("service = 'rdstudio-access'");
+    conditions.push("body ~ '^studio[.]access method=[A-Z]+ category=[a-z]+ status=5[0-9]{2} bytes='");
+  }
   const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
+  return { where, params };
+}
+
+export async function queryLogs(options: LogQueryOptions = {}): Promise<Record<string, unknown>[]> {
+  const p = await pool();
+  await ensureSchema(p);
+  const { where, params } = logQueryConditions(options);
+  params.push(Math.max(1, Math.min(500, Math.floor(options.limit ?? 100))));
   const result = await p.query(
     `select id, owner, service, environment, severity_text, severity_number, body,
             attributes, trace_id, span_id, timestamp_ms, received_at
        from public.studio_observability_logs
        ${where}
-       order by timestamp_ms desc
+       order by timestamp_ms desc, id desc
        limit $${params.length}`,
     params,
   );
   return result.rows.map(rowToLog);
+}
+
+/** Count all matching errors before the log list's row limit. Buckets are
+ * anchored to the requested start so the clickable and queried bounds agree. */
+export async function queryLogErrorBuckets(options: LogQueryOptions & { fromMs: number; toMs: number }) {
+  const p = await pool();
+  await ensureSchema(p);
+  const { fromMs, toMs } = options;
+  const bucketMs = Math.max(60_000, Math.ceil((toMs - fromMs) / (24 * 60_000)) * 60_000);
+  const { where, params } = logQueryConditions({
+    ...options, severityMin: Math.max(17, options.severityMin ?? 17), endExclusive: true,
+  });
+  params.push(fromMs, bucketMs);
+  const { rows } = await p.query(
+    `select ((timestamp_ms - $${params.length - 1}::bigint) / $${params.length}::bigint) as bucket,
+            count(*) as count
+       from public.studio_observability_logs ${where}
+      group by 1`, params,
+  );
+  const counts = new Map(rows.map(row => [Number(row.bucket), Number(row.count)]));
+  return Array.from({ length: Math.ceil((toMs - fromMs) / bucketMs) }, (_, index) => {
+    const startMs = fromMs + index * bucketMs;
+    return { startMs, endMs: Math.min(toMs, startMs + bucketMs), count: counts.get(index) ?? 0 };
+  });
 }
 
 export async function logServicesForOwner(owner?: string): Promise<string[]> {

@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { __testables } from './observability-object-registry.js';
+import { __testables, listRegisteredObjects, listAlertRuleObjectBindings } from './observability-object-registry.js';
+import { configureOpsObservabilityPoolForTest } from './observability-store.js';
 
 const { computeEffectiveBindings, sanitizeRegistryLabels, OBJECT_ID_PATTERN } = __testables;
+
+test('注册表与绑定读取失败向上传递，不伪造空列表或缓存默认绑定', async () => {
+  let fail = true;
+  configureOpsObservabilityPoolForTest({ query: async sql => {
+    if (sql.trimStart().startsWith('select')) {
+      if (fail) throw new Error('fixture_database_read_failed');
+      return { rows: sql.includes('object_bindings') ? [{ rule_key: 'disk-space', object_id: 'host/custom' }] : [] };
+    }
+    return { rows: [] };
+  } });
+  __testables.resetRegistrySchemaForTest();
+  try {
+    await assert.rejects(listRegisteredObjects(), /fixture_database_read_failed/);
+    await assert.rejects(listAlertRuleObjectBindings(), /fixture_database_read_failed/);
+    fail = false;
+    assert.deepEqual(await listRegisteredObjects(), []);
+    assert.equal((await listAlertRuleObjectBindings()).bindings.find(row => row.ruleKey === 'disk-space')?.objectId, 'host/custom');
+  } finally { configureOpsObservabilityPoolForTest(null); __testables.resetRegistrySchemaForTest(); }
+});
 
 test('绑定：无自定义行时代码映射原样生效（host/self 保持原始语义，由调用方解析本机）', () => {
   const rows = computeEffectiveBindings(

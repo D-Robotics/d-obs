@@ -1,6 +1,8 @@
 # X5 / IMX415 原生原子能力
 
-2026-10-14：软件 v2 已实现，使用官方 X5 HBN 头文件编译检查并通过隔离 SDK、Python 状态驱动和真实 HTTP/MCP 协议测试。实机 IMX415 已通过板上官方 `libsrcampy` 获取新帧；该板 RDKOS 3.1.1 的旧 SDK 缺少本 adapter 使用的新版 CPROC、EE、2DNR/3DNR 接口，因此官方出图不能证明原生 v2 适配成功。原生 v2 的目标板链接、RAW、ISP 生效/恢复及画质仍未验收；不自动注册设备或上线服务。
+2026-10-29 当前范围：精确绑定的 X5／IMX415、RDKOS 3.5.0、multimedia 3.0.5／dev 3.0.4 已通过目标板构建、AE/AWB/CPROC 模式与控制回读、正式无注入 RAW、独立同 RAW ISP 回放、原始配置恢复及十次新 daemon 冷启动。资格依赖私有配置中的实际版本、哈希和保留回执，不自动注册其他设备，也不代表物理 CFA、帧率或标定画质通过。RAW 与 GPIO 的契约见文末。
+
+历史兼容性说明（2026-10-14）：原先 RDKOS 3.1.1 板端只能经官方 `libsrcampy` 出图，其旧 SDK 缺少此 adapter 使用的新版 CPROC、EE、2DNR/3DNR 接口。当时的失败不代表当前组合仍不可用，也不能从当前组合通过反推旧镜像已兼容。
 
 ## 代码与范围
 
@@ -18,13 +20,15 @@
 
 ABI v2 提供 17 个设备操作：`probe`、`pipeline_validate`、`bringup`、`capture_raw`、`process_raw`、`preview_start/stop/frame`、`capture_frame`、`controls_get/set`、`apply_tuning`、`restore_tuning`、`tuning_get/load/export`、`calibration_apply`。ABI v1 保留原 12 个操作；库缺失、ABI 不符或配置不支持时只公布 `probe/pipeline_validate`。目录中的实现不证明硬件已通过，控制和标定是否可执行还取决于实际 getter、模式、私有限值、绑定及原版恢复条件。
 
+原生带框预览在 ABI v2、随板官方 YOLO11n 文件哈希及运行依赖通过检查时默认可用。旧的固定 `bpuPreviewProfile` 仍可读取，设为 `false` 可关闭。普通预览采用 `camera` 模式，选择 `bpu-detection` 后才加载 BPU 模型和输出带框 JPEG。两种模式使用同一相机管线，带框预览沿用相机声明的 NV12 色彩矩阵和范围。接入平台的适配器可依据板端 `/capabilities` 回执声明支持的预览模式。
+
 原生模块表覆盖 **34 个 SDK 接口**：27 个具有 getter/setter 的属性模块，包括 AE/AWB、module control、CPROC、LSC、CCM、GC、2DNR/3DNR、WDR、DMSC、EE、DPCC、HDR、曝光表/ROI、AWB/LSC calibration、AFM/AF、直方图与 RGBIR；另外 7 个 sensor/line-rate/statistics 接口只读。只有运行时真实 getter 成功的模块才进入快照；一个公开 API 在某个 SDK/模组上不可用时保留错误或缺口，不生成成功占位。
 
 AE 曝光/模拟增益范围来自真实 `hbn_isp_get_exposure_attr` 的只读范围；没有真实范围就不开放对应数值。曝光按 SDK **float32 秒**量化，再转换为微秒，不能直接对微秒做 `Math.fround`；真实 line period 可留在传感器证据中，不能为不在该网格上的 getter 伪造 step。AWB 四通道增益没有公开 SDK 上下界；红/蓝数值编辑要求显式 `awbGainLimits.min/max/evidenceRef` 私有操作员策略，来源标为 operator-policy，不能称 SDK caps。CPROC 四项均为 float32，使用实际 getter 值和公开范围。
 
 SDK 2.0.0 文档说明 AE/HDR/AWB getter 的 mode 暂不可用。`modeReadbackEvidence` 分别以 `exposure`、`awb`、`hdr_exposure` 记录与实际 SDK 版本匹配的独立模式读回资格；缺证据时对应模式与 AE/WB 数值控制保持只读，私有限值策略不能绕过模式资格。setter 的 mode/readback 不符返回失败，不能用调用返回 0、请求回显或 fixture 替代模式资格证据。
 
-模块配置格式为 `x5-hbn-isp-v2`。原始 native bytes 仅从真实 SDK getter 或私有恢复存储生成，；客户端只能引用服务端生成的 128bit opaque snapshotId，服务端校验 0700 目录/0600 文件的归属和非符号链接，以及 snapshot/profile/layout；公共请求不能提交任意原生字节。客户端只使用实际 compiler-described numeric 字段。已有 SDK 规范范围不可放宽；没有公开范围的字段默认只读，必须有显式私有 `ispFieldPolicies` 才允许受限编辑。快照同时保存原始字节；配置比较清除真实 padding、getter-only 字段和 AUTO 当前算法输出，严格保留 mode。比较范围是 SDK 可读的所选模式配置，不把动态状态或不可读字段称为完整参数验收。
+模块配置格式为 `x5-hbn-isp-v2`。原始 native bytes 仅从真实 SDK getter 或私有恢复存储生成；客户端只能引用服务端生成的 128bit opaque snapshotId，服务端校验 0700 目录/0600 文件的归属和非符号链接，以及 snapshot/profile/layout；公共请求不能提交任意原生字节。客户端只使用实际 compiler-described numeric 字段。已有 SDK 规范范围不可放宽；没有公开范围的字段默认只读，必须有显式私有 `ispFieldPolicies` 才允许受限编辑。快照同时保存原始字节；配置比较清除真实 padding、getter-only 字段和 AUTO 当前算法输出，严格保留 mode。比较范围是 SDK 可读的所选模式配置，不把动态状态或不可读字段称为完整参数验收。
 
 CPU 标定任务先验证输入制品归属、字节哈希、RAW 布局和已记录的采集条件，再输出 `computed` 的 BLC/LSC/CCM/AWB 结果。条件记录并不证明光源、暗场或色卡真实合格。`calibration_apply` 必须由私有 `calibrationBindings` 指明同版本 SDK 的目标字段、通道/矩阵顺序、编码和单位；缺绑定返回 `calibration_sdk_binding_required`。公共模块走真实 setter→独立 getter；原始效果库现有 JSON 字段走私有匹配模板→`hbn_camera_switch_scence`→公开模块独立 getter。没有专用公开 BLC getter，BLC 等未公开 JSON 字段的全参数读回保持未验证，文件 SHA 只是声明输入的归档证据。
 
@@ -81,6 +85,27 @@ python3 tools/vision-x5-preflight.py
 python3 tools/vision-x5-camera.py --config /private/x5-camera.json
 ```
 
+普通 NV12 在每次成图之间可能积压旧帧，启动时的 `discardFrames` 不覆盖后续队列。
+已限定实机支持私有 `previewQueueDrainProfile`：kind 为
+`imx415-host2-nv12-six-buffer-discard-v1`，严格匹配 SDK、cameraMode、sensorConfig、csiPort，
+绑定 native/libvpf/IMX415 driver 三个 SHA-256，固定 `discardFrames:5` 及 evidenceRef。
+仅适用于有独立 NV12 时间戳证据的 host2四lane IMX415 六缓冲配置；实际二进制身份在加载前校验。
+每次普通 preview/capture 成图前由同一个 SDK owner 校验并丢弃5帧，保留控制值前后校验，
+回执的 `evidence.queueDrain` 含策略哈希和丢弃数。没有配置此资格时不自动推定其他SDK队列语义，
+也不改变 BPU 预览路径。它不声明端到端显示延迟、物理曝光时刻或画质通过。
+
+可选的 `receiverCompatibility` 是私有操作员启动策略，不是模型可写控制。仅接受
+`kind: imx415-host2-stop-check-v1`，绑定与配置一致的 `sdkVersion`、`cameraMode`、
+`sensorConfig`、`csiPort`，另含实际驱动 `driverSha256` 和非空 `evidenceRef`。
+当前限定4-lane、CSI2；启动前独立核对固定 SDK sensor 文件的 SHA，以及
+`nocheck=0/notimeout=0/wait_ms=3000`。需编译包含可选 ABI-2 扩展的原生库，缺扩展时
+拒绝启动，不降级到原接收路径。它不安装驱动、不选择晶振、不生成寄存器表，也不修改
+主系统驱动文件；私有驱动载入由已独占硬件的受控启动流程完成。
+
+接收策略和驱动哈希纳入快照布局身份，相同 ISP 字段不能让不同驱动配置复用快照。
+API中的30fps是声明值，必须另采连续新帧，以实际帧号与SDK/主机时间间隔分别验证。
+不同时间域不能直接相减计算延迟。详见插件“系统性ISP搜索”的已验证范围。
+
 4. 通过私有 SSH tunnel 或已有 HTTPS 代理接入板端 loopback 服务。平台注册 adapter 的 URL/token 仅放服务器私有配置，身份字段逐一匹配 daemon；`operations` 取自实际 `/capabilities`。缺库时不能把全部源码操作复制为就绪目录。配置、连接、读回控制或创建实验均不证明画质通过。
 5. 从 Studio 自然语言调用现有 typed MCP：创建并绑定实验 → probe → bringup → pipeline_validate 的新帧 → 导入该运行器 baseline → RAW/PNG 归档 → 受保护的完整原版快照 → CPU 标定任务及私有 SDK 绑定（如适用）→ 生成数值/模块候选 → 应用/独立 getter → 新帧对比 → 明确评价 → 恢复。任何写前有原始 baseline；实际写入仍遵循平台/Studio 现有权限。
 
@@ -110,6 +135,48 @@ npm run test:vision-workshop
 npm run typecheck
 ```
 
-另在提供真实 SDK include / VP_SENSOR_DIR 时运行 native Makefile 的 `syntax-check test`。C shim、状态型 fixture、实际 HTTP 子进程和 fixture 模型分别标记为软件测试；不将 fixture 注册到正常服务、不作为相机/画质成功证据。
+前五条测试随插件包发布且自包含（`__file__` 相对定位相邻工具源码），解压包根目录即可运行；`npm run` 两条仅在源码仓库执行。另在提供真实 SDK include / VP_SENSOR_DIR 时运行 native Makefile 的 `syntax-check test`。C shim、状态型 fixture、实际 HTTP 子进程和 fixture 模型分别标记为软件测试；不将 fixture 注册到正常服务、不作为相机/画质成功证据。
 
-剩余验收是匹配目标 SDK 的 ARM64 链接、各公开模块/私有 JSON binding 的板端资格、实际接线后的采集/回灌/恢复和标定画质验证。源码与协议通过不会自动注册 adapter、上线或标记原生 ISP 画质完成。
+其他 SDK／模组仍需匹配的 ARM64 构建及对应公开模块、私有 JSON binding 的实机资格。当前已列明的采集／回灌／恢复通过，不覆盖未暴露字段、独立厂商文件部署和标定画质。源码与协议通过不会自动注册 adapter、上线或标记原生 ISP 画质完成。
+
+## 会话配置与独立厂商参数文件
+
+`tuning_export` 默认归档 `x5-hbn-isp-v2` 会话配置和声明的原始效果库。快照引用、严格回读和恢复可以有效，但该归档不等于已经把本轮所有修改写回厂商 JSON；`independentlyDeployable=false` 必须保留。`vendor_export_binding_required` 表示当前私有配置缺少厂商字段映射，不表示原 RAW 或 ISP SDK 操作失败。
+
+需要独立参数文件时，先为实际 SDK 和模板核对 `effectLibraryExportBinding`：它绑定 `sdkVersion/sensorConfig/cameraMode/csiPort`、实际 descriptor layout、模板 SHA、原始规范化模块 SHA 和可追溯的字段映射证据。每条映射明确 module/field、现有 JSON pointer、编码与范围；数组还需形状和排列。不能凭模块名猜测厂商 JSON 路径或用复制原厂文件冒充本轮候选。发生未映射的配置变化时导出拒绝，而不是静默丢弃修改。
+
+生成文件之后，必须归档实际候选，关闭并重新创建 SDK 会话，使用候选制品 ID 执行实际 `tuning_load`，确认独立 getter、候选源模块哈希与新帧，再显式恢复原始配置。`vision_workshop_delivery` 分别显示文件生成、目标加载、新会话重载、原始恢复和画质验收；导出 ZIP 成功不会自动清除这些缺项。没有真实映射或新会话证据时，应按实际缺项交付诊断记录，不把会话快照称为可独立部署参数。
+
+## 经功能资格的 RAW 与 GPIO 时序兼容
+
+新的 RAW 功能资格与旧 VIN getter 准入分开。`rawCaptureProfile` 的
+`imx415-host2-raw10-functional-gbrg-v2` 绑定当前 IMX415 4-lane／host2 的驱动、内核、
+libvpf 和 native 字节，并引用实际 on/off/on 采集回执；逐帧检查真实时间戳、零帧号、
+完整 RAW10 和声明的 GBRG。该资格明确记录所需 VIN getter 不可用，不回显请求值冒充读回。
+
+`rawReplayProfile` 的 `imx415-host2-offline-isp-gbrg-v1` 另外绑定虚拟元数据驱动，
+使用匹配 SDK 的独立无绑定离线图，避开无效的 unbind。实际归档 RAW 依次完成冷初始化、
+处理参数迁移与独立回读、输出帧号/timeval 配对，以及源图恢复。要求手动 AE/AWB 和归档
+曝光／模拟增益设置一致，不通过回放改变已拍 RAW 的物理采集条件。CPROC 为配置接口，
+旧 color_process 保留为关联只读观测；旧范围快照不静默改写为新 hash。
+
+当前 SDK 的 GPIO 导出与 udev 权限异步更新可能导致非 root 服务上电失败 `-217`。
+私有 `gpioPermissionWait` 只允许 `imx415-host2-gpio351-3000ms-v1`，绑定 libcam 与
+配套权限等待组件 SHA。组件由 native Makefile 构建，固定放在 nativeLibrary 同目录；
+请求不能指定文件或 GPIO。daemon 在载入 SDK 前验证并重启自身一次，核对真实映射，
+只对已确认 GPIO 的 EACCES 重复真实打开，并跨 SDK 内部重复调用共享 3 秒等待预算。
+不改变权限、进程身份或 SDK 返回值，超时仍失败。完整说明见 native README。
+
+正常复开、确认写入后的 daemon 异常退出、冷上下文显式恢复、同 RAW 重复输出、真实模型
+候选及源码包重新构建须各自留证；软件 fixture 不能代替板端回执。上述资格不扩展到其它
+硬件、时钟、物理 CFA、未公开效果库字段或标定画质。当前没有测试卡时不出具 ΔE／MTF／
+SNR 合格结论。新增回归为 `vision-x5-feedback.test.py`、`vision-x5-gpio.test.py` 及 native
+的 feedback／gpio_permission_wait 测试，发行包须包含这些测试及其全部 C 源文件。
+
+## AI 的合格模式阶段与曝光行量化
+
+原生 AI 继续保存完整 `x5-hbn-isp-v2` 原始快照。适配器实际提供 `controls_set`、`tuning_get`，控制行可写且布尔值与原生模块 mode 一致时，可以单独提交 `autoExposure`、`autoWhiteBalance`、`autoColorProcessing` 模式开关；这不开放其他控制字段。模式阶段与数值 patches 互斥，每次实际切换计入调整预算。执行后用 `tuning_get` 建立当前模式的真实编辑锚点，确认目标模式、其余模块配置及其余模块规则不变，再读取该模块当前规则与新帧。`tuning_export` 只观察配置，不能替代模式切换后的编辑锚点刷新；最佳状态比较仍使用稳定 export。下一轮数值修改仍受这些实际规则约束；原始快照不因模式或规则刷新而改写。
+
+AE/WB 模式仍需要私有 `modeReadbackEvidence`，AWB 数值仍受单独的增益限值资格限制。缺少规则、apply 或稳定 export 时不通过平面控制降级。取消、失败及无可靠改善都沿用原始完整配置恢复、新帧和持久未确认写入保护。
+
+秒单位的原生曝光叶子 `/modules/exposure/manual_attr.exp_time` 可携带实际 SDK `nativeLinePeriodUs`，仅允许 float32、无普通 step 的已取得资格曝光规则。服务器先按真实行周期取整数行，再转 SDK float32 秒，保存量化后的候选并严格比较实际 getter；请求不能更改量化元数据。行周期不是从型号或帧率推算的物理曝光标定，也不扩展为已验证的帧率或色卡画质。

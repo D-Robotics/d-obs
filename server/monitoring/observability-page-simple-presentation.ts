@@ -40,7 +40,7 @@ export const OPS_OBSERVABILITY_SIMPLE_STYLE = `
   body.ops-simple .simple-module-more:not([open])>.simple-module-more-items{display:none}
   body.ops-simple .simple-module-more-items .module-switch-tab{text-align:left;justify-content:flex-start;width:100%}
   body.ops-simple :is(button,a,summary,input,select,textarea):focus-visible{outline:2px solid var(--green);outline-offset:3px}
-  @media(max-width:1100px){
+  @media(max-width:1120px){
     body.ops-simple .page-head{flex-direction:column;gap:14px;align-items:stretch}
     body.ops-simple .page-head-copy{flex:auto;min-width:0}
     body.ops-simple .page-head-actions{max-width:none;width:100%;flex:auto}
@@ -55,6 +55,141 @@ export const OPS_OBSERVABILITY_SIMPLE_STYLE = `
     body.ops-simple .module-switch-tab{font-size:11px;padding:7px 8px;min-width:0}
     body.ops-simple .simple-module-more>summary{padding:8px;font-size:11px}
     body.ops-simple .simple-inspection-options>div{right:0;max-width:calc(100vw - 40px)}
+  }
+  /* Use one quiet frame for the shell, keeping semantic color in the data. */
+  body.ops-simple{
+    --focus-canvas:#faf9f6;--focus-surface:#fffefa;--focus-subtle:#f2f0eb;
+    --focus-text:#242521;--focus-muted:#666861;--focus-line:#e4e1d9;--focus-line-strong:#cbc8bf;
+    --workbench-nav:#f5f3ee;
+  }
+  html[data-theme="dark"] body.ops-simple{
+    --focus-canvas:#1b1d1f;--focus-surface:#222426;--focus-subtle:#292c2e;
+    --focus-text:#eeece7;--focus-muted:#aaa9a1;--focus-line:#373a3a;--focus-line-strong:#535654;
+    --workbench-nav:#202223;
+  }
+  body.ops-observability.ops-simple > header{background:var(--panel)}
+  body.ops-observability .diting-brand-logo{
+    display:block;width:124px;max-width:100%;height:auto;object-fit:contain;
+  }
+  body.ops-observability header .diting-brand-logo{flex:none}
+  body.ops-observability .auth-gate-brand{flex-direction:column;gap:8px}
+  body.ops-observability .auth-gate-brand .diting-brand-logo{width:172px}
+  body.ops-observability .diting-brand-caption{font-size:12px;color:var(--muted)}
+  html[data-theme="dark"] body.ops-observability .diting-brand-logo{
+    background:#fffefa;border-radius:6px;padding:2px 5px;box-sizing:border-box;
+  }
+  @media(max-width:720px){
+    body.ops-observability header .diting-brand-logo{width:100px}
+    body.ops-observability header .brand-copy{display:none}
+  }
+  body.ops-observability.ops-simple header .brand-copy{font-weight:700}
+  body.ops-observability.ops-simple header .brand-copy small{font-size:11px}
+  body.ops-observability.ops-simple header .global-search-trigger{background:var(--panel2);border-radius:6px}
+  body.ops-observability.ops-simple .side-nav{background:var(--workbench-nav)}
+  body.ops-observability.ops-simple .nav-main .module-tab{font-size:13px;min-height:43px;border-radius:6px}
+  body.ops-observability.ops-simple .module-tab:is([data-view="gateway"],[data-view="collection/tasks"]):before{
+    content:attr(data-search-icon);font-size:16px;
+  }
+  body.ops-observability.ops-simple .module-tab.active{
+    color:var(--text);background:var(--panel2);box-shadow:inset 2px 0 0 var(--green);
+  }
+  body.ops-observability.ops-simple .module-tab.active:before{color:var(--green-strong)}
+  body.ops-observability.ops-simple .module-tab.active .tab-count{color:var(--muted)}
+  body.ops-observability.ops-simple .nav-secondary-label{margin-top:24px;color:var(--muted)}
+  body.ops-observability.ops-simple .page-head{
+    align-items:flex-end;padding-bottom:20px;margin-bottom:26px;border-bottom:1px solid var(--line);
+  }
+  body.ops-observability.ops-simple #pageTitle{
+    margin:0 0 5px;color:var(--text);font-size:clamp(30px,2.8vw,39px);font-weight:680;line-height:1.16;letter-spacing:-.035em;
+  }
+  body.ops-observability.ops-simple .page-head-controls :is(#refresh,.simple-inspection-options>summary),
+  body.ops-observability.ops-simple #workbenchGuideIntro button{
+    background:transparent;border-color:transparent;box-shadow:none;
+  }
+  body.ops-observability.ops-simple .page-head-controls :is(#refresh,.simple-inspection-options>summary):hover,
+  body.ops-observability.ops-simple #workbenchGuideIntro button:hover{background:var(--panel2);color:var(--text)}
+  body.ops-observability.ops-simple #workbenchGuideIntro button{min-height:36px;padding-inline:0;color:var(--muted)}
+  body.ops-observability.ops-simple #workbenchGuideIntro button:hover{color:var(--text)}
+  body.ops-observability.ops-simple .overview-active-incidents{
+    padding:24px 26px;background:var(--panel);border-color:var(--line);border-radius:8px;
+  }
+  body.ops-observability.ops-simple .overview-active-incidents .section-head{
+    align-items:baseline;padding-bottom:13px;margin:0;border-bottom:1px solid var(--line);
+  }
+  body.ops-observability.ops-simple .overview-active-incidents .section-head h2{font-size:19px;font-weight:650}
+  body.ops-observability.ops-simple .overview-incident-row .btn{
+    background:transparent;border-color:transparent;color:var(--muted);min-height:38px;
+  }
+  body.ops-observability.ops-simple .overview-incident-row .btn:hover{background:var(--panel2);color:var(--text)}
+  body.ops-observability.ops-simple .overview-incident-row.critical .btn{color:var(--text);font-weight:620}
+  body.ops-observability.ops-simple .overview-restraint-attention-metrics{
+    padding:5px 0;background:transparent;border:0;border-block:1px solid var(--line);border-radius:0;
+  }
+  body.ops-observability.ops-simple .overview-restraint-attention-metrics>.metric{padding:13px 18px}
+  body.ops-observability.ops-simple .overview-restraint-attention-metrics .value{
+    font-size:clamp(23px,3vw,33px);line-height:1.12;font-weight:640;font-variant-numeric:tabular-nums;letter-spacing:-.025em;
+  }
+
+  body.ops-observability.ops-simple .data-workspace-nav{gap:8px;margin-bottom:20px}
+  body.ops-observability.ops-simple .data-workspace-nav .data-workspace-stage{gap:clamp(8px,2.2vw,30px);padding-bottom:0}
+  body.ops-observability.ops-simple .data-workspace-nav .btn{
+    height:auto;min-height:44px;padding:8px 12px;font-size:13px;font-weight:520;
+    background:transparent;color:var(--muted);border:1px solid transparent;border-radius:5px;white-space:nowrap;
+  }
+  body.ops-observability.ops-simple .data-workspace-stage .btn{
+    padding-inline:4px;border:0;border-bottom:2px solid transparent;border-radius:0;
+  }
+  body.ops-observability.ops-simple .data-workspace-nav .btn:hover{color:var(--text);background:var(--panel2)}
+  body.ops-observability.ops-simple .data-workspace-nav .btn[aria-current="page"]{
+    color:var(--text);background:var(--panel2);border-color:transparent;font-weight:650;
+  }
+  body.ops-observability.ops-simple .data-workspace-stage .btn[aria-current="page"]{
+    color:var(--text);background:transparent;border-bottom-color:var(--green);
+  }
+  body.ops-observability.ops-simple .data-center-workspace{gap:14px}
+  body.ops-observability.ops-simple .data-center-workspace .dc-toolbar .actions>button{
+    padding-inline:8px;background:transparent;border-color:transparent;color:var(--muted);
+  }
+  body.ops-observability.ops-simple .data-center-workspace .dc-toolbar .actions>button:hover{background:var(--panel2);color:var(--text)}
+  body.ops-observability.ops-simple #dc-workspace .panel,
+  body.ops-observability.ops-simple #collectionWorkspace .cw-panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:none;
+  }
+  body.ops-observability.ops-simple #dc-workspace .panel-head{justify-content:flex-start;align-items:center;gap:8px}
+  body.ops-observability.ops-simple #dc-workspace .panel-head>div:first-child{
+    flex:1 1 320px;min-width:0;padding-right:12px;
+  }
+  body.ops-observability.ops-simple :is(#dc-workspace,#collectionWorkspace) h2{
+    font-size:18px;letter-spacing:-.015em;line-height:1.35;
+  }
+  body.ops-observability.ops-simple #dc-workspace .list{gap:0;border-top:1px solid var(--line)}
+  body.ops-observability.ops-simple #dc-workspace .list>.row{
+    padding:15px 0;background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;
+  }
+  body.ops-observability.ops-simple #dc-workspace .list>.row:last-child{border-bottom:0}
+  body.ops-observability.ops-simple #dc-workspace .row-title{font-size:14px;color:var(--text)}
+  body.ops-observability.ops-simple #dc-workspace .row-meta{font-size:12px}
+  body.ops-observability.ops-simple #dc-accessNotice:not(.bad),
+  body.ops-observability.ops-simple #dc-workspace .panel > .notice:not(.bad):not(.ok){
+    border:0;border-left:2px solid var(--line2);border-radius:0;background:var(--panel2);color:var(--text);
+  }
+  @media(max-width:1120px){
+    body.ops-observability.ops-simple .page-head{align-items:stretch;gap:13px}
+  }
+  @media(max-width:720px){
+    body.ops-observability.ops-simple .side-nav{background:var(--panel)}
+    body.ops-observability.ops-simple .nav-primary .module-tab.active{box-shadow:inset 0 2px 0 var(--green)}
+    body.ops-observability.ops-simple .page-head{gap:8px;padding-bottom:12px;margin-bottom:17px}
+    body.ops-observability.ops-simple #pageTitle{font-size:29px}
+    body.ops-observability.ops-simple:has(.data-workspace-nav:not([hidden])) .page-head{
+      flex-direction:row;align-items:center;justify-content:space-between;margin-bottom:9px;
+    }
+    body.ops-observability.ops-simple:has(.data-workspace-nav:not([hidden])) .page-head-actions{width:auto;flex:0 0 auto}
+    body.ops-observability.ops-simple .data-workspace-nav{margin-bottom:13px}
+    body.ops-observability.ops-simple .overview-active-incidents{padding:16px}
+    body.ops-observability.ops-simple .data-workspace-nav .btn{padding-inline:9px}
+    body.ops-observability.ops-simple .data-workspace-stage .btn{padding-inline:4px}
+    body.ops-observability.ops-simple #dc-workspace .panel-head>div:first-child{flex-basis:100%;margin-bottom:3px}
   }
 `;
 
@@ -119,7 +254,7 @@ export const OPS_OBSERVABILITY_SIMPLE_PRESENTATION_SCRIPT = `
           else{more=make('details','simple-module-more');more.id='simpleMore-'+name;add(more,'summary','','更多');bar.appendChild(more);}
           if(!items){items=add(more,'div','simple-module-more-items')}else items.classList.add('simple-module-more-items');
           const group={section,bar,tabs,more,items,primary,signature:undefined};simpleTabGroups.push(group);
-          bar.addEventListener('keydown',event=>{
+          if(bar.dataset.restraintBound!=='true')bar.addEventListener('keydown',event=>{
             const tab=event.target.closest('[data-module-tab]');
             if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
             const visible=Array.from(bar.querySelectorAll('[data-module-tab]')).filter(simpleVisibleTab);

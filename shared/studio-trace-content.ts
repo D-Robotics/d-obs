@@ -28,6 +28,18 @@ const CONTENT_QUERY_ALIAS = `${CONTENT_KEY_PREFIX}q`;
 // JSON fragments, fenced output and truncated logs may not be parseable objects.
 const QUOTED_CREDENTIAL_ASSIGNMENT =
   /(["'])([\w.-]*(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;}\]]+)/gi;
+const FILE_ERROR_PATH =
+  /(\b(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|ELOOP|ENAMETOOLONG|EROFS|EEXIST)\b[^\r\n]{0,160}?,\s+(?:open|stat|lstat|access|scandir|opendir|readlink|realpath|read|write|mkdir|unlink|rmdir)\s+)(['"])[^\r\n]*?\2(?=$|\r?\n|[ \t]*[,;.)}\]，。；）])/gimu;
+const LOCAL_PATH_ROOT = String.raw`\/(?:private\/(?:var|tmp|etc)|home|Users|var|tmp|etc|opt|root|mnt|Volumes|run|srv|workspaces?)\/`;
+const QUOTED_LOCAL_PATH = new RegExp(String.raw`(["'\x60])(?:file:\/\/)?${LOCAL_PATH_ROOT}[^\r\n]*?\1`, 'gu');
+const LOCAL_PATH_IN_TEXT = new RegExp(String.raw`(?<![A-Za-z0-9_./])(?:file:\/\/)?${LOCAL_PATH_ROOT}[^\s"'\x60<>,;)\]}，。；：！？、（）「」【】]+`, 'gu');
+
+function redactToolOutputPaths(value: string): string {
+  return value
+    .replace(FILE_ERROR_PATH, (_match, prefix: string, quote: string) => `${prefix}${quote}${REDACTED}${quote}`)
+    .replace(QUOTED_LOCAL_PATH, (_match, quote: string) => `${quote}${REDACTED}${quote}`)
+    .replace(LOCAL_PATH_IN_TEXT, REDACTED);
+}
 
 function redactQuotedCredentials(value: string): { text: string; redacted: boolean } {
   let redacted = false;
@@ -65,7 +77,12 @@ function mappedContentKey(key: PropertyKey, restore: boolean): PropertyKey {
 }
 
 /** Only native body query keys bypass key-wide masking; values keep every redactor rule. */
-function contentQueryView(value: unknown, views = new WeakMap<object, object>()): unknown {
+function contentQueryView(
+  value: unknown,
+  sanitizeText: ((text: string) => string) | undefined,
+  views = new WeakMap<object, object>(),
+): unknown {
+  if (typeof value === 'string') return sanitizeText ? sanitizeText(value) : value;
   if (!value || typeof value !== 'object') return value;
   const previous = views.get(value);
   if (previous) return previous;
@@ -77,7 +94,7 @@ function contentQueryView(value: unknown, views = new WeakMap<object, object>())
       const descriptor = Reflect.getOwnPropertyDescriptor(value, mappedContentKey(key, true));
       return descriptor ? { configurable: true, enumerable: descriptor.enumerable } : undefined;
     },
-    get: (_target, key) => contentQueryView(Reflect.get(value, mappedContentKey(key, true)), views),
+    get: (_target, key) => contentQueryView(Reflect.get(value, mappedContentKey(key, true)), sanitizeText, views),
   });
   views.set(value, view);
   return view;
@@ -118,9 +135,15 @@ export function createStudioTraceContentEntry(
 ): StudioTraceContent | undefined {
   const payload = parseTraceContentPayload(value);
   const textPayload = typeof payload === 'string' ? redactQuotedCredentials(payload) : undefined;
+  let embeddedRedacted = textPayload?.redacted ?? false;
+  const sanitizePaths = kind === 'tool_output' ? (text: string) => {
+    const safe = redactToolOutputPaths(text);
+    embeddedRedacted ||= safe !== text;
+    return safe;
+  } : undefined;
   let payloadView: unknown;
   try {
-    payloadView = contentQueryView(textPayload?.text ?? payload);
+    payloadView = contentQueryView(textPayload?.text ?? payload, sanitizePaths);
   } catch {
     return undefined;
   }
@@ -130,7 +153,6 @@ export function createStudioTraceContentEntry(
   });
   if (!redaction.ok) return undefined;
   const redactedValue = restoreContentKeys(redaction.value);
-  let embeddedRedacted = textPayload?.redacted ?? false;
   const redactText = (text: string): string => {
     const result = redactQuotedCredentials(text);
     embeddedRedacted ||= result.redacted;

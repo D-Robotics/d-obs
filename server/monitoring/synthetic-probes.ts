@@ -5,8 +5,7 @@
  * 所以由 worker 按 synthetic.intervalMinutes 调度，而不是每分钟执行。
  */
 import type { AlertConfig, AlertRuleKey } from './alert-config.js';
-import { runSyntheticDshProbe } from './dsh-synthetic-probe-client.js';
-import { syntheticProbeSigningConfigured } from './synthetic-probe-auth.js';
+import { buildSyntheticProbeRequestHeaders, syntheticProbeSigningConfigured } from './synthetic-probe-auth.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 
 export interface SyntheticProbeResult {
@@ -119,7 +118,53 @@ async function loginCanary(config: AlertConfig): Promise<{
   }
 }
 
-async function runAgentDshProbe(input: {
+export async function checkMossProbeResponse(response: Response, expectedTool: string | null): Promise<void> {
+  if (!response.ok) throw Error(`HTTP ${response.status}`);
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw Error('invalid_probe_stream');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const started = new Set<string>();
+  let succeeded = false, complete = false, buffered = '', output = '', bytes = 0;
+  function frame(raw: string) {
+    const lines = raw.split(/\r?\n/);
+    const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim();
+    if (!event || !['error', 'run_complete', 'text', 'tool_start', 'tool_result'].includes(event)) return;
+    const data = JSON.parse(lines.filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')) as Record<string, unknown>;
+    if (event === 'error') throw Error(sanitizeOpsSummary(data.code ?? data.error_kind, 80) || 'agent_error');
+    if (event === 'run_complete') {
+      if (data.completed !== 'complete' || data.cancelled === true) throw Error('run_incomplete');
+      complete = true;
+    }
+    if (event === 'text' && data.studioUpdateNotice !== true && typeof data.delta === 'string') {
+      output = (output + data.delta).slice(0, 4096);
+    }
+    if (event === 'tool_start' || event === 'tool_result') {
+      if (!expectedTool || data.toolName !== expectedTool || typeof data.toolCallId !== 'string') throw Error('unexpected_probe_tool');
+      if (event === 'tool_start') started.add(data.toolCallId);
+      else if (started.has(data.toolCallId) && data.isError === false && !data.aborted) succeeded = true;
+    }
+  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 1_000_000) throw Error('probe_stream_limit');
+      buffered += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffered))) {
+        frame(buffered.slice(0, boundary.index));
+        buffered = buffered.slice(boundary.index + boundary[0].length);
+      }
+    }
+    if (!complete || (expectedTool ? !succeeded : output.trim() !== 'RDK_PROBE_OK'))
+      throw Error('probe_completion_evidence_missing');
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+async function runAgentSseProbe(input: {
   config: AlertConfig;
   sessionId: string;
   key: 'synthetic-ai-chat' | 'synthetic-tool-call';
@@ -140,22 +185,26 @@ async function runAgentDshProbe(input: {
   const startedAt = Date.now();
   const timeoutMs = probeTimeoutMs(input.config, input.key);
   try {
-    const outcome = await runSyntheticDshProbe({
-      baseUrl: internalBaseUrl(),
-      ssoSessionId: input.sessionId,
-      sessionIdPrefix: `${input.config.synthetic.sessionIdPrefix}-${input.key}`,
-      message: input.message,
-      expectedTool: input.expectedTool,
-      ...(input.expectedTool ? {} : { expectedAssistantMarker: 'RDK_PROBE_OK' }),
-      timeoutMs,
+    const sessionId = `${input.config.synthetic.sessionIdPrefix}-${input.key}-${startedAt}`;
+    const response = await fetch(`${internalBaseUrl()}/api/agent/chat`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', accept: 'text/event-stream', 'x-rdk-sso-session': input.sessionId,
+        'user-agent': 'rdstudio-synthetic-probe/1', ...buildSyntheticProbeRequestHeaders({ sessionId, message: input.message }),
+      },
+      body: JSON.stringify({ sessionId, message: input.message, agentProvider: 'moss', chatScope: 'global',
+        executionMode: 'plan', workflowMode: 'plan', uiLocale: 'zh' }),
+      signal: AbortSignal.timeout(timeoutMs), redirect: 'error',
     });
+    await checkMossProbeResponse(response, input.expectedTool);
+    const elapsedMs = Date.now() - startedAt;
     return {
       key: input.key,
       ok: true,
-      elapsedMs: outcome.elapsedMs,
+      elapsedMs,
       summary: input.expectedTool
-        ? `官方 DSH 对话完成且 ${input.expectedTool} 工具调用成功，${outcome.elapsedMs}ms`
-        : `官方 DSH 对话完成，${outcome.elapsedMs}ms`,
+        ? `Studio 对话完成且 ${input.expectedTool} 工具调用成功，${elapsedMs}ms`
+        : `Studio 对话返回验收标记，${elapsedMs}ms`,
     };
   } catch (error) {
     return {
@@ -216,36 +265,27 @@ export async function runSyntheticProbeCycle(config: AlertConfig): Promise<Synth
   // 于是 probe 永远在同一个超限错误上打转——一次偶发失败被自己锁成了永久故障。
   // 用 try/finally 保证无论成败都登出，偶发失败不会自我固化。
   try {
+    const probes: Promise<SyntheticProbeResult>[] = [];
+    if (config.rules['synthetic-ai-chat'].enabled) {
+      probes.push(runAgentSseProbe({
+        config,
+        sessionId: login.sessionId,
+        key: 'synthetic-ai-chat',
+        message: '这是 d-obs 系统拨测。请不要调用工具，只回复固定字符串 RDK_PROBE_OK。',
+        expectedTool: null,
+      }));
+    }
     if (config.rules['synthetic-tool-call'].enabled) {
-      const transaction = await runAgentDshProbe({
+      probes.push(runAgentSseProbe({
         config,
         sessionId: login.sessionId,
         key: 'synthetic-tool-call',
         message:
           '这是 d-obs 系统拨测。你必须调用只读 device_list_all 工具查看当前设备列表，然后简短结束；不要调用其他工具。',
         expectedTool: 'device_list_all',
-      });
-      if (config.rules['synthetic-ai-chat'].enabled) {
-        results.push({
-          ...transaction,
-          key: 'synthetic-ai-chat',
-          summary: transaction.ok
-            ? `AI 对话完成并进入工具执行链，${transaction.elapsedMs}ms`
-            : `AI/工具单事务拨测失败：${transaction.summary}`,
-        });
-      }
-      results.push(transaction);
-    } else if (config.rules['synthetic-ai-chat'].enabled) {
-      results.push(
-        await runAgentDshProbe({
-          config,
-          sessionId: login.sessionId,
-          key: 'synthetic-ai-chat',
-          message: '这是 d-obs 系统拨测。请不要调用工具，只回复固定字符串 RDK_PROBE_OK。',
-          expectedTool: null,
-        }),
-      );
+      }));
     }
+    results.push(...await Promise.all(probes));
   } finally {
     await logoutCanary(login.sessionId).catch(() => undefined);
   }

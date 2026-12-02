@@ -150,7 +150,7 @@ export function renderStatusPageHtml(data: StatusPageData): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>服务状态 · d-obs</title>
+<title>地听 · 服务状态</title>
 <style>
 :root{--bg:#f6f7f8;--panel:#fff;--line:#e4e6e8;--text:#1a1d1f;--muted:#6f7478;--green:#0a8a6e;--orange:#c97a10;--red:#d9363e}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
@@ -175,7 +175,7 @@ a{color:inherit}
 <body>
 <div class="wrap">
 <h1>服务状态</h1>
-<div class="sub">d-obs · 每分钟自动巡检 · 本页为公开只读视图（不含配置与用户数据）</div>
+<div class="sub">地听 · 每分钟自动巡检 · 本页为公开只读视图（不含配置与用户数据）</div>
 <div class="card">
   <div class="row"><span class="dot ${data.worker.alive ? 'ok' : 'down'}"></span><span class="label">${data.worker.alive ? '巡检系统正常' : '巡检心跳超时'}</span></div>
   <div class="note">${data.worker.lastCheckedAt ? '最近评估：' + new Date(data.worker.lastCheckedAt).toLocaleString('zh-CN') : '尚无巡检记录'}${data.worker.workerVersion ? ' · Worker v' + escapeHtml(data.worker.workerVersion) : ''}</div>

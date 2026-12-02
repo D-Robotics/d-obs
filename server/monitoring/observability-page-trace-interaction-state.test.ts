@@ -110,6 +110,7 @@ test('overview polling preserves the same detail DOM, open tools, text scroll an
 
 test('background detail refresh keeps reading content, then restores keyed disclosure and focus on new spans', async () => {
   const h = harness(); h.hooks.render(); h.hooks.open(run()); await h.settle();
+  const listRow = h.nodes('.trace-row')[0];
   const tool = h.nodes('details[data-trace-disclosure-key]').find((node) => node.dataset.traceDisclosureKey.endsWith('tool_input') && node.dataset.traceDisclosureKey.includes('conversation:entry'));
   tool.open = true; tool.children[0].focus(); const key = tool.dataset.traceDisclosureKey;
   const root = h.byId('nativeTraceDetail'); root.scrollTop = 240;
@@ -118,6 +119,7 @@ test('background detail refresh keeps reading content, then restores keyed discl
   response.resolve(api({ ok: true, detail: detail('run-a', 'updated fixture reply') })); await loading; await h.settle();
   const updated = h.nodes('details[data-trace-disclosure-key]').find((node) => node.dataset.traceDisclosureKey === key);
   assert.equal(updated === tool, false); assert.equal(updated.open, true); assert.equal(h.document.activeElement === updated.children[0], true); assert.equal(root.scrollTop, 240); assert.equal(root.getAttribute('aria-busy'), 'false'); assert.match(h.text(), /updated fixture reply/);
+  assert.equal(h.nodes('.trace-row')[0], listRow, 'detail-only refresh keeps the background list mounted');
   assert.equal(h.nodes('[data-trace-focus-key]').find((node) => node.dataset.traceFocusKey === 'detail:refresh').getAttribute('aria-disabled'), 'false');
 });
 
@@ -150,7 +152,7 @@ test('tenant context changes clear cached detail even before an old response fin
 test('Escape returns keyboard focus to the active run row and the active session opener', async () => {
   const h = harness(); h.hooks.render(); const row = h.nodes('.trace-row')[0]; row.focus(); h.dispatch(row, 'keydown', { key: 'Enter' }); await h.settle(); h.escape(); await h.settle();
   assert.equal(h.document.activeElement.dataset.runRef, 'run-a'); assert.equal(h.state.traceDetailLocator, null);
-  h.state.viewChild = 'session'; h.hooks.modules(); await h.hooks.sessions(true); await h.settle(); const card = h.nodes('details[data-trace-list-disclosure-key]')[0]; card.open = true; h.dispatch(card, 'toggle');
+  h.state.viewChild = 'session'; h.hooks.modules(); await h.hooks.sessions(true); await h.settle(); const card = h.nodes('details[data-session-ref]')[0]; card.open = true; h.dispatch(card, 'toggle');
   const opener = h.nodes('[data-trace-return-run]')[0]; opener.focus(); h.dispatch(opener, 'click'); await h.settle(); h.escape(); await h.settle();
   assert.equal(h.document.activeElement.dataset.traceReturnRun, 'run-a'); assert.equal(h.document.activeElement.dataset.traceFocusKey, 'session-list:run:run-a');
 });
@@ -183,6 +185,28 @@ test('list row and search caret remain focused across polling without stealing a
   h.hooks.open(run()); await h.settle(); const pending = deferred<any>(); h.setDetail(async () => pending.promise); h.hooks.retry(); const newSearch = h.nodes('[data-trace-focus-key]').find((node) => node.dataset.traceFocusKey === 'run-list:search'); newSearch.focus(); pending.resolve(api({ ok: true, detail: detail() })); await h.settle(); assert.equal(h.document.activeElement.dataset.traceFocusKey, 'run-list:search');
 });
 
+test('trace list keeps optional sample statistics and marks old failure and missing telemetry accurately', async () => {
+  const h = harness();
+  h.state.overview.runTraces = [run(), { ...run('unlinked'), locator: null, elapsedMs: undefined }, { ...run('old-timeout'), outcome: 'timeout', promptTokens: 10 }];
+  h.hooks.render(); await h.settle();
+  const diagnostics = () => h.nodes('.trace-list-diagnostics')[0];
+  assert.equal(diagnostics().open, false);
+  assert.match(h.text(), /该记录暂未签发安全定位信息/);
+  const unknown = h.nodes('.trace-row').find(row => row.dataset.runRef === 'unlinked');
+  assert.equal(unknown.getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(unknown.querySelectorAll('strong').map((node: any) => node.textContent).slice(1, 3), ['—', '—']);
+  diagnostics().open = true;
+  diagnostics().children[0].focus();
+  h.hooks.render(); await h.settle();
+  assert.equal(diagnostics().open, true);
+  assert.equal(h.document.activeElement, diagnostics().children[0]);
+  const filter = h.nodes('[data-trace-focus-key]').find(node => node.dataset.traceFocusKey === 'run-list:filter:error');
+  h.dispatch(filter, 'click'); await h.settle();
+  assert.deepEqual(h.nodes('.trace-row').map(row => row.dataset.runRef), ['old-timeout']);
+  assert.match(h.nodes('.trace-row')[0].getAttribute('aria-label'), /超时/);
+  assert.equal(diagnostics().open, true);
+});
+
 test('bound context and captured conversation each appear once before the collapsed waterfall and evidence', async () => {
   const h = harness(); h.hooks.render(); h.hooks.open(run()); await h.settle(); const root = h.byId('nativeTraceDetail');
   assert.equal(root.querySelectorAll('.trace-conversation').length, 2);
@@ -192,6 +216,67 @@ test('bound context and captured conversation each appear once before the collap
   assert.equal(main.children.findIndex((node: any) => node.className === 'trace-conversation') < main.children.findIndex((node: any) => node.className.includes('trace-waterfall-section')), true);
   for (const key of ['detail:waterfalls', 'detail:evidence', 'detail:context']) assert.equal(h.nodes('details[data-trace-disclosure-key]').find((node) => node.dataset.traceDisclosureKey === key).open, false);
   assert.match(h.text(), /运维 暂不可用/); assert.match(h.text(), /当前权限未开放外部高级追踪/);
+});
+
+test('reported abnormal steps lead to their exact trace rows and keep the filter on a scoped refresh', async () => {
+  const h = harness();
+  const fixture = () => {
+    const snapshot = detail();
+    snapshot.run.outcome = 'error';
+    const group = snapshot.traces[0];
+    const base = group.spans[0];
+    const first = { ...group, spans: [
+      { ...base, name: 'session root', status: 'error', outcome: 'error' },
+      { ...base, spanRef: 'elapsed', name: 'gateway timeout', outcome: 'timeout', parentSpanRef: base.spanRef, startOffsetMs: 1 },
+      { ...base, spanRef: 'denied', name: 'access rejected', outcome: 'denied', parentSpanRef: base.spanRef, startOffsetMs: 2 },
+    ] };
+    const second = { ...group, traceRef: 'trace-b', spans: [
+      { ...base, name: 'tool exec', status: 'error', outcome: 'error' },
+      { ...base, spanRef: 'normal', name: 'prepare', outcome: 'ok', startOffsetMs: 3 },
+    ] };
+    return { ...snapshot, traces: [first, second], coverage: { ...snapshot.coverage, spanCount: 5, traceCount: 2 }, unboundCandidates: { spans: [{ spanRef: 'soft-only', name: 'soft clue', outcome: 'error' }] } };
+  };
+  h.setDetail(async () => api({ ok: true, detail: fixture() }));
+  h.hooks.render(); h.hooks.open(run()); await h.settle();
+  const nav = h.nodes('.trace-issue-jump');
+  const waterfall = () => h.nodes('.trace-waterfall-section')[0];
+  const filter = () => h.nodes('[data-trace-focus-key]').find(node => node.dataset.traceFocusKey === 'detail:waterfall-filter');
+  const selected = () => h.nodes('[aria-current]').filter(node => node.getAttribute('aria-current') === 'true');
+  assert.deepEqual(nav.map(node => node.children[0].textContent), ['gateway timeout', 'tool exec', 'session root']);
+  assert.equal(waterfall().open, false);
+  h.dispatch(nav[1], 'click');
+  assert.equal(waterfall().open, true);
+  assert.equal(selected().length, 1);
+  assert.equal(selected()[0].dataset.traceFocusKey, 'detail:span:["trace-b","span-a"]');
+  assert.equal(h.document.activeElement, selected()[0]);
+  h.dispatch(h.nodes('.trace-issues-all')[0], 'click');
+  assert.equal(filter().getAttribute('aria-pressed'), 'true');
+  assert.equal(h.nodes('.trace-waterfall-count')[0].textContent, '4 / 5 个 span');
+  assert.equal(h.nodes('.trace-candidates')[0].hidden, true);
+  assert.equal(h.nodes('.trace-span-row').filter(node => node.hidden).length, 1);
+  assert.equal(h.document.activeElement, filter());
+  h.hooks.retry(); await h.settle();
+  assert.equal(filter().getAttribute('aria-pressed'), 'true');
+  assert.equal(h.document.activeElement, filter());
+  assert.equal(waterfall().open, true);
+  assert.equal(selected()[0].dataset.traceFocusKey, 'detail:span:["trace-b","span-a"]');
+  h.dispatch(filter(), 'click');
+  assert.equal(h.nodes('.trace-candidates')[0].hidden, false);
+  assert.equal(h.nodes('.trace-span-row').filter(node => node.hidden).length, 0);
+  h.setDetail(async () => api({ ok: true, detail: detail('run-b') }));
+  h.hooks.open(run('run-b')); await h.settle();
+  assert.equal(selected().length, 0);
+  assert.equal(waterfall().open, false);
+});
+
+test('failed Run with only unbound fragments displays the coverage gap without an actionable anomaly', async () => {
+  const h = harness(); const snapshot = detail(); snapshot.run.outcome = 'error';
+  h.setDetail(async () => api({ ok: true, detail: { ...snapshot, traces: [], coverage: { state: 'summary_only', spanCount: 0, traceCount: 0 }, unboundCandidates: { spans: [{ spanRef: 'soft-only', name: 'unbound failure', outcome: 'error' }] } } }));
+  h.hooks.render(); h.hooks.open(run()); await h.settle();
+  assert.match(h.text(), /暂无可定位的异常步骤/);
+  assert.match(h.text(), /1 条未绑定片段仅作线索/);
+  assert.equal(h.nodes('.trace-issue-jump').length, 0);
+  assert.equal(h.nodes('.trace-waterfall-toolbar').length, 0);
 });
 
 test('background session updates expose busy state without repeating polite announcements', async () => {

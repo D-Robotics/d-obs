@@ -1,5 +1,6 @@
 import type { StudioDeploymentEnvironment } from '../../shared/studio-observability.js';
 import type { OpsEventToolInvocation } from './observability-event-tool-invocation.js';
+import type { OpsEventSsoTrace } from './sso-observability.js';
 
 export interface OpsEventContextSummary {
   user: { displayName: string | null; ref: string } | null;
@@ -9,6 +10,8 @@ export interface OpsEventContextSummary {
   device: { model: string | null; ref: string | null } | null;
   runRef: string | null;
   sessionRef: string | null;
+  traceId?: string | null;
+  spanId?: string | null;
   detailsAvailable: boolean;
 }
 
@@ -27,6 +30,8 @@ export interface OpsEventDetail {
   context: OpsEventContextSummary;
   /** Execution fact of the same tool call for agent-tool/tool_call error events. */
   toolInvocation?: OpsEventToolInvocation | null;
+  /** Correlated distributed trace spans for SSO auth/client-diagnostic events. */
+  ssoTrace?: OpsEventSsoTrace | null;
   run: {
     ref: string;
     outcome: string;

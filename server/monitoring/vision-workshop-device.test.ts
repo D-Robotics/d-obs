@@ -1,9 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configuredVisionDevices, VisionDeviceRegistry, VISION_DEVICE_CONTRACT, type VisionDeviceProfile } from './vision-workshop-device.js';
+import { configuredVisionDevices, VisionDeviceRegistry, VisionDeviceExecutionError, VISION_DEVICE_CONTRACT, validateVisionCameraControls, validateVisionControlValues, type VisionDeviceProfile } from './vision-workshop-device.js';
 
 const profile: VisionDeviceProfile = { id: 'x5-imx415', label: 'X5 Sony IMX415', board: 'RDK X5', sensorModel: 'IMX415', sdkVersion: 'sdk-test', operations: ['probe', 'capture_raw', 'apply_tuning'] };
 const context = { experimentId: 'experiment', board: 'RDK X5' as const, sensorModel: 'IMX415', sdkVersion: 'sdk-test' };
+test('only an explicit calibration mapping prewrite receipt changes uncertainty into not_attempted',async()=>{
+  const p={...profile,operations:['calibration_apply','apply_tuning'] as const};
+  for(const phase of ['calibration_mapping','after_write',undefined]){
+    const registry=configuredVisionDevices({RDK_VISION_DEVICE_ADAPTERS:JSON.stringify([{...p,url:'http://127.0.0.1:49381',token:'fixture-private-calibration-token'}])},(async()=>new Response(JSON.stringify({ok:false,error:'calibration_input_profile_mismatch',writeOutcome:'not_attempted',...(phase?{phase}:{})}),{status:422})) as typeof fetch);
+    await assert.rejects(registry.execute(p.id,'calibration_apply',context,{}),error=>{
+      assert.ok(error instanceof VisionDeviceExecutionError);assert.equal(error.receipt.outcome,phase==='calibration_mapping'?'not_attempted':'unconfirmed');
+      assert.equal(error.code,phase==='calibration_mapping'?'vision_calibration_input_profile_mismatch':'vision_device_execution_failed');return true;
+    });
+    if(phase==='calibration_mapping')await assert.rejects(registry.execute(p.id,'apply_tuning',context,{}),error=>{
+      assert.ok(error instanceof VisionDeviceExecutionError);assert.equal(error.receipt.outcome,'unconfirmed');return true;
+    });
+  }
+});
+test('cold controls preflight reports bringup required without attempting or claiming a write', async () => {
+  const calls: string[] = [];
+  let cold = true;
+  const camera: VisionDeviceProfile = { ...profile, id: 'cold-controls-fixture', operations: ['controls_get','controls_set'] };
+  const registry = new VisionDeviceRegistry([{ profile: camera, execute: async operation => {
+    calls.push(operation);
+    if (cold) throw new VisionDeviceExecutionError('vision_device_execution_failed','Device request failed',502,
+      { operation, adapterCode:'camera_bringup_required', outcome:'unconfirmed', jobId:'read-job' });
+    return { controls:{brightness:{value:1,min:0,max:10,writable:true}} };
+  } }]);
+  await assert.rejects(registry.execute(camera.id,'controls_set',context,{values:{brightness:1}}), error => {
+    assert.ok(error instanceof VisionDeviceExecutionError);
+    assert.equal(error.code,'vision_camera_bringup_required'); assert.equal(error.status,409);
+    assert.equal(error.receipt.outcome,'not_attempted'); assert.equal(error.receipt.operation,'controls_get');
+    assert.equal(error.receipt.requestedOperation,'controls_set');
+    return true;
+  });
+  assert.deepEqual(calls,['controls_get']);
+  cold=false;
+  await registry.execute(camera.id,'controls_set',context,{values:{brightness:1}});
+  assert.deepEqual(calls,['controls_get','controls_get','controls_set']);
+});
+test('failed controls write retains uncertain-write evidence after successful preflight', async () => {
+  const camera: VisionDeviceProfile = { ...profile, id: 'write-error-fixture', operations:['controls_get','controls_set'] };
+  const registry = new VisionDeviceRegistry([{profile:camera,execute:async operation => {
+    if(operation==='controls_get')return {controls:{brightness:{value:0,min:0,max:10,writable:true}}};
+    throw new VisionDeviceExecutionError('vision_device_transport_failed','Write timed out',502,{operation,outcome:'unconfirmed'});
+  }}]);
+  await assert.rejects(registry.execute(camera.id,'controls_set',context,{values:{brightness:1}}),error=>{
+    assert.ok(error instanceof VisionDeviceExecutionError); assert.equal(error.receipt.outcome,'unconfirmed');
+    assert.equal(error.receipt.operation,'controls_set'); assert.equal(error.receipt.phase,undefined);return true;
+  });
+});
+test('BPU preview requires declared mode and actual model receipt before success', async () => {
+  const p: VisionDeviceProfile = { ...profile, operations: ['preview_start', 'preview_frame', 'preview_stop'], previewModes: ['camera', 'bpu-detection'] };
+  let calls = 0; let model = false;
+  const execute = async () => { calls++; return { running: true, width: 960, height: 540, ...(model ? { mode: 'bpu-detection', modelSha256: 'a'.repeat(64) } : {}) }; };
+  const devices = new VisionDeviceRegistry([{ profile: p, execute }]);
+  await assert.rejects(devices.execute(p.id, 'preview_start', context, { mode: 'shell' }), /requested preview mode/);
+  assert.equal(calls, 0);
+  await assert.rejects(devices.execute(p.id, 'preview_start', context, { mode: 'bpu-detection' }), /actual mode and model/);
+  model = true;
+  await devices.execute(p.id, 'preview_start', context, { mode: 'bpu-detection' });
+  devices.list()[0].previewModes!.length = 0;
+  assert.equal(devices.list()[0].previewModes!.length, 2);
+  const plain = new VisionDeviceRegistry([{ profile: { ...p, previewModes: undefined }, execute }]);
+  await assert.rejects(plain.execute(p.id, 'preview_start', context, { mode: 'bpu-detection' }), /requested preview mode/);
+  assert.throws(() => new VisionDeviceRegistry([{ profile: { ...p, operations: ['preview_start'] }, execute }]));
+});
+test('unqualified native mode controls retain their read-only reason without granting writes', () => {
+  const controls = { autoExposure: { value: true, writable: false, active: true, nativeName: 'autoExposure', unit: 'boolean', qualificationRequired: 'exposure_mode_readback_unavailable_in_public_sdk_docs' }, exposureUs: { value: 16975.30969977379, min: 98.76543481368572, max: 30000.001192092896, writable: false, active: false, nativePrecision: 'seconds-float32-us' as const, qualificationRequired: 'exposure_mode_readback_unavailable_in_public_sdk_docs' } };
+  assert.deepEqual(validateVisionCameraControls(controls), controls);
+  assert.throws(() => validateVisionControlValues({ autoExposure: false }, controls));
+  for (const qualificationRequired of ['', 'bad\nreason', 'x'.repeat(161), 1]) assert.throws(() => validateVisionCameraControls({ autoExposure: { ...controls.autoExposure, qualificationRequired } }));
+  assert.throws(() => validateVisionCameraControls({ autoExposure: { ...controls.autoExposure, writable: true } }));
+});
 test('device registry is empty unless SDK operations are explicitly registered', () => {
   const devices = configuredVisionDevices({}); assert.deepEqual(devices.list(), []);
   assert.throws(() => devices.get('x5-imx415'), /Configure a matching camera SDK/);
@@ -142,6 +211,7 @@ test('controls_set exposes requested vs applied quantization details when hardwa
     gain: { requested: 3, applied: expectedGain },
     blueGain: { requested: 1.6, applied: expectedBlue },
   });
+  // Exact quantized write produces no redundant quantized map
   const exact = await registry.execute(camera.id, 'controls_set', context, { values: { gain: expectedGain, blueGain: expectedBlue } });
   assert.equal(exact.result.quantized, undefined);
 });

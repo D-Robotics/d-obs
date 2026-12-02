@@ -2,6 +2,10 @@ import type { AlertConfig } from './alert-config.js';
 import { deliverTransition } from './studio-alert-delivery.js';
 import type { AlertTransition, AlertWorkerState } from './studio-alert-state.js';
 
+export function isPriorityAlertNotification(transition: AlertTransition): boolean {
+  return transition.severity === 'critical' && (transition.kind === 'opened' || transition.kind === 'escalated');
+}
+
 const SYNTHETIC_NOTIFICATION_ORDER = [
   'synthetic-login',
   'synthetic-ai-chat',
@@ -24,8 +28,10 @@ export function shouldCoalesceSyntheticTransition(
     (candidate) => candidate.kind === transition.kind && isSyntheticKey(candidate.key),
   );
   if (sameKind.length < 2) return false;
+  const priority = sameKind.filter(isPriorityAlertNotification);
+  const candidates = priority.length ? priority : sameKind;
   const root = SYNTHETIC_NOTIFICATION_ORDER.find((key) =>
-    sameKind.some((candidate) => candidate.key === key),
+    candidates.some((candidate) => candidate.key === key),
   );
   return root !== transition.key;
 }
@@ -36,29 +42,96 @@ function suppressed(error: string): TransitionDelivery {
   return { delivered: false, channel: 'suppressed', attempts: 0, error };
 }
 
+/** Reserve one quarter of the hourly budget for critical pages, up to five slots. */
+export async function deliverWithinAlertNotificationBudget(
+  state: AlertWorkerState,
+  transition: AlertTransition,
+  config: AlertConfig,
+  send = deliverTransition,
+): Promise<TransitionDelivery> {
+  const history = (state.notificationHistory ??= []);
+  const priorityHistory = (state.priorityNotificationHistory ??= []);
+  const limit = config.global.maxNotificationsPerHour;
+  if (history.length >= limit) return suppressed('hourly_notification_budget_exhausted');
+  const priority = isPriorityAlertNotification(transition);
+  const reserved = Math.min(5, Math.ceil(limit / 4), limit - 1);
+  if (!priority && history.length - priorityHistory.length >= limit - reserved) {
+    return suppressed('hourly_notification_priority_reserve');
+  }
+  const result = await send(transition, config);
+  if (result.delivered) {
+    history.push(transition.at);
+    if (priority) priorityHistory.push(transition.at);
+  }
+  return result;
+}
+
+const RELATED_WARNING_FAMILIES: readonly (readonly string[])[] = [
+  ['agent-model-target-degraded', 'gateway-request-quality'],
+  ['external-dns', 'external-tls', 'external-health', 'external-entry-asset'],
+];
+
+export function createWarningReminderGroups(
+  transitions: readonly AlertTransition[],
+  config: AlertConfig,
+  maintenanceSuppressed: (key: string) => boolean,
+): { byTransition: Map<AlertTransition, AlertTransition[]>; covered: Set<AlertTransition> } {
+  const candidates = new Map<string, AlertTransition[]>();
+  for (const transition of transitions) {
+    if (transition.kind !== 'reminder' || transition.severity !== 'warning') continue;
+    const family = RELATED_WARNING_FAMILIES.findIndex(keys => keys.includes(transition.key));
+    const ruleChannel = config.rules[transition.key]?.notificationChannel ?? 'default';
+    const levelChannel = config.notification.warningChannel;
+    if (family < 0 || ruleChannel === 'none' || levelChannel === 'none'
+        || maintenanceSuppressed(transition.key)) continue;
+    const channel = levelChannel && levelChannel !== 'default' ? levelChannel
+      : ruleChannel === 'default' ? config.notification.channel : ruleChannel;
+    const key = JSON.stringify([family, channel]);
+    const group = candidates.get(key) ?? [];
+    group.push(transition);
+    candidates.set(key, group);
+  }
+  const byTransition = new Map<AlertTransition, AlertTransition[]>();
+  for (const group of candidates.values()) {
+    if (group.length < 2) continue;
+    group.forEach(transition => byTransition.set(transition, group));
+  }
+  return { byTransition, covered: new Set() };
+}
+
 /** Deliver one transition and update its durable notification/cooldown state. */
 export async function deliverAndRecordTransition(
   state: AlertWorkerState,
   transition: AlertTransition,
   transitions: readonly AlertTransition[],
   config: AlertConfig,
+  reminders?: ReturnType<typeof createWarningReminderGroups>,
+  send = deliverTransition,
 ): Promise<TransitionDelivery> {
-  const history = (state.notificationHistory ??= []);
-  const coalesced = shouldCoalesceSyntheticTransition(transition, transitions);
-  const delivery = coalesced
-    ? suppressed('related_synthetic_alert_coalesced')
-    : history.length >= config.global.maxNotificationsPerHour
-      ? suppressed('hourly_notification_budget_exhausted')
-      : await deliverTransition(transition, config);
+  const synthetic = shouldCoalesceSyntheticTransition(transition, transitions);
+  const grouped = reminders?.covered.has(transition) ?? false;
+  const group = reminders?.byTransition.get(transition) ?? [];
+  const remaining = group.filter(item => item !== transition && !reminders?.covered.has(item)
+    && group.indexOf(item) > group.indexOf(transition));
+  const combined = remaining.length ? {
+    ...transition,
+    summary: transition.summary + '；同组仍异常：' + remaining.map(item => item.title).join('、'),
+  } : transition;
+  const delivery = grouped ? suppressed('related_warning_reminder_grouped')
+    : synthetic ? suppressed('related_synthetic_alert_coalesced')
+      : await deliverWithinAlertNotificationBudget(state, combined, config, send);
+  if (delivery.delivered) remaining.forEach(item => reminders?.covered.add(item));
+  const coalesced = grouped || synthetic;
   const keyState = state.keys[transition.key];
   if (keyState) {
     keyState.lastAttemptAt = transition.at;
+    if (isPriorityAlertNotification(transition)) {
+      keyState.lastCriticalAttemptAt = transition.at;
+      if (delivery.delivered) keyState.criticalNotified = true;
+    }
     if (delivery.delivered || coalesced) {
       keyState.notified = transition.kind !== 'resolved';
-      if (delivery.delivered) {
-        keyState.lastNotifiedAt = transition.at;
-        history.push(transition.at);
-      } else if (transition.kind !== 'resolved') {
+      if (delivery.delivered || transition.kind !== 'resolved') {
         keyState.lastNotifiedAt = transition.at;
       }
     }

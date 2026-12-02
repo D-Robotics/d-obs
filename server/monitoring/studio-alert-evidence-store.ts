@@ -1,3 +1,5 @@
+import { sanitizeAlertMetricSnapshot } from './alert-metric-snapshot.js';
+import { gatewayTrafficFrom } from './gateway-audit-traffic.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import type { AlertEvidence, AlertEvidenceGroup, AlertEvidenceSample } from './studio-alert-evidence-types.js';
 
@@ -81,7 +83,11 @@ function boundedEvidence(value: unknown): AlertEvidence | null {
       failureDetail: safeText(sample.failureDetail, 500),
     }];
   });
+  const gatewayTraffic = gatewayTrafficFrom(raw.gatewayTraffic);
+  const metricSnapshot = sanitizeAlertMetricSnapshot(raw.metricSnapshot);
   return {
+    ...(gatewayTraffic ? { gatewayTraffic } : {}),
+    ...(metricSnapshot ? { metricSnapshot } : {}),
     ...(raw.source === 'evaluation' || raw.source === 'historical-reconstruction' ? { source: raw.source } : {}),
     ...(alertEvidenceTimestamp(raw.capturedAt) ? { capturedAt: alertEvidenceTimestamp(raw.capturedAt)! } : {}),
     windowStart,
@@ -134,14 +140,21 @@ export async function recordAlertEvidenceSnapshot(p: Pool, input: {
   await p.query(`delete from public.studio_alert_evidence_snapshots where occurred_at < now() - interval '35 days'`);
 }
 
-export async function readAlertEvidenceSnapshot(p: Pool, key: string, at?: string, tenantId = 'platform'): Promise<AlertEvidenceSnapshot | null> {
+export async function readAlertEvidenceSnapshot(
+  p: Pool, key: string, at?: string, tenantId = 'platform', occurrence?: { from: string; through: string },
+): Promise<AlertEvidenceSnapshot | null> {
   const timestamp = at === undefined ? null : alertEvidenceTimestamp(at);
   if (at !== undefined && !timestamp) throw new Error('invalid_alert_evidence_time');
+  const from = occurrence ? alertEvidenceTimestamp(occurrence.from) : null;
+  const through = occurrence ? alertEvidenceTimestamp(occurrence.through) : null;
+  if (occurrence && (!from || !through || from > through || timestamp)) throw new Error('invalid_alert_evidence_time');
+  const windowClause = from && through ? ' and occurred_at >= $3::timestamptz and occurred_at <= $4::timestamptz' : '';
+  const params = timestamp ? [tenantId, key, timestamp] : windowClause ? [tenantId, key, from, through] : [tenantId, key];
   await ensureAlertEvidenceSchema(p);
   const result = await p.query(`select alert_key, occurred_at, evidence
     from public.studio_alert_evidence_snapshots
-    where tenant_id = $1 and alert_key = $2${timestamp ? ' and occurred_at = $3::timestamptz' : ''}
-    order by occurred_at desc limit 1`, timestamp ? [tenantId, key, timestamp] : [tenantId, key]);
+    where tenant_id = $1 and alert_key = $2${timestamp ? ' and occurred_at = $3::timestamptz' : windowClause}
+    order by occurred_at desc limit 1`, params);
   const row = result.rows[0];
   if (!row) return null;
   const evidence = boundedEvidence(row.evidence);

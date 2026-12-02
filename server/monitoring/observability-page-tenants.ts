@@ -389,6 +389,8 @@ export const OPS_OBSERVABILITY_SCRIPT_TENANTS = `
         const section=$('view-tenants');
         if(!section)return;
         const me=obsAuthState.me||{};
+        // 深链的setView早于启动me读回；不能用旧租户头抢跑并拒绝自己的身份恢复。
+        if(!me.user)return;
         const isOwner=(me.tenants||[]).some(item=>item.tenantId===opsSsoActiveTenant&&item.role==='owner');
         const membership=(me.tenants||[]).find(item=>item.tenantId===opsSsoActiveTenant);
         section.replaceChildren();

@@ -9,6 +9,7 @@ import { getConfiguredRdkLogCaptureService } from './rdk-log-routes.js';
 import { getConfiguredDataCenterService } from './data-center-routes.js';
 import { requireOpsMutationGuard, requireObservabilityAccess, resolveOpsActor } from './observability-route-kit.js';
 import { listDevices, createDeviceCommand, listDeviceCommands, DEVICE_ID_PATTERN } from './device-registry.js';
+import { collectionTelemetryDiagnostics } from './collection-telemetry-health.js';
 import { listIngestTokens } from '../observability/ingest-token-store.js';
 import { recordOpsConfigurationAudit } from './observability-store.js';
 import { getCloudBridgeConfig, updateCloudBridgeConfig, CloudBridgeConfigError } from './collection-log-bridge-config.js';
@@ -31,9 +32,70 @@ export async function collectionCatalog(owner:string,service=getConfiguredCollec
   const passive=(moduleId:string,label:string,description:string,available=true,reason?:string)=>modules.push({moduleId,id:moduleId,version:'1.0.0',mode:'receiver',label,description,available,reason,canStart:false,canStop:false,targets:[],configSchema:{fields:[]},fields:[]});
   const cloud=await getCloudBridgeConfig();receivers.push({id:'cloud-log-bridge',source:'cloud',label:'云端日志采集桥',...cloud,fields:[{key:'pollMs',label:'轮询间隔（毫秒）',type:'number',min:1000,max:60000},{key:'flushMs',label:'发送间隔（毫秒）',type:'number',min:1000,max:60000},{key:'batch',label:'每批条数',type:'number',min:1,max:512},{key:'queueLimit',label:'队列上限',type:'number',min:512,max:20000}],links:[{label:'查看日志',view:'signals/logs'}]});passive('cloud-log-bridge','云端日志桥','复用当前 journald / Docker / 文件采集，版本化设置轮询、发送批次与队列。',cloud.state!=='unavailable',cloud.state==='unavailable'?'云日志采集桥尚未连接配置回执':undefined);
   sources.push({id:'cloud-log-bridge',moduleId:'cloud-log-bridge',label:'云端服务日志',source:'cloud',state:cloud.state,detail:'使用现有服务端来源配置；应用状态以采集进程回执为准',links:[{label:'查看采集日志',view:'signals/logs'}]});
-  try{const tokens=await listIngestTokens();const active=tokens.filter(t=>t.status==='active');receivers.push({id:'otlp',source:'cloud',label:'OTLP 遥测接收',state:'configured',detail:active.length+' 个有效接入凭据，支持 traces / metrics / logs',links:[{label:'配置接入凭据',view:'signals/tokens'},{label:'查询日志',view:'signals/logs'},{label:'查询指标',view:'signals/metrics'},{label:'查看链路',view:'traces'}]});sources.push(...active.map(t=>({id:'otlp:'+t.tokenId,moduleId:'otlp',label:t.displayName||t.subjectType,source:'cloud',state:t.lastSeenAt?'received':'configured',lastReceivedAt:t.lastSeenAt,detail:'受权 '+t.subjectType+' 接收身份',links:[{label:'配置接入凭据',view:'signals/tokens'}]})));}catch{receivers.push({id:'otlp',source:'cloud',label:'OTLP 遥测接收',state:'unavailable',detail:'接入凭据存储当前不可读取',links:[{label:'接入凭据',view:'signals/tokens'}]});}passive('otlp','OTLP 遥测','持续接收 traces / metrics / logs；凭据归账与原来的遥测隔离规则保持一致。');
-  try{const devices=await listDevices();const commands=(await Promise.all(devices.slice(0,20).map(async d=>(await listDeviceCommands(d.deviceId,3)).filter(c=>c.type==='set-interval').map(c=>({id:c.id,deviceId:c.deviceId,type:c.type,payload:c.payload,status:c.status,createdAt:c.createdAt,doneAt:c.doneAt}))))).flat();receivers.push({commands,partial:devices.length>20,id:'device-heartbeat',source:'edge',label:'设备心跳与板级指标',state:'configured',detail:devices.length+' 台已登记设备；设备确认后采集间隔才生效',devices:devices.map(d=>({deviceId:d.deviceId,label:d.displayName||d.deviceId,online:d.online,lastSeenAt:d.lastSeenAt})),fields:[{key:'deviceId',label:'设备',type:'select',options:devices.map(d=>({value:d.deviceId,label:d.displayName||d.deviceId}))},{key:'intervalSec',label:'采集间隔（秒）',type:'number',min:5,max:3600,default:30}],links:[{label:'查看设备与下发结果',view:'devices/list'}]});sources.push(...devices.map(d=>({id:'device:'+d.deviceId,moduleId:'device-heartbeat',label:d.displayName||d.deviceId,source:'edge',state:d.status==='disabled'?'disabled':d.online?'online':'offline',lastReceivedAt:d.lastSeenAt,links:[{label:'设备详情',view:'devices/list'}]})));}catch{receivers.push({id:'device-heartbeat',source:'edge',label:'设备心跳与板级指标',state:'unavailable',detail:'设备存储当前不可读取',links:[{label:'设备',view:'devices/list'}]});}passive('device-heartbeat','设备心跳','接收板端 CPU、内存、温度等指标，支持 set-interval 下发与设备确认。');
-  const tasks=await getConfiguredDataCenterService().listTasks(owner);receivers.push({id:'file-upload',source:'mixed',label:'文件接收任务',state:'available',detail:tasks.length+' 个当前账号接收任务',tasks,links:[{label:'配置文件接收任务',view:'data/tasks'}]});passive('file-upload','文件接收','按任务配置目标、文件类别、预期数量和独立上报凭据；只统计实际文件到达。');
+  const [diagnostics, tokens] = await Promise.all([collectionTelemetryDiagnostics(), listIngestTokens().catch(() => null)]);
+  const active = tokens?.filter(token => token.status === 'active');
+  const otlpLinks = [
+    { label: '查看链路', view: 'traces' }, { label: '查询日志', view: 'signals/logs' },
+    { label: '查询指标', view: 'signals/metrics' }, { label: '配置接入凭据', view: 'signals/tokens' },
+  ];
+  receivers.push({
+    id: 'otlp', source: 'cloud', label: 'OTLP 遥测接收',
+    state: active ? active.length ? 'configured' : 'unregistered' : 'unknown',
+    detail: active ? active.length + ' 个有效登记凭据' : '登记凭据清单当前无法读取',
+    diagnostics, links: otlpLinks,
+  });
+  sources.push(...(active ?? []).map(token => ({
+    id: 'otlp:' + token.tokenId, moduleId: 'otlp', label: token.displayName || token.subjectType,
+    source: 'cloud', state: token.lastSeenAt ? 'authenticated' : 'configured',
+    evidenceLabel: '最近鉴权回执', evidenceAt: token.lastSeenAt,
+    detail: '授权接入身份 · 鉴权回执独立于数据接收和落库',
+    links: [{ label: '配置接入凭据', view: 'signals/tokens' }],
+  })));
+  passive('otlp', 'OTLP 遥测', '持续接收 traces / metrics / logs；凭据归账与原来的遥测隔离规则保持一致。');
+  const deviceLinks = [{ label: '查看设备与下发结果', view: 'devices/list' }];
+  try {
+    const devices = await listDevices();
+    const commands = await Promise.allSettled(devices.slice(0, 20).map(async device =>
+      (await listDeviceCommands(device.deviceId, 3)).filter(command => command.type === 'set-interval')
+        .map(({ id, deviceId, type, payload, status, createdAt, doneAt }) => ({ id, deviceId, type, payload, status, createdAt, doneAt })),
+    ));
+    const activeDevices = devices.filter(device => device.status === 'active');
+    const online = activeDevices.filter(device => device.online).length;
+    receivers.push({
+      id: 'device-heartbeat', source: 'edge', label: '设备心跳与板级指标',
+      state: activeDevices.length ? 'configured' : devices.length ? 'disabled' : 'unreported',
+      detail: devices.length + ' 台已登记设备 · ' + online + ' 台在线；设备确认后采集间隔才生效',
+      commands: commands.flatMap(result => result.status === 'fulfilled' ? result.value : []),
+      partial: devices.length > 20, receiptReadErrors: commands.filter(result => result.status === 'rejected').length,
+      devices: devices.map(d => ({ deviceId: d.deviceId, label: d.displayName || d.deviceId, online: d.online, lastSeenAt: d.lastSeenAt })),
+      fields: activeDevices.length ? [
+        { key:'deviceId', label:'设备', type:'select', options: activeDevices.map(d => ({ value:d.deviceId, label:d.displayName || d.deviceId })) },
+        { key:'intervalSec',label:'采集间隔（秒）',type:'number',min:5,max:3600,default:30 },
+      ] : [],
+      links: deviceLinks,
+    });
+    sources.push(...devices.map(d => ({
+      id: 'device:' + d.deviceId, moduleId: 'device-heartbeat', label: d.displayName || d.deviceId,
+      source: 'edge', state: d.status === 'disabled' ? 'disabled' : d.online ? 'online' : d.lastSeenAt ? 'offline' : 'unreported',
+      evidenceLabel: '最近心跳', evidenceAt: d.lastSeenAt,
+      detail: [d.model, d.firmware && '固件 ' + d.firmware, d.agentVersion && '采集端 ' + d.agentVersion].filter(Boolean).join(' · '),
+      links: deviceLinks,
+    })));
+  } catch {
+    receivers.push({ id: 'device-heartbeat', source: 'edge', label: '设备心跳与板级指标', state: 'unknown',
+      detail: '设备存储当前不可读取', links: deviceLinks });
+  }
+  passive('device-heartbeat', '设备心跳', '接收板端 CPU、内存、温度等指标，支持 set-interval 下发与设备确认。');
+  const fileLinks = [{ label: '配置文件接收任务', view: 'data/tasks' }];
+  try {
+    const tasks = await getConfiguredDataCenterService().listTasks(owner);
+    receivers.push({ id:'file-upload', source:'mixed', label:'文件接收任务', state:'available',
+      detail: tasks.length + ' 个当前账号接收任务', tasks, links: fileLinks });
+  } catch {
+    receivers.push({ id:'file-upload', source:'mixed', label:'文件接收任务', state:'unknown',
+      detail: '文件接收任务暂时无法读取', links: fileLinks });
+  }
+  passive('file-upload', '文件接收', '按任务配置目标、文件类别、预期数量和独立上报凭据；只统计实际文件到达。');
   receivers.push({id:'external-probe',source:'cloud',label:'外部探针 / 业务拨测',state:'configured',detail:'复用平台已有固定检查项和拨测配置，执行回执在原检查结果中查看',links:[{label:'配置业务拨测',view:'platform/probing'},{label:'平台检查结果',view:'overview'}]});passive('external-probe','探针与业务拨测','使用现有调度与检查项目，保留固定作用域与真实拨测回执。');
   modules.push({id:'vision',moduleId:'vision',version:'1.0.0',mode:'import',label:'视觉实验',description:'从真实 RAW、处理结果与实验回执导入数据资产，复用已配置的视觉 SDK。',available:true,canStart:false,canStop:false,targets:[],configSchema:{fields:[]},fields:[]});receivers.push({id:'vision',source:'edge',label:'视觉实验与 RAW',state:'available',detail:'在数据资产页选择本账号真实实验导入；设备采集能力由 Workshop 配置决定',links:[{label:'导入视觉实验',view:'data/assets'}]});
   return {modules,sources,legacyJobs,receivers};

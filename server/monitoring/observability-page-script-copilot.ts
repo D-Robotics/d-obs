@@ -21,7 +21,7 @@ export const OPS_OBSERVABILITY_SCRIPT_COPILOT = `
         if(ref.startsWith('trace:')){setView('traces');return}
       }
       function goToOverviewTarget(target,options){
-        if(target==='rules'&&options){state.category=options.category||'all';state.statusFilter=options.status||'all';document.querySelectorAll('[data-category]').forEach(item=>item.classList.toggle('active',item.dataset.category===state.category));document.querySelectorAll('[data-status]').forEach(item=>item.classList.toggle('active',item.dataset.status===state.statusFilter));setView('rules');if(typeof renderRules==='function')renderRules();window.scrollTo({top:0,behavior:'smooth'});return}
+        if(target==='rules'&&options){state.category=options.category||'all';state.statusFilter=options.status||'all';setView('rules');if(typeof renderRules==='function')renderRules();window.scrollTo({top:0,behavior:'smooth'});return}
         if(target==='investigate'){setView('investigate');return}
         setView(target||'overview');window.scrollTo({top:0,behavior:'smooth'});
       }

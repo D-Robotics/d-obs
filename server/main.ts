@@ -47,6 +47,7 @@ import { resolveTrustProxySetting } from './trusted-proxy.js';
 import { flushSelfLogs, installSelfProcessGuards, recordSelfLog } from './observability/self-log-reporter.js';
 import { installNodeConsoleErrorTelemetry } from './monitoring/node-console-error-telemetry.js';
 import { createHealthRouter } from './monitoring/health-routes.js';
+import { createFeishuOpsEvents } from './monitoring/feishu-ops-events.js';
 import { createOtlpIngestGuard } from './observability/ingest-guard.js';
 
 // 自观测回灌：进程级错误守卫 + console ERROR/WARN 摘要写入 OTLP 日志域
@@ -64,6 +65,8 @@ app.disable('x-powered-by');
 // server/trusted-proxy.ts。
 app.set('trust proxy', resolveTrustProxySetting());
 app.use(createHealthRouter());
+const feishuOpsEvents = createFeishuOpsEvents();
+app.use(feishuOpsEvents.router);
 app.use(visionWorkshopJsonIngress());
 app.use(express.json({ limit: '2mb' }));
 
@@ -119,6 +122,7 @@ app.post('/api/health/external-probe-report', async (req, res) => {
     const identity = await resolveProbeReportIdentity(
       req.header('x-rdk-external-probe-token'),
       req.header('x-rdk-tenant-probe-token'),
+      { allowReportOnlyCredential: true },
     );
     if (!identity) {
       res.status(401).json({ ok: false, error: 'invalid_probe_token' });
@@ -216,6 +220,7 @@ app.use(createPublicObservabilityRouter());
 app.use(createOpsObservabilityRouter());
 
 const port = Number(process.env.PORT ?? 47110);
+const host = String(process.env.RDK_OBSERVABILITY_HOST ?? '').trim() || '127.0.0.1';
 
 // Trace / Run 受保护读取要等治理运行时把保留策略与 tombstone 重放完
 // （readiness 'ready'）才放开。standalone 入口此前从不启动它，导致链路追踪
@@ -223,8 +228,11 @@ const port = Number(process.env.PORT ?? 47110);
 void startTelemetryGovernanceRuntime().catch((error) => {
   console.warn('[d-obs] telemetry governance runtime failed to start:', String(error));
 });
-const server = app.listen(port, () => {
-  console.log(`[d-obs] observability workbench listening on http://127.0.0.1:${port}/ops-observability`);
+const server = app.listen(port, host, () => {
+  const address = server.address();
+  const boundPort = address && typeof address !== 'string' ? address.port : port;
+  const displayHost = host.includes(':') ? `[${host}]` : host;
+  console.log(`[d-obs] observability workbench listening on http://${displayHost}:${boundPort}/ops-observability`);
 });
 let grpcRuntime: AiEcosystemGrpcRuntime | null = null;
 void startConfiguredAiEcosystemGrpcServer()
@@ -240,6 +248,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     grpcRuntime?.server.forceShutdown();
     server.close(async () => {
+      await feishuOpsEvents.drain();
       await disposeConfiguredPlugins().catch(() => undefined);
       await disposeConfiguredCollectionWorkspaceService().catch(() => undefined);
       await disposeConfiguredRdkLogCaptureService().catch(() => undefined);

@@ -17,6 +17,12 @@ export interface VisionOutputStatistics {
   method: 'png-output-statistics';
   limitations: string[];
 }
+export interface VisionDebugRegionStatistics extends Pick<VisionOutputStatistics,
+  'roi' | 'sampledPixels' | 'meanLuma' | 'nearBlackRatio' | 'nearWhiteRatio'> {
+  /** Zero-based row and column from the top-left of the encoded image. */
+  row: number;
+  column: number;
+}
 export interface VisionOutputDelta {
   meanLuma: number; stdLuma: number; nearBlackRatio: number; nearWhiteRatio: number;
   channelMeans: { r: number; g: number; b: number };
@@ -35,6 +41,8 @@ export class VisionQualityError extends Error {
 const MAX_ENCODED_BYTES = 64 * 1024 * 1024;
 const MAX_DECODED_BYTES = 64 * 1024 * 1024;
 const MAX_SAMPLES = 65_536;
+const DEBUG_GRID_SIZE = 3;
+const DEBUG_REGION_SAMPLES = Math.floor(MAX_SAMPLES / (DEBUG_GRID_SIZE ** 2));
 const HISTOGRAM_BINS = 32;
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const INVALID = (reason: string): never => { throw new VisionQualityError('vision_quality_invalid_png', reason, 400); };
@@ -166,16 +174,15 @@ const OBSERVATION_LIMITS = [
   '未进行标定，不能给出校准 SNR、MTF 或色差；仍需结合人工评价和真实场景验证。',
   '直方图为采样像素的码值占比分布，未做线性化或校准，不构成色度测量或画质总分。',
 ];
-function statistics(png: ParsedPng, roi: VisionOutputRoi): VisionOutputStatistics {
-  const pixels = decodePixels(png);
-  const pixelCount = roi.width * roi.height; const sampledPixels = Math.min(pixelCount, MAX_SAMPLES);
+function statistics(png: ParsedPng, roi: VisionOutputRoi, pixels: Buffer, sampleLimit = MAX_SAMPLES): VisionOutputStatistics {
+  const pixelCount = roi.width * roi.height; const sampledPixels = Math.min(pixelCount, sampleLimit);
   const stride = 1 + png.width * png.channels;
   let rSum = 0; let gSum = 0; let bSum = 0; let mean = 0; let sumSquares = 0; let nearBlack = 0; let nearWhite = 0;
   const lumaBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   const rBins = new Array<number>(HISTOGRAM_BINS).fill(0); const gBins = new Array<number>(HISTOGRAM_BINS).fill(0); const bBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   for (let index = 0; index < sampledPixels; index++) {
     // Equal intervals span the complete ROI; small ROIs inspect every pixel.
-    const pixel = pixelCount <= MAX_SAMPLES ? index : Math.floor((index + 0.5) * pixelCount / sampledPixels);
+    const pixel = pixelCount <= sampleLimit ? index : Math.floor((index + 0.5) * pixelCount / sampledPixels);
     const x = roi.x + pixel % roi.width; const y = roi.y + Math.floor(pixel / roi.width);
     const position = y * stride + 1 + x * png.channels;
     const r = pixels[position]!;
@@ -194,7 +201,7 @@ function statistics(png: ParsedPng, roi: VisionOutputRoi): VisionOutputStatistic
   }
   const limitations = [...OBSERVATION_LIMITS];
   if (png.alpha) limitations.push('输出含 Alpha 通道；仅在全图 Alpha 均为 255 时统计，不进行背景合成。');
-  if (sampledPixels < pixelCount) limitations.push('大 ROI 使用最多 65,536 个等间距像素采样，可能遗漏局部细节或周期性结构。');
+  if (sampledPixels < pixelCount) limitations.push('大 ROI 使用最多 ' + sampleLimit.toLocaleString('en-US') + ' 个等间距像素采样，可能遗漏局部细节或周期性结构。');
   const share = (bins: number[]) => bins.map(count => count / sampledPixels);
   return {
     pixelCount, sampledPixels, meanLuma: mean, stdLuma: Math.sqrt(Math.max(0, sumSquares / sampledPixels)),
@@ -208,7 +215,34 @@ function statistics(png: ParsedPng, roi: VisionOutputRoi): VisionOutputStatistic
 /** All means and population standard deviation use normalized [0,1] output code values. */
 export function analyzeVisionProcessedPng(data: Buffer, roi?: VisionOutputRoi): VisionOutputStatistics {
   const png = parsePng(data);
-  return statistics(png, normalizeRoi(png, roi));
+  return statistics(png, normalizeRoi(png, roi), decodePixels(png));
+}
+
+/** Keep orientation and sample budget stable across analyses of the same frame dimensions. */
+export function analyzeVisionDebugPng(data: Buffer): { statistics: VisionOutputStatistics; regions: VisionDebugRegionStatistics[] } {
+  const png = parsePng(data);
+  const pixels = decodePixels(png);
+  const full = statistics(png, normalizeRoi(png), pixels);
+  // Assign pixels to thirds by their centers so a one-pixel axis lands in the middle.
+  const cuts = (size: number) => Array.from({ length: DEBUG_GRID_SIZE + 1 },
+    (_, index) => Math.max(0, Math.ceil(index * size / DEBUG_GRID_SIZE - 0.5)));
+  const xCuts = cuts(png.width);
+  const yCuts = cuts(png.height);
+  const regions: VisionDebugRegionStatistics[] = [];
+  for (let row = 0; row < DEBUG_GRID_SIZE; row++) {
+    const y = yCuts[row]!;
+    const height = yCuts[row + 1]! - y;
+    if (!height) continue;
+    for (let column = 0; column < DEBUG_GRID_SIZE; column++) {
+      const x = xCuts[column]!;
+      const width = xCuts[column + 1]! - x;
+      if (!width) continue;
+      const { roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio } =
+        statistics(png, { x, y, width, height }, pixels, DEBUG_REGION_SAMPLES);
+      regions.push({ row, column, roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio });
+    }
+  }
+  return { statistics: full, regions };
 }
 
 /** A bounded viewing derivative; the archived sensor/ISP output remains unchanged. */
@@ -251,7 +285,8 @@ export function compareVisionProcessedPng(before: Buffer, after: Buffer, roi?: V
   const beforePng = parsePng(before); const afterPng = parsePng(after);
   if (beforePng.width !== afterPng.width || beforePng.height !== afterPng.height) throw new VisionQualityError('vision_quality_dimension_mismatch', 'Paired ISP outputs must have the same dimensions', 409);
   const rectangle = normalizeRoi(beforePng, roi);
-  const baseline = statistics(beforePng, rectangle); const candidate = statistics(afterPng, rectangle);
+  const baseline = statistics(beforePng, rectangle, decodePixels(beforePng));
+  const candidate = statistics(afterPng, rectangle, decodePixels(afterPng));
   const delta: VisionOutputDelta = {
     meanLuma: candidate.meanLuma - baseline.meanLuma, stdLuma: candidate.stdLuma - baseline.stdLuma,
     nearBlackRatio: candidate.nearBlackRatio - baseline.nearBlackRatio, nearWhiteRatio: candidate.nearWhiteRatio - baseline.nearWhiteRatio,

@@ -1,0 +1,37 @@
+# Single-host metrics recovery. Long-term remote storage is provisioned separately.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    metrics_path: /dobs/prometheus/metrics
+    static_configs:
+      - targets: ['127.0.0.1:9090']
+
+  - job_name: d-obs
+    authorization: &metrics_auth
+      type: Bearer
+      credentials_file: /run/credentials/d-obs-prometheus.service/metrics-token
+    static_configs:
+      - targets: ['127.0.0.1:18093']
+
+  - job_name: d-obs-business
+    metrics_path: /metrics/business
+    authorization: *metrics_auth
+    static_configs:
+      - targets: ['127.0.0.1:18093']
+
+  - job_name: edge
+    metrics_path: /edge-metrics
+    authorization: *metrics_auth
+    static_configs:
+      - targets: ['127.0.0.1:18093']
+
+  - job_name: node
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+
+  - job_name: rdkstudio-otelcol
+    static_configs:
+      - targets: ['127.0.0.1:8888']

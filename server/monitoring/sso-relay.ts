@@ -191,6 +191,16 @@ interface CachedSession {
   at: number;
 }
 const sessionCache = new Map<string, CachedSession>();
+// Only live lookups retain a marker; arbitrary logout ids never create entries.
+// A response obtained before logout must not re-populate the cleared cache later.
+const sessionLookups = new Map<string, Set<{ valid: boolean }>>();
+
+function beginSessionLookup(sid: string) {
+  const marker = { valid: true };
+  const pending = sessionLookups.get(sid) ?? new Set<{ valid: boolean }>();
+  pending.add(marker); sessionLookups.set(sid, pending);
+  return { marker, release() { pending.delete(marker); if (!pending.size && sessionLookups.get(sid) === pending) sessionLookups.delete(sid); } };
+}
 
 export function getSsoRelaySessionUser(sessionId: string): ObservabilitySessionUser | null {
   const sid = normalizeSsoRelaySessionId(sessionId);
@@ -202,12 +212,17 @@ export function getSsoRelaySessionUser(sessionId: string): ObservabilitySessionU
 
 export function forgetSsoRelaySession(sessionId: string): void {
   const sid = normalizeSsoRelaySessionId(sessionId);
-  if (sid) sessionCache.delete(sid);
+  if (sid) {
+    sessionCache.delete(sid);
+    for (const lookup of sessionLookups.get(sid) ?? []) lookup.valid = false;
+  }
 }
 
 /** 测试专用：清空会话缓存。 */
 export function resetSsoRelaySessionCacheForTest(): void {
   sessionCache.clear();
+  for (const pending of sessionLookups.values()) for (const lookup of pending) lookup.valid = false;
+  sessionLookups.clear();
 }
 
 function rememberSession(sid: string, user: ObservabilitySessionUser | null): void {
@@ -287,12 +302,15 @@ export async function verifySsoRelaySession(
   if (!sid || !ssoRelayConfigured(options.env)) return null;
   const cached = sessionCache.get(sid);
   if (cached && Date.now() - cached.at < SESSION_CACHE_TTL_MS) return cached.user;
-  const { ok, payload } = await fetchSsoMe(options, sid);
-  if (!ok || !payload) return null;
-  // 主站 /api/sso/me 必须回显同一 sessionId 且带出 user.id 才认有效。
-  const user = normalizeSsoRelaySessionId(payload.sessionId) === sid ? toSessionUser(payload) : null;
-  rememberSession(sid, user);
-  return user;
+  const lookup = beginSessionLookup(sid);
+  try {
+    const { ok, payload } = await fetchSsoMe(options, sid);
+    if (!lookup.marker.valid || !ok || !payload) return null;
+    // 主站 /api/sso/me 必须回显同一 sessionId 且带出 user.id 才认有效。
+    const user = normalizeSsoRelaySessionId(payload.sessionId) === sid ? toSessionUser(payload) : null;
+    rememberSession(sid, user);
+    return user;
+  } finally { lookup.release(); }
 }
 
 /**
@@ -308,13 +326,16 @@ export async function recoverSsoRelayCloudSession(
 ): Promise<{ sessionId: string; user: ObservabilitySessionUser } | null> {
   const cloud = normalizeSsoRelaySessionId(cloudSessionId);
   if (!cloud || !ssoRelayConfigured(options.env)) return null;
-  const { ok, payload } = await fetchSsoMe({ ...options, cloudSessionId: cloud }, cloud);
-  if (!ok || !payload) return null;
-  const recovered = normalizeSsoRelaySessionId(payload.sessionId);
-  const user = toSessionUser(payload);
-  if (!recovered || !user) return null;
-  rememberSession(recovered, user);
-  return { sessionId: recovered, user };
+  const lookup = beginSessionLookup(cloud);
+  try {
+    const { ok, payload } = await fetchSsoMe({ ...options, cloudSessionId: cloud }, cloud);
+    if (!lookup.marker.valid || !ok || !payload) return null;
+    const recovered = normalizeSsoRelaySessionId(payload.sessionId);
+    const user = toSessionUser(payload);
+    if (!recovered || !user) return null;
+    rememberSession(recovered, user);
+    return { sessionId: recovered, user };
+  } finally { lookup.release(); }
 }
 
 /**
@@ -417,28 +438,32 @@ export async function loginViaSsoRelay(
 
 export async function logoutViaSsoRelay(
   sessionId: string,
-  options: { fetchImpl?: typeof fetch; env?: EnvLike; cookieHeader?: string } = {},
-): Promise<void> {
+  options: { fetchImpl?: typeof fetch; env?: EnvLike; cookieHeader?: string; cloudSessionId?: string } = {},
+): Promise<{ upstreamRevocation: 'confirmed' | 'unconfirmed' | 'not_requested'; setCookies: string[] }> {
   const sid = normalizeSsoRelaySessionId(sessionId);
-  forgetSsoRelaySession(sid);
-  if (!sid || !ssoRelayConfigured(options.env)) return;
+  const cloud = normalizeSsoRelaySessionId(options.cloudSessionId);
+  for (const candidate of [sid, cloud, decodedRelayCookie(options.cookieHeader ?? '', SSO_RELAY_SESSION_COOKIE)]) forgetSsoRelaySession(candidate);
+  if (!sid && !cloud && !options.cookieHeader) return { upstreamRevocation: 'not_requested', setCookies: [] };
+  if (!ssoRelayConfigured(options.env)) return { upstreamRevocation: 'unconfirmed', setCookies: [] };
   const base = relayBaseUrl(options.env);
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json',
     'user-agent': 'd-obs-sso-relay/1',
-    [SSO_RELAY_SESSION_HEADER]: sid,
   };
+  if (sid) headers[SSO_RELAY_SESSION_HEADER] = sid;
+  if (cloud) headers[SSO_RELAY_CLOUD_SESSION_HEADER] = cloud;
   // 一并带上 Cookie 通道：主站登出会把它看到的每个候选会话都围栏掉，只发头会
   // 留下 Cookie 那份镜像在之后复活（主站 routes-session 的登出语义）。
   if (options.cookieHeader) headers.cookie = options.cookieHeader;
-  // 尽力吊销主站会话；失败不影响本地登出（缓存已清，60s 内自然失效）。
-  await (options.fetchImpl ?? fetch)(`${base}/api/sso/logout`, {
-    method: 'POST',
-    headers,
-    body: '{}',
-    signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-  }).catch(() => undefined);
+  try {
+    const response = await (options.fetchImpl ?? fetch)(`${base}/api/sso/logout`, {
+      method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+    const data = await response.json().catch(() => null) as { ok?: unknown } | null;
+    if (response.ok && data?.ok === true) return { upstreamRevocation: 'confirmed', setCookies: forwardedSetCookies(response) };
+  } catch { /* Keep revocation explicitly unconfirmed; callers must not report a completed logout. */ }
+  return { upstreamRevocation: 'unconfirmed', setCookies: [] };
 }
 
 // ---- 登录防爆破（进程内存限流） ----

@@ -35,6 +35,13 @@ export interface AiSemanticAttributes {
   objectName?: string;
   objectVersion?: string;
   promptVersion?: string;
+  httpRoute?: string;
+  ssoAction?: string;
+  ssoChannel?: string;
+  ssoStage?: string;
+  ssoErrorCategory?: string;
+  ssoClientType?: string;
+  ssoUpstream?: string;
   outcome?: string;
   outcome_kind?: string;
   is_error?: boolean;
@@ -62,6 +69,13 @@ const TEXT_ALIASES: Partial<Record<keyof AiSemanticAttributes, readonly string[]
   objectName: ['objectName', 'rdk.object.name'],
   objectVersion: ['objectVersion', 'rdk.object.version'],
   promptVersion: ['promptVersion', 'gen_ai.prompt.version', 'llm.prompt.version'],
+  httpRoute: ['httpRoute', 'http.route'],
+  ssoAction: ['ssoAction', 'sso.action'],
+  ssoChannel: ['ssoChannel', 'sso.channel'],
+  ssoStage: ['ssoStage', 'sso.stage'],
+  ssoErrorCategory: ['ssoErrorCategory', 'sso.error_category'],
+  ssoClientType: ['ssoClientType', 'sso.client_type'],
+  ssoUpstream: ['ssoUpstream', 'sso.upstream'],
   outcome: ['outcome', 'moss.outcome'],
   outcome_kind: ['outcome_kind', 'moss.tool.outcome_kind'],
   'external.name': ['external.name'],

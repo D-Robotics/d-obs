@@ -137,16 +137,16 @@ test('team boards are readable across owners while all writes remain owner scope
     if (sql.startsWith('select count')) return { rows: [{ total: rows.filter((row) => row.owner === params[0]).length }] };
     if (sql.startsWith('select coalesce')) return { rows: [{ next: rows.length }] };
     if (sql.startsWith('insert into public.studio_obs_dashboards (owner, name')) {
-      const row = { id: 'board-' + rows.length, owner: params[0], name: params[1], spec: JSON.parse(String(params[2])), position: params[3], visibility: params[4], created_at: '', updated_at: '' }; rows.push(row); return { rows: [row] };
+      const row = { id: 'board-' + rows.length, owner: params[0], name: params[1], spec: JSON.parse(String(params[2])), position: params[3], visibility: params[4], created_at: '', updated_at: '', revision: '1' }; rows.push(row); return { rows: [row] };
     }
     if (sql.startsWith('select *')) {
       assert.match(sql, /owner = \$1/);
-      return { rows: rows.filter((row) => row.owner === params[0] || (sql.includes("visibility = 'team'") && row.visibility === 'team')) };
+      return { rows: rows.filter((row) => (row.owner === params[0] && (params[1] === undefined || row.id === params[1])) || (sql.includes("visibility = 'team'") && row.visibility === 'team')) };
     }
     if (sql.startsWith('update public.studio_obs_dashboards set')) {
       assert.match(sql, /where owner = \$\d+ and id = \$\d+/);
       const row = rows.find((row) => row.owner === params.at(-2) && row.id === params.at(-1));
-      if (!row) return { rows: [] };
+      if (!row || row.revision !== params.at(-3)) return { rows: [] }; row.revision = String(BigInt(String(row.revision)) + 1n);
       for (const match of sql.matchAll(/(visibility|name|spec) = \$(\d+)/g)) row[match[1]] = match[1] === 'spec' ? JSON.parse(String(params[Number(match[2]) - 1])) : params[Number(match[2]) - 1];
       return { rows: [row] };
     }
@@ -162,10 +162,10 @@ test('team boards are readable across owners while all writes remain owner scope
     const shared = await createBoard({ owner: 'alice', name: 'Shared', visibility: 'team' });
     assert.equal(privateBoard.visibility, 'private'); assert.equal(privateBoard.editable, true);
     const bobView = await listBoards('bob'); assert.equal(bobView.length, 1); assert.equal(bobView[0].id, shared.id); assert.equal(bobView[0].editable, false); assert.equal(Object.hasOwn(bobView[0], 'owner'), false);
-    assert.equal(await updateBoard('bob', shared.id, { name: 'Takeover', visibility: 'private' }), null);
-    assert.equal(await deleteBoard('bob', shared.id), false);
+    assert.equal(await updateBoard('bob', shared.id, { expectedRevision: '1', name: 'Takeover', visibility: 'private' }), null);
+    assert.equal(await deleteBoard('bob', shared.id, '1'), false);
     const copy = await createBoard({ owner: 'bob', name: 'My copy', spec: shared.spec }); assert.equal(copy.visibility, 'private'); assert.equal(copy.editable, true);
-    await updateBoard('alice', shared.id, { visibility: 'private' });
+    await updateBoard('alice', shared.id, { expectedRevision: '1', visibility: 'private' });
     assert.deepEqual((await listBoards('bob')).map((row) => row.id), [copy.id]);
     assert.ok(seen.some((sql) => sql.includes('add column if not exists visibility')));
   } finally { configureDashboardPoolForTest(null); }

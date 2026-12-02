@@ -6,7 +6,7 @@ import { createRunObservabilityService } from './run-observability-service.js';
 const NOW = Date.parse('2026-10-10T08:00:00Z');
 const START = NOW - 600_000;
 
-async function readDetail(mocVersion = '0.0.0') {
+async function readDetail(mocVersion = '0.0.0', deviceModel?: string) {
   const db = {
     async query(sql: string) {
       if (sql.includes('from public.agent_run_records')) {
@@ -14,6 +14,7 @@ async function readDetail(mocVersion = '0.0.0') {
           run_id: 'run-version', started_at: new Date(START).toISOString(),
           completed_at: new Date(START + 1_000).toISOString(),
           app_version: '1.4.4', client_type: 'desktop', outcome: 'success',
+          ...(deviceModel === undefined ? {} : { device_model: deviceModel, device_id: 'raw-board-serial-id' }),
         } }] };
       }
       if (sql.includes("coalesce(run_id, '') = ''")) return { rows: [] };
@@ -55,4 +56,14 @@ test('a reported older MOC version remains incompatible', async () => {
   assert.equal(detail.run.producer.mocVersion, '0.9.1');
   assert.equal(detail.coverage.eligible, false);
   assert.deepEqual(detail.coverage.reasonCodes, ['version_unsupported']);
+});
+
+test('Run detail exposes recorded model and scoped device reference only', async () => {
+  assert.equal((await readDetail()).run.deviceModel, undefined);
+  const detail = await readDetail('0.0.0', ' RDK X5 ');
+  assert.equal(detail.run.deviceModel, 'RDK X5');
+  assert.match(detail.run.deviceRef || '', /^device-/);
+  assert.doesNotMatch(JSON.stringify(detail), /raw-board-serial-id|firmwareVersion|sdkVersion/);
+  assert.equal((await readDetail('0.0.0', '192.168.0.6')).run.deviceModel, undefined);
+  assert.equal((await readDetail('0.0.0', 'fake-token-X@example.test')).run.deviceModel, undefined);
 });

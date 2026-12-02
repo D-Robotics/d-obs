@@ -73,6 +73,17 @@ const LOG_ATTRIBUTE_ALLOW = new Set([
   'error.kind',
   'otel.scope.name',
   'otel.scope.version',
+  'event.code',
+  'event.component',
+  'event.tenant',
+  'sso.action',
+  'sso.channel',
+  'sso.stage',
+  'sso.error_category',
+  'sso.cause_code',
+  'sso.client_type',
+  'sso.upstream',
+  'sso.upstream_op',
 ]);
 
 const SEVERITY_NAMES: Array<{ max: number; name: string }> = [
@@ -737,7 +748,7 @@ export function createAiEcosystemRouter(): Router {
       return;
     }
     try {
-      const series = await queryMetricSeries({ limit: 300 });
+      const series = await queryMetricSeries({ limit: 300, sampleSinceMs: Date.now() - 15 * 60_000 });
       res.type('text/plain; version=0.0.4').send(renderBusinessMetricsExposition(series));
     } catch {
       res.status(503).type('text/plain').send('business metrics unavailable\n');

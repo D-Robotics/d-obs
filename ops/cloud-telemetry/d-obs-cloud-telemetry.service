@@ -1,0 +1,15 @@
+[Unit]
+Description=d-obs live cloud business and infrastructure metric collection
+After=d-obs-cloud-otel.service nginx.service
+Wants=d-obs-cloud-otel.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/d-obs.env
+EnvironmentFile=/etc/d-obs/cloud-telemetry.env
+ExecStart=/opt/node-v22.19.0-linux-x64/bin/node /opt/d-obs/current/tools/d-obs-cloud-telemetry.mjs
+TimeoutStartSec=25s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

@@ -10,6 +10,7 @@ import {
   mergeAndValidateAlertConfig,
   normalizeStoredAlertConfig,
 } from './alert-config.js';
+import { resolveAlertMonitoringTarget } from './alert-metric-snapshot.js';
 import {
   HOST_TCP_SYN_FLOOD_PROMQL,
   analyzeNginxSecurityAccessLog,
@@ -395,4 +396,12 @@ test('告警配置兼容与最小落盘：旧配置文件缺 security 字段正�
     else process.env.RDK_ALERT_CONFIG_PATH = prevPath;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('新安全规则的实时看板深链路由准确指向 PromQL / 日志 / 运营指标', () => {
+  assert.match(resolveAlertMonitoringTarget({ alertKey: 'host-tcp-syn-flood' })?.hash ?? '', /^signals\/promql\?/);
+  assert.match(resolveAlertMonitoringTarget({ alertKey: 'host-network-egress-spike' })?.hash ?? '', /^signals\/promql\?/);
+  assert.match(resolveAlertMonitoringTarget({ alertKey: 'nginx-auth-abuse' })?.hash ?? '', /^signals\/logs\?.*service=rdstudio-access/);
+  assert.match(resolveAlertMonitoringTarget({ alertKey: 'host-ssh-unexpected-login' })?.hash ?? '', /^signals\/logs\?/);
+  assert.equal(resolveAlertMonitoringTarget({ alertKey: 'llm-token-burst' })?.hash, 'operator-metrics');
 });

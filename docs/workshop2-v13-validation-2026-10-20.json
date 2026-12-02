@@ -1,0 +1,91 @@
+{
+  "schema": "workshop2.v13.current-environment-validation.v1",
+  "recordedAt": "2026-10-20T10:18:01.896709+00:00",
+  "overallStatus": "not_ready_for_student_end_to_end",
+  "studioInstalledVersion": "1.4.4",
+  "studioCameraCapabilitiesHttpStatus": 404,
+  "hardwareDiagnosticRuns": [
+    {
+      "id": "5d2912a43f824e5e",
+      "status": "formal_gamma_module_apply_restore_and_original_reopen_passed"
+    },
+    {
+      "id": "d4d66cf83396418f",
+      "status": "formal_gamma_module_apply_restore_and_original_reopen_passed"
+    }
+  ],
+  "scope": "Controlled SDK diagnostic launched through authenticated installed-Studio device APIs; not a successful camera-plugin natural-language workflow. Fixed engineering Gamma candidate is not AI selection.",
+  "raw": {
+    "status": "blocked",
+    "attempts": [],
+    "error": "camera_frame_failed",
+    "sdkCode": -95
+  },
+  "bpu": {
+    "status": "passed_bounded_fresh_frame_inference",
+    "frames": 10,
+    "freshSdkTimestampsStrictlyIncreasing": true,
+    "candidateTuningHash": "e7090fdec1d4d0bb5118e8d0e1998f48f72ff6c1eea490d3f84e6007ce04acd6",
+    "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+    "forwardMsMedian": 13.669999505509622,
+    "forwardMsMin": 13.265957997646183,
+    "forwardMsMax": 14.59712500218302,
+    "diagnosticLoopSeconds": 63.009259904996725,
+    "diagnosticLoopScope": "Includes4KPNG capture, encoding/decoding, preprocessing, inference, drawingJPEG and evidence; not optimized liveFPS",
+    "detectionsPerFrame": [
+      2,
+      2,
+      3,
+      4,
+      3,
+      3,
+      2,
+      3,
+      1,
+      4
+    ],
+    "continuousStudioVideoUiVerified": false
+  },
+  "delivery": {
+    "candidateExported": true,
+    "downloadHashVerified": true,
+    "vendorSha256": "4bed052c1d8177ee2f7b17b93b587136a04bef16543035467258f483d5b2e006",
+    "vendorStatus": "generated_requires_target_validation",
+    "vendorReloadVerified": false,
+    "newSessionReloadVerified": false,
+    "pluginHandbookExportVerified": false
+  },
+  "recovery": {
+    "sdkReadableOriginalModulesRestored": true,
+    "nativeClosed": true,
+    "originalPipelineReopenPassed": true,
+    "ownersAfter": [],
+    "mipiAfter": [
+      {
+        "user": "0",
+        "init": "0",
+        "start": "0",
+        "pre_state": "default"
+      },
+      {
+        "user": "0",
+        "init": "0",
+        "start": "0",
+        "pre_state": "default"
+      },
+      {
+        "user": "0",
+        "init": "0",
+        "start": "0",
+        "pre_state": "default"
+      }
+    ]
+  },
+  "qualityAccepted": false,
+  "realAIImageTuningRunVerified": false,
+  "tenGroupConcurrencyVerified": false,
+  "threeOrFourHourRehearsalVerified": false,
+  "training": "Deferred by user; no GPU project or dataset selected, no training submitted",
+  "agentRunId": "c7d0a1b5-b556-430e-9597-8ba316004522",
+  "report": "workshop2-v13-validation-2026-10-20.md"
+}

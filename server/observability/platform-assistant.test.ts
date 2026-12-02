@@ -31,6 +31,30 @@ function dependencies(responses: string[], overrides: Partial<PlatformAssistantD
   };
 }
 
+test('confirmed create may describe a readback configuration without claiming another update', async () => {
+  const create = { id: 'POST /boards', path: '/boards', method: 'POST', mutating: true, group: 'boards', description: '创建自定义看板' };
+  const read = { id: 'GET /boards', path: '/boards', method: 'GET', mutating: false, group: 'boards', description: '读取看板配置' };
+  for (const reply of ['看板已创建，已读回保存的配置。', '看板已创建，已读取当前设置。', 'I have created the board and read the saved configuration.']) {
+    let reads = 0;
+    const result = await runPlatformAssistant({ message: '创建看板并检查保存结果' }, dependencies([JSON.stringify({ reply })], {
+      operations: [create, read], continuation: { receipt: { id: create.id, description: create.description, ok: true, status: 201, data: { board: { id: 'board-1' } } }, args: {}, readback: { id: read.id, args: {} } },
+      execute: async () => { reads++; return { ok: true, status: 200, data: { boards: [{ id: 'board-1', name: '错误率', revision: '1' }] } }; },
+    }));
+    assert.equal(reads, 1); assert.ok(result.reply.includes(reply), result.reply);
+    assert.doesNotMatch(result.reply, /platform_assistant_unverified_completion/);
+  }
+});
+
+test('read scope does not authorize a subsequent save, update, delete or restart claim', async () => {
+  const create = { id: 'POST /boards', path: '/boards', method: 'POST', mutating: true, group: 'boards', description: '创建自定义看板' };
+  for (const reply of ['已读回配置，并已保存新的配置。', '读取之后已更新配置。', '已读回配置，并已经删除旧看板。', '已查看配置，然后已重启设备。', 'I have read and saved the configuration.']) {
+    const result = await runPlatformAssistant({ message: '创建看板' }, dependencies([JSON.stringify({ reply })], {
+      operations: [create], continuation: { receipt: { id: create.id, description: create.description, ok: true, status: 201, data: { board: { id: 'board-1' } } }, args: {} },
+    }));
+    assert.match(result.reply, /platform_assistant_unverified_completion/, reply);
+  }
+});
+
 test('assistant reads real data, executes a requested change, then answers from results', async () => {
   const calls: Array<{ id: string; args: unknown }> = [];
   let round = 0;

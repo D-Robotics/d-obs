@@ -72,6 +72,7 @@ test('mirror：按游标拉取、写入 owner 取自注册表、游标推进到�
   assert.deepEqual(select.params[0], [
     'tool_call',
     'client_error',
+    'client_observation',
     'console_error',
     'dependency_unavailable',
     'process_unhandled_error',
@@ -95,4 +96,64 @@ test('mirror：无新增事件时游标保持不变且不写库；注册表缺�
   assert.equal(result.mirrored, 0);
   assert.equal(result.nextCursor, '2026-09-24T09:00:00Z');
   assert.equal(inserted.length, 0);
+});
+
+test('操作观测同时进入日志域，保留 INFO/WARN/ERROR 等级', () => {
+  for (const [outcome, severityHint, severity] of [
+    ['ok', 'info', 'INFO'], ['degraded', 'warning', 'WARN'], ['error', 'warning', 'ERROR'],
+  ]) {
+    const record = eventToLogRecord({ ...baseRow, event_code: 'client_observation', outcome,
+      severity_hint: severityHint, safe_summary: 'operation_log: [TypeC] observation' })!;
+    assert.equal(record.attributes['event.code'], 'client_observation');
+    assert.equal(record.severityText, severity);
+  }
+});
+
+test('existing correlation survives mirroring without deriving a trace from a run', () => {
+  const record = eventToLogRecord({ ...baseRow, correlation: {
+    run_id: 'run-existing-42', trace_id: 'A'.repeat(32), span_id: 'B'.repeat(16),
+    user_id: 'private-user', session_id: 'private-session', prompt: 'private-prompt',
+  } })!;
+  assert.equal(record.attributes['moss.run.id'], 'run-existing-42');
+  assert.equal(record.traceId, 'a'.repeat(32));
+  assert.equal(record.spanId, 'b'.repeat(16));
+  assert.doesNotMatch(JSON.stringify(record), /private-user|private-session|private-prompt/);
+  const runOnly = eventToLogRecord({ ...baseRow, correlation: { run_id: 'run-existing-42' } })!;
+  assert.equal(runOnly.attributes['moss.run.id'], 'run-existing-42');
+  assert.equal(runOnly.traceId, null);
+  assert.equal(runOnly.spanId, null);
+});
+
+test('missing or invalid correlation never creates trace links or serializes arbitrary values', () => {
+  for (const correlation of [undefined, null, [], 'invalid', {
+    run_id: { secret: 'private-value' }, trace_id: '0'.repeat(32), span_id: '0'.repeat(16),
+  }, { run_id: 'unsafe path/token=secret', trace_id: 'not-a-trace', span_id: 'not-a-span' }]) {
+    const record = eventToLogRecord({ ...baseRow, correlation })!;
+    assert.equal(record.traceId, null);
+    assert.equal(record.spanId, null);
+    assert.equal(record.attributes['moss.run.id'], undefined);
+    assert.doesNotMatch(JSON.stringify(record), /private-value|unsafe path|token=secret/);
+  }
+});
+
+test('mirror selects persisted correlation and passes actual IDs to the log writer', async () => {
+  const traceId = 'c'.repeat(32);
+  const spanId = 'd'.repeat(16);
+  const pool = { query: async (sql: string) => {
+    if (/studio_obs_ingest_tokens/.test(sql)) return { rows: [{ owner: 'existing-owner' }] };
+    assert.match(sql, /select[^]*\bcorrelation\b[^]*from public\.studio_ops_events/);
+    return { rows: [{ ...baseRow, correlation: { run_id: 'run-source', trace_id: traceId, span_id: spanId },
+      created_at: '2026-09-24T10:00:01Z' }] };
+  } };
+  let written = false;
+  const result = await mirrorOpsEventsToLogs(pool, null, async (owner, records) => {
+    assert.equal(owner, 'existing-owner');
+    assert.equal(records[0]?.attributes['moss.run.id'], 'run-source');
+    assert.equal(records[0]?.traceId, traceId);
+    assert.equal(records[0]?.spanId, spanId);
+    written = true;
+    return records.length;
+  });
+  assert.equal(written, true);
+  assert.equal(result.mirrored, 1);
 });

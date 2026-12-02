@@ -17,6 +17,13 @@ export const VISION_WORKSHOP_EXPERIENCE_SCRIPT = String.raw`
       vision_ai_debug_atomic_unavailable: '当前设备缺少采图、控制或恢复操作；先核对适配器实际能力。',
       vision_model_disabled: '看图模型尚未配置；先检查模型服务。',
       vision_device_busy: '设备正在执行已有任务；等待最终回读与恢复回执。',
+      vision_device_transport_failed: '最近与设备服务通信失败；检查板卡供电、闪连或网络及设备服务，恢复后点击“检查设备连接”。通信失败不代表设备操作未执行；写入结果未确认时先核对设备状态，不自动重放。保存记录不能证明当前在线。',
+      vision_device_history_capacity: '本实验操作记录已满。请先核对原始参数恢复并停止相机，再新建实验继续；已有记录保留，恢复和停止仍可执行。',
+      vision_device_archive_capacity: '实验存储额度不足，尚未执行设备操作。请释放存储额度后重试；恢复和停流仍可尝试。',
+      vision_ai_debug_archive_capacity: '当前实验存储额度不足以保存本轮原图、候选和最终恢复图。请恢复存储额度、减少轮数，或在核对恢复并停止相机后新建实验。',
+      vision_ai_debug_history_capacity: '当前实验剩余操作记录不足以完成一轮 AI 调试。请先核对原始参数恢复并停止相机，再新建实验继续。',
+      raw_replay_capture_metadata_required: '这份 RAW 缺少可核对的采集曝光。关闭自动曝光并等实际回读后重新采集，再进行同 RAW 回放。',
+      raw_replay_capture_settings_mismatch: '候选改变了这份 RAW 的采集曝光或增益。请保留原采集设置，仅修改 ISP 处理参数；如需改变曝光，应重新采集。',
       saved_operation_failed: '最近设备操作失败；查看 SDK 错误及实际参数与流状态，结果未确认时不要重复重放。',
       device_service_probe_saved_camera_unverified: '已保存设备服务探测回执；SDK 兼容性、当前出图与画质尚未通过验收。',
       pipeline_receipt_saved_live_state_unverified: '已有链路执行回执；当前流状态与画质仍需现场核对。',
@@ -54,6 +61,20 @@ export const VISION_WORKSHOP_EXPERIENCE_SCRIPT = String.raw`
   function openCameraKnowledge() {
     const node = $('cameraKnowledge'); if (node) { node.open = true; node.scrollIntoView && node.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
+  function cameraControlReadOnlyReason(descriptor, key, controls) {
+    const qualification = descriptor && descriptor.qualificationRequired;
+    if (qualification === 'exposure_mode_readback_unavailable_in_public_sdk_docs') return '缺少曝光模式回读资格，自动/手动切换未开放';
+    if (qualification === 'awb_mode_readback_unavailable_in_public_sdk_docs') return '缺少白平衡模式回读资格，自动/手动切换未开放';
+    if (descriptor && descriptor.active === false) {
+      const modes = { exposureUs: ['autoExposure', '自动曝光'], gain: ['autoExposure', '自动曝光'], analogGain: ['autoExposure', '自动曝光'], digitalGain: ['autoExposure', '自动曝光'], redGain: ['autoWhiteBalance', '自动白平衡'], blueGain: ['autoWhiteBalance', '自动白平衡'], whiteBalanceTemperature: ['autoWhiteBalance', '自动白平衡'], brightness: ['autoColorProcessing', '自动色彩处理'], contrast: ['autoColorProcessing', '自动色彩处理'], saturation: ['autoColorProcessing', '自动色彩处理'], hue: ['autoColorProcessing', '自动色彩处理'] };
+      const mode = modes[key]; const actual = mode && controls && controls[mode[0]];
+      if (actual && actual.value === true && actual.writable && actual.active !== false && supports('controls_set')) return '先将“' + mode[1] + '”设为关闭并设置参数；回读确认后，再调整此项';
+      return '当前 ISP 模式未启用该字段的手动控制';
+    }
+    if (descriptor && descriptor.writable === false) return '设备或 SDK 声明该字段只读';
+    if (!supports('controls_set')) return '当前适配器未提供直接控制写入操作';
+    return '';
+  }
   function connectionPreparation(parent) {
     const detail = make('details', 'advanced'); detail.appendChild(make('summary', '', '首次接入需要准备什么？'));
     const list = make('ol', 'checklist');
@@ -75,7 +96,7 @@ export const VISION_WORKSHOP_EXPERIENCE_SCRIPT = String.raw`
     else if (!state.experiment.targetId) { title = '当前是文件导入实验'; next = '操作真实相机需要新建设备实验并选择已登记相机；当前实验可继续导入样本。'; }
     else if (!selected) { title = '绑定的相机连接已不可用'; next = '检查服务端设备登记，恢复该连接，或新建实验绑定当前可用相机。'; }
     else if (!admission.identity) { title = '实验与设备信息不匹配'; next = '新建实验并选择实际相机，系统会填入对应的板型、型号和 SDK。'; }
-    else if (probeFailed) { title = '最近设备连接检查失败'; next = '打开设备日志检查服务、连接和驱动；写入结果不明确时，先核对实际状态。'; }
+    else if (probeFailed) { title = '最近设备连接检查失败'; next = latestProbe.evidence && latestProbe.evidence.code === 'vision_device_transport_failed' ? readinessReason('vision_device_transport_failed') : '打开设备日志检查服务、连接和驱动；写入结果不明确时，先核对实际状态。'; }
     else if (admission.recoveryUnconfirmed) { title = admission.streamFailed ? 'SDK 取帧失败，设备流恢复未确认' : admission.recoveryReason === 'camera_stream_cleanup_required' ? '保存的探测回执要求清理采集流' : admission.recoveryReason === 'isp_write_unconfirmed_restore_required' ? '保存的 ISP 写入结果未确认' : '原参数恢复尚未确认'; next = readinessReason(admission.streamFailed ? 'vision_ai_debug_stream_recovery_required' : admission.recoveryReason || 'vision_ai_debug_recovery_required'); }
     else if (!state.engineering.readiness) { title = '调试与恢复条件尚未读取'; next = '刷新实验确认就绪与恢复状态；读取失败时不会开始设备执行。'; }
     else if (state.engineering.readiness.aiDebug && state.engineering.readiness.aiDebug.canStart === false && state.engineering.readiness.aiDebug.reason) { title = '设备调试的运行条件未通过'; next = readinessReason(state.engineering.readiness.aiDebug.reason); }
@@ -84,14 +105,15 @@ export const VISION_WORKSHOP_EXPERIENCE_SCRIPT = String.raw`
     const notice = make('div', 'notice' + (probeFailed ? ' bad' : '')); append(notice, make('strong', '', title), make('span', '', '下一步：' + next)); node.appendChild(notice);
     const items = make('div', 'receipt-summary');
     append(items, meta('实际采图', selected ? supports('capture_frame') ? '已配置 · 待实采' : '未提供' : '未绑定设备'),
-      meta('参数读写与恢复', selected ? ['controls_get', 'controls_set', 'restore_tuning'].every(supports) ? '已配置 · 待回读验证' : '能力未齐备' : '未绑定设备'),
+      meta('原生 ISP 写入与恢复', selected ? ['tuning_get', 'apply_tuning', 'restore_tuning'].every(supports) ? '已配置 · 实机回读与恢复按执行记录确认' : '能力未齐备' : '未绑定设备'),
+      meta('直接相机控制写入', selected ? supports('controls_set') ? '已配置 · 每项仍以设备读回权限为准' : '只读 · 未提供已资格化的直接写入操作' : '未绑定设备'),
       meta('看图模型', configured && configured.status === 'available' ? '已配置 · 执行仍需验证' : '尚未就绪'),
-      meta('RAW 与原生 ISP', selected ? supports('capture_raw') && supports('process_raw') && supports('tuning_get') ? '接口已配置 · 待专项验收' : '未提供完整链路' : '未绑定设备'));
+      meta('Bayer RAW 采集与回放', selected ? supports('capture_raw') && supports('process_raw') ? '接口已配置 · 待专项验收' : '未提供已资格化的采集与回放能力' : '未绑定设备'));
     node.appendChild(items);
     if (configured && configured.status !== 'available' && configured.reason) node.appendChild(make('p', 'hint', '模型状态：' + configured.reason));
     if (probeFailed) node.appendChild(make('p', 'hint', '实际错误：' + clean(latestProbe.evidence && (latestProbe.evidence.code || latestProbe.evidence.error) || '请查看设备执行记录')));
     const actions = make('div', 'actions');
-    append(actions, button('检查设备连接', () => mutation(() => deviceRequest('probe'), '设备探测回执已保存；请继续验证实际画面。'), true, !supports('probe') || !admission.identity || debugActive(state.debug.run)),
+    append(actions, button('检查设备连接', () => mutation(() => deviceRequest('probe'), '设备探测回执已保存；请继续验证实际画面。'), true, !deviceActionAllowed('probe') || !admission.identity || debugActive(state.debug.run)),
       button('查看设备与预览', openConnectionTools), button('查看接入资料', openCameraKnowledge));
     if (!selected) actions.appendChild(button('新建设备实验', openCreate));
     node.appendChild(actions); connectionPreparation(node); root.appendChild(node);

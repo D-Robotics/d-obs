@@ -142,6 +142,7 @@ test('PromQL regex, escapes, operators, UTF-8 labels and formatted whitespace re
       ok: boolean;
       promql: string;
       series: Array<{ name: string; points: Array<{ ts: number; value: number }> }>;
+      window: { fromMs: number; toMs: number };
     };
     assert.equal(payload.ok, true);
     assert.equal(payload.promql, query);
@@ -151,6 +152,11 @@ test('PromQL regex, escapes, operators, UTF-8 labels and formatted whitespace re
     assert.equal(upstreamRequest.pathname, '/api/v1/query_range');
     assert.equal(upstreamRequest.searchParams.get('query'), query);
     assert.equal(upstreamRequest.searchParams.get('step'), '60');
+    assert.deepEqual(payload.window, {
+      fromMs: Number(upstreamRequest.searchParams.get('start')) * 1000,
+      toMs: Number(upstreamRequest.searchParams.get('end')) * 1000,
+    });
+    assert.equal(payload.window.toMs - payload.window.fromMs, 240 * 60_000);
   }
   assert.equal(receivedQueries.length, queries.length);
 });

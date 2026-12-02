@@ -10,6 +10,7 @@ import { OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT } from './observability-page-actio
 import { OPS_OBSERVABILITY_SCRIPT_HIERARCHY } from './observability-page-hierarchy.js';
 import { OPS_OBSERVABILITY_SCRIPT_FOCUS } from './observability-page-focus.js';
 import { OPS_OBSERVABILITY_SCRIPT_OVERVIEW_RESTRAINT } from './observability-page-overview-restraint.js';
+import { OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT } from './observability-page-alert-evidence.js';
 import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
 
 const NOW = Date.parse('2026-10-10T04:00:00Z');
@@ -127,7 +128,7 @@ function harness(mode: 'platform' | 'tenant' | 'member' = 'platform') {
   });
   const productionLines = ['const viewAliases =', 'const viewModuleChildren =', 'function resolveViewRequest(', 'function updateViewHeader(', 'function openNavGroupForView('].map(marker => OPS_OBSERVABILITY_SCRIPT_A.split('\n').find(line => line.includes(marker)));
   assert.ok(productionLines.every(Boolean));
-  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + productionLines.join('\n') + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW_RESTRAINT, context);
+  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + productionLines.join('\n') + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW_RESTRAINT + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT, context);
   const text = (node: DomNode): string => [node.textContent, ...node.children.map(text)].join(' ');
   const render = () => { vm.runInContext('renderOverview()', context); assert.deepEqual(htmlWrites, []); };
   const toggle = (id: string, open: boolean) => { const node = byId(id)!; node.open = open; node.dispatch('toggle'); documentListeners.get('toggle')?.({ target: node }); };
@@ -144,7 +145,7 @@ test('正常总览只展开当前状态，支持指标和空行动各占一条�
   assert.equal(primary.querySelector('.overview-status')!.closest('details'), null);
   const metrics = h.byId('overviewSupportingMetrics')!;
   assert.equal(metrics.open, false);
-  assert.equal(metrics.querySelectorAll('.metric').length, 4);
+  assert.equal(metrics.querySelectorAll('.metric').length, 3);
   const empty = h.byId('actionLoopEmptyDetails')!;
   assert.equal(empty.open, false);
   assert.equal(h.text(empty.querySelector('summary')!), ' 当前无待处理行动');
@@ -168,13 +169,35 @@ test('事故和真实错误先于支持指标，事故处置监听仍能打开�
   assert.equal(errors.querySelectorAll('.metric').length, 3);
   assert.equal(errors.closest('details'), null);
   assert.match(h.text(errors), /AI 完成率|工具失败|系统错误/);
-  const support = h.byId('overviewSupportingMetrics')!;
-  assert.equal(support.querySelectorAll('.metric').length, 1);
-  assert.match(h.text(support), /进行中告警/);
+  assert.equal(h.byId('overviewSupportingMetrics'), null);
+  assert.equal(primary.querySelector('.overview-status'), null);
+  assert.equal((h.text(primary).match(/1 个进行中/g) || []).length, 1);
   const incidents = primary.querySelector('.overview-active-incidents')!;
   assert.ok(primary.children.indexOf(incidents) < primary.children.indexOf(errors));
   incidents.querySelector('button')!.dispatch('click');
   assert.equal(h.byId('overviewDiagnostics')!.open, true);
+});
+
+test('Overview offers scoped evidence for supported alerts and retains the original handling entry elsewhere', () => {
+  const keys = ['llm-token-budget', 'nginx-5xx-log', 'tool-failure-repeat', 'north-star-skill-hit-rate', 'agent-runtime'];
+  const firstSeenAt = new Date(NOW - 60_000).toISOString();
+  for (const mode of ['platform', 'tenant', 'member'] as const) {
+    const h = harness(mode);
+    const definitions = keys.map(key => ({ key }));
+    Object.assign(h.state, { config: { definitions, rules: Object.fromEntries(keys.map(key => [key, { enabled: true }])) }, overviewHours: 168 });
+    h.state.overview.incidents = keys.map(key => ({ key, title: key, status: 'open', severity: 'critical', summary: key, firstSeenAt, lastSeenAt: new Date(NOW).toISOString(), occurrences: 1 }));
+    const opened: Array<{ key: string; at: null; hours?: number; incidentStartedAt?: string }> = [];
+    h.context.openAlertDetail = (def: { key: string }, at: null, options: { hours?: number; incidentStartedAt?: string }) => opened.push({ key: def.key, at, ...options });
+    h.render();
+    const rows = h.byId('overviewPrimary')!.querySelectorAll('.overview-incident-row');
+    assert.equal(rows.length, keys.length);
+    for (const row of rows) row.querySelector('button')!.dispatch('click');
+    assert.equal(h.byId('overviewDiagnostics')!.open, true);
+    assert.deepEqual(opened, mode === 'platform' ? [
+      { key: keys[0], at: null, hours: 168 },
+      ...keys.slice(1, -1).map(key => ({ key, at: null, incidentStartedAt: firstSeenAt })),
+    ] : []);
+  }
 });
 
 test('混合队列只首层展示待审批、执行、失败和未知，历史卡的原有控件保留', () => {

@@ -1,3 +1,4 @@
+import type { VisionAiArchiveCapacity } from './vision-workshop-capacity.js';
 /** Pure projections of persisted receipts. This module never executes tools or SDK calls. */
 import type { VisionExperiment, VisionDeviceRun } from './vision-workshop-service.js';
 import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
@@ -26,8 +27,8 @@ const adaptationRequirements = [
 ] as const;
 
 /** Guidance for an AI/host to call existing typed tools; not an automatic background Run. */
-export function buildVisionCameraWorkflow(experiment: VisionExperiment, profiles: readonly VisionDeviceProfile[], modelConfigured: boolean, calibrationTasks: readonly VisionCalibrationTask[] = []) {
-  const readiness = buildVisionWorkshopReadiness(experiment, profiles, modelConfigured, calibrationTasks);
+export function buildVisionCameraWorkflow(experiment: VisionExperiment, profiles: readonly VisionDeviceProfile[], modelConfigured: boolean, calibrationTasks: readonly VisionCalibrationTask[] = [], archiveCapacity?: VisionAiArchiveCapacity) {
+  const readiness = buildVisionWorkshopReadiness(experiment, profiles, modelConfigured, calibrationTasks, archiveCapacity);
   const profile = profiles.find(entry => entry.id === experiment.targetId);
   const nextActions: VisionCameraWorkflowAction[] = [];
   const blockedBy: string[] = [];
@@ -38,7 +39,7 @@ export function buildVisionCameraWorkflow(experiment: VisionExperiment, profiles
   const finish = () => ({ contract: 'rdk.vision-camera-workflow.v1' as const, evidenceSource: 'persisted-experiment' as const, experimentId: experiment.id,
     execution: 'host_guided_existing_tools' as const, automaticExecution: false,
     identity: { ...Object.fromEntries(identityKeys.flatMap(key => experiment[key] === undefined ? [] : [[key, experiment[key]]])), targetId: experiment.targetId ?? null, adapterConfigured: Boolean(profile), identityMatches: readiness.target.identityMatches },
-    recovery: readiness.recovery, stages: readiness.stages, blockedBy, nextActions, missingAdaptation,
+    recovery: readiness.recovery, deviceHistory: readiness.deviceHistory, stages: readiness.stages, blockedBy, nextActions, missingAdaptation,
     hardwareVerification: 'unverified' as const, qualityVerification: 'unverified' as const,
     limitations: ['Saved receipts do not establish current connectivity or long-term stability.', 'New sensor driver/profile generation and deployment are not executed by this workflow.', 'Processed frames and image proxy metrics are not calibrated Bayer RAW or independent quality certification.'] });
 
@@ -85,6 +86,15 @@ export function buildVisionCameraWorkflow(experiment: VisionExperiment, profiles
       if (run?.original && supports('restore_tuning')) action('vision_ai_debug_restore_original', 'write', 'confirm_the_existing_original_before_new_work', ['original full-scope hash', 'independent getter', 'new frame', 'cleared recovery fence'], { experimentId: experiment.id, runId: run.id });
       else { blockedBy.push('durable_original_binding_required'); readRecovery(); }
     }
+    return finish();
+  }
+
+  if (!readiness.aiDebug.maxRoundsAvailable) {
+    blockedBy.push(readiness.aiDebug.reason ?? 'vision_ai_debug_archive_capacity');
+    action('vision_experiment_get', 'read', 'review_the_saved_original_and_existing_receipts_before_continuing', ['owned saved versions', 'actual recovery state', 'preserved operation history']);
+    if (supports('preview_stop')) action('vision_camera_preview_stop', 'write', 'stop_before_continuing_in_a_fresh_experiment', ['actual stopped receipt', 'recording status checked separately']);
+    action('vision_experiment_create', 'write', 'continue_only_after_reviewing_original_recovery_and_stopping_the_device', ['reviewed original and recovery state', 'stopped camera', 'fresh probe/baseline/images required; no inherited acceptance'],
+      { title: experiment.title.slice(0, 110) + '（续调）', goal: experiment.goal, targetId: profile.id });
     return finish();
   }
 
@@ -135,7 +145,7 @@ export function buildVisionCameraWorkflow(experiment: VisionExperiment, profiles
   const completed = experiment.aiDebugRuns.findLast(run => run.status === 'completed' && run.final?.streamVerification === 'verified'
     && run.original?.hash === experiment.baseline!.hash && run.updatedAt >= runs[pipeline].createdAt);
   if (!completed) {
-    if (readiness.aiDebug.canStart) action('vision_ai_debug_start', 'model', 'let_the_model_compare_actual_original_best_and_current_images', ['real image inputs', 'actual bounded active controls', 'independent readback', 'restoration/new-frame receipt'], { experimentId: experiment.id, goal: experiment.goal });
+    if (readiness.aiDebug.canStart) action('vision_ai_debug_start', 'model', 'let_the_model_compare_actual_original_best_and_current_images', ['real image inputs', 'actual bounded active controls', 'independent readback', 'restoration/new-frame receipt'], { experimentId: experiment.id, goal: experiment.goal, maxRounds: Math.min(4, readiness.aiDebug.maxRoundsAvailable) });
     else { blockedBy.push(readiness.aiDebug.reason ?? 'vision_ai_debug_atomic_unavailable'); action('vision_workshop_runtime_status', 'read', 'resolve_the_model_or_atomic_capability_gap', ['configured model', ...readiness.aiDebug.missingOperations]); }
     return finish();
   }

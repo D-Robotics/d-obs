@@ -1,15 +1,16 @@
 import { OPS_OBSERVABILITY_SCRIPT_TRACE_LIFECYCLE } from './observability-page-trace-lifecycle.js';
 import { OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION } from './observability-page-script-trace-pagination.js';
 
+import { OPS_OBSERVABILITY_TRACE_ALERT_DRILLDOWN } from './observability-page-trace-alert-drilldown.js';
 import { OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL } from './observability-page-script-trace-detail.js';
 import { OPS_OBSERVABILITY_SCRIPT_NATIVE_SESSIONS } from './observability-page-script-native-sessions.js';
 
 /** Native Agent run tracing. It is available even when an external trace backend is absent. */
 export const OPS_OBSERVABILITY_SCRIPT_TRACES =
-  OPS_OBSERVABILITY_SCRIPT_TRACE_LIFECYCLE + `
+  OPS_OBSERVABILITY_SCRIPT_TRACE_LIFECYCLE + OPS_OBSERVABILITY_TRACE_ALERT_DRILLDOWN + `
       state.traceQuery=state.traceQuery||'';state.traceRunId=state.traceRunId||'';state.traceOutcome=state.traceOutcome||'all';state.traceSearchLoaded=state.traceSearchLoaded||'';
       state.traceDetailLocator=state.traceDetailLocator||null;state.traceDetailRunRef=state.traceDetailRunRef||null;state.traceDetailOverview=state.traceDetailOverview||null;state.traceDetailStatus=state.traceDetailStatus||'idle';state.traceDetailData=state.traceDetailData||null;state.traceDetailError=state.traceDetailError||null;state.traceDetailRequestToken=Number(state.traceDetailRequestToken)||0;state.traceDetailController=state.traceDetailController||null;
-      const traceDetailInteraction={identity:'',scope:'',node:null,body:null,bodyKey:null,status:null,announcement:'',disclosures:new Map(),scroll:new Map(),focus:null,pageScroll:null,focusOnOpen:false,restorePending:false};
+      const traceDetailInteraction={identity:'',scope:'',node:null,body:null,bodyKey:null,status:null,announcement:'',disclosures:new Map(),scroll:new Map(),focus:null,pageScroll:null,focusOnOpen:false,restorePending:false,waterfall:{only:false,selected:''}};
       const tracePageInteraction={identity:'',focus:null,disclosures:new Map(),ticket:0};
       function traceDetailIdentityKey(){return JSON.stringify([nativeTraceIdentity,typeof obsActiveTenant==='function'?obsActiveTenant():''])}
       function traceDetailScopeKey(){return state.traceDetailLocator?JSON.stringify([traceDetailIdentityKey(),state.traceDetailLocator]):''}
@@ -19,7 +20,7 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACES =
       function traceFocusDescriptor(node,root){if(!node)return null;const key=traceInteractionKey(node,'traceFocusKey');if(key)return {key};const parent=node.parentElement;if(String(node.tagName).toLowerCase()==='summary'&&traceInteractionKey(parent,'traceDisclosureKey'))return {disclosure:parent.dataset.traceDisclosureKey};if(node===root)return {root:true};return null}
       function traceDetailFocusable(root){return traceInteractionNodes(root,'a[href],button,input,select,textarea,summary,[tabindex]').filter(node=>{if(node.disabled||node.getAttribute('aria-disabled')==='true'||node.getAttribute('tabindex')!==null&&Number(node.getAttribute('tabindex'))<0||String(node.type).toLowerCase()==='hidden')return false;for(let current=node;current&&current!==root;current=current.parentElement){if(current.hidden||current.getAttribute('aria-hidden')==='true')return false;const style=typeof getComputedStyle==='function'?getComputedStyle(current):current.style;if(style&&(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'))return false;if(String(current.tagName).toLowerCase()==='details'&&!current.open){const summary=Array.from(current.children).find(child=>String(child.tagName).toLowerCase()==='summary');if(!summary||!traceNodeInside(summary,node))return false}}if(String(node.tagName).toLowerCase()==='summary'){const parent=node.parentElement;if(!parent||String(parent.tagName).toLowerCase()!=='details'||Array.from(parent.children).find(child=>String(child.tagName).toLowerCase()==='summary')!==node)return false}return !node.getClientRects||node.getClientRects().length>0})}
       function bindTraceDetailKeyboard(root){if(root.dataset.traceKeyboardBound)return;root.dataset.traceKeyboardBound='true';root.addEventListener('keydown',event=>{if(event.key!=='Tab'||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||state.view!=='traces'||root!==traceDetailInteraction.node||!traceNodeInside(root,document.activeElement))return;const nodes=traceDetailFocusable(root);const active=document.activeElement;let target=null;if(!nodes.length)target=root;else if(active===root||!nodes.includes(active))target=event.shiftKey?nodes[nodes.length-1]:nodes[0];else if(event.shiftKey&&active===nodes[0])target=nodes[nodes.length-1];else if(!event.shiftKey&&active===nodes[nodes.length-1])target=nodes[0];if(target){event.preventDefault();target.focus()}})}
-      function clearTraceDetailInteraction(){traceDetailInteraction.identity='';traceDetailInteraction.scope='';traceDetailInteraction.node=null;traceDetailInteraction.body=null;traceDetailInteraction.bodyKey=null;traceDetailInteraction.status=null;traceDetailInteraction.announcement='';traceDetailInteraction.disclosures.clear();traceDetailInteraction.scroll.clear();traceDetailInteraction.focus=null;traceDetailInteraction.pageScroll=null;traceDetailInteraction.focusOnOpen=false;traceDetailInteraction.restorePending=false;state.traceDetailLoadedAt=null}
+      function clearTraceDetailInteraction(){traceDetailInteraction.identity='';traceDetailInteraction.scope='';traceDetailInteraction.node=null;traceDetailInteraction.body=null;traceDetailInteraction.bodyKey=null;traceDetailInteraction.status=null;traceDetailInteraction.announcement='';traceDetailInteraction.disclosures.clear();traceDetailInteraction.scroll.clear();traceDetailInteraction.focus=null;traceDetailInteraction.pageScroll=null;traceDetailInteraction.focusOnOpen=false;traceDetailInteraction.restorePending=false;traceDetailInteraction.waterfall={only:false,selected:''};state.traceDetailLoadedAt=null}
       function captureTraceDetailInteraction(){const ui=traceDetailInteraction;const root=ui.node;if(!root||ui.scope!==traceDetailScopeKey())return;ui.disclosures=new Map(traceInteractionNodes(root,'details[data-trace-disclosure-key]').map(node=>[node.dataset.traceDisclosureKey,Boolean(node.open)]));ui.scroll=new Map([['detail',{top:Number(root.scrollTop)||0,left:Number(root.scrollLeft)||0}],...traceInteractionNodes(root,'[data-trace-scroll-key]').map(node=>[node.dataset.traceScrollKey,{top:Number(node.scrollTop)||0,left:Number(node.scrollLeft)||0}])]);const active=document.activeElement;const idle=!active||String(active.tagName).toLowerCase()==='body'||active.isConnected===false;if(traceNodeInside(root,active))ui.focus=traceFocusDescriptor(active,root);else if(!idle||!ui.restorePending)ui.focus=null;const page=document.scrollingElement;if(page&&!ui.focusOnOpen&&!(idle&&ui.restorePending))ui.pageScroll={top:Number(page.scrollTop)||0,left:Number(page.scrollLeft)||0}}
       function captureTracePageInteraction(){const identity=traceDetailIdentityKey();if(traceDetailInteraction.identity&&traceDetailInteraction.identity!==identity)resetNativeTraceIdentity();const ui=tracePageInteraction;if(ui.identity!==identity){ui.identity=identity;ui.focus=null;ui.disclosures.clear()}captureTraceDetailInteraction();const active=document.activeElement;const detail=traceDetailInteraction.node;const idle=!active||String(active.tagName).toLowerCase()==='body'||active.isConnected===false;if(!idle||!traceDetailInteraction.restorePending)ui.focus=active&&!traceNodeInside(detail,active)?traceFocusDescriptor(active,null):null;if(ui.focus&&active&&!idle){ui.focus.start=active.selectionStart;ui.focus.end=active.selectionEnd}const roots=[$('nativeTraceContent'),$('nativeSessionTraceContent')];ui.disclosures=new Map(roots.flatMap(root=>traceInteractionNodes(root,'details[data-trace-list-disclosure-key]')).map(node=>[node.dataset.traceListDisclosureKey,Boolean(node.open)]))}
       function restoreTraceDetailInteraction(root){const ui=traceDetailInteraction;if(!root||ui.scope!==traceDetailScopeKey())return;traceInteractionNodes(root,'details[data-trace-disclosure-key]').forEach(node=>{if(ui.disclosures.has(node.dataset.traceDisclosureKey))node.open=ui.disclosures.get(node.dataset.traceDisclosureKey)});[['detail',root],...traceInteractionNodes(root,'[data-trace-scroll-key]').map(node=>[node.dataset.traceScrollKey,node])].forEach(entry=>{const saved=ui.scroll.get(entry[0]);if(saved){entry[1].scrollTop=saved.top;entry[1].scrollLeft=saved.left}})}
@@ -32,9 +33,9 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACES =
       function traceEnvironmentName(value){return ({production:'生产',staging:'预发',development:'开发',test:'测试'})[String(value||'')]||'生产'}
       function traceOverviewPath(hours){const runId=traceRunIdQuery();return '/api/ops/observability/overview?hours='+encodeURIComponent(String(hours||24))+'&traceEnvironment='+encodeURIComponent(state.traceEnvironment||'production')+'&traceLimit=40'+(runId?'&traceRunId='+encodeURIComponent(runId):'')}
       function traceRunIdQuery(){const explicit=traceText(state.traceRunId,'',200);if(explicit&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(explicit))return explicit;const value=traceText(state.traceQuery,'',200);return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)?value:''}
-      function refreshTraceSearch(){if(state.view==='traces'&&state.viewChild==='session')return false;const runId=traceRunIdQuery();if(runId===state.traceSearchLoaded&&!state.tracePageLoading)return false;const hadServerSearch=Boolean(state.traceSearchLoaded);const hadPageLoading=Boolean(state.tracePageLoading);if(hadPageLoading)cancelTracePageLoad();state.traceSearchLoaded=runId;if(runId||hadServerSearch||hadPageLoading){loadTracePage(true);return true}return false}
+      function refreshTraceSearch(){if(alertRunDrilldown||state.view==='traces'&&state.viewChild==='session')return false;const runId=traceRunIdQuery();if(runId===state.traceSearchLoaded&&!state.tracePageLoading)return false;const hadServerSearch=Boolean(state.traceSearchLoaded);const hadPageLoading=Boolean(state.tracePageLoading);if(hadPageLoading)cancelTracePageLoad();state.traceSearchLoaded=runId;if(runId||hadServerSearch||hadPageLoading){loadTracePage(true);return true}return false}
       function cancelTracePageLoad(preserveSearch=false){state.tracePageRequestToken+=1;if(state.tracePageController)state.tracePageController.abort();state.tracePageController=null;state.tracePageLoading=false;state.tracePageError='';if(!preserveSearch)state.traceSearchLoaded=''}
-      function resetTraceDetailForPage(){state.traceDetailRequestToken+=1;if(state.traceDetailController)state.traceDetailController.abort();state.traceDetailController=null;state.traceDetailLocator=null;state.traceDetailRunRef=null;state.traceDetailOverview=null;state.traceDetailStatus='idle';state.traceDetailData=null;state.traceDetailError=null;clearTraceDetailInteraction()}
+      function resetTraceDetailForPage(){if(alertRunDrilldown){const detail=$('nativeTraceDetail');if(detail)detail.remove();alertRunDrilldown=null;}state.traceDetailRequestToken+=1;if(state.traceDetailController)state.traceDetailController.abort();state.traceDetailController=null;state.traceDetailLocator=null;state.traceDetailRunRef=null;state.traceDetailOverview=null;state.traceDetailStatus='idle';state.traceDetailData=null;state.traceDetailError=null;clearTraceDetailInteraction()}
       // Run/detail state belongs to this module; callers publish scope events.
       const nativeRunTraceLifecycle=createRunTraceLifecycle({
         cancelPage:cancelTracePageLoad,resetDetail:resetTraceDetailForPage,
@@ -56,62 +57,311 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
       function tracePercentile(values,p){if(!values.length)return 0;const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.max(0,Math.ceil(sorted.length*p)-1))]||0}
       function traceDuration(value){const ms=Math.max(0,Number(value)||0);if(ms<1000)return ms+' ms';if(ms<60000)return (ms/1000).toFixed(ms<10000?1:0)+' s';return (ms/60000).toFixed(1)+' min'}
       function traceClientLabel(value){return ({'web-cloud':'网页','web-self-host':'网页自托管',desktop:'桌面',miniapp:'小程序','local-dev':'本地开发'})[String(value||'')]||traceText(value,'未知终端',40)}
-      function traceContextItems(trace){return [['客户端',traceClientLabel(trace.clientType)],['渠道',trace.channel],['版本',trace.appVersion?('v'+String(trace.appVersion).replace(/^v/,'')):null],['设备',trace.deviceModel],['会话引用',trace.sessionRef],['对象引用',trace.userRef],['设备引用',trace.deviceRef]].filter(item=>item[1])}
+      function traceContextItems(trace){
+        const tokens=traceRunTokens(trace);
+        return [['客户端',traceClientLabel(trace.clientType)],['渠道',trace.channel],['版本',trace.appVersion?('v'+String(trace.appVersion).replace(/^v/,'')):null],['设备',trace.deviceModel],['会话引用',trace.sessionRef],['对象引用',trace.userRef],['设备引用',trace.deviceRef],['Token',tokens==='—'?null:tokens],['客户端耗时',Number(trace.clientSpanCount)>0&&Number.isFinite(trace.clientDurationMs)?traceDuration(trace.clientDurationMs):null]].filter(item=>item[1]);
+      }
       function renderTraceContext(trace){const items=traceContextItems(trace);const context=make('details','trace-context trace-detail-disclosure');context.dataset.traceDisclosureKey='detail:context';context.setAttribute('aria-label','运行元信息');const summary=make('summary','trace-context-summary');add(summary,'strong','','运行元信息');add(summary,'span','',items.length?items.length+' 个低敏字段':'未上报');context.appendChild(summary);const body=make('div','trace-context-body');if(!items.length)add(body,'span','trace-context-empty','该 Run 没有上报客户端、会话或设备元信息。');else{const grid=make('div','trace-context-grid');items.forEach(item=>{const cell=make('div','trace-context-item');add(cell,'span','',item[0]);add(cell,'strong','',item[1]);grid.appendChild(cell)});body.appendChild(grid)}add(body,'small','trace-context-note','对话正文、模型实际输入和工具内容见上方正文区；未采集或过期的内容会标明状态。');context.appendChild(body);return context}
-      function traceOutcomeStatus(value){return value==='completed'?'healthy':(value==='completed_partial'?'warning':(value==='error'?'critical':'stale'))}
-      function traceOutcomeMatches(trace,filter){return filter==='all'||(filter==='attention'&&(trace.outcome==='error'||trace.outcome==='completed_partial'||traceCoverage(trace).state!=='complete'))||trace.outcome===filter}
+      function traceRunFailed(value){return ['error','failed','timeout'].includes(value)}
+      function traceOutcomeName(value){return value==='timeout'?'超时':(traceRunFailed(value)?'失败':outcomeName(value))}
+      function traceOutcomeStatus(value){return traceRunFailed(value)?'critical':(value==='completed'?'healthy':(value==='completed_partial'?'warning':'stale'))}
+      function traceOutcomeMatches(trace,filter){
+        if(filter==='all')return true;
+        if(filter==='attention')return traceRunFailed(trace.outcome)||trace.outcome==='completed_partial'||traceCoverage(trace).state!=='complete'||!trace.locator;
+        return filter==='error'?traceRunFailed(trace.outcome):trace.outcome===filter;
+      }
+      function traceRunTokens(run){
+        const reported=[run.promptTokens,run.completionTokens];
+        return reported.every(value=>Number.isFinite(value)&&value>=0)?fmt(run.promptTokens+run.completionTokens):'—';
+      }
       function focusTraceRow(runRef){if(!runRef)return;const session=state.view==='traces'&&state.viewChild==='session';const host=$(session?'nativeSessionTraceContent':'nativeTraceContent');const selector=session?'[data-trace-return-run]':'.trace-row';let nodes=traceInteractionNodes(host,selector);if(!host||!host.querySelectorAll)nodes=Array.from(document.querySelectorAll(selector));let target=nodes.find(node=>node.dataset&&(node.dataset.runRef===runRef||node.dataset.traceReturnRun===runRef));for(let current=target&&target.parentElement;current;current=current.parentElement)if(String(current.tagName).toLowerCase()==='details'&&!current.open){target=Array.from(current.children).find(node=>String(node.tagName).toLowerCase()==='summary');break}if(!target)target=traceInteractionNodes(host,'[data-trace-focus-key]').find(node=>node.dataset.traceFocusKey===(session?'session-list:search':'run-list:search'));if(target&&target.focus)target.focus({preventScroll:true})}
-      function closeRunObservability(){const returnRef=state.traceDetailRunRef;const identity=traceDetailIdentityKey();resetTraceDetailForPage();renderNativeTraces();setTimeout(()=>{if(identity===traceDetailIdentityKey()&&!state.traceDetailLocator)focusTraceRow(returnRef)},0)}
+      function closeRunObservability(){if(leaveAlertRunDrilldown())return;const returnRef=state.traceDetailRunRef;const identity=traceDetailIdentityKey();resetTraceDetailForPage();renderNativeTraces();setTimeout(()=>{if(identity===traceDetailIdentityKey()&&!state.traceDetailLocator)focusTraceRow(returnRef)},0)}
       if(!state.traceDetailEscapeBound){state.traceDetailEscapeBound=true;document.addEventListener('keydown',event=>{if(event.key==='Escape'&&state.view==='traces'&&state.traceDetailLocator&&!event.defaultPrevented){event.preventDefault();closeRunObservability()}})}
-      function traceDetailErrorMessage(error){const code=traceText(error&&error.code,'',80);return ({authentication_required:'登录状态已失效，请重新登录后再试。',not_authorized:'当前账号没有读取该链路的权限。',run_not_found:'该运行不存在、已过期，或不属于当前账号。',run_observability_unavailable:'链路详情服务暂不可用，请稍后重试。',telemetry_audit_unavailable:'审计服务暂不可用，为保护数据，本次读取已停止。',invalid_locator:'运行定位信息无效或已过期。'})[code]||'链路详情读取失败，请稍后重试。'}
-      function traceDetailRetryable(error){const code=traceText(error&&error.code,'',80);return Boolean(!error||error.retryable!==false)&&!['authentication_required','not_authorized','run_not_found','invalid_locator'].includes(code)}
+      function traceDetailErrorMessage(error){const code=traceText(error&&error.code,'',80);return ({authentication_required:'登录状态已失效，请重新登录后再试。',not_authorized:'当前账号没有读取该链路的权限。',run_not_found:'该运行不存在、已过期，或不属于当前账号。',run_observability_unavailable:'链路详情服务暂不可用，请稍后重试。',telemetry_audit_unavailable:'审计服务暂不可用，为保护数据，本次读取已停止。',invalid_locator:'运行定位信息无效或已过期。',alert_run_scope_mismatch:'读到的运行与所选告警证据不匹配，请返回告警证据重新选择。',telemetry_governance_unavailable:'链路数据治理服务暂不可用，请稍后重试。'})[code]||'链路详情读取失败，请稍后重试。'}
+      function traceDetailRetryable(error){const code=traceText(error&&error.code,'',80);return Boolean(!error||error.retryable!==false)&&!['authentication_required','not_authorized','run_not_found','invalid_locator','alert_run_scope_mismatch'].includes(code)&&![401,403,404].includes(error&&error.status)}
+      function refreshDisplayedTraceDetail(){
+        const ui=traceDetailInteraction;
+        if(state.view!=='traces'||!ui.node?.isConnected||ui.scope!==traceDetailScopeKey()){
+          renderNativeTraces();return;
+        }
+        if(state.traceDetailData||state.traceDetailStatus!=='error')captureTraceDetailInteraction();
+        renderNativeTraceDetail(ui.node);
+        queueTraceInteractionRestore();
+      }
       async function loadRunObservability(locator){
         const selected=traceText(locator,'',4096);if(!selected||selected!==state.traceDetailLocator)return;
         const identity=traceDetailIdentityKey();const token=++state.traceDetailRequestToken;if(state.traceDetailController)state.traceDetailController.abort();const controller=new AbortController();state.traceDetailController=controller;
-        const hadDetail=Boolean(state.traceDetailData)&&traceDetailInteraction.scope===traceDetailScopeKey();state.traceDetailStatus=hadDetail?'refreshing':'loading';state.traceDetailError=null;renderNativeTraces();
-        const current=()=>{if(token!==state.traceDetailRequestToken||selected!==state.traceDetailLocator)return false;if(identity!==traceDetailIdentityKey()){resetNativeTraceIdentity();renderNativeTraces();return false}return true};
-        const failed=(error)=>{if(!current())return;state.traceDetailStatus='error';state.traceDetailError=error;if(!hadDetail||!traceDetailRetryable(error)){state.traceDetailData=null;traceDetailInteraction.disclosures.clear();traceDetailInteraction.scroll.clear();traceDetailInteraction.bodyKey=null}renderNativeTraces()};
-        try{const response=await fetch(base+'/api/ops/observability/runs/'+encodeURIComponent(selected),{credentials:'same-origin',signal:controller.signal,headers:contextRequestHeaders()});const data=await response.json().catch(()=>({}));if(!current())return;if(!response.ok||!data.ok||!data.detail){failed({code:traceText(data.error,'request_failed',80),requestCorrelationId:traceText(data.requestCorrelationId,'',80),retryable:data.retryable!==false,status:response.status});return}state.traceDetailStatus='ready';state.traceDetailData=data.detail;state.traceDetailError=null;state.traceDetailLoadedAt=new Date().toISOString();renderNativeTraces()}
+        const hadDetail=Boolean(state.traceDetailData)&&traceDetailInteraction.scope===traceDetailScopeKey();state.traceDetailStatus=hadDetail?'refreshing':'loading';state.traceDetailError=null;refreshDisplayedTraceDetail();
+        const current=()=>{if(token!==state.traceDetailRequestToken||selected!==state.traceDetailLocator)return false;if(identity!==traceDetailIdentityKey()||alertRunDrilldown&&!alertRunDrilldownAllowed()){resetNativeTraceIdentity();renderNativeTraces();return false}return true};
+        const failed=(error)=>{if(!current())return;state.traceDetailStatus='error';state.traceDetailError=error;if(!hadDetail||!traceDetailRetryable(error)){state.traceDetailData=null;traceDetailInteraction.disclosures.clear();traceDetailInteraction.scroll.clear();traceDetailInteraction.bodyKey=null;traceDetailInteraction.waterfall={only:false,selected:''}}refreshDisplayedTraceDetail()};
+        try{const response=await fetch(base+'/api/ops/observability/runs/'+encodeURIComponent(selected),{credentials:'same-origin',signal:controller.signal,headers:contextRequestHeaders()});const data=await response.json().catch(()=>({}));if(!current())return;if(!response.ok||!data.ok||!data.detail){failed({code:traceText(data.error,response.status===401?'authentication_required':(response.status===403?'not_authorized':(response.status===404?'run_not_found':'request_failed')),80),requestCorrelationId:traceText(data.requestCorrelationId,'',80),retryable:data.retryable!==false,status:response.status});return}if(!alertRunDrilldownMatches(data.detail)){failed({code:'alert_run_scope_mismatch',retryable:false});return}state.traceDetailStatus='ready';state.traceDetailData=data.detail;state.traceDetailError=null;state.traceDetailLoadedAt=new Date().toISOString();refreshDisplayedTraceDetail()}
         catch(error){if(error&&error.name==='AbortError')return;failed({code:'request_failed',requestCorrelationId:'',retryable:true})}
         finally{if(current()){state.traceDetailController=null;const root=$('nativeTraceDetail');if(root){root.setAttribute('aria-busy','false');const refresh=traceInteractionNodes(root,'[data-trace-focus-key]').find(node=>node.dataset.traceFocusKey==='detail:refresh');if(refresh)refresh.setAttribute('aria-disabled','false')}}}
       }
-      function openRunObservability(trace){const locator=traceText(trace&&trace.locator,'',4096);if(!locator)return;if(locator!==state.traceDetailLocator){resetTraceDetailForPage();traceDetailInteraction.focusOnOpen=true}state.traceDetailLocator=locator;state.traceDetailRunRef=traceText(trace.runRef,'运行详情',100);state.traceDetailOverview=trace;loadRunObservability(locator)}
+      function openRunObservability(trace,alertSource=null){const locator=traceText(trace&&trace.locator,'',4096);if(!locator)return;if(locator!==state.traceDetailLocator||alertSource!==alertRunDrilldown){resetTraceDetailForPage();traceDetailInteraction.focusOnOpen=true}alertRunDrilldown=alertSource;state.traceDetailLocator=locator;state.traceDetailRunRef=traceText(trace.runRef,'运行详情',100);state.traceDetailOverview=trace;loadRunObservability(locator)}
       function retryRunObservability(){if(state.traceDetailLocator)loadRunObservability(state.traceDetailLocator)}
 ` +
   OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL +
   `      function renderTraceEvidence(root,detail){const evidence=detail.evidence||{};const availability=evidence.availability||{};const section=make('details','trace-detail-section trace-detail-disclosure trace-evidence-section');section.dataset.traceDisclosureKey='detail:evidence';const head=make('summary','trace-section-head');add(head,'strong','','关联证据');add(head,'span','',fmt(traceList(evidence.items).length)+' 条 · '+[['事实',availability.runFact],['摘要',availability.runSummary],['运维',availability.operations],['产品',availability.productEvents]].map(item=>item[0]+' '+traceAvailabilityName(item[1])).join(' / '));section.appendChild(head);const sources=make('div','trace-evidence-sources');[['运行事实',availability.runFact],['Run 摘要',availability.runSummary],['运维事件',availability.operations],['产品事件',availability.productEvents]].forEach(item=>{const card=make('div','trace-evidence-source '+traceText(item[1],'missing',24));add(card,'span','',item[0]);add(card,'strong','',traceAvailabilityName(item[1]));sources.appendChild(card)});section.appendChild(sources);const items=traceList(evidence.items);if(!items.length)section.appendChild(make('div','trace-evidence-empty','当前没有可展示的关联证据。'));else{const list=make('div','trace-evidence-list');items.forEach(item=>{const row=make('article','trace-evidence-item');const top=make('div');add(top,'strong','',traceEvidenceSourceName(item.source));add(top,'span','',when(item.occurredAt));row.appendChild(top);add(row,'p','',traceText(item.summary,item.kind||'关联记录',240));add(row,'small','',[traceText(item.sourceRef,'安全引用',80),'依据：权威 Run ID',item.outcome?('结果：'+traceText(item.outcome,'',40)):null].filter(Boolean).join(' · '));list.appendChild(row)});section.appendChild(list)}root.appendChild(section)}
       function safeAdvancedTraceUrl(value){try{const parsed=new URL(String(value||''));if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.search||parsed.hash)return null;return parsed.href}catch{return null}}
       function renderTraceAdvanced(root,detail){const advanced=detail.advancedExport||{availability:'unavailable'};const section=make('section','trace-advanced');add(section,'strong','','高级追踪');if(advanced.availability==='available'){const safeUrl=safeAdvancedTraceUrl(advanced.url);if(safeUrl){const link=add(section,'a','btn','在高级追踪中打开');link.href=safeUrl;link.target='_blank';link.rel='noopener noreferrer';link.dataset.traceFocusKey='detail:advanced';add(section,'span','','此链接由服务器按权限和已验证映射生成。')}else add(section,'span','','高级链路地址未通过 HTTPS 安全检查，已隐藏。')}else{const labels={not_authorized:'当前权限未开放外部高级追踪，本地运行详情仍可查看。',not_configured:'高级追踪尚未配置，本地详情不受影响。',not_mapped:'该 trace 没有已验证的高级映射。',unavailable:'高级追踪暂不可用，本地详情仍可查看。'};add(section,'span','',labels[advanced.availability]||'高级追踪当前不可用。')}root.appendChild(section)}
+      function renderTraceRegressionAction(parent,detail){
+        const run=detail.run||{};
+        const locator=state.traceDetailLocator;
+        if(!locator||typeof obsAuthState==='undefined'||!obsAuthState.me?.user||!obsAuthState.me?.admin||!['error','failed','timeout','completed_partial'].includes(run.outcome))return;
+        const trigger=add(parent,'button','btn','保存到回归数据集');
+        trigger.type='button';trigger.dataset.traceFocusKey='detail:regression';
+        trigger.addEventListener('click',()=>{
+          if(document.getElementById('traceRegressionDialog'))return;
+          const scope=traceDetailScopeKey(),identity=traceDetailIdentityKey();
+          const current=()=>scope===traceDetailScopeKey()&&identity===traceDetailIdentityKey()&&!obsScopeBlocked;
+          const dialog=make('dialog','panel');dialog.id='traceRegressionDialog';
+          dialog.style.width='min(31rem, calc(100vw - 28px))';dialog.style.maxHeight='85dvh';dialog.style.overflow='auto';
+          dialog.setAttribute('aria-labelledby','traceRegressionTitle');
+          const form=add(dialog,'form');form.style.display='grid';form.style.gap='12px';
+          const title=add(form,'h2','','保存失败运行回归案例');title.id='traceRegressionTitle';
+          add(form,'p','hint','固定保存已授权运行的低敏元信息和人工填写的预期行为。同名数据集自动生成新版本。');
+          const field=(label,kind,max,value)=>{
+            const wrap=add(form,'label','board-field');add(wrap,'span','',label);const control=add(wrap,kind);
+            control.maxLength=max;control.required=true;control.value=value;if(kind==='textarea')control.rows=3;return control;
+          };
+          const project=field('项目','input',120,'Studio AI');
+          const dataset=field('数据集名称','input',160,'AI 回归案例');
+          const expected=field('预期行为','textarea',500,'');
+          expected.placeholder='描述正常条件和可核验的预期结果';
+          add(form,'small','hint','请勿填写账号、密钥或复制原始对话。');
+          const status=add(form,'div','hint');status.setAttribute('role','status');
+          const row=add(form,'div','board-modal-actions');
+          const close=add(row,'button','btn','取消');close.type='button';
+          const save=add(row,'button','btn primary','确认并保存');save.type='submit';
+          let writing=false;
+          close.addEventListener('click',()=>dialog.close());
+          dialog.addEventListener('cancel',event=>{if(writing)event.preventDefault()});
+          dialog.addEventListener('close',()=>{dialog.remove();if(current()&&trigger.isConnected)trigger.focus({preventScroll:true})},{once:true});
+          form.addEventListener('submit',async event=>{
+            event.preventDefault();
+            if(writing||!current())return;
+            const payload={locator,project:project.value.trim(),datasetName:dataset.value.trim(),expectedBehavior:expected.value.trim()};
+            if(!payload.project||!payload.datasetName||!payload.expectedBehavior){status.textContent='请完整填写项目、数据集和预期行为。';return}
+            writing=true;save.disabled=true;close.disabled=true;status.textContent='正在校验运行并固定数据集版本…';
+            try{
+              const response=await fetch(base+'/api/ops/observability/data-center/regression-cases',{method:'POST',headers:apiHeaders(true),credentials:'same-origin',body:JSON.stringify(payload)});
+              const data=await response.json().catch(()=>null);
+              if(!current()){dialog.close();return}
+              if(!response.ok||!data?.ok||!data.dataset){
+                status.textContent=({data_center_trace_case_not_found:'该运行已过期或不可访问，请刷新运行详情。',data_center_trace_case_requires_failure:'只能保存失败或部分完成的运行。',data_center_trace_case_dataset_full:'该数据集已满，请选择新的数据集名称。',telemetry_governance_unavailable:'链路治理暂未就绪，请稍后再试。',data_center_identity_required:'需要使用 SSO 登录后保存。'})[data?.error]||'保存暂未完成，请保留本表单并重试。';
+                return;
+              }
+              form.replaceChildren(title);add(form,'p','','已保存至 '+data.dataset.name+' · v'+data.dataset.version);
+              const actions=add(form,'div','board-modal-actions');const inspect=add(actions,'button','btn primary','查看数据集');inspect.type='button';
+              inspect.addEventListener('click',()=>{dialog.close();setView('data/datasets')});
+              const done=add(actions,'button','btn','关闭');done.type='button';done.addEventListener('click',()=>dialog.close());inspect.focus();
+            }catch{if(current())status.textContent='未收到保存回执。保留表单重试，已保存的相同案例会复用。';else dialog.close()}
+            finally{writing=false;save.disabled=false;close.disabled=false}
+          });
+          document.body.appendChild(dialog);dialog.showModal();expected.focus();
+        });
+      }
       function renderNativeTraceDetail(root){
         const ui=traceDetailInteraction;root.tabIndex=-1;root.setAttribute('role','dialog');root.setAttribute('aria-modal','false');root.setAttribute('aria-labelledby','nativeTraceDetailTitle');root.setAttribute('aria-label','Agent Run 链路详情');root.setAttribute('aria-busy',String(['loading','refreshing'].includes(state.traceDetailStatus)));bindTraceDetailKeyboard(root);
         if(!ui.body){root.replaceChildren();renderTraceDetailHeader(root,state.traceDetailData);ui.status=make('div','trace-detail-state');ui.status.setAttribute('role','status');ui.status.setAttribute('aria-live','polite');ui.status.setAttribute('aria-atomic','true');root.appendChild(ui.status);ui.body=make('div','trace-detail-body');root.appendChild(ui.body)}
         const refresh=traceInteractionNodes(root,'[data-trace-focus-key]').find(node=>node.dataset.traceFocusKey==='detail:refresh');if(refresh)refresh.setAttribute('aria-disabled',String(Boolean(state.traceDetailController)));
-        const phase=state.traceDetailStatus;const detail=state.traceDetailData;const error=state.traceDetailError;const message=phase==='loading'?'正在按当前账号范围读取运行详情…':(phase==='refreshing'?'正在更新运行详情，当前正文保持可读。':(phase==='error'?traceDetailErrorMessage(error)+(detail?' 当前显示上次读取的详情，本次刷新未成功。':''):'运行详情已读取 · 覆盖状态：'+traceCoverageName(detail&&detail.coverage&&detail.coverage.state)));const announcement=JSON.stringify([phase,message,error&&error.requestCorrelationId]);
-        if(ui.announcement!==announcement){ui.announcement=announcement;ui.status.className='trace-detail-state '+(['loading','refreshing'].includes(phase)?'loading':(phase==='error'?'error':'ready'));ui.status.replaceChildren();add(ui.status,'strong','',message);if(state.traceDetailLoadedAt)add(ui.status,'small','','上次读取：'+when(state.traceDetailLoadedAt));if(error&&error.requestCorrelationId)add(ui.status,'small','','请求参考：'+error.requestCorrelationId);if(phase==='error'&&traceDetailRetryable(error)){const retry=add(ui.status,'button','btn primary','安全重试');retry.type='button';retry.dataset.traceFocusKey='detail:retry';retry.addEventListener('click',retryRunObservability)}}
+        const phase=state.traceDetailStatus;const detail=state.traceDetailData;const error=state.traceDetailError;const message=phase==='loading'?'正在按当前账号范围读取运行详情…':(phase==='refreshing'?'正在更新运行详情，当前正文保持可读。':(phase==='error'?traceDetailErrorMessage(error)+(detail?' 当前显示上次读取的详情，本次刷新未成功。':''):'运行详情已读取'));const announcement=JSON.stringify([phase,message,error&&error.requestCorrelationId]);
+        if(ui.announcement!==announcement){ui.announcement=announcement;ui.status.className='trace-detail-state '+(['loading','refreshing'].includes(phase)?'loading':(phase==='error'?'error':'ready sr-only'));ui.status.replaceChildren();add(ui.status,'strong','',message);if(phase!=='ready'&&state.traceDetailLoadedAt)add(ui.status,'small','','上次读取：'+when(state.traceDetailLoadedAt));if(error&&error.requestCorrelationId)add(ui.status,'small','','请求参考：'+error.requestCorrelationId);if(phase==='error'&&traceDetailRetryable(error)){const retry=add(ui.status,'button','btn primary','安全重试');retry.type='button';retry.dataset.traceFocusKey='detail:retry';retry.addEventListener('click',retryRunObservability)}}
         const key=[detail,state.traceDetailOverview];if(ui.bodyKey&&key.every((value,index)=>value===ui.bodyKey[index]))return;ui.bodyKey=key;ui.body.replaceChildren();if(!detail){if(!['loading','error'].includes(phase))add(ui.body,'p','trace-detail-state','请选择一条可用运行记录。');return}
-        renderTraceCoverageNotice(ui.body,detail.coverage||{state:'unavailable'});renderTraceBoundConversation(ui.body,detail);renderTraceConversation(ui.body,detail);renderTraceRunFacts(ui.body,detail);renderTraceWaterfalls(ui.body,detail);renderTraceEvidence(ui.body,detail);if(state.traceDetailOverview)ui.body.appendChild(renderTraceContext(Object.assign({},state.traceDetailOverview,{sessionRef:detail.run&&detail.run.sessionRef,deviceRef:detail.run&&detail.run.deviceRef})));renderTraceAdvanced(ui.body,detail);restoreTraceDetailInteraction(root)
+        const waterfall=buildTraceWaterfalls(detail,ui.waterfall);
+        renderTraceRunSummary(ui.body,detail);
+        renderTraceRegressionAction(ui.body,detail);
+        renderTraceCoverageNotice(ui.body,detail);
+        renderTraceIssues(ui.body,detail,waterfall);
+        renderTraceBoundConversation(ui.body,detail);
+        renderTraceConversation(ui.body,detail);
+        renderTraceRunFacts(ui.body,detail);
+        ui.body.appendChild(waterfall.section);
+        renderTraceEvidence(ui.body,detail);
+        if(state.traceDetailOverview)ui.body.appendChild(renderTraceContext(Object.assign({},state.traceDetailOverview,{sessionRef:detail.run&&detail.run.sessionRef,deviceRef:detail.run&&detail.run.deviceRef})));
+        renderTraceAdvanced(ui.body,detail);
+        restoreTraceDetailInteraction(root)
       }
       function renderNativeTraceResults(root,status){
-        const all=nativeRunTraces();const serverRunId=typeof traceRunIdQuery==='function'?traceRunIdQuery():'';const serverSearchActive=Boolean(serverRunId&&state.traceSearchLoaded===serverRunId);const query=serverSearchActive?'':String(state.traceQuery||'').trim().toLowerCase();const outcome=state.traceOutcome||'all';const traces=all.filter(item=>traceOutcomeMatches(item,outcome)&&(!query||traceSearchText(item).includes(query)));status.textContent='显示 '+traces.length+' / '+all.length+' 条';root.replaceChildren();
-        if(!traces.length){const empty=make('div','trace-empty');add(empty,'strong','',all.length?'没有匹配的 Agent Run':'最近 '+(state.overviewHours||24)+' 小时暂无 Agent Run Trace');add(empty,'span','',all.length?'试试清空搜索或切换为“全部结果”。':'新的 Agent Run 完成后会在这里显示低敏链路数据。');if(all.length||state.traceQuery||state.traceRunId||state.traceOutcome!=='all'||state.traceSearchLoaded){const reset=add(empty,'button','btn','清空筛选');reset.type='button';reset.addEventListener('click',()=>{state.traceQuery='';state.traceRunId='';state.traceOutcome='all';if(!(typeof refreshTraceSearch==='function'&&refreshTraceSearch()))renderNativeTraces()})}root.appendChild(empty);return}
-        traces.forEach(trace=>{const tone=traceOutcomeStatus(trace.outcome);const coverage=traceCoverage(trace);const coverageTone=traceCoverageTone(coverage.state);const locator=traceText(trace.locator,'',4096);const selected=locator&&locator===state.traceDetailLocator;const row=make('article','trace-row '+tone+(locator?' trace-row-openable':'')+(selected?' selected':''));row.dataset.runRef=traceText(trace.runRef,'',100);row.dataset.traceFocusKey='run-list:run:'+row.dataset.runRef;row.setAttribute('aria-label',(trace.runRef||'Agent Run')+'，'+outcomeName(trace.outcome)+'，覆盖状态'+traceCoverageName(coverage.state));if(locator){row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-controls','nativeTraceDetail');row.setAttribute('aria-expanded',String(Boolean(selected)));row.addEventListener('click',()=>openRunObservability(trace));row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openRunObservability(trace)}})}else row.setAttribute('aria-disabled','true');const identity=make('div','trace-identity');const dot=make('span','state-dot '+tone);dot.setAttribute('aria-hidden','true');identity.appendChild(dot);const title=make('div');add(title,'strong','',trace.runRef||'未提供 run ref');add(title,'span','',[when(trace.startedAt),trace.model||'未知模型',trace.appVersion?('v'+String(trace.appVersion).replace(/^v/,'')):''].filter(Boolean).join(' · '));identity.appendChild(title);add(identity,'span','trace-outcome '+tone,outcomeName(trace.outcome));row.appendChild(identity);
-          const timing=make('div','trace-timing');[['客户端 span',Number(trace.clientSpanCount)>0?traceDuration(trace.clientDurationMs):'未上报'],['首字',Number(trace.firstTextMs)>0?traceDuration(trace.firstTextMs):'—'],['总耗时',traceDuration(trace.elapsedMs)],['Token',fmt((Number(trace.promptTokens)||0)+(Number(trace.completionTokens)||0))],['重试',fmt(trace.retryCount)]].forEach(item=>{const cell=make('div');add(cell,'span','',item[0]);add(cell,'strong','',item[1]);timing.appendChild(cell)});row.appendChild(timing);
-          const coverageLine=make('div','trace-row-coverage');add(coverageLine,'span','trace-coverage-pill '+coverageTone,traceCoverageName(coverage.state));add(coverageLine,'span','',fmt(coverage.spanCount)+' spans · '+fmt(coverage.traceCount)+' trace 片段');traceList(coverage.reasonCodes).slice(0,1).forEach(item=>add(coverageLine,'span','trace-reason-pill',traceReasonName(item)));if(traceList(coverage.missingSegments).length){const missing=add(coverageLine,'span','trace-missing-pill','缺 '+coverage.missingSegments.length+' 类片段');missing.title=coverage.missingSegments.map(traceSegmentName).join('、')}row.appendChild(coverageLine);
-          const tools=make('div','trace-tools');if(trace.errorCategory)add(tools,'span','trace-error',trace.errorCategory);else if(trace.outcome==='completed_partial')add(tools,'span','trace-error','工具已执行，但最终回复未完整收口');traceList(trace.toolSequence).slice(0,3).forEach((tool,index)=>add(tools,'span','',String(index+1)+'. '+tool));if(traceList(trace.toolSequence).length>3)add(tools,'span','trace-overflow','+'+(traceList(trace.toolSequence).length-3)+' 个工具');if(!tools.childElementCount)add(tools,'span','trace-no-tools','零工具快速路径');row.appendChild(tools);
-          // Full context is available in the selected run detail, not repeated in every list row.
-          const meta=make('div','trace-meta');const metaLeft=make('span','',traceProducerText(trace));meta.appendChild(metaLeft);add(meta,'span','',traceEvidenceText(trace));row.appendChild(meta);add(row,'span','trace-row-hint',locator?(selected?'已打开详情':'查看运行详情 →'):'该记录暂未签发安全定位信息');root.appendChild(row)});
+        const all=nativeRunTraces();
+        const serverRunId=traceRunIdQuery();
+        const serverSearchActive=Boolean(serverRunId&&state.traceSearchLoaded===serverRunId);
+        const query=serverSearchActive?'':String(state.traceQuery||'').trim().toLowerCase();
+        const outcome=state.traceOutcome||'all';
+        const traces=all.filter(item=>traceOutcomeMatches(item,outcome)&&(!query||traceSearchText(item).includes(query)));
+        root.replaceChildren();
+        status.textContent=all.length||(!state.tracePageLoading&&!state.tracePageError)?'显示 '+traces.length+' / '+all.length+' 条已加载':'';
+        if(!traces.length){
+          if(state.tracePageError&&!all.length)return;
+          const empty=add(root,'div','trace-empty');
+          if(state.tracePageLoading&&!all.length){
+            empty.setAttribute('role','status');add(empty,'strong','','正在读取运行…');return;
+          }
+          add(empty,'strong','',all.length?'已加载记录中没有匹配的 Run':'最近 '+(state.overviewHours||24)+' 小时暂无 Agent Run');
+          if(all.length&&nativeTracePage().nextCursor)add(empty,'span','','可加载更多，继续查找符合条件的 Run。');
+          if(all.length||state.traceQuery||state.traceRunId||state.traceOutcome!=='all'||state.traceSearchLoaded){
+            const reset=add(empty,'button','btn','清空筛选');reset.type='button';
+            reset.addEventListener('click',()=>{
+              state.traceQuery='';state.traceRunId='';state.traceOutcome='all';
+              if(!refreshTraceSearch())renderNativeTraces();
+            });
+          }
+          return;
+        }
+        traces.forEach(trace=>{
+          const tone=traceOutcomeStatus(trace.outcome);
+          const coverage=traceCoverage(trace),coverageTone=traceCoverageTone(coverage.state);
+          const locator=traceText(trace.locator,'',4096);
+          const selected=Boolean(locator&&locator===state.traceDetailLocator);
+          const row=add(root,'article','trace-row '+tone+(locator?' trace-row-openable':'')+(selected?' selected':''));
+          row.dataset.runRef=traceText(trace.runRef,'',100);
+          row.dataset.traceFocusKey='run-list:run:'+row.dataset.runRef;
+          row.setAttribute('aria-label',(trace.runRef||'Agent Run')+'，'+traceOutcomeName(trace.outcome)+'，覆盖状态'+traceCoverageName(coverage.state));
+          if(locator){
+            row.tabIndex=0;row.setAttribute('role','button');
+            row.setAttribute('aria-controls','nativeTraceDetail');row.setAttribute('aria-expanded',String(selected));
+            row.addEventListener('click',()=>openRunObservability(trace));
+            row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openRunObservability(trace)}});
+          }else row.setAttribute('aria-disabled','true');
+
+          const main=add(row,'div','trace-row-main');
+          const identity=add(main,'div','trace-identity');
+          const title=add(identity,'div');
+          add(title,'strong','',trace.runRef||'未提供 Run 引用');
+          add(title,'span','',when(trace.startedAt)+(trace.model?' · '+trace.model:''));
+          add(identity,'span','trace-outcome '+tone,traceOutcomeName(trace.outcome));
+          const coverageLine=add(main,'div','trace-row-coverage');
+          add(coverageLine,'span','trace-coverage-pill '+coverageTone,traceCoverageName(coverage.state));
+          if(Number(coverage.spanCount)>0)add(coverageLine,'span','',fmt(coverage.spanCount)+' spans');
+          const missing=traceList(coverage.missingSegments).map(traceSegmentName);
+          if(missing.length)add(coverageLine,'span','trace-missing-pill','缺少 '+missing.join('、'));
+          const reason=traceList(coverage.reasonCodes)[0];
+          if(reason)add(coverageLine,'span','trace-reason-pill',traceReasonName(reason));
+
+          const facts=add(row,'div','trace-row-facts');
+          const metrics=add(facts,'div','trace-row-metrics');
+          const duration=Number.isFinite(trace.elapsedMs)&&trace.elapsedMs>=0?traceDuration(trace.elapsedMs):'—';
+          [['耗时',duration],['Token',traceRunTokens(trace)]].forEach(([label,value])=>{
+            const cell=add(metrics,'div');
+            add(cell,'span','',label);add(cell,'strong','',value);
+          });
+          const names=traceList(trace.toolSequence);
+          if(trace.errorCategory||trace.outcome==='completed_partial'||names.length){
+            const tools=add(facts,'div','trace-tools');
+            if(trace.errorCategory||trace.outcome==='completed_partial'){
+              add(tools,'span','trace-error',trace.errorCategory||'最终回复未完整收口');
+            }
+            names.slice(0,2).forEach(tool=>add(tools,'span','',tool));
+            if(names.length>2)add(tools,'span','trace-overflow','+'+(names.length-2)+' 个工具');
+          }
+          if(!locator){
+            const unavailable=add(row,'div','trace-row-unavailable');
+            add(unavailable,'strong','','该记录暂未签发安全定位信息');
+            add(unavailable,'span','',traceProducerText(trace));
+          }
+        });
       }
-      function renderTracePagination(parent){const page=nativeTracePage();const pager=make('div','trace-pagination');pager.setAttribute('role','status');pager.setAttribute('aria-live','polite');pager.dataset.tracePageError=state.tracePageError||'';if(state.tracePageLoading){add(pager,'span','shell-spinner','');add(pager,'strong','','正在读取'+traceEnvironmentName(state.traceEnvironment)+'环境下一页…')}else if(state.tracePageError){const message=state.tracePageError==='invalid_trace_cursor'?'分页凭据已过期或与当前环境不匹配。':(state.tracePageError==='trace_environment_mismatch'?'服务端返回了不同环境的数据，本页已拒绝合并。':'更多链路读取失败，请安全重试。');add(pager,'span','trace-pagination-error',message);const retry=add(pager,'button','btn','重新加载当前环境');retry.type='button';retry.addEventListener('click',()=>loadTracePage(true))}else if(page.nextCursor){add(pager,'span','',traceEnvironmentName(page.environment)+'环境已加载 '+fmt(nativeRunTraces().length)+' 条');const more=add(pager,'button','btn','加载更多');more.type='button';more.addEventListener('click',()=>loadTracePage(false))}else add(pager,'span','',traceEnvironmentName(page.environment)+'环境当前窗口已全部加载 · '+fmt(nativeRunTraces().length)+' 条');parent.appendChild(pager)}
-      function renderTraceIngestionSummary(root,traces){if(!traces.length)return;const unsupported=traces.filter(run=>traceList(traceCoverage(run).reasonCodes).some(reason=>reason==='version_unsupported'||reason==='legacy')).length;const received=traces.filter(run=>Number(traceCoverage(run).spanCount)>0).length;const pending=traces.filter(run=>Number(traceCoverage(run).spanCount)===0&&!traceList(traceCoverage(run).reasonCodes).some(reason=>reason==='version_unsupported'||reason==='legacy')).length;const section=make('section','trace-coverage-notice '+(unsupported||pending?'warning':'healthy'));const title=make('div','trace-coverage-title');add(title,'strong','','链路采集 · 已加载样本');add(title,'span','',fmt(received)+' 次运行已收到 span');section.appendChild(title);add(section,'p','','生产方版本不支持完整链路 '+fmt(unsupported)+' 次 · 尚未收到详细 span '+fmt(pending)+' 次。');if(unsupported||pending){const help=make('details','trace-ingestion-help');help.dataset.traceListDisclosureKey='trace-list:ingestion-help';add(help,'summary','','查看缺失原因与处理方式');if(unsupported)add(help,'p','','版本不支持的运行需升级对应客户端并启用链路上报；历史运行摘要不会自动补成完整链路。');if(pending)add(help,'p','','尚未收到详情的运行，请核对生产方是否启用 span 上报及服务端接收状态；展开运行可查看具体缺失原因。');section.appendChild(help)}root.appendChild(section)}
+      function renderTracePageFailure(parent){
+        const error=state.tracePageError;
+        if(!error)return;
+        const notice=add(parent,'div','trace-list-failure');
+        notice.setAttribute('role','alert');
+        const messages={
+          invalid_trace_cursor:'分页凭据已过期或与当前环境不匹配。',
+          trace_environment_mismatch:'返回的运行环境与筛选不匹配。'
+        };
+        const canRetryPage=error!=='invalid_trace_cursor'&&error!=='trace_environment_mismatch'&&Boolean(nativeTracePage().nextCursor);
+        add(notice,'span','',messages[error]||(nativeRunTraces().length?'更多运行加载失败，当前列表仍可查看。':'运行列表加载失败。'));
+        const retry=add(notice,'button','btn',canRetryPage?'重试加载更多':'重新加载当前环境');
+        retry.type='button';retry.dataset.traceFocusKey=canRetryPage?'run-list:more':'run-list:retry';
+        retry.addEventListener('click',()=>loadTracePage(!canRetryPage));
+      }
+      function renderTracePagination(parent){
+        const page=nativeTracePage(),count=nativeRunTraces().length;
+        if(state.tracePageError){if(count)renderTracePageFailure(parent);return}
+        if(!count&&state.tracePageLoading)return;
+        const pager=add(parent,'div','trace-pagination');
+        if(page.nextCursor){
+          add(pager,'span','',traceEnvironmentName(page.environment)+'环境已加载 '+fmt(count)+' 条');
+          const more=add(pager,'button','btn',state.tracePageLoading?'正在加载…':'加载更多');
+          more.type='button';more.dataset.traceFocusKey='run-list:more';
+          more.setAttribute('aria-disabled',String(state.tracePageLoading));
+          more.addEventListener('click',()=>{if(!state.tracePageLoading)loadTracePage(false)});
+        }else if(state.overview?.runTracePage){
+          add(pager,'span','',traceEnvironmentName(page.environment)+'环境当前窗口已全部加载 · '+fmt(count)+' 条');
+        }else if(count)add(pager,'span','','已加载 '+fmt(count)+' 条运行');
+      }
+      function renderTraceListHeader(root,mode){
+        const intro=add(root,'div','trace-list-intro');
+        const hero=add(intro,'div','trace-native-hero');
+        hero.appendChild(renderTraceModeSwitch(mode));
+        const privacy=add(hero,'span','trace-privacy','低敏 · 账号隔离');
+        privacy.title='列表仅展示低敏运行信息；详情按账号权限读取，敏感字段脱敏';
+        return intro;
+      }
+      function renderTraceSampleDiagnostics(intro,all,environment){
+        if(!all.length)return;
+        const details=add(intro,'details','trace-list-diagnostics');
+        details.dataset.traceListDisclosureKey='run-list:diagnostics';
+        details.open=tracePageInteraction.disclosures.get(details.dataset.traceListDisclosureKey)||false;
+        const summary=add(details,'summary','','样本统计与采集');
+        summary.dataset.traceFocusKey='run-list:diagnostics';
+        const body=add(details,'div','trace-list-diagnostics-body');
+        add(body,'p','trace-list-note',traceEnvironmentName(environment)+' · 最近 '+(state.overviewHours||24)+' 小时 · 统计仅基于已加载记录');
+        const elapsed=all.map(item=>item.elapsedMs).filter(value=>Number.isFinite(value)&&value>=0);
+        const firstText=all.map(item=>item.firstTextMs).filter(value=>Number.isFinite(value)&&value>0);
+        const errors=all.filter(item=>traceRunFailed(item.outcome)).length;
+        const retries=all.filter(item=>Number(item.retryCount)>0).length;
+        const complete=all.filter(item=>traceCoverage(item).state==='complete').length;
+        const stats=add(body,'div','panel trace-stats');stats.setAttribute('aria-label','已加载运行样本统计');
+        [['Run 样本',fmt(all.length),''],['完整链路',fmt(complete),pct(complete/all.length)+' 覆盖'],['失败',fmt(errors),pct(errors/all.length)],['P95 总耗时',elapsed.length?traceDuration(tracePercentile(elapsed,.95)):'—',''],['P95 首字',firstText.length?traceDuration(tracePercentile(firstText,.95)):'—',''],['发生重试',fmt(retries),pct(retries/all.length)]].forEach(([label,value,note])=>{
+          const card=add(stats,'article','trace-stat');
+          if(label==='失败'&&errors)card.classList.add('critical');
+          if(label==='完整链路'&&!complete)card.classList.add('warning');
+          add(card,'span','',label);add(card,'strong','',value);
+          if(note)add(card,'small','',note);
+        });
+        renderTraceIngestionSummary(body,all);
+      }
+      function renderTraceIngestionSummary(root,traces){
+        let unsupported=0,received=0,pending=0,unknown=0;
+        traces.forEach(trace=>{
+          const coverage=traceCoverage(trace),reasons=traceList(coverage.reasonCodes);
+          const hasSpans=Number(coverage.spanCount)>0;
+          const olderVersion=reasons.includes('version_unsupported')||reasons.includes('legacy');
+          const awaitingSpans=!hasSpans&&!olderVersion&&(reasons.includes('not_received')||reasons.includes('within_grace'));
+          if(hasSpans)received++;
+          if(olderVersion)unsupported++;
+          if(awaitingSpans)pending++;
+          if(coverage.state==='unavailable'&&!olderVersion&&!awaitingSpans)unknown++;
+        });
+        const panel=add(root,'section','trace-coverage-notice '+(unsupported||pending||unknown?'warning':'healthy'));
+        const title=add(panel,'div','trace-coverage-title');
+        add(title,'strong','','链路采集');
+        add(title,'span','',fmt(received)+' 次运行已收到 span');
+        const notes=[];
+        if(unsupported)notes.push('生产方版本不支持完整链路 '+fmt(unsupported)+' 次');
+        if(pending)notes.push('尚未收到详细 span '+fmt(pending)+' 次');
+        if(unknown)notes.push('采集状态待确认 '+fmt(unknown)+' 次');
+        if(notes.length){
+          add(panel,'p','',notes.join(' · '));
+          const help=add(panel,'details','trace-ingestion-help');
+          help.dataset.traceListDisclosureKey='trace-list:ingestion-help';
+          add(help,'summary','','查看缺失原因与处理方式');
+          if(unsupported)add(help,'p','','版本不支持的运行需升级生产方并启用链路上报。历史运行摘要不会自动补成完整链路。');
+          if(pending)add(help,'p','','可打开运行核对缺失片段及上报状态。');
+          if(unknown)add(help,'p','','当前无法确认部分运行的采集状态，可刷新后重查。');
+        }
+      }
       function renderTraceSharedDetail(parent){const scope=traceDetailScopeKey();let detail=traceDetailInteraction.node||$('nativeTraceDetail');if(!scope){if(!detail||detail.className!=='trace-detail-placeholder'){if(detail)detail.remove();detail=make('aside','trace-detail-placeholder');detail.id='nativeTraceDetail';detail.hidden=true}traceDetailInteraction.node=detail;parent.appendChild(detail);return}if(!detail||traceDetailInteraction.scope!==scope){if(detail)detail.remove();const opening=traceDetailInteraction.focusOnOpen;clearTraceDetailInteraction();traceDetailInteraction.focusOnOpen=opening;traceDetailInteraction.identity=traceDetailIdentityKey();traceDetailInteraction.scope=scope;detail=make('aside','panel trace-detail');detail.id='nativeTraceDetail';traceDetailInteraction.node=detail}renderNativeTraceDetail(detail);parent.appendChild(detail)}
       function renderTraceModeSwitch(active){const wrap=make('div','trace-mode-switch');wrap.setAttribute('role','group');wrap.setAttribute('aria-label','链路列表视图');[['runs','按运行'],['session','按会话']].forEach(item=>{const tab=add(wrap,'button','ic-tab'+(active===item[0]?' is-active':''),item[1]);tab.type='button';tab.dataset.traceFocusKey='trace-list:mode:'+item[0];tab.setAttribute('aria-pressed',String(active===item[0]));tab.addEventListener('click',()=>{if(active===item[0])return;captureTracePageInteraction();const environment=active==='session'?nativeSessionTrace.environment:state.traceEnvironment;let reloadRuns=false;if(item[0]==='session')nativeSessionTrace.environment=environment;else{const page=nativeTracePage();reloadRuns=page.environment!==environment;if(state.traceEnvironment!==environment)cancelTracePageLoad();state.traceEnvironment=environment;if(reloadRuns){resetTraceDetailForPage();if(state.overview){state.overview.runTraces=[];state.overview.runTracePage={environment,limit:page.limit,nextCursor:null}}}}traceDetailInteraction.restorePending=true;setView('traces/'+item[0]);if(reloadRuns){const selected=traceInteractionNodes($('nativeTraceContent'),'[data-trace-focus-key]').find(node=>node.dataset.traceFocusKey===tab.dataset.traceFocusKey);if(selected&&selected.focus)selected.focus({preventScroll:true});loadTracePage(true)}})});return wrap}
       function renderNativeTraces(){
         captureTracePageInteraction();const sessionView=state.view==='traces'&&state.viewChild==='session';if(sessionView){ensureNativeSessionTraces();renderNativeSessionTraces();return}
         const root=$('nativeTraceContent');if(!root)return;const host=$('nativeRunTraceHost');if(host&&root.parentElement!==host)host.appendChild(root);root.replaceChildren();if(!state.overview){const loading=make('section','panel trace-loading','正在读取 Agent Run 链路…');loading.setAttribute('role','status');loading.setAttribute('aria-live','polite');root.appendChild(loading);return}
-        const all=nativeRunTraces();const elapsed=all.map(item=>Number(item.elapsedMs)||0).filter(Boolean);const ttft=all.map(item=>Number(item.firstTextMs)||0).filter(Boolean);const errors=all.filter(item=>item.outcome==='error').length;const retries=all.filter(item=>Number(item.retryCount)>0).length;const complete=all.filter(item=>traceCoverage(item).state==='complete').length;
-
-        const hero=make('section','panel trace-native-hero');const copy=make('div');add(copy,'div','copilot-kicker','NATIVE AGENT TELEMETRY');add(copy,'h2','','运行列表');add(copy,'p','','低敏运行证据：覆盖状态、生产方版本、调用瀑布和关联证据；模型与工具明细在运行详情内展开。');hero.appendChild(copy);hero.appendChild(renderTraceModeSwitch('runs'));const heroPrivacy=add(hero,'span','trace-privacy','低敏 · 账号隔离');heroPrivacy.title='列表仅展示低敏运行信息；详情按账号权限读取，敏感字段脱敏';root.appendChild(hero);renderTraceIngestionSummary(root,all);
-        const page=nativeTracePage();const selectedEnvironment=state.traceEnvironment||page.environment;const stats=make('div','panel trace-stats');stats.setAttribute('aria-label','已加载运行样本统计');[['Run 样本',fmt(all.length),traceEnvironmentName(selectedEnvironment)+' · 最近 '+(state.overviewHours||24)+' 小时已加载'],['完整链路',fmt(complete),all.length?pct(complete/all.length)+' 覆盖':'—'],['失败',fmt(errors),all.length?pct(errors/all.length):'—'],['P95 总耗时',elapsed.length?traceDuration(tracePercentile(elapsed,.95)):'—','端到端'],['P95 首字',ttft.length?traceDuration(tracePercentile(ttft,.95)):'—','TTFT'],['发生重试',fmt(retries),all.length?pct(retries/all.length):'—']].forEach(item=>{const card=make('article','trace-stat');if(item[0]==='失败'&&errors)card.classList.add('critical');if(item[0]==='完整链路'&&all.length&&complete===0)card.classList.add('warning');add(card,'span','',item[0]);add(card,'strong','',item[1]);add(card,'small','',item[2]);stats.appendChild(card)});root.appendChild(stats);const note=make('div','trace-list-note');add(note,'span','',all.length&&complete===0?'当前样本均未形成完整链路，可查看运行摘要及缺失原因。':'统计仅基于已加载样本，选择一条运行查看调用瀑布与关联证据。');const privacy=add(note,'span','trace-privacy','低敏 · 账号隔离');privacy.title='列表仅展示低敏运行信息；详情按账号权限读取，敏感字段脱敏';root.appendChild(note);
-        const workspace=make('div','trace-workspace'+(state.traceDetailLocator?' has-detail':''));const explorer=make('section','panel trace-explorer');const toolbar=make('div','trace-toolbar');const environmentLabel=make('label','trace-environment');add(environmentLabel,'span','','运行环境');const environmentSelect=make('select');environmentSelect.setAttribute('aria-label','筛选运行环境');[['production','生产'],['staging','预发'],['development','开发'],['test','测试']].forEach(option=>{const node=add(environmentSelect,'option','',option[1]);node.value=option[0]});environmentSelect.value=selectedEnvironment;environmentSelect.disabled=state.tracePageLoading;environmentSelect.addEventListener('change',event=>{state.traceEnvironment=event.target.value;loadTracePage(true)});environmentLabel.appendChild(environmentSelect);toolbar.appendChild(environmentLabel);const searchLabel=make('label','trace-search');add(searchLabel,'span','','搜索链路');const search=make('input','search');search.type='search';search.placeholder='搜索 Run、模型、工具或错误';search.value=state.traceQuery;search.autocomplete='off';search.setAttribute('aria-controls','nativeTraceResults');searchLabel.appendChild(search);toolbar.appendChild(searchLabel);const filters=make('div','trace-filters');filters.setAttribute('role','group');filters.setAttribute('aria-label','按运行结果筛选');[['all','全部'],['attention','需关注'],['completed','成功'],['error','失败']].forEach(option=>{const button=add(filters,'button','btn '+(state.traceOutcome===option[0]?'active':''),option[1]);button.type='button';button.setAttribute('aria-pressed',String(state.traceOutcome===option[0]));button.dataset.traceFocusKey='run-list:filter:'+option[0];button.addEventListener('click',()=>{state.traceOutcome=option[0];renderNativeTraces()})});toolbar.appendChild(filters);const count=add(toolbar,'span','trace-count','');count.setAttribute('role','status');count.setAttribute('aria-live','off');explorer.appendChild(toolbar);const results=make('div','trace-results');results.id='nativeTraceResults';explorer.appendChild(results);renderTracePagination(explorer);workspace.appendChild(explorer);renderTraceSharedDetail(workspace);root.appendChild(workspace);renderNativeTraceResults(results,count);search.dataset.traceFocusKey='run-list:search';environmentSelect.dataset.traceFocusKey='run-list:environment';search.addEventListener('input',event=>{count.setAttribute('aria-live','polite');state.traceRunId='';state.traceQuery=event.target.value;const loading=refreshTraceSearch();if(!loading)renderNativeTraceResults(results,count)});queueTraceInteractionRestore();
+        const all=nativeRunTraces(),page=nativeTracePage();
+        const selectedEnvironment=state.traceEnvironment||page.environment;
+        renderTraceSampleDiagnostics(renderTraceListHeader(root,'runs'),all,selectedEnvironment);
+        const workspace=make('div','trace-workspace'+(state.traceDetailLocator?' has-detail':''));const explorer=make('section','panel trace-explorer');const toolbar=make('div','trace-toolbar');const environmentLabel=make('label','trace-environment');add(environmentLabel,'span','','运行环境');const environmentSelect=make('select');environmentSelect.setAttribute('aria-label','筛选运行环境');[['production','生产'],['staging','预发'],['development','开发'],['test','测试']].forEach(option=>{const node=add(environmentSelect,'option','',option[1]);node.value=option[0]});environmentSelect.value=selectedEnvironment;environmentSelect.disabled=state.tracePageLoading;environmentSelect.addEventListener('change',event=>{state.traceEnvironment=event.target.value;loadTracePage(true)});environmentLabel.appendChild(environmentSelect);toolbar.appendChild(environmentLabel);const searchLabel=make('label','trace-search');add(searchLabel,'span','','搜索链路');const search=make('input','search');search.type='search';search.placeholder='搜索 Run、模型、工具或错误';search.value=state.traceQuery;search.autocomplete='off';search.setAttribute('aria-controls','nativeTraceResults');searchLabel.appendChild(search);toolbar.appendChild(searchLabel);const filters=make('div','trace-filters');filters.setAttribute('role','group');filters.setAttribute('aria-label','按运行结果筛选');[['all','全部'],['attention','需关注'],['completed','成功'],['error','失败']].forEach(option=>{const button=add(filters,'button','btn '+(state.traceOutcome===option[0]?'active':''),option[1]);button.type='button';button.setAttribute('aria-pressed',String(state.traceOutcome===option[0]));button.dataset.traceFocusKey='run-list:filter:'+option[0];button.addEventListener('click',()=>{state.traceOutcome=option[0];renderNativeTraces()})});toolbar.appendChild(filters);const count=add(toolbar,'span','trace-count','');count.setAttribute('role','status');count.setAttribute('aria-live','off');explorer.appendChild(toolbar);if(!all.length)renderTracePageFailure(explorer);const results=make('div','trace-results');results.id='nativeTraceResults';explorer.appendChild(results);renderTracePagination(explorer);workspace.appendChild(explorer);renderTraceSharedDetail(workspace);root.appendChild(workspace);renderNativeTraceResults(results,count);search.dataset.traceFocusKey='run-list:search';environmentSelect.dataset.traceFocusKey='run-list:environment';search.addEventListener('input',event=>{count.setAttribute('aria-live','polite');state.traceRunId='';state.traceQuery=event.target.value;const loading=refreshTraceSearch();if(!loading)renderNativeTraceResults(results,count)});queueTraceInteractionRestore();
       }
 ` + OPS_OBSERVABILITY_SCRIPT_NATIVE_SESSIONS;

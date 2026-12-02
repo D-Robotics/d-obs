@@ -176,7 +176,7 @@ export const OPS_OBSERVABILITY_FOCUS_STYLE = `
   body.ops-observability .rule-meta{font-size:11px;color:var(--muted)}
   body.ops-observability .signals-query-card,body.ops-observability .signals-chart-wrap{background:var(--focus-surface);border-color:var(--line);box-shadow:none}
   body.ops-observability .domain-note{padding:12px 16px;background:var(--focus-subtle);border:0;border-radius:8px;font-size:12px;box-shadow:none}
-  body.ops-observability .table-title,body.ops-observability .ic-toolbar,body.ops-observability .ic-table th{background:var(--focus-subtle);border-color:var(--line)}
+  body.ops-observability .table-title,body.ops-observability .ic-table th{background:var(--focus-subtle);border-color:var(--line)}
   body.ops-observability .shell-status{background:var(--focus-surface);box-shadow:none}
   body.ops-observability .tour-card{border-color:var(--line);background:var(--focus-surface);box-shadow:var(--shadow);border-radius:14px}
   body.ops-observability .tour-card h3{font-size:16px;color:var(--text);font-weight:600}

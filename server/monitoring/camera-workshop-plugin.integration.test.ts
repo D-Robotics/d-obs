@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { PluginRuntime } from '../plugins/plugin-runtime.js';
 import { CAMERA_WORKSHOP_PLUGIN_TEMPLATE } from '../plugins/plugin-camera-workshop.js';
 import { registerPluginRoutes } from './plugin-routes.js';
-import { registerVisionWorkshopRoutes, VISION_WORKSHOP_MCP } from './vision-workshop-routes.js';
+import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API, VISION_WORKSHOP_MCP } from './vision-workshop-routes.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 import { VisionDeviceRegistry } from './vision-workshop-device.js';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
@@ -64,4 +64,32 @@ test('portable typed MCP tools discover runtime and create experiments without m
   const baseline = await call('vision_tuning_baseline_import', { experimentId: experiment.id, config: { denoise: 1 }, rules: [{ path: '/denoise', label: 'fixture rule', min: 0, max: 2 }] }); assert.equal(baseline.isError, false);
   const invalid = await call('vision_experiment_create', { title: '非法输入', goal: '拒绝', command: 'untrusted' }); assert.equal(invalid.isError, true);
   const listed = await call('vision_experiment_list', {}); assert.equal(listed.isError, false); assert.equal(JSON.parse(listed.content[0].text).data.experiments.length, 1);
+});
+
+test('MCP experiment discovery pages an owner-scoped index without replaying large tuning histories', async t => {
+  const f = await fixture(t);
+  const ids = new Set<string>();
+  for (let i = 0; i < 21; i++) {
+    const item = await f.service.createExperiment('sso:reviewer-a', { title: '课堂实验'.repeat(30), goal: '长场景描述'.repeat(400) });
+    ids.add(item.id);
+  }
+  const foreign = await f.service.createExperiment('sso:reviewer-b', { title: '其他账号', goal: '不可出现在列表' });
+  async function list(args: Record<string, unknown> = {}) {
+    const r = await f.request(VISION_WORKSHOP_MCP, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_experiment_list', arguments: args } });
+    assert.equal(r.status, 200); return r.data.result;
+  }
+  const first = await list(); assert.equal(first.isError, false);
+  assert.ok(first.content[0].text.length < 16000);
+  const a = JSON.parse(first.content[0].text).data;
+  assert.equal(a.total, 21); assert.equal(a.experiments.length, 10); assert.equal(a.nextOffset, 10);
+  assert.equal(a.detailTool, 'vision_experiment_get');
+  assert.ok(a.experiments.every((e: Record<string, unknown>) => !('goal' in e) && !('baseline' in e) && !('deviceRuns' in e)));
+  const b = JSON.parse((await list({ limit: 20, offset: 10 })).content[0].text).data;
+  assert.equal(b.experiments.length, 11); assert.equal(b.nextOffset, null);
+  assert.deepEqual(new Set([...a.experiments, ...b.experiments].map(e => e.id)), ids);
+  assert.ok(!JSON.stringify([a, b]).includes(foreign.id));
+  assert.equal((await list({ limit: 21 })).isError, true);
+  assert.equal((await list({ offset: -1 })).isError, true);
+  const rest = await f.request(VISION_WORKSHOP_API + '/experiments');
+  assert.equal(rest.data.experiments.length, 21); assert.equal(rest.data.experiments[0].goal.length, 2000);
 });

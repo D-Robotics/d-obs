@@ -9,6 +9,8 @@ description: 发布、回滚和验收独立 d-obs 可观测服务及平台 AI �
 
 本技能绑定 `package.json` 名为 `rdk-d-obs` 的仓库。路径按仓库根解析；先读 [docs/deploy.md](../../../docs/deploy.md) 与 [ops/deploy.sh](../../../ops/deploy.sh)，再核对线上实际布局。手册中的历史 release、worker 归属和规则数量不能替代 live 状态。
 
+本机全量 CI、专用数据库和低空间覆盖率验证，先按[全量 CI 与资源边界](references/full-ci-resource-bounds.md)执行；本机验证不能替代生产状态。
+
 ## 1. 固定本次范围与线上基线
 
 1. 记录 `git status --short`、源码 HEAD、本任务文件和既有 WIP。不要 reset、clean、替他人提交或把工作区全部打包。
@@ -22,10 +24,16 @@ description: 发布、回滚和验收独立 d-obs 可观测服务及平台 AI �
    | 公网 | `https://rdkstudio.d-robotics.cc/dobs` |
    | 服务环境文件 | `/etc/d-obs.env` |
 
+   告警评估与应用可以由不同部署目录负责。对实际 timer 的 `Triggers` 和 service 的 `ExecStart/Type/ExecMainStartTimestamp/ExecMainExitTimestamp/ExecMainStatus` 取证；旧名字的 unit 可能已改为 `/usr/bin/true`。只改 d-obs 应用目录的镜像模块不会更新独立 Worker。对 oneshot 切换真实 `current` 后等待自然一轮，以进程退出码和目标检查的 `checkedAt` 晚于切换时间验收；常驻进程需要重新加载，不能靠软链推断模块已刷新。
+
+   审计探测覆盖时执行真实收集与结果追加语句，用不同 key 的 stub 验证每个结果都进入后续评估。曾发生 `Promise.all` 增加内存/CPU探测后解构漏两项，实际 PostgreSQL/模型目标探测虽执行却被丢弃；类型检查与 Worker 总心跳均正常，只有逐项回执长期不更新。不要用探测调用数、enabled 或总心跳替代逐检查新鲜度；历史别名、外部规则与未解决事故也不能直接删除或改为健康。非外部检查启用但超过本系统三分钟评估窗口或缺时间时标记 `stale` 并保留历史摘要；停用状态、外部含租户的 TTL 严重状态、未解决事故的优先级单独回归。以实际编译模块的投影执行和候选受保护 GET 验收，确认新 Worker 心跳没有刷新旧检查的判断。
+
 3. 下载本任务将改动的**真实线上产物**作为 baseline，并记录 canonical release 路径和逐文件 SHA256。线上可能含已发布补丁；本地 HEAD 不能直接当线上基线。
    overlay release 可能继承旧 manifest；后续发布替换了其中的文件时，旧清单不再代表当前内容。核对最新发布 manifest 与继承清单，按实际覆盖关系合并并逐项验证，记录所有基线 manifest 的哈希。current 或文件内容变化时重新下载基线并做最小补丁，保留新上线的确认、权限和登记逻辑，不能仅改旧包的 baseRelease。
 4. 检查本次是否包含 `package.json` 依赖变更。依赖不变时保留线上 `node_modules`；服务器 npm registry 曾不可达，不在线上临时 `npm install`。
 5. 检查发布脚本的实际副作用。共享 dirty tree 或应用 overlay 发布不要直接用 `ops/deploy.sh --allow-dirty`：脚本还打包 `ops/tools`，可能覆盖 Collector 配置、timer 或 worker。保留这些组件的原目录、配置和软链，除非本次任务明确包含它们。
+
+   日志桥确属范围时，保留原来源及全部旧游标，只为新增的访问日志文件初始化 inode/EOF 位置，避免回灌历史大文件。来源分隔符不得拆散 `ERROR,FATAL,PANIC,WARNING` 级别列表。访问日志上传固定方法/状态/类别/字节数摘要，剔除 URL、IP、查询参数与请求头，并排除接收器自身路径，避免反馈。新增 journald 源前核对发送侧凭据清洗；用含 JSON 转义引号的 password/apiKey/accessToken、真实 daemon 到隔离 HTTP 接收器的正反例验收。实际回执区分来源已配置、自然新日志已到达、队列计数与历史绝对无损，不能互相替代。
 
 长任务或可能中断的发布，把冻结源码、原始副本、baseline 哈希、overlay、manifest 和验收日志保存到本聊天可写的持久目录；系统临时目录可能在中断后消失。记录恢复路径。共享文件以 baseline 加本任务最小补丁组装；冻结后不再从正在并发编辑的整文件补拷。回写源码前逐文件核对冻结时哈希，遇到并发变化先做三方合并。需要 git 快照时使用独立临时 index，不改主 index；用户未要求时不创建正式 commit。
 

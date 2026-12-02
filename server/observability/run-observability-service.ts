@@ -125,6 +125,7 @@ export interface RunObservabilityDetail {
     toolSequence: string[];
     sessionRef: string | null;
     deviceRef: string | null;
+    deviceModel?: string;
     producer: {
       surface: StudioTraceSurface;
       studioVersion: string | null;
@@ -191,6 +192,14 @@ function cleanText(value: unknown, max = 160): string {
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .trim()
     .slice(0, max);
+}
+
+function reportedDeviceModel(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const label = value.trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} .()+_-]{0,95}$/u.test(label)) return null;
+  const redacted = redactTelemetryPayload(label);
+  return redacted.ok && redacted.value === label ? label : null;
 }
 
 function safeNumber(value: unknown): number {
@@ -788,6 +797,7 @@ export function createRunObservabilityService(deps: RunObservabilityServiceDepen
       : { fragments: [], spanCount: 0, truncated: false };
     const spans = traceResult.fragments.flatMap((fragment) => fragment.spans);
     const surface = surfaceFrom(fact, spans);
+    const deviceModel = reportedDeviceModel(fact.device_model);
     const studioVersion = versionFrom(fact, spans, 'studioVersion');
     const mossVersion = versionFrom(fact, spans, 'mossVersion');
     const mocVersion = versionFrom(fact, spans, 'mocVersion');
@@ -942,6 +952,7 @@ export function createRunObservabilityService(deps: RunObservabilityServiceDepen
           toolSequence: safeStringArray(fact.tool_sequence),
           sessionRef: displayRef('session', scope, fact.session_id),
           deviceRef: displayRef('device', scope, fact.device_id),
+          ...(deviceModel ? { deviceModel } : {}),
           producer: { surface, studioVersion, mossVersion, mocVersion },
         },
         coverage: {

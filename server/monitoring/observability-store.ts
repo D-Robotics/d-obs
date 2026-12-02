@@ -12,6 +12,12 @@ import {
 } from './ops-event-store.js';
 import { validTenantId } from './tenant-store.js';
 import { isToolCallFailureEvent, loadOpsEventToolInvocation } from './observability-event-tool-invocation.js';
+import {
+  SSO_AUTH_EVENT_CODE_SQL,
+  isSsoAuthEvent,
+  loadOpsEventSsoTrace,
+  normalizeHexId,
+} from './sso-observability.js';
 import { loadAlertConfig } from './alert-config.js';
 import { resolveAlertRuleObjectTarget } from './observability-object-registry.js';
 import os from 'node:os';
@@ -28,6 +34,7 @@ import {
 } from './observability-query-scope.js';
 import { getEvolutionOverview, type EvolutionOverview } from '../evolution/evolution-store.js';
 import { opaqueObservabilityRef } from './observability-opaque-ref.js';
+import { clientReportedStudioVersion } from '../telemetry-identity.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 type Pool = {
@@ -104,6 +111,13 @@ function safeMetadata(value: unknown): Record<string, string | number | boolean 
     'retry_count',
     'run_id',
     'route',
+    'action',
+    'stage',
+    'error_category',
+    'cause_code',
+    'client_region',
+    'platform',
+    'transport_mode',
     'method',
     'status',
     'duration_ms',
@@ -112,6 +126,8 @@ function safeMetadata(value: unknown): Record<string, string | number | boolean 
     'app_version',
     'environment',
     'source',
+    'event_id',
+    'level',
     'release',
     'error_name',
     'code',
@@ -143,6 +159,12 @@ function eventContextFromRow(row: Record<string, unknown>): OpsEventContextSumma
   const deviceRef = opaqueObservabilityRef(row.context_device_id, 'device');
   const deviceModel = text(row.context_device_model, 120) || null;
   const sessionRef = opaqueObservabilityRef(row.context_session_id, 'session');
+  const correlation =
+    row.correlation && typeof row.correlation === 'object' && !Array.isArray(row.correlation)
+      ? (row.correlation as Record<string, unknown>)
+      : {};
+  const traceId = normalizeHexId(correlation.trace_id, 32);
+  const spanId = normalizeHexId(correlation.span_id, 16);
   return {
     user: userRef
       ? {
@@ -156,11 +178,22 @@ function eventContextFromRow(row: Record<string, unknown>): OpsEventContextSumma
     device: deviceModel || deviceRef ? { model: deviceModel, ref: deviceRef } : null,
     runRef: opaqueObservabilityRef(row.context_run_id, 'run'),
     sessionRef,
+    ...(traceId ? { traceId } : {}),
+    ...(spanId ? { spanId } : {}),
     detailsAvailable: Boolean(
-      userRef || deviceModel || deviceRef || row.context_run_id || sessionRef,
+      userRef || deviceModel || deviceRef || row.context_run_id || sessionRef || traceId,
     ),
   };
 }
+
+type ClientVersionDistribution = {
+  status: 'ok';
+  activeClients: number;
+  reportedClients: number;
+  unknownClients: number;
+  coverageRate: number | null;
+  items: Array<{ version: string | null; clients: number; lastSeenAt: string | null; share: number }>;
+} | { status: 'unavailable' };
 
 export interface OpsObservabilityOverview {
   generatedAt: string;
@@ -168,6 +201,8 @@ export interface OpsObservabilityOverview {
   /** null = 平台全局视图；否则为本视图归属（'platform' 或租户 tenantId）。 */
   tenantScope: string | null;
   tenantLabel: string | null;
+  clientVersions: ClientVersionDistribution | null;
+  desktopRunVersions: ClientVersionDistribution | null;
   alerting: {
     enabled: boolean;
     webhookConfigured: boolean;
@@ -212,7 +247,7 @@ export interface OpsObservabilityOverview {
     severity: string;
     category: string;
     enabled: boolean;
-    status: 'healthy' | 'observing' | 'warning' | 'critical' | 'disabled';
+    status: 'healthy' | 'observing' | 'warning' | 'critical' | 'disabled' | 'stale';
     summary: string;
     checkedAt: string | null;
     failureStreak: number;
@@ -374,6 +409,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
     `alter table public.studio_alert_incidents add column if not exists acknowledged_at timestamptz null`,
     `alter table public.studio_alert_incidents add column if not exists acknowledged_by text null`,
     `alter table public.studio_alert_incidents add column if not exists assignee text null`,
+    `alter table public.studio_alert_incidents add column if not exists assignee_id text null`,
     `alter table public.studio_alert_incidents add column if not exists object_id text null`,
     `alter table public.studio_alert_incidents add column if not exists resolution_note text null`,
     `alter table public.studio_alert_incidents add column if not exists silence_until timestamptz null`,
@@ -385,6 +421,39 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
     // 补 incidents 的两列，避免两份 create table 漂移。
     `alter table public.studio_alert_incidents add column if not exists escalation_count int not null default 0`,
     `alter table public.studio_alert_incidents add column if not exists last_escalated_at timestamptz null`,
+    `create table if not exists public.studio_alert_incident_occurrences (
+      alert_key text not null,
+      tenant_id text not null,
+      opened_at timestamptz not null,
+      replaced_at timestamptz not null,
+      incident jsonb not null,
+      primary key (alert_key, tenant_id, opened_at)
+    )`,
+    `create or replace function public.studio_alert_archive_occurrence() returns trigger
+       language plpgsql set search_path = pg_catalog, public as $archive$
+       begin
+         insert into public.studio_alert_incident_occurrences (alert_key, tenant_id, opened_at, replaced_at, incident)
+         values (old.alert_key, coalesce(old.tenant_id, 'platform'), old.first_seen_at, clock_timestamp(), to_jsonb(old))
+         on conflict do nothing;
+         new.assignee = null;
+         new.assignee_id = null;
+         new.resolution_note = null;
+         new.last_notified_at = case when new.last_notified_at >= new.first_seen_at then new.last_notified_at end;
+         return new;
+       end;
+       $archive$`,
+    `do $install$
+       begin
+         if not exists (select 1 from pg_catalog.pg_trigger where tgname = 'studio_alert_archive_occurrence'
+                        and tgrelid = 'public.studio_alert_incidents'::regclass) then
+           create trigger studio_alert_archive_occurrence before update of first_seen_at
+             on public.studio_alert_incidents for each row
+             when (old.first_seen_at is distinct from new.first_seen_at)
+             execute function public.studio_alert_archive_occurrence();
+         end if;
+       exception when duplicate_object then null;
+       end;
+       $install$`,
     `create index if not exists studio_alert_incidents_tenant_idx on public.studio_alert_incidents (tenant_id)`,
     `create index if not exists studio_alert_incidents_silence_idx on public.studio_alert_incidents (silence_until) where status = 'silenced'`,
     `create table if not exists public.studio_alert_incident_activity (
@@ -395,6 +464,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
       actor text not null,
       summary text not null
     )`,
+    `alter table public.studio_alert_incident_activity add column if not exists incident_opened_at timestamptz null`,
     `create index if not exists studio_alert_incident_activity_alert_idx on public.studio_alert_incident_activity (alert_key, occurred_at desc)`,
     `create table if not exists public.studio_alert_configuration_audit (
       id bigserial primary key,
@@ -542,7 +612,7 @@ export async function getLatestOpsConfigurationAuditDetails(
 
 export async function updateOpsIncident(
   keyInput: string,
-  input: { action: OpsIncidentAction; actor: string; assignee?: string; minutes?: number; reason?: string },
+  input: { action: OpsIncidentAction; actor: string; assignee?: string; assigneeId?: string; openedAt?: string; minutes?: number; reason?: string },
   tenantScope: OpsTenantScope = null,
 ): Promise<void> {
   const key = incidentKey(keyInput);
@@ -551,55 +621,64 @@ export async function updateOpsIncident(
   const actor = auditActor(input.actor);
   const action = input.action;
   let summary = '';
+  const tenant = tenantScope ?? coalesceTenant(key);
+  const openedAt = input.openedAt === undefined ? null : parseIncidentOpenedAt(input.openedAt);
+  const lock = (position: number) => openedAt ? ` and date_trunc('milliseconds', first_seen_at) = $${position}::timestamptz` : '';
+  const write = async (statement: string, params: unknown[]) => {
+    if (!openedAt) return p.query(statement, params);
+    return p.query(
+      `with changed as (${statement.replace(/returning alert_key$/, 'returning alert_key, first_seen_at')})
+       insert into public.studio_alert_incident_activity (alert_key, action, actor, summary, incident_opened_at)
+       select alert_key, $${params.length + 2}, $${params.length + 3}, $${params.length + 4}, first_seen_at from changed`,
+      [...params, openedAt, action, actor, summary],
+    );
+  };
   let result: PgQueryResult;
   if (action === 'note') {
-    // 备注：只写处置流水，不改变故状态（复盘留痕用，理想蓝图备注 Tab 的等价物）。
     const note = text(input.reason, 500);
     if (note.length < 2) throw new Error('incident_note_required');
-    await p.query(
-      `update public.studio_alert_incidents set last_seen_at = last_seen_at
-        where alert_key = $1 and coalesce(tenant_id, 'platform') = $2`,
-      [key, tenantScope ?? coalesceTenant(key)],
+    const written = await p.query(
+      `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary, incident_opened_at)
+       select alert_key, 'note', $2, $3, first_seen_at from public.studio_alert_incidents
+       where alert_key = $1 and coalesce(tenant_id, 'platform') = $4${lock(5)}
+       for update`,
+      [key, actor, note, tenant, ...(openedAt ? [openedAt] : [])],
     );
-    await p.query(
-      `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary)
-       values ($1, 'note', $2, $3)`,
-      [key, actor, note],
-    );
+    if (!written.rowCount) throw new Error('incident_not_found');
     return;
   }
   if (action === 'acknowledge') {
     summary = '已确认，等待处置或恢复';
-    result = await p.query(
+    result = await write(
       `update public.studio_alert_incidents
        set status = case when status = 'resolved' then status else 'acknowledged' end,
            acknowledged_at = now(), acknowledged_by = $2
-       where alert_key = $1 and coalesce(tenant_id, 'platform') = $3
+       where alert_key = $1 and coalesce(tenant_id, 'platform') = $3${lock(4)}
        returning alert_key`,
-      [key, actor, tenantScope ?? coalesceTenant(key)],
+      [key, actor, tenant],
     );
   } else if (action === 'assign') {
     const assignee = text(input.assignee, 160);
     if (!assignee) throw new Error('incident_assignee_required');
     summary = `已指派给 ${assignee}`;
-    result = await p.query(
-      `update public.studio_alert_incidents set assignee = $2
-        where alert_key = $1 and coalesce(tenant_id, 'platform') = $3
+    result = await write(
+      `update public.studio_alert_incidents set assignee = $2, assignee_id = $4
+        where alert_key = $1 and coalesce(tenant_id, 'platform') = $3${lock(5)}
         returning alert_key`,
-      [key, assignee, tenantScope ?? coalesceTenant(key)],
+      [key, assignee, tenant, input.assigneeId ?? null],
     );
   } else if (action === 'silence') {
     const minutes = Math.max(5, Math.min(7 * 24 * 60, Math.floor(Number(input.minutes) || 0)));
     const reason = text(input.reason, 400);
     if (!reason) throw new Error('incident_silence_reason_required');
     summary = `已静默 ${minutes} 分钟：${reason}`;
-    result = await p.query(
+    result = await write(
       `update public.studio_alert_incidents
        set status = case when status = 'resolved' then status else 'silenced' end,
            silence_until = now() + make_interval(mins => $2::int), silence_reason = $3
-       where alert_key = $1 and coalesce(tenant_id, 'platform') = $4
+       where alert_key = $1 and coalesce(tenant_id, 'platform') = $4${lock(5)}
        returning alert_key`,
-      [key, minutes, reason, tenantScope ?? coalesceTenant(key)],
+      [key, minutes, reason, tenant],
     );
   } else if (action === 'close') {
     // 蓝图语义：结案必须沉淀解决方案（等价于他们的"关闭强制填解决方案"），
@@ -607,25 +686,26 @@ export async function updateOpsIncident(
     const resolution = text(input.reason, 500);
     if (resolution.length < 2) throw new Error('incident_resolution_required');
     summary = `已结案：${resolution}`;
-    result = await p.query(
+    result = await write(
       `update public.studio_alert_incidents
        set status = 'resolved', resolved_at = coalesce(resolved_at, now()), resolution_note = $2
-       where alert_key = $1 and coalesce(tenant_id, 'platform') = $3
+       where alert_key = $1 and coalesce(tenant_id, 'platform') = $3${lock(4)}
        returning alert_key`,
-      [key, resolution, tenantScope ?? coalesceTenant(key)],
+      [key, resolution, tenant],
     );
   } else {
     summary = '已重新打开事故';
-    result = await p.query(
+    result = await write(
       `update public.studio_alert_incidents
        set status = 'open', acknowledged_at = null, acknowledged_by = null,
            silence_until = null, silence_reason = null, resolved_at = null, resolution_note = null
-       where alert_key = $1 and coalesce(tenant_id, 'platform') = $2
+       where alert_key = $1 and coalesce(tenant_id, 'platform') = $2${lock(3)}
        returning alert_key`,
-      [key, tenantScope ?? coalesceTenant(key)],
+      [key, tenant],
     );
   }
   if (!result.rowCount) throw new Error('incident_not_found');
+  if (openedAt) return;
   await p.query(
     `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary)
      values ($1, $2, $3, $4)`,
@@ -667,11 +747,117 @@ function mapIncidentRow(row: Record<string, unknown>) {
   };
 }
 
+export function parseIncidentOpenedAt(value: unknown): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    throw new Error('invalid_incident_occurrence');
+  }
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== value) {
+    throw new Error('invalid_incident_occurrence');
+  }
+  return value;
+}
+
+export async function getOpsIncidentOccurrence(
+  keyInput: string,
+  openedInput: string,
+  tenantScope: string | null,
+  beforeInput: string | null,
+) {
+  const key = incidentKey(keyInput);
+  const opened = parseIncidentOpenedAt(openedInput);
+  if (beforeInput !== null && !/^[1-9]\d{0,17}$/.test(beforeInput)) {
+    throw new Error('invalid_incident_activity_cursor');
+  }
+  const p = await pool();
+  await ensureIncidentOperationsSchema(p);
+  const result = await p.query(
+    `with occurrence as (
+      select true as current, first_seen_at as opened_at, null::timestamptz as replaced_at, to_jsonb(i) as incident
+       from public.studio_alert_incidents i
+       where alert_key = $1 and first_seen_at >= $2::timestamptz
+         and first_seen_at < $2::timestamptz + interval '1 millisecond'
+         and ($3::text is null or coalesce(tenant_id, 'platform') = $3)
+      union all
+      select false, opened_at, replaced_at, incident
+       from public.studio_alert_incident_occurrences
+       where alert_key = $1 and opened_at >= $2::timestamptz
+         and opened_at < $2::timestamptz + interval '1 millisecond'
+         and ($3::text is null or tenant_id = $3)
+      order by current desc limit 1
+    )
+    select o.current, o.incident, a.activity from occurrence o
+    cross join lateral (
+      select coalesce(jsonb_agg(to_jsonb(event) order by event.sort_id desc), '[]'::jsonb) as activity
+      from (
+        select id as sort_id, id::text as id, occurred_at, action, actor, summary
+        from public.studio_alert_incident_activity
+        where alert_key = $1 and ($4::bigint is null or id < $4)
+          and (incident_opened_at = o.opened_at or
+               (incident_opened_at is null and occurred_at >= o.opened_at
+                and (o.replaced_at is null or occurred_at < o.replaced_at)))
+        order by sort_id desc limit 51
+      ) event
+    ) a`,
+    [key, opened, tenantScope, beforeInput],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  const events = row.activity as Array<Record<string, unknown>>;
+  const page = events.slice(0, 50);
+  return {
+    incident: mapIncidentRow(row.incident as Record<string, unknown>),
+    current: row.current === true,
+    timeline: page.map((event) => ({
+      id: String(event.id), occurredAt: iso(event.occurred_at),
+      action: String(event.action), actor: text(event.actor, 160), summary: text(event.summary, 800),
+    })),
+    nextBefore: events.length > 50 ? String(page[49].id) : null,
+  };
+}
+
+export async function getOpsAlertNoisePreview(tenantScope: string | null, bucketMinutes: 5 | 15 | 30) {
+  const p = await pool();
+  await ensureIncidentOperationsSchema(p);
+  const result = await p.query(
+    `with eligible as (
+       select alert_key, coalesce(tenant_id, 'platform') as scope, channel, severity, transition,
+              floor(extract(epoch from occurred_at) / ($2::int * 60)) as bucket
+       from public.studio_alert_notifications
+       where occurred_at >= now() - interval '7 days' and delivered = true
+         and transition <> 'test'
+         and ($1::text is null or coalesce(tenant_id, 'platform') = $1)
+     ), grouped as (
+       select alert_key,
+              count(*)::int as delivered,
+              (count(*) filter (where transition <> 'reminder') +
+               count(distinct (scope, channel, severity, bucket)) filter (where transition = 'reminder'))::int as projected,
+              count(*) filter (where transition = 'reminder')::int as reminders
+       from eligible group by alert_key
+     )
+     select alert_key, delivered, projected, reminders,
+            (sum(delivered) over ())::int as total_delivered, (sum(projected) over ())::int as total_projected
+     from grouped order by delivered - projected desc, delivered desc, alert_key limit 20`,
+    [tenantScope, bucketMinutes],
+  );
+  return {
+    days: 7, bucketMinutes,
+    delivered: Number(result.rows[0]?.total_delivered ?? 0),
+    projected: Number(result.rows[0]?.total_projected ?? 0),
+    rules: result.rows.map((row) => ({
+      key: String(row.alert_key), delivered: Number(row.delivered), projected: Number(row.projected),
+      reminders: Number(row.reminders),
+    })),
+  };
+}
+
 export type OpsIncidentListQuery = {
   scope?: 'all' | 'mine';
   actor?: string;
+  actorId?: string;
   state?: 'active' | 'closed' | 'all';
   severity?: 'critical' | 'warning';
+  stage?: 'pending' | 'processing';
   target?: string;
   /** 非空时只返回该租户的事故（组员作用域 / 管理员视角）；缺省不限。 */
   tenantScope?: string | null;
@@ -704,6 +890,8 @@ export async function listOpsIncidents(query: OpsIncidentListQuery = {}): Promis
   }
   if (query.state === 'active') conditions.push(`status in ('open','acknowledged','silenced')`);
   else if (query.state === 'closed') conditions.push(`status = 'resolved'`);
+  if (query.stage === 'pending') conditions.push(`status = 'open'`);
+  if (query.stage === 'processing') conditions.push(`status in ('acknowledged','silenced')`);
   const days = Math.max(1, Math.min(90, Math.floor(Number(query.days) || 30)));
   conditions.push(`(status in ('open','acknowledged','silenced') or greatest(last_seen_at, resolved_at, first_seen_at) >= now() - make_interval(days => ${push(days)}::int))`);
   if (query.scope === 'mine' && query.actor) {
@@ -711,7 +899,8 @@ export async function listOpsIncidents(query: OpsIncidentListQuery = {}): Promis
     // 打码为 '[REDACTED]'；查询侧对 actor 做同款确定性脱敏后再等值比较，
     // 否则 SSO 身份的「我的」过滤永远匹配不上（2026-09-24 组员 E2E 发现）。
     const actor = push(sanitizeOpsSummary(query.actor, 160));
-    conditions.push(`(acknowledged_by = ${actor} or assignee = ${actor})`);
+    const assigned = query.actorId ? `or assignee_id = ${push(query.actorId)}` : '';
+    conditions.push(`(acknowledged_by = ${actor} or (assignee_id is null and assignee = ${actor}) ${assigned})`);
   }
   const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
   const limit = Math.max(1, Math.min(200, Math.floor(Number(query.limit) || 50)));
@@ -845,6 +1034,79 @@ export async function getOpsIncidentSummary(
   };
 }
 
+async function getClientVersionDistribution(p: Pool): Promise<ClientVersionDistribution> {
+  return summarizeClientVersions(p.query(
+    `with opens as (
+       select id, created_at, nullif(trim(sso_user_id), '') as account_id,
+              nullif(trim(anonymous_id), '') as anonymous_id, app_version
+       from public.studio_daily_usage
+       where created_at >= now() - interval '7 days'
+         and created_at <= now() + interval '5 minutes'
+         and coalesce(event_type, '') = ''
+     ), latest as (
+       select distinct on (account_id is null, coalesce(account_id, anonymous_id))
+              app_version, created_at
+       from opens
+       where coalesce(account_id, anonymous_id) is not null
+       order by account_id is null, coalesce(account_id, anonymous_id), created_at desc, id desc
+     )
+     select app_version, count(*) as clients, max(created_at) as last_seen_at
+     from latest group by app_version`,
+  ));
+}
+
+async function getDesktopRunVersionDistribution(p: Pool): Promise<ClientVersionDistribution> {
+  // This is a separate population: the same account can open Web Studio and
+  // run an Agent in the desktop app, so a Run must not replace an open's version.
+  return summarizeClientVersions(p.query(
+    `with latest as (
+       select distinct on (r.sso_user_id) r.app_version, r.started_at
+       from public.agent_run_records r
+       where r.client_type = 'desktop' and r.channel = 'studio'
+         and r.environment = 'production' and nullif(trim(r.sso_user_id), '') is not null
+         and r.started_at >= now() - interval '7 days'
+         and r.started_at <= now() + interval '5 minutes'
+         and not exists (
+           select 1 from public.studio_telemetry_tombstones t
+           where t.account_scope_id = r.sso_user_id and t.environment = r.environment
+             and (t.user_id is null or t.user_id = r.sso_user_id)
+             and (t.run_id is null or t.run_id = r.run_id)
+             and (t.session_id is null or t.session_id = r.session_id)
+             and t.trace_id is null and t.grant_id is null
+         )
+       order by r.sso_user_id, r.started_at desc, r.created_at desc, r.id desc
+     )
+     select app_version, count(*) as clients, max(started_at) as last_seen_at
+     from latest group by app_version`,
+  ));
+}
+
+async function summarizeClientVersions(query: Promise<PgQueryResult>): Promise<ClientVersionDistribution> {
+  const result = await query.catch(() => null);
+  if (!result) return { status: 'unavailable' };
+
+  const versions = new Map<string | null, { version: string | null; clients: number; lastSeenAt: string | null }>();
+  let activeClients = 0;
+  for (const row of result.rows) {
+    const version = clientReportedStudioVersion(row.app_version);
+    const item = versions.get(version) ?? { version, clients: 0, lastSeenAt: null };
+    const clients = number(row.clients);
+    const lastSeenAt = iso(row.last_seen_at);
+    item.clients += clients;
+    if (lastSeenAt && (!item.lastSeenAt || lastSeenAt > item.lastSeenAt)) item.lastSeenAt = lastSeenAt;
+    versions.set(version, item);
+    activeClients += clients;
+  }
+  const unknownClients = versions.get(null)?.clients ?? 0;
+  const reportedClients = activeClients - unknownClients;
+  const items = [...versions.values()]
+    .sort((a, b) => Number(a.version === null) - Number(b.version === null)
+      || b.clients - a.clients || (a.version ?? '').localeCompare(b.version ?? ''))
+    .map((item) => ({ ...item, share: item.clients / activeClients }));
+  return { status: 'ok', activeClients, reportedClients, unknownClients,
+    coverageRate: activeClients ? reportedClients / activeClients : null, items };
+}
+
 export async function getOpsObservabilityOverview(
   hoursInput = 24,
   tenantScope: OpsTenantScope = null,
@@ -883,6 +1145,8 @@ export async function getOpsObservabilityOverview(
     eventsResult,
     evolution,
     maintenanceWindowsResult,
+    clientVersions,
+    desktopRunVersions,
   ] = await Promise.all([
     p.query(
       `select alert_key, title, category, enabled, severity, unhealthy, active, summary, checked_at,
@@ -1046,9 +1310,9 @@ export async function getOpsObservabilityOverview(
                      )
                      else 0 end
               ), 0)::int client_errors,
-              count(*) filter (where event_code = 'sso_login_attempt' and outcome = 'ok')::int login_success,
-              count(*) filter (where event_code = 'sso_login_attempt' and outcome = 'rejected')::int login_rejected,
-              count(*) filter (where event_code = 'sso_login_attempt' and outcome = 'error')::int login_errors,
+              count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'ok')::int login_success,
+              count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'rejected')::int login_rejected,
+              count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error')::int login_errors,
               count(*) filter (
                 where event_code = 'http_5xx' and outcome = 'error'
                   and not (
@@ -1117,7 +1381,7 @@ export async function getOpsObservabilityOverview(
                     and coalesce(metadata->>'status', '') in ('503', '504')
                   )
               )::int api_errors,
-              count(*) filter (where event_code = 'sso_login_attempt' and outcome = 'error')::int login_errors
+              count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error')::int login_errors
        from public.studio_ops_events
        where occurred_at >= now() - make_interval(hours => $1::int)
          and occurred_at <= now() + interval '5 minutes'
@@ -1250,6 +1514,8 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
              limit 50`,
           )
           .catch(() => ({ rows: [] })),
+    tenantScope ? Promise.resolve(null) : getClientVersionDistribution(p),
+    tenantScope ? Promise.resolve(null) : getDesktopRunVersionDistribution(p),
   ]);
 
   const checks = checksResult.rows.map((row) => {
@@ -1265,6 +1531,9 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
     const externalStale =
       checkName.startsWith('external-') &&
       (!checkedAt || Date.now() - Date.parse(checkedAt) > 3 * 60_000);
+    const checkStale =
+      enabled && !checkName.startsWith('external-') &&
+      (!checkedAt || Date.now() - Date.parse(checkedAt) > 3 * 60_000);
     return {
       key,
       title: text(row.title, 200),
@@ -1275,14 +1544,17 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
         ? 'disabled'
         : externalStale
           ? 'critical'
-          : active
-            ? severity === 'critical'
-              ? 'critical'
-              : 'warning'
-            : unhealthy
-              ? 'observing'
-              : 'healthy') as 'healthy' | 'observing' | 'warning' | 'critical' | 'disabled',
-      summary: externalStale ? '异地拨测心跳超过 3 分钟未上报' : text(row.summary, 800),
+          : checkStale
+            ? 'stale'
+            : active
+              ? severity === 'critical'
+                ? 'critical'
+                : 'warning'
+              : unhealthy
+                ? 'observing'
+                : 'healthy') as 'healthy' | 'observing' | 'warning' | 'critical' | 'disabled' | 'stale',
+      summary: externalStale ? '异地拨测心跳超过 3 分钟未上报'
+        : checkStale ? `检查已过期，以下为历史状态：${text(row.summary, 800)}` : text(row.summary, 800),
       checkedAt,
       failureStreak: number(row.failure_streak),
       successStreak: number(row.success_streak),
@@ -1306,12 +1578,12 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
   const incidentSummary = incidentSummaryResult.rows[0] ?? {};
   const openIncidents = number(incidentSummary.open_incidents);
   const criticalIncidents = number(incidentSummary.critical_incidents);
-  const status = isStale
-    ? 'stale'
-    : criticalIncidents > 0 || checks.some((check) => check.status === 'critical')
-      ? 'critical'
-      : openIncidents > 0 || checks.some((check) => check.status === 'warning')
-        ? 'warning'
+  const status = criticalIncidents > 0 || checks.some((check) => check.status === 'critical')
+    ? 'critical'
+    : openIncidents > 0 || checks.some((check) => check.status === 'warning')
+      ? 'warning'
+      : isStale || checks.some((check) => check.status === 'stale')
+        ? 'stale'
         : 'healthy';
 
   const run = runSummaryResult.rows[0] ?? {};
@@ -1422,6 +1694,8 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
       processErrors: number(signal.process_errors),
       totalEvents: number(signal.total_events),
     },
+    clientVersions,
+    desktopRunVersions,
     evolution: evolution ?? emptyEvolutionOverview(),
     checks,
     trend: [...trendByBucket.values()].sort((a, b) => a.bucket.localeCompare(b.bucket)),
@@ -1647,6 +1921,10 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
           occurredAt: iso(row.occurred_at),
         })
       : null;
+  const ssoTrace =
+    context.traceId && isSsoAuthEvent({ component: row.component, eventCode: row.event_code })
+      ? await loadOpsEventSsoTrace(p, { traceId: context.traceId, spanId: context.spanId ?? null })
+      : null;
   return {
     event: {
       id: text(row.id, 64),
@@ -1661,6 +1939,7 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
     },
     context,
     toolInvocation,
+    ...(ssoTrace ? { ssoTrace } : {}),
     run: runRef && hasJoinedRun
       ? {
           ref: runRef,

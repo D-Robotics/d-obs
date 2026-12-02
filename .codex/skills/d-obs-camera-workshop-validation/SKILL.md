@@ -25,12 +25,17 @@ description: 调试与验收 d-obs 相机工作台、真实 S100/UVC 和基于�
 用户先核对亚博 IMX415 在 RDK X5 上的接线、版本兼容或 ISP 工具时，
 读 [X5 / IMX415 知识与证据边界](references/x5-imx415-knowledge.md)。
 复用厂商资料入口和官方章节定位，保留核查日期、来源与待实机确认项。
-资料核对已完成不代表点亮、Bayer RAW 或板端 ISP 已验收；原生 X5 adapter v2 已落代码，
-只有官方头文件编译/隔离 SDK 和协议测试通过，目标板链接与硬件仍未验收。
+资料核对已完成不代表点亮、Bayer RAW 或全部板端 ISP 已验收。原生 X5 adapter v2 的
+目标板编译和正式Gamma写入/新帧/当前曲线回读/完整配置恢复/关闭复开已在当前IMX415验证；
+具体范围见插件系统性ISP搜索说明，不能扩展为所有模块、RAW、其它SDK或完整画质验收。
 用户要求无相机先做原子能力时，读 [X5 原生软件原子能力](references/x5-native-atomics.md)。
 平台知识检索只提供可读事实，设备操作仍按实际 registry、probe 和执行回执判断能力与权限。
 
 ## 先确定实际能力
+
+旧 Qoder 服务、真实模型装配、AE/AWB 资格、CPROC 与整行曝光的排障，读
+[单组复核经验](references/studio-workshop-rehearsal.md) 的“旧服务、真实模型与原生控制复验”；
+其中列出的控制与真实 Run 已实机验证，不能外推 RAW 或标定画质通过。
 
 1. 从本任务已有设备登记或保存的私有连接配置恢复板卡连接。
    只展示板型、系统、相机和依赖状态；让 SSH 客户端直接使用凭据，不打印配置全文。
@@ -86,6 +91,9 @@ Studio 原生 bridge 的 `RDK_VISION_WORKSHOP_URL` 必须指向服务端回环�
 用 `vision_camera_workflow` 读取实验阶段与下一步；无 adapter 可创建未绑定的资料规划实验，
 不能借其他型号的 target。用 `vision_camera_stream_analyze` 分析归档 SDK 计数和时序，
 不将它当实时探测或长期稳定认证。
+部署实际提供 `vision_camera_response_analyze` 时，传同实验 A1/B/A2 各3–8张归档 PNG 的帧ID及可选ROI，
+读取哈希、配置/场景/采集顺序与多帧码值变化。该只读工具不连接设备，也不从亮度变化或A2回归
+推导清晰度改善、物理曝光或完整SDK恢复；参数生效和画质验收仍分别取证。
 当前 AI 执行器支持原生 `x5-hbn-isp-v2` 快照和实际 rules 的有界 patches，
 UVC 继续用 controls values。原始图完整归档，模型观察图带独立哈希、尺寸与源图绑定。
 新能力的软件回归与打包通过不等于新型号、当前现场或正式发布已验收。
@@ -121,11 +129,29 @@ UVC 继续用 controls values。原始图完整归档，模型观察图带独立
 需要补齐云端同源调用、无相机软件准备或 Runtime 工具时，读 [Studio 账号桥与原生工作区](references/studio-account-bridge.md)。
 云端缺少真实账号桥时保持不可用；不要把候选代码和 fixture 验证写成已登录生产验收。
 
+系统性ISP选优另读[逐项粗调、细调与组合复验](../../../plugins/rdk-camera-workshop/skills/rdk-camera-workshop/references/systematic-isp-search.md)，复用其中的单消费者采流源码。白平衡改善不能替代曝光、降噪、锐化的完整验收；保留每个失败、no-op与最终状态。
+
+处理 Studio 单组整链路复核、重复旧帧、4K PNG 留样、效果库新会话加载或预览复开问题时，
+读 [Studio 工作坊复核经验](references/studio-workshop-rehearsal.md)，复用已验证的诊断顺序与证据边界。
+
 ## Workshop 2 交付模式
 
 要求“一份可用 tuning + 一本调优手册”或验收完整闭环时，读
 [候选、验收记录与交付流程](references/workshop2-delivery.md)。
 用保存的场景、实际图像和参数版本判断交付状态；操作员记录、SDK 加载回读、独立画质认证分别保留来源。
+
+接入逆向 ISPStudio 的标定算法时，读[源码标定引擎接入与分层复验](references/ispstudio-integration.md)。
+该流程已验证依赖、四项离线算法、REST/MCP、安装桥与网页；真实 SDK 映射和物理画质仍逐项取证。
+
+板端 daemon 随 SSH 会话运行、需要自动恢复或做独占 SDK 诊断时，读
+[服务交接与限定故障恢复](references/daemon-supervision.md)。已经由 systemd 管理的进程，
+后续维护使用同一 service 停启，不再用历史 runuser/nohup 脚本另起 owner。
+预览时间戳递增却疑似滞后、慢读取或 PNG 编码积压时，读
+[队列新鲜度与时钟核对](references/preview-queue-freshness.md)，先做同会话暂停对照，
+不把硬件 tv 与 host monotonic 的数值差直接命名为显示延迟。
+继续优化成图、绑定帧参数或处理预览按钮并发时，读
+[成图性能与帧参数绑定](references/preview-timing-and-binding.md)，用同输入旧实现对照、
+实际网页进行中请求和独立时钟来源验证。
 
 ## 历史人工编排验收样例
 
@@ -196,3 +222,8 @@ AE/AWB/HDR 的 SDK 2.0 mode getter 未公开保证，未经资格证据不开放
 - 当前保存的终态为原始配置，回读/终态帧 tuningHash 与 original 一致；
   goalSatisfied=false、visualVerification=unverified，没有明显画质提升，不能推荐调参值。
 - 正常无改善恢复和 UI 原始恢复已实机验证；取消/故障恢复仍仅有 fixture 覆盖。
+
+2026-10-20 至 21 的单组 Studio / X5 修复复核见
+[单组修复与实机记录](../../../docs/workshop2-repair-validation-2026-10-20.md)。
+其中 BPU 预览、新 SDK 会话效果库加载、无损 PNG 与模型受限 Gamma 写入均有实际证据；
+新实验的运行中取消恢复与终态图也已确认。RAW 资格与正式课堂发行仍未放行。

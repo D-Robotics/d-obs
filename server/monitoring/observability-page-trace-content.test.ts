@@ -71,7 +71,7 @@ function harness(options: { clipboard?: { writeText(text: string): Promise<void>
     $: () => null, setTimeout: (callback: () => void) => callback(), clearTimeout() {},
   });
   vm.runInContext((options.fullPage ? OPS_OBSERVABILITY_SCRIPT_TRACES : OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL) +
-    '\n globalThis.hooks={context:renderTraceBoundConversation,conversation:renderTraceConversation,span:renderTraceSpanContent,item:renderTraceContentItem,waterfall:renderTraceWaterfalls,items:traceConversationItems' +
+    '\n globalThis.hooks={context:renderTraceBoundConversation,conversation:renderTraceConversation,span:renderTraceSpanContent,item:renderTraceContentItem,items:traceConversationItems' +
     (options.fullPage ? ',detail:renderNativeTraceDetail' : '') + '};', context);
   const visible = (node: any): boolean => {
     if (node.hidden) return false;
@@ -675,6 +675,31 @@ test('Trace 模型输出正文与归档相同但额外携带工具调用时，�
   raw.parentElement.open = true;
   raw.open = true;
   assert.equal(h.walk(raw).find((node) => node.tagName === 'pre').textContent, original);
+});
+
+test('同一模型 span 的输入和输出共享请求编号，最终输出在归档去重后仍可查看', () => {
+  const h = harness();
+  const reply = '最终回复内容';
+  const request = (ref: string, startedAt: string, output: string) => ({
+    ...span(ref, startedAt, 100, content([
+      { kind: 'model_input', text: '{"messages":[{"role":"user","content":"测试输入"}]}' },
+      { kind: 'model_output', text: output },
+    ])),
+    name: 'moss.llm.request',
+  });
+  const detail = { run: { runRef: 'paired' },
+    conversationContext: { binding: 'bound', runRef: 'paired', currentTurn: { availability: 'available',
+      turn: { turnRef: 'archived', content: content([{ kind: 'model_output', text: reply }]) } } },
+    traces: [{ traceRef: 'trace', spans: [
+      request('first', '2026-11-19T00:00:00Z', '{"stopReason":"tool_use","content":[{"type":"tool_use","name":"read"}]}'),
+      request('second', '2026-11-19T00:00:01Z', reply),
+    ] }] };
+  const panel = h.hooks.conversation(h.root, detail, { conversationOpen: true });
+  const cards = h.walk(panel).filter(node => node.attributes['data-trace-model-request']);
+  assert.deepEqual(cards.map(node => [node.attributes['data-trace-model-request'], node.attributes['data-trace-content-kind']]), [
+    ['1', 'model_input'], ['1', 'model_output'], ['2', 'model_input'], ['2', 'model_output'],
+  ]);
+  assert.match(h.visibleText(cards[3]), /最终回复内容/);
 });
 
 test('来源只有显式 showSource 初始选项会打开外层，内层来源和原文状态不改变外层选择', () => {

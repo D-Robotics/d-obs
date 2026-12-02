@@ -44,7 +44,7 @@ export const OPS_OBSERVABILITY_INVESTIGATION_STYLE = `
     .event-drawer-backdrop{position:fixed;inset:0;z-index:42;background:var(--c130);display:none}.event-drawer-backdrop.open{display:block}
     .event-drawer{position:absolute;right:0;top:0;height:100%;width:min(760px,100%);background:var(--c111);box-shadow:-20px 0 52px var(--c131);display:flex;flex-direction:column}
     .event-drawer-head{display:flex;align-items:flex-start;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--c2)}.event-drawer-head h2{margin:0;font-size:16px}.event-drawer-actions{margin-left:auto;display:flex;gap:7px}
-    .event-drawer-body{padding:16px 18px 30px;overflow:auto;display:grid;gap:12px}
+    .event-drawer-head{flex-shrink:0}.event-drawer-body{flex:1;min-height:0;padding:16px 18px 30px;overflow:auto;display:grid;grid-auto-rows:max-content;align-content:start;gap:12px;overscroll-behavior:contain;scrollbar-gutter:stable}.event-drawer-body>*{min-width:0;flex-shrink:0}
     .evidence-section{padding:15px}.evidence-section h3{margin:0 0 4px;font-size:12px}.evidence-section>p{margin:0;color:var(--muted);font-size:9px}
     .evidence-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:11px}.evidence-fact{padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--c93);min-width:0}.evidence-fact span{display:block;color:var(--muted);font-size:8px}.evidence-fact strong{display:block;margin-top:2px;font-size:10px;word-break:break-word}
     .tool-sequence{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}.tool-sequence span{padding:3px 7px;border-radius:999px;background:var(--c132);color:var(--c133);font-size:9px}

@@ -10,6 +10,11 @@ import { runPlatformAssistant, platformAssistantHistoryContent } from '../observ
 import { proposePlatformMutation, inspectPlatformMutation, claimPlatformMutation } from './platform-assistant-authorization.js';
 import { executePlatformOperation, visiblePlatformOperations } from './platform-operations.js';
 import { registerPlatformAssistantTaskRoutes } from './platform-assistant-task-routes.js';
+import {
+  buildEvolvedAssistantContext,
+  buildEvolvedOperationFailureHint,
+  resolveAssistantEvolutionOwner,
+} from './assistant-evolution-runtime.js';
 
 export const requirePlatformAssistantAccess: RequestHandler = (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -65,15 +70,25 @@ export function registerPlatformAssistantRoutes(router: Router): void {
       }
       const target = copilotModelEnabled() ? await resolvePlatformAssistantChatTarget() : null;
       const readOnly = req.header('x-rdk-ops-read-only') === '1';
+      const evolutionOwner = resolveAssistantEvolutionOwner(req);
+      const evolved = evolutionOwner
+        ? await buildEvolvedAssistantContext(evolutionOwner, { message: input.message, context: input.context })
+        : null;
       const response = await runPlatformAssistant(input, {
-        businessContext: req.opsTenantAccess ? [] : await loadPluginAssistantContext(sessionOwner(req)),
+        businessContext: [
+          ...(evolved?.fragments ?? []),
+          ...(req.opsTenantAccess ? [] : await loadPluginAssistantContext(sessionOwner(req))),
+        ],
         operations: visiblePlatformOperations(router, req).filter((operation) => !readOnly || !operation.mutating),
         proposeMutation: (operation, args) => proposePlatformMutation(req, operation, args),
         execute: (id, args) => executePlatformOperation(router, req, res, id, args),
+        ...(evolutionOwner
+          ? { onOperationFailure: (failureInfo) => buildEvolvedOperationFailureHint(evolutionOwner, failureInfo) }
+          : {}),
         enabled: () => !!target,
         complete: (messages) => {
           if (!target) throw new Error('platform_assistant_model_unavailable');
-          return callGatewayChat(target, messages, 35_000, { maxTokens: 4_096 });
+          return callGatewayChat(target, messages, 35_000, { maxTokens: 4_096, retryTransient: true });
         },
       });
       res.json({ ok: true, ...response });

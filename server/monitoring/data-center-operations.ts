@@ -17,6 +17,8 @@ export const DATA_CENTER_OPERATIONS: Record<string, PlatformOperationMetadata> =
   ['POST ' + DATA_CENTER_API + '/tasks']: meta('创建采集规划，不连接或控制终端。签发限定任务的token后采集端可上传。', { title: '任务名称', source: 'cloud/edge', project: '项目', targetId: '明确目标设备/云服务ID', kind: '文件类别', expectedCount: '1–1000个预期不同文件', description: '可选说明' }),
   ['POST ' + DATA_CENTER_API + '/tasks/:id/status']: meta('更新采集状态；只有实际上传文件数量等于expectedCount且文件完整才能completed，失败/取消清除采集token。', { status: 'collecting/completed/failed/cancelled', notes: '可选说明' }),
   ['POST ' + DATA_CENTER_API + '/tasks/:id/token']: meta('轮换单任务采集token；旧token立即失效，明文只在这次响应出现。token只能上传该任务范围，不能读取平台。', {}),
+  ['POST ' + DATA_CENTER_API + '/regression-cases']: meta('经人工确认，将受保护失败 Run 的低敏证据与预期行为保存到本人数据集的新固定版本。需要真实 SSO 和 Run 定位凭据。', { locator:'已读取失败 Run 的不透明 locator', project:'项目', datasetName:'数据集名称；已存在时追加固定新版本', expectedBehavior:'人工复核的预期行为，不含凭据或正文' }),
+  ['GET ' + DATA_CENTER_API + '/quality-comparison']: meta('按同一记录定义、数据集和账号的稳定案例引用配对，仅返回脱敏计数与结果状态。', undefined, { days:'UTC 最近 1–90 天', definitionId:'质量汇总返回的定义摘要', baselineId:'基线版本摘要', candidateId:'候选版本摘要' }),
   ['GET ' + DATA_CENTER_API + '/datasets']: meta('列出当前账号固定版本的数据集快照。'),
   ['GET ' + DATA_CENTER_API + '/datasets/:id']: meta('读取固定数据集资产身份、版本、哈希和来源快照。'),
   ['POST ' + DATA_CENTER_API + '/datasets']: meta('创建不可变数据集；同项目同名称版本递增，关联资产必须属当前账号与同项目。', { name: '数据集名称', project: '项目', assetIds: '1–300个不重复真实资产ID', description: '可选说明' }),

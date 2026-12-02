@@ -46,7 +46,7 @@ export function registeredObjectToSearchResult(item: RegisteredObject): Observab
     title: item.displayName || item.objectId,
     status: item.lastSeenAt ? 'registered' : 'unknown',
     view: 'alerts',
-    deepLink: '#alerts/objects',
+    deepLink: '#alerts/objects?object=' + encodeURIComponent(item.objectId),
   };
 }
 
@@ -54,6 +54,7 @@ export function incidentToSearchResult(incident: {
   key: string;
   title: string;
   status: string;
+  firstSeenAt?: string | null;
 }): ObservabilitySearchResult {
   return {
     type: 'incident',
@@ -61,14 +62,15 @@ export function incidentToSearchResult(incident: {
     title: incident.title || incident.key,
     status: incident.status,
     view: 'alerts',
-    deepLink: '#alerts/center',
+    deepLink: '#alerts/center?incident=' + encodeURIComponent(incident.key)
+      + (incident.firstSeenAt ? '&opened=' + encodeURIComponent(incident.firstSeenAt) : ''),
   };
 }
 
 /** Pure projection used by route and unit tests. */
 export function filterObservabilitySearchResults(
   objects: readonly RegisteredObject[],
-  incidents: readonly { key: string; title: string; status: string; summary?: string | null; objectId?: string | null }[],
+  incidents: readonly { key: string; title: string; status: string; firstSeenAt?: string | null; summary?: string | null; objectId?: string | null }[],
   query: string,
   limit: number,
 ): ObservabilitySearchResult[] {

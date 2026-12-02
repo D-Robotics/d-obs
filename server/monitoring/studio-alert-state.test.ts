@@ -74,18 +74,48 @@ test('unknown 观测不开启也不恢复：数据库不可用不得误关事故
   assert.equal(state.keys['ai-run-degraded-rate']?.successStreak, 0);
 });
 
-test('severity 从 warning 升级到 critical 产出 escalated 转换', () => {
-  let { state, transitions } = observe(
-    emptyState(),
-    [observation({ unhealthy: true }), observation({ unhealthy: true })],
-  );
-  assert.equal(transitions[0]?.kind, 'opened');
-  // 标记已通知（模拟通知投递成功后的状态回写）。
-  state.keys['ai-run-degraded-rate']!.notified = true;
-  state.keys['ai-run-degraded-rate']!.lastNotifiedAt = new Date().toISOString();
-  ({ transitions } = observe(state, [observation({ unhealthy: true, severity: 'critical' })]));
-  assert.equal(transitions[0]?.kind, 'escalated');
-  assert.equal(transitions[0]?.severity, 'critical');
+test('已通知的事故连续三轮严重才升级，同一事故只有一次成功的级别升级', () => {
+  let state = emptyState();
+  let minute = 0;
+  const key = 'gateway-request-quality';
+  const advance = (overrides: Partial<AlertObservation>) => {
+    const now = new Date(Date.UTC(2026, 10, 25, 0, minute++));
+    const result = observe(state, [observation({ key, openAfter: 1, ...overrides })],
+      now, { remindersEnabled: false });
+    state = result.state;
+    return result.transitions.map(({ kind, severity }) => [kind, severity]);
+  };
+  const warning = { unhealthy: true } as const;
+  const critical = { unhealthy: true, severity: 'critical' } as const;
+  assert.deepEqual(advance(warning), [['opened', 'warning']]);
+  state.keys[key].notified = true;
+  assert.deepEqual(advance(critical), []);
+  assert.deepEqual(advance(warning), []);
+  assert.deepEqual(advance(critical), []);
+  assert.deepEqual(advance({ ...critical, unknown: true }), []);
+  assert.deepEqual(advance(critical), []);
+  assert.deepEqual(advance(critical), []);
+  assert.deepEqual(advance(critical), [['escalated', 'critical']]);
+  state.keys[key].lastCriticalAttemptAt = new Date(Date.UTC(2026, 10, 25, 0, minute - 1)).toISOString();
+  assert.deepEqual(advance(critical), []);
+  minute += 30;
+  assert.deepEqual(advance(critical), [['escalated', 'critical']]);
+  state.keys[key].criticalNotified = true;
+  assert.deepEqual(advance(warning), []);
+  for (let i = 0; i < 4; i++) assert.deepEqual(advance(critical), []);
+  assert.deepEqual(advance({}), []);
+  assert.deepEqual(advance({}), [['resolved', 'warning']]);
+  assert.deepEqual(advance(critical), [['opened', 'critical']]);
+});
+
+test('旧状态里已通知的严重事故继承已发送标记', () => {
+  const initial = emptyState();
+  const key = 'gateway-request-quality';
+  initial.keys[key] = { active: true, notified: true, severity: 'critical', failureStreak: 4, successStreak: 0 };
+  const { state, transitions } = observe(initial,
+    [observation({ key, unhealthy: true })], new Date(), { remindersEnabled: false });
+  assert.equal(state.keys[key].criticalNotified, true);
+  assert.deepEqual(transitions, []);
 });
 
 test('reminder 受冷却时间约束，冷却内不重复提醒', () => {

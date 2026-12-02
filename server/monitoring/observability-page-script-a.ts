@@ -1,3 +1,6 @@
+import { OPS_OBSERVABILITY_METRICS_WORKSPACE_SCRIPT } from './observability-page-metrics-workspace.js';
+import { OPS_OBSERVABILITY_RULES_WORKSPACE_SCRIPT } from './observability-page-rules-workspace.js';
+
 export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       const $ = id => document.getElementById(id);
       const base = location.pathname.replace(/\\/ops-observability\\/?$/, '');
@@ -18,8 +21,8 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       // 侧栏高亮回退：同一视图容器上的多个侧栏按钮（模型池 / 系统设置）按子模块区分；
       // 值必须与侧栏按钮的 data-view 一致。
       const moduleNavKey = {'gateway/overview':'gateway','gateway/model-pool':'gateway','platform/general':'platform','platform/probing':'platform','platform/logs':'platform','platform/heal':'platform','platform/accounts':'platform','signals/metrics':'signals','signals/logs':'signals','signals/promql':'signals','signals/catalog':'signals','signals/tokens':'signals','traces/runs':'traces','traces/session':'traces','devices/list':'devices','devices/logs':'devices','devices/register':'devices','tenants/list':'tenants','tenants/create':'tenants','alerts/metrics':'alerts/rules','alerts/objects':'alerts/rules'};
-      function resolveViewRequest(requested){const raw=String(requested||'overview');const parts=raw.split('/');const head=parts[0];const rest=parts.slice(1).join('/');const alias=viewAliases[raw]||viewAliases[head];const name=Array.isArray(alias)?alias[0]:head;const children=viewModuleChildren[name];let child=Array.isArray(alias)&&alias[1]?alias[1]:'';if(rest&&children&&children.includes(rest))child=rest;if(!child&&children)child=children[0];return{name:name,child:child,source:child?name+'/'+child:head}}
-      const state = { overview:null, overviewHours:24, config:null, remediation:null, actions:null, learning:null, operatorMetrics:null, modelPool:null, objects:null, objectSelection:null, objectDetail:null, objectDetailLoading:false, objectSearch:'', objectTeam:'all', objectOwnerTeam:'all', objectLabel:'all', objectType:'all', objectArchived:'all', database:null, databaseHours:24, databaseLoading:false, databaseLoadedAt:0, databaseTableSelection:null, databaseTableDetail:null, databaseTablePage:1, databaseTableLoading:false, databaseTableSortColumn:'', databaseTableSortDirection:'asc', traceEnvironment:null, traceOutcome:null, investigationOverview:null, investigationOutcome:null, investigationQuery:'', pendingRemediate:null, pendingAlertDetail:null, pendingAlertEvidenceAt:null, view:'overview', viewSource:'overview', domain:'cloud', category:'all', statusFilter:'all', search:'', editingKey:null, editorDirty:false, editorReturnFocus:null, templateEditing:false, accessRendered:false };
+      function resolveViewRequest(requested){const requestText=String(requested||'overview');const boundary=requestText.indexOf('?');const raw=boundary<0?requestText:requestText.slice(0,boundary);const parts=raw.split('/');const head=parts[0];const rest=parts.slice(1).join('/');const alias=viewAliases[raw]||viewAliases[head];const name=Array.isArray(alias)?alias[0]:head;const children=viewModuleChildren[name];let child=Array.isArray(alias)&&alias[1]?alias[1]:'';if(rest&&children&&children.includes(rest))child=rest;if(!child&&children)child=children[0];const source=child?name+'/'+child:head;const view={name:name,child:child,source:source};if(boundary>=0&&source===raw&&(source==='alerts/center'||source==='alerts/objects')){const input=new URLSearchParams(requestText.slice(boundary+1)),safe=new URLSearchParams();for(const key of source==='alerts/center'?['incident','opened']:['object']){const value=input.get(key);if(value&&value.length<=240)safe.set(key,value)}if(safe.size)view.context='?'+safe.toString()}else if(boundary>=0&&source===raw){const input=new URLSearchParams(requestText.slice(boundary+1)),safe=new URLSearchParams();if(source==='alerts/strategies'){const sid=String(input.get('strategy')||'').trim();if(sid&&sid.length<=120)safe.set('strategy',sid)}else if(source==='signals/promql'){const query=String(input.get('query')||'').trim(),minutes=String(input.get('minutes')||'').trim();if(query&&query.length<=1500)safe.set('query',query);if(['60','240','1440','10080'].includes(minutes))safe.set('minutes',minutes)}else if(source==='signals/metrics'){const metric=String(input.get('metric')||'').trim(),minutes=String(input.get('minutes')||'').trim(),ssoUser=String(input.get('ssoUser')||'').trim();if(metric&&metric.length<=160)safe.set('metric',metric);if(['60','240','1440','10080'].includes(minutes))safe.set('minutes',minutes);if(ssoUser&&ssoUser.length<=120)safe.set('ssoUser',ssoUser)}else if(source==='signals/logs'){const service=String(input.get('service')||'').trim(),owner=String(input.get('owner')||'').trim(),severity=String(input.get('severity')||'').trim(),minutes=String(input.get('minutes')||'').trim();if(service&&service.length<=120)safe.set('service',service);if(owner&&owner.length<=120)safe.set('owner',owner);if(['1','9','13','17'].includes(severity))safe.set('severity',severity);if(['60','240','1440'].includes(minutes))safe.set('minutes',minutes)}if(safe.size)view.context='?'+safe.toString()}return view}
+      const state = { overview:null, overviewHours:24, config:null, remediation:null, actions:null, learning:null, operatorMetrics:null, modelPool:null, objects:null, objectSelection:null, objectDetail:null, objectDetailLoading:false, objectSearch:'', objectTeam:'all', objectOwnerTeam:'all', objectLabel:'all', objectType:'all', objectArchived:'all', database:null, databaseHours:24, databaseLoading:false, databaseLoadedAt:0, databaseTableSelection:null, databaseTableDetail:null, databaseTablePage:1, databaseTableLoading:false, databaseTableSortColumn:'', databaseTableSortDirection:'asc', traceEnvironment:null, traceOutcome:null, investigationOverview:null, investigationOutcome:null, investigationQuery:'', pendingRemediate:null, pendingAlertDetail:null, pendingAlertEvidenceAt:null, pendingStrategyId:null, view:'overview', viewSource:'overview', domain:'cloud', category:'all', statusFilter:'all', search:'', editingKey:null, editorDirty:false, editorReturnFocus:null, templateEditing:false, accessRendered:false };
       const viewMeta = {overview:['可观测中心 / 总览','生产可观测与告警','先判断生产影响，再处理事故、维护告警，最后下钻到链路证据。'],gateway:['可观测中心 / 网关','网关',''],platform:['可观测中心 / 平台配置','平台配置','真实业务拨测、日志签名、自愈策略与全局设置。'],investigate:['可观测中心 / 事故调查','事故调查','关联异常趋势、代表证据与影响范围，形成可复核的根因假设。'],alerts:['可观测中心 / 告警策略','告警策略','管理指标、日志与拨测规则，验证阈值并安全配置通知。'],traces:['可观测中心 / 链路追踪','链路追踪','从原生 Trace 与会话链路定位慢请求、失败步骤和模型路由。'],'operator-metrics':['可观测中心 / 用户增长与活跃','用户增长与活跃','先看新增用户与活跃趋势，再核对对话、运行量和模型消耗。'],'data-health':['可观测中心 / 数据健康','数据健康','检查关键业务数据是否持续入库，并核对数量、趋势与最近写入。'],database:['可观测中心 / 数据库','数据库','从表目录和关系图下钻，并通过脱敏只读查询获取证据。'],'skill-loop':['可观测中心 / 学习与进化','Skill 数据闭环','把埋点采集、运行反馈、候选审核和发布回流放在同一条可追溯链路。'],evolution:['可观测中心 / 学习与进化','每日自我进化','查看证据聚合、质量闸门和可审核候选；候选不会自动上线。'],metrics:['可观测中心 / 告警策略','指标与数据源','核对系统指标的数据源、状态和阈值。'],rules:['可观测中心 / 告警策略','告警策略','按指标、日志和拨测筛选，完成数据源到通知的策略闭环。'],channels:['可观测中心 / 通知模板','通知模板','先确认投递状态，再按需编辑降噪策略与渠道凭据。'],'agent-traces':['可观测中心 / 链路追踪','链路追踪','从运行、模型、工具和关联证据定位单次 Agent / 会话问题。'],'session-traces':['可观测中心 / 链路追踪','会话 Trace','按会话重放用户到 Agent 的完整链路。'],'model-pool':['可观测中心 / 模型池','模型路由池','查看模型健康与路由配置。'],settings:['可观测中心 / 系统设置','系统配置','配置评估器、Canary 真实业务拨测和日志签名。'],'service-levels':['可观测中心 / SLO','SLO 与错误预算','用 SLO 和错误预算衡量用户可感知的可靠性。'],signals:['可观测中心 / 观测查询','观测查询','查询 OTLP 落库的指标与日志，把常用查询保存为自定义面板。'],devices:['可观测中心 / 边缘设备','边缘设备','查看设备状态，通过 SSH 采集端侧运行日志。'],'platform/accounts':['可观测中心 / 平台配置 · 账号行为','账号行为视角','按 SSO 账号聚合 Agent Run、会话用量、配置变更、事故处置与事件流水（只读审计）。'],'platform/model-pool':['可观测中心 / 系统配置 · 模型池','模型路由池','查看模型池目标健康、路由优先级与网关容量。'],'platform/general':['可观测中心 / 平台配置 · 评估器','平台配置 · 评估器','所有规则每分钟独立评估；配置全局开关与环境标签。'],'platform/probing':['可观测中心 / 系统配置 · 业务拨测','真实业务拨测','Canary 账号执行真实登录、AI 对话与只读工具调用。'],'platform/logs':['可观测中心 / 系统配置 · 日志签名','日志错误签名','固定文本匹配识别日志错误；原始日志不会进入通知。'],'platform/heal':['可观测中心 / 系统配置 · 自愈策略','自愈策略','自动自愈按首个匹配剧本执行；未开启时可手动一键自愈。'],'alerts/rules':['可观测中心 / 告警策略 · 策略','告警策略','按指标、日志和拨测筛选，完成数据源到通知的策略闭环。'],'alerts/strategies':['可观测中心 / 自定义策略','自定义策略','面向租户与平台的 PromQL 阈值策略：规则行一对多，持续时长判定触发与恢复。'],'alerts/silence':['可观测中心 / 告警屏蔽','告警屏蔽','计划内维护的屏蔽窗口：屏蔽期间事故照常记录、通知暂停，结束后自动补发。'],"alerts/center":['可观测中心 / 告警中心','告警中心','待认领、处理中与已关闭的处置队列，用 MTTA / MTTR 衡量响应效率。'],'alerts/metrics':['可观测中心 / 告警策略 · 数据源','指标与数据源','核对系统指标的数据源、状态和阈值。'],'alerts/objects':['可观测中心 / 告警策略 · 对象','告警对象','对象注册表与选择入口，查看最近 run、标签与归属。'],'alerts/channels':['可观测中心 / 告警策略 · 通知','通知模板','先确认投递状态，再按需编辑降噪策略与渠道凭据。'],'signals/metrics':['可观测中心 / 观测查询 · 指标','指标查询','查询 OTLP metrics 落库后的时序数据。'],'signals/logs':['可观测中心 / 观测查询 · 日志','日志查询','按服务与级别检索 OTLP logs 落库后的低敏感字段。'],'signals/panels':['可观测中心 / 观测查询 · 看板','自定义看板','把常用指标放在一起，按需查看详细趋势。'],'signals/quality':['可观测中心 / 观测查询 · 质量','质量与反馈','run 级评分与用户反馈的按天趋势。'],'signals/catalog':['可观测中心 / 观测查询 · 字典','指标字典','有哪些指标、什么含义、怎么查；点指标名自动填入查询。'],'signals/tokens':['可观测中心 / 观测查询 · 接入凭据','生态接入凭据','按人/服务/租户签发 OTLP 上报凭据；身份只在凭据层，遥测零 PII。'],'signals/promql':['可观测中心 / 观测查询 · PromQL','PromQL 查询','直接执行 PromQL 查询 Prometheus 深度历史；平台内 OTLP 序列请用指标查询。'],'traces/runs':['可观测中心 / 链路追踪 · 运行','链路追踪','从运行、模型、工具和关联证据定位单次 Agent / 会话问题。'],'traces/session':['可观测中心 / 链路追踪','链路追踪','按会话串联多次运行，展开运行查看调用证据。'],'devices/list':['可观测中心 / 边缘设备 · 清单','设备清单','查看设备在线状态、最近心跳与板级指标。'],'devices/logs':['可观测中心 / 边缘设备 · 日志','RDK 日志调查','平台通过 SSH 实时采集端侧日志，支持筛选、停止和导出。'],'devices/register':['可观测中心 / 边缘设备 · 注册','注册设备','签发设备 token 并部署 edge-agent。'],'tenants/list':['可观测中心 / 租户管理 · 列表','租户列表','查看租户状态、最近上报时间与凭据操作。'],'tenants/create':['可观测中心 / 租户管理 · 创建','创建租户','为新团队创建租户并签发探针 token。']};
       const categoryNames = {metric:'指标',log:'日志',probe:'拨测'};
       const statusNames = {healthy:'正常',observing:'Pending',warning:'告警',critical:'严重',stale:'数据过期',disabled:'已停用',open:'进行中',acknowledged:'已确认',silenced:'已静默',resolved:'已恢复',running:'运行中',no_candidate:'暂无候选',candidate_ready:'待审核',rejected:'已拒绝',blocked:'已阻塞',error:'失败',never:'未运行'};
@@ -45,6 +48,7 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       const opsSsoActiveTenant = obsActiveTenant();
       // /auth/me 的启动结果：{user, tenants, admin, relayConfigured}。
       const obsAuthState = {me:null};
+      let obsScopeVersion=0,obsScopeBlocked=false,obsScopeRefresh=null,obsAuthReadVersion=0;
       // 独立部署没有 Studio SSO 会话；用 URL ?ops-token= 一次性注入管理
       // token 存 sessionStorage（不落 localStorage、不留在地址栏），后续请求
       // 原样带上 x-admin-token 头。Studio 部署下该值为空，行为不变。
@@ -66,13 +70,42 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       let obsAppliedActionIdentity = null;
       function applyAuthMode(me){const user=me&&me.user;const identity=JSON.stringify([user&&user.id!=null?String(user.id):'',Boolean(me&&me.admin)]);if(identity!==obsAppliedActionIdentity){obsAppliedActionIdentity=identity;state.actions=null;if(state.actionLoop){state.actionLoop.accessDenied=false;state.actionLoop.error='';state.actionLoop.loaded=false;state.actionLoop.actions=[];state.actionLoop.stats=[]}}const tenants=(me&&me.tenants)||[];opsMemberMode=Boolean(user&&!me.admin&&tenants.length&&!opsAdminToken&&!opsTenantToken&&opsSsoActiveTenant);return opsMemberMode}
       const apiHeaders = mutation => Object.assign({'content-type':'application/json'},studioSessionHeaders(),opsAdminToken?{'x-admin-token':opsAdminToken}:{},opsTenantMode?{'x-tenant-token':opsTenantToken}:{},opsSsoSession?{'x-rdk-sso-session':opsSsoSession}:{},opsMemberMode?{'x-rdk-obs-tenant':opsSsoActiveTenant}:{},mutation?{'X-RDK-Ops-Action':'observability'}:{});
-      // 退出：把四条本地凭证全部清掉。只清 SSO 会话会让同一标签页里的 token 直连
+      // 确认退出后把四条本地凭证全部清掉。只清 SSO 会话会让同一标签页里的 token 直连
       // 身份继续生效（刷新后仍是管理员，且会盖掉后续的账号登录）。
-      async function obsLogout(){try{await fetch(base+'/api/ops/auth/logout',{method:'POST',headers:Object.assign({'content-type':'application/json'},apiHeaders(false))})}catch{}try{['d_obs_sso_session','d_obs_active_tenant','d_obs_admin_token','d_obs_tenant_token'].forEach(key=>sessionStorage.removeItem(key))}catch{}location.reload()}
+      let obsLogoutPending=false;
+      async function obsLogout(){if(obsLogoutPending)return;obsLogoutPending=true;try{const response=await fetch(base+'/api/ops/auth/logout',{method:'POST',credentials:'same-origin',headers:Object.assign({'content-type':'application/json'},apiHeaders(false))});const data=await response.json().catch(()=>null);if(!response.ok||!data||data.ok!==true)throw new Error('logout_unconfirmed');try{['d_obs_sso_session','d_obs_active_tenant','d_obs_admin_token','d_obs_tenant_token'].forEach(key=>sessionStorage.removeItem(key))}catch{}location.reload()}catch{toast('退出未完成，登录信息尚未清除。请检查连接后重试退出。',false)}finally{obsLogoutPending=false}}
       // 登录屏判定用公开只读端点（永远 200）：业务端点的 403 既可能是「未登录」，
       // 也可能是某个模块域的权限降级，不能拿它当判据。
       async function obsAccessEnabled(){try{const response=await fetch(base+'/api/ops/observability/access',{headers:apiHeaders(false),credentials:'same-origin'});const data=await response.json().catch(()=>null);return response.ok&&data&&data.ok?Boolean(data.enabled):null}catch{return null}}
-      async function obsLoadMe(){try{const response=await fetch(base+'/api/ops/auth/me',{headers:apiHeaders(false),credentials:'same-origin'});if(!response.ok)return null;const data=await response.json().catch(()=>null);if(!data||!data.ok)return null;obsAuthState.me=data;return data}catch{return null}};
+      async function obsLoadMe(){const version=++obsAuthReadVersion;try{const response=await fetch(base+'/api/ops/auth/me',{headers:apiHeaders(false),credentials:'same-origin'});if(!response.ok)return null;const data=await response.json().catch(()=>null);if(version!==obsAuthReadVersion||!data||!data.ok||!Object.prototype.hasOwnProperty.call(data,'user')||typeof data.admin!=='boolean')return null;obsAuthState.me=data;return data}catch{return null}};
+      function obsAuthScopeKey(me){return JSON.stringify([me&&me.user&&me.user.id!=null?String(me.user.id):'',Boolean(me&&me.admin),(Array.isArray(me&&me.tenants)?me.tenants:[]).map(item=>[String(item.tenantId||''),String(item.role||'member')]).sort((a,b)=>a[0].localeCompare(b[0]))])}
+      // 已确认失权后先撤下旧数据；整页重建使导航、控件和各工作区共同遵循新权限。
+      // 身份读回没有变化时停在可重试门禁，避免相同403带着旧凭据自动重载循环。
+      function suspendObsAuthScope(){
+        if(obsScopeBlocked)return;
+        obsScopeBlocked=true;obsScopeVersion++;obsAuthReadVersion++;
+        state.overviewLoadRequestToken=(Number(state.overviewLoadRequestToken)||0)+1;
+        state.overview=null;state.config=null;state.actions=null;state.objects=null;state.objectDetail=null;state.remediation=null;
+        document.querySelectorAll('.view').forEach(node=>node.replaceChildren());
+        document.querySelectorAll('[role="dialog"],[aria-modal="true"]').forEach(node=>{if(node.id!=='authGate')node.remove()});
+        document.body.classList.add('auth-gate');
+        let gate=document.getElementById('authGate');if(!gate){gate=make('div');gate.id='authGate';document.body.appendChild(gate)}
+        gate.replaceChildren();gate.setAttribute('role','dialog');gate.setAttribute('aria-modal','true');gate.setAttribute('aria-labelledby','authScopeChangedTitle');
+        const box=make('section','panel access');const title=add(box,'h2','','权限已变化');title.id='authScopeChangedTitle';
+        add(box,'p','','旧视图已清除；重新加载后将按最新权限进入工作区。若仍无法访问，请联系管理员。');
+        const retry=add(box,'button','btn primary','重新加载权限');retry.type='button';retry.addEventListener('click',()=>location.reload());
+        const logout=add(box,'button','btn','退出');logout.type='button';logout.addEventListener('click',()=>obsLogout());gate.appendChild(box);
+        projectTelemetryState('unauthorized');
+      }
+      function refreshObsAuthScope(denied=false){
+        const previous=obsAuthScopeKey(obsAuthState.me);
+        if(denied)suspendObsAuthScope();
+        if(!obsAuthState.me||!obsAuthState.me.user||opsAdminToken||opsTenantMode)return Promise.resolve(!obsScopeBlocked);
+        if(obsScopeRefresh)return obsScopeRefresh;
+        if(obsScopeBlocked&&!denied)return Promise.resolve(false);
+        const pending=(async()=>{const me=await obsLoadMe();if(me&&obsAuthScopeKey(me)!==previous){suspendObsAuthScope();location.reload();return false}return !obsScopeBlocked})();
+        obsScopeRefresh=pending;pending.finally(()=>{if(obsScopeRefresh===pending)obsScopeRefresh=null});return pending;
+      }
       // 轻提示统一走 OpsUI.toast：ok===false 时按 role=alert/assertive 立即播报，
       // 相同文案去重、悬停或聚焦暂停自动关闭；保留 (message, ok) 旧签名。
       function toast(message, ok=true){OpsUI.toast(message,ok)}
@@ -96,8 +129,7 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       function field(parent,id,labelText,value,type='text',full=false){const box=make('div','field'+(full?' full':''));const label=add(box,'label','',labelText);label.htmlFor=id;const input=make(type==='textarea'?'textarea':'input');input.id=id;if(type!=='textarea')input.type=type;if(type==='password'){input.autocomplete='new-password';input.name='ops-secret-'+id;input.dataset.lpignore='true';input.dataset['1pIgnore']='true'}input.value=value==null?'':String(value);box.appendChild(input);parent.appendChild(box);return input}
       function selectField(parent,id,labelText,value,options,full=false){const box=make('div','field'+(full?' full':''));const label=add(box,'label','',labelText);label.htmlFor=id;const select=make('select');select.id=id;options.forEach(optionData=>{const option=make('option','',optionData[1]);option.value=optionData[0];option.selected=optionData[0]===value;select.appendChild(option)});box.appendChild(select);parent.appendChild(box);return select}
       function switchField(parent,id,labelText,checked){const label=make('label','switch');const input=make('input');input.type='checkbox';input.id=id;input.checked=Boolean(checked);label.appendChild(input);label.appendChild(document.createTextNode(labelText));parent.appendChild(label);return input}
-      // 401 与 403 语义不同：401 是未登录（登录屏可恢复），403 是已登录但权限变化
-      // （被移出租户 / 租户停用 / 模块域降级）。403 不能清屏，只提示并刷新身份快照。
+      // 模块级403保留工作区；明确的租户失权必须立即撤下旧数据，并核对最新权限。
       let obsForbiddenNotifiedAt=0;let obsForbiddenCode='';
       // 只有这些 403 说明「你的身份/租户权限变了」——需要提示并重查身份。
       // 其余 403 是模块级能力差异（admin token 直连下行动域的预期降级、租户 token
@@ -111,12 +143,34 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
         const now=Date.now();
         projectTelemetryState('unauthorized');
         if(code!==obsForbiddenCode||now-obsForbiddenNotifiedAt>15000){obsForbiddenNotifiedAt=now;obsForbiddenCode=code;toast('权限已变化：'+friendlyError(code),false)}
-        obsLoadMe().then(me=>{if(me)applyAuthMode(me)});
+        refreshObsAuthScope(true);
         return true;
       }
-      async function request(path, options){const response=await fetch(base+path,Object.assign({credentials:'same-origin',headers:apiHeaders(Boolean(options&&options.method&&options.method!=='GET'))},options||{}));if(response.status===401){renderAccess();throw new Error('not_authorized')}if(response.status===403){const denied=await response.json().catch(()=>({}));const code=String((denied&&(denied.error||denied.message))||'not_authorized');const deniedError=new Error(code);deniedError.status=403;deniedError.forbidden=handleForbidden(code);throw deniedError}const data=await response.json().catch(()=>({}));if(!response.ok||!data.ok){const failure=new Error(data.message||data.error||(data.result&&data.result.error)||('HTTP '+response.status));failure.status=response.status;if(data&&data.preflight)failure.preflight=data.preflight;if(data&&data.snapshot)failure.snapshot=data.snapshot;throw failure}return data}
+      async function request(path, options){
+        const version=obsScopeVersion,scope=obsAuthScopeKey(obsAuthState.me);
+        const checkScope=()=>{if(obsScopeBlocked||version!==obsScopeVersion||scope!==obsAuthScopeKey(obsAuthState.me))throw new Error('obs_scope_changed')};
+        checkScope();const response=await fetch(base+path,Object.assign({credentials:'same-origin',headers:apiHeaders(Boolean(options&&options.method&&options.method!=='GET'))},options||{}));checkScope();
+        if(response.status===401){suspendObsAuthScope();if(!opsAdminToken&&!opsTenantMode)renderAccess();throw new Error('not_authorized')}
+        if(response.status===403){const denied=await response.json().catch(()=>({}));checkScope();const code=String((denied&&(denied.error||denied.message))||'not_authorized');const deniedError=new Error(code);deniedError.status=403;deniedError.forbidden=handleForbidden(code);if(!deniedError.forbidden)refreshObsAuthScope();throw deniedError}
+        const data=await response.json().catch(()=>({}));checkScope();if(!response.ok||!data.ok){const failure=new Error(data.message||data.error||(data.result&&data.result.error)||('HTTP '+response.status));failure.status=response.status;if(data&&data.preflight)failure.preflight=data.preflight;if(data&&data.snapshot)failure.snapshot=data.snapshot;throw failure}return data;
+      }
       // SSH 调试不依赖中心库；该深链验证运营令牌时直接使用 SSH 设备入口。
       function accessVerificationPath(){return state.view==='devices'&&state.viewChild==='logs'?'/api/ops/observability/ssh-logs/targets':'/api/ops/observability/access'}
+      function renderObsLoginBrand(){
+        const brand=make('div','auth-gate-brand');
+        const src=document.getElementById('ditingBrandLogo')?.getAttribute('src');
+        if(src){
+          const logo=add(brand,'img','diting-brand-logo');
+          logo.setAttribute('src',src);
+          logo.setAttribute('alt','地听');
+          logo.setAttribute('width','2012');
+          logo.setAttribute('height','782');
+        }else{
+          add(brand,'strong','','地听');
+        }
+        add(brand,'small','diting-brand-caption','数据与可观测中心');
+        return brand;
+      }
       function renderAccess(){ // admin-token 直连模式下 action/证据域仍要求 SSO 账号身份；
       // 租户 token 模式是只读降级，两种情况都不该把已渲染的看板整体盖住。
       if(opsAdminToken||opsTenantMode){projectTelemetryState('unauthorized');return}
@@ -130,7 +184,7 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       if(!gate){gate=make('div');gate.id='authGate';document.body.appendChild(gate)}
       gate.setAttribute('role','dialog');gate.setAttribute('aria-modal','true');gate.setAttribute('aria-labelledby','authGateTitle');
       gate.replaceChildren();
-      const brand=make('div','auth-gate-brand');const mark=add(brand,'div','brand-mark','d');const brandCopy=make('div','auth-gate-brand-copy');add(brandCopy,'strong','','可观测中心');add(brandCopy,'small','','D-OBS · Reliability Operations');brand.appendChild(brandCopy);gate.appendChild(brand);
+      gate.appendChild(renderObsLoginBrand());
       const relayReady=Boolean(obsAuthState.me&&obsAuthState.me.relayConfigured);
       const box=make('section','panel access');box.dataset.accessScreen='true';const title=add(box,'h2','','需要运营账号登录');title.id='authGateTitle';add(box,'p','',relayReady?'本页数据受运营账号权限保护。可使用主站账号登录，也可使用运营令牌入口。':'本页数据受运营账号权限保护。当前环境仅开放运营令牌入口，请联系平台管理员获取令牌。');
       // 主站账号登录：中继可用时为主表单（组员/管理员共用）；成功后把主站
@@ -171,7 +225,7 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       // 管理员选中租户时用 ?tenant= 把概览切到该租户视角：服务端只对管理员生效
       // 且会校验租户存在（组员模式走 x-rdk-obs-tenant 头，不经过这里）。
       function adminTenantQuery(){try{const me=obsAuthState.me;const tenant=obsActiveTenant();return me&&me.admin&&tenant?'&tenant='+encodeURIComponent(tenant):''}catch{return ''}}
-      function updateViewHeader(source,name){const meta=viewMeta[source]||viewMeta[name]||viewMeta.overview;[['pageKicker',meta[0]],['pageTitle',meta[1]],['pageIntro',meta[2]]].forEach(item=>{const node=$(item[0]);if(node)node.textContent=item[1]});document.title='d-obs · '+meta[1]}
+      function updateViewHeader(source,name){const meta=viewMeta[source]||viewMeta[name]||viewMeta.overview;[['pageKicker',meta[0]],['pageTitle',meta[1]],['pageIntro',meta[2]]].forEach(item=>{const node=$(item[0]);if(node)node.textContent=item[1]});document.title='地听 · '+meta[1]}
       const navGroupByView={overview:'primary','operator-metrics':'primary','signals/panels':'primary',investigate:'core','alerts/center':'core',alerts:'core',traces:'core',signals:'data','signals/quality':'data','service-levels':'data',devices:'infra','data-health':'infra',database:'infra','skill-loop':'learning',evolution:'learning',platform:'advanced',tenants:'advanced','alerts/rules':'alertconfig','alerts/strategies':'alertconfig','alerts/metrics':'alertconfig','alerts/objects':'alertconfig','alerts/channels':'alertconfig','alerts/silence':'alertconfig'};
       // 多级收起菜单的统一徽章层：分组收起时把组内关键计数提升到分组头，
       // 展开后组内 tab 上的计数继续可见；两个位置由同一份状态驱动，避免漂移。
@@ -212,7 +266,7 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       if(opsTenantMode&&name!=='overview')return setView('overview',updateHash);
       // SSO 组员模式：放开总览（本租户只读）、租户（owner 管组员 /
       // member 看本租户名单）与告警中心（本租户事故处置）；其余视图属于平台运营域。
-      if(opsMemberMode&&name!=='overview'&&name!=='tenants'&&!(name==='alerts'&&(resolved.child==='center'||resolved.child==='strategies')))return setView('overview',updateHash);state.view=name;state.viewSource=source;state.viewChild=resolved.child;updateViewHeader(source,name);syncScopeVisibility(name);openNavGroupForView(name,source);const activeView=document.querySelector('[data-view="'+source+'"]')?source:(moduleNavKey[source]||name);document.querySelectorAll('[data-view]').forEach(button=>{const active=button.dataset.view===activeView;button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')});viewNames.forEach(view=>{const node=$('view-'+view);if(node)node.classList.toggle('hidden',view!==name)});if(updateHash)history.replaceState(null,'','#'+source);applyViewModules(name,source);if(name==='investigate'&&typeof renderInvestigation==='function')renderInvestigation(state.investigationOverview||state.overview);if(name==='signals'&&typeof renderSignalsView==='function')renderSignalsView();if(name==='devices'&&resolved.child==='list'&&typeof loadDevicesView==='function')loadDevicesView();if(name==='service-levels')renderServiceLevels();if(name==='operator-metrics'&&typeof loadOperatorMetrics==='function')loadOperatorMetrics(false);if((name==='data-health'||name==='database')&&typeof loadPostgresDashboard==='function')loadPostgresDashboard();if((name==='skill-loop'||name==='evolution')&&typeof renderLearningModules==='function')renderLearningModules();if(name==='alerts'){if(!opsMemberMode){if(typeof renderMetrics==='function')renderMetrics();if(typeof renderObjects==='function')renderObjects();renderRules();renderChannels()}if(resolved.child==='center'&&typeof loadIncidentCenter==='function')loadIncidentCenter();if(resolved.child==='strategies'&&typeof loadStrategyList==='function')loadStrategyList();if(resolved.child==='silence'&&typeof renderSilencePage==='function')renderSilencePage()}if(name==='traces'){if(typeof renderNativeTraces==='function')renderNativeTraces();if(typeof refreshTraceSearch==='function')refreshTraceSearch()}if(name==='tenants'){if(opsMemberMode&&typeof renderObsMemberTenantsView==='function')renderObsMemberTenantsView();else{bindTenantPanel();loadTenants()}}if(name==='gateway'){if(typeof renderSettings==='function')renderSettings();if(resolved.child==='overview'&&typeof renderGatewayOverview==='function')renderGatewayOverview();if(resolved.child==='model-pool'&&typeof renderModelPool==='function')renderModelPool()}if(name==='platform'){renderSettings();renderEvolution();if(resolved.child==='accounts'&&typeof renderAccountActivity==='function')renderAccountActivity()}}
+      if(opsMemberMode&&name!=='overview'&&name!=='tenants'&&!(name==='alerts'&&(resolved.child==='center'||resolved.child==='strategies')))return setView('overview',updateHash);if(typeof syncAlertRunDrilldownView==='function')syncAlertRunDrilldownView(name,resolved.child,updateHash);if(typeof syncAlertLogDrilldownView==='function')syncAlertLogDrilldownView(name,resolved.child,updateHash);state.view=name;state.viewSource=source;state.viewChild=resolved.child;updateViewHeader(source,name);syncScopeVisibility(name);openNavGroupForView(name,source);const activeView=document.querySelector('[data-view="'+source+'"]')?source:(moduleNavKey[source]||name);document.querySelectorAll('[data-view]').forEach(button=>{const active=button.dataset.view===activeView;button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')});viewNames.forEach(view=>{const node=$('view-'+view);if(node)node.classList.toggle('hidden',view!==name)});if(updateHash){const nextHash='#'+source+(resolved.context||'');if(resolved.context&&location.hash!==nextHash&&typeof history.pushState==='function')history.pushState(null,'',nextHash);else history.replaceState(null,'',nextHash)}applyViewModules(name,source);if(name==='overview'&&typeof loadOverviewTokenBudget==='function')loadOverviewTokenBudget();if(name==='investigate'&&typeof renderInvestigation==='function')renderInvestigation(state.investigationOverview||state.overview);if(name==='signals'){if(resolved.context&&typeof queueSignalsDeepLink==='function')queueSignalsDeepLink(resolved.child,new URLSearchParams(resolved.context.slice(1)));if(typeof renderSignalsView==='function')renderSignalsView()}if(name==='devices'&&resolved.child==='list'&&typeof loadDevicesView==='function')loadDevicesView();if(name==='service-levels')renderServiceLevels();if(name==='operator-metrics'&&typeof loadOperatorMetrics==='function')loadOperatorMetrics(false);if((name==='data-health'||name==='database')&&typeof loadPostgresDashboard==='function')loadPostgresDashboard();if((name==='skill-loop'||name==='evolution')&&typeof renderLearningModules==='function')renderLearningModules();if(name==='alerts'){if(!opsMemberMode){if(typeof renderMetrics==='function')renderMetrics();if(typeof renderObjects==='function')renderObjects();renderRules();renderChannels()}if(resolved.child==='center'&&typeof loadIncidentCenter==='function')loadIncidentCenter();if(resolved.child==='strategies'){if(resolved.context){const sid=new URLSearchParams(resolved.context.slice(1)).get('strategy');if(sid)state.pendingStrategyId=sid}if(typeof loadStrategyList==='function')loadStrategyList()}if(resolved.child==='silence'&&typeof renderSilencePage==='function')renderSilencePage()}if(name==='traces'){if(typeof renderNativeTraces==='function')renderNativeTraces();if(typeof refreshTraceSearch==='function')refreshTraceSearch()}if(name==='tenants'){if(opsMemberMode&&typeof renderObsMemberTenantsView==='function')renderObsMemberTenantsView();else{bindTenantPanel();loadTenants()}}if(name==='gateway'){if(typeof renderSettings==='function')renderSettings();if(resolved.child==='overview'&&typeof renderGatewayOverview==='function')renderGatewayOverview();if(resolved.child==='model-pool'&&typeof renderModelPool==='function')renderModelPool()}if(name==='platform'){renderSettings();renderEvolution();if(resolved.child==='accounts'&&typeof renderAccountActivity==='function')renderAccountActivity()}}
       function loadErrorHint(label){const text=String(label||'');if(text.includes('中心库未启用'))return '当前环境尚未配置中心库；完成数据库配置后即可使用租户与组员数据。';if(text.includes('权限'))return '请确认当前账号的运营权限后重试。';return '请检查网络或运营权限后重试。'}
       // 加载/失败面板统一走 OpsUI.state：失败态 role=alert/assertive + 重试按钮，
       // 加载态 role=status；结构与类名（panel.load-state）保持不变。
@@ -223,8 +277,8 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       function overviewChecks(o){return Array.isArray(o&&o.checks)?o.checks:[]}
       function overviewIncidents(o){return Array.isArray(o&&o.incidents)?o.incidents:[]}
       function checkStatus(key){return overviewChecks(state.overview).find(check=>check.key===key)}
-      function conditionText(def,rule){if(def.key==='ai-run-degraded-rate')return '样本 ≥ '+rule.minSamples+'，失败/部分完成率 ≥ '+rule.ratePercent+'%，且异常数 ≥ '+rule.threshold;if(def.key==='llm-token-budget'||def.key==='llm-token-burst')return rule.windowMinutes+' 分钟内 token 总量 ≥ '+Number(rule.threshold).toLocaleString();if(def.key==='otlp-trace-freshness')return '最近一次 span 落库距今 ≥ '+Number(rule.threshold).toLocaleString()+' 分钟（严重 ≥ '+Number(rule.criticalThreshold).toLocaleString()+' 分钟）';if(def.key==='api-5xx-spike')return rule.windowMinutes+' 分钟内计数 ≥ '+rule.threshold+'，客户端错误需独立样本 ≥ '+rule.minSamples;if(def.key==='disk-space')return '磁盘使用率 ≥ '+rule.threshold+'%（node_exporter）';if(def.key==='node-memory-pressure')return '内存使用率 ≥ '+rule.threshold+'%（node_exporter）';if(def.key==='node-cpu-load')return '每核负载 ≥ '+rule.threshold+'%（100% = 满载一核）';if(def.key==='host-tcp-syn-flood')return '5 分钟 TCP 队列溢出/丢包 ≥ '+rule.threshold+' 次';if(def.key==='host-network-egress-spike')return '物理网卡 5 分钟出站速率 ≥ '+rule.threshold+' MB/s';if(def.key==='nginx-cc-or-rate-limit')return rule.windowMinutes+' 分钟单外部 IP 非静态请求 ≥ '+rule.threshold+' 次（或 429 ≥ 20 次）';if(def.key==='host-ssh-unexpected-login')return rule.windowMinutes+' 分钟内出现 ≥ '+rule.threshold+' 次非白名单 SSH 登录';if(def.key==='slo-error-budget-burn')return '1h / 6h 错误预算燃烧率 ≥ '+rule.threshold+'x';if(def.key==='external-tls')return '证书剩余天数 < '+rule.threshold+' 天';if(def.category==='probe')return '不可用，或耗时 ≥ '+rule.threshold+' ms';return rule.windowMinutes+' 分钟窗口内计数 ≥ '+rule.threshold}
-      function criticalText(def,rule){if(def.key==='external-tls')return '证书校验失败立即视为严重';if(def.key==='disk-space')return '严重：≥ '+rule.criticalThreshold+'%';if(def.key==='host-network-egress-spike')return '严重：≥ '+rule.criticalThreshold+' MB/s';if(def.key==='host-tcp-syn-flood')return '严重：≥ '+rule.criticalThreshold+' 次';if(def.key==='llm-token-burst')return '严重阈值：'+Number(rule.criticalThreshold).toLocaleString()+' tokens';if(def.key==='nginx-cc-or-rate-limit')return '严重：单 IP ≥ '+rule.criticalThreshold+' 次（或 429 ≥ 80 次）';if(def.key==='host-ssh-unexpected-login')return '任意非白名单 SSH 成功登录立即视为严重';if(def.key==='slo-error-budget-burn')return '严重燃烧：≥ '+rule.criticalThreshold+'x';if(def.category==='probe')return '严重延迟：≥ '+rule.criticalThreshold+' ms';return '严重阈值：'+rule.criticalThreshold}
+      function conditionText(def,rule){if(def.key==='metric-anomaly')return '偏离基线 z-score ≥ '+rule.threshold;if(['north-star-ai-human-consistency','north-star-retention-d1','north-star-first-success-rate'].includes(def.key))return def.title.replace(/回落$/,'')+'低于 '+rule.threshold+'%，且样本 ≥ '+rule.minSamples;if(def.key==='north-star-skill-hit-rate')return '7 天命中率低于 '+rule.threshold+'%，且样本 ≥ '+rule.minSamples;if(def.key==='ai-run-degraded-rate')return '样本 ≥ '+rule.minSamples+'，失败/部分完成率 ≥ '+rule.ratePercent+'%，且异常数 ≥ '+rule.threshold;if(def.key==='llm-token-budget'||def.key==='llm-token-burst')return rule.windowMinutes+' 分钟内 token 总量 ≥ '+Number(rule.threshold).toLocaleString();if(def.key==='otlp-trace-freshness')return '最近一次 span 落库距今 ≥ '+Number(rule.threshold).toLocaleString()+' 分钟（严重 ≥ '+Number(rule.criticalThreshold).toLocaleString()+' 分钟）';if(def.key==='api-5xx-spike')return rule.windowMinutes+' 分钟内计数 ≥ '+rule.threshold+'，客户端错误需独立样本 ≥ '+rule.minSamples;if(def.key==='disk-space')return '磁盘使用率 ≥ '+rule.threshold+'%（node_exporter）';if(def.key==='node-memory-pressure')return '内存使用率 ≥ '+rule.threshold+'%（node_exporter）';if(def.key==='node-cpu-load')return '每核负载 ≥ '+rule.threshold+'%（100% = 满载一核）';if(def.key==='host-tcp-syn-flood')return '5 分钟 TCP 队列溢出/丢包 ≥ '+rule.threshold+' 次';if(def.key==='host-network-egress-spike')return '物理网卡 5 分钟出站速率 ≥ '+rule.threshold+' MB/s';if(def.key==='nginx-cc-or-rate-limit')return rule.windowMinutes+' 分钟单外部 IP 非静态请求 ≥ '+rule.threshold+' 次（或 429 ≥ 20 次）';if(def.key==='host-ssh-unexpected-login')return rule.windowMinutes+' 分钟内出现 ≥ '+rule.threshold+' 次非白名单 SSH 登录';if(def.key==='slo-error-budget-burn')return '1h / 6h 错误预算燃烧率 ≥ '+rule.threshold+'x';if(def.key==='external-tls')return '证书剩余天数 < '+rule.threshold+' 天';if(def.category==='probe')return '不可用，或耗时 ≥ '+rule.threshold+' ms';return rule.windowMinutes+' 分钟窗口内计数 ≥ '+rule.threshold}
+      function criticalText(def,rule){if(['north-star-skill-hit-rate','north-star-ai-human-consistency','north-star-retention-d1','north-star-first-success-rate'].includes(def.key))return '低于 '+rule.criticalThreshold+'%（样本 ≥ '+rule.minSamples+'）';if(def.key==='metric-anomaly')return '偏离基线 z-score ≥ '+rule.criticalThreshold;if(def.key==='external-tls')return '证书校验失败立即视为严重';if(def.key==='disk-space')return '严重：≥ '+rule.criticalThreshold+'%';if(def.key==='host-network-egress-spike')return '严重：≥ '+rule.criticalThreshold+' MB/s';if(def.key==='host-tcp-syn-flood')return '严重：≥ '+rule.criticalThreshold+' 次';if(def.key==='llm-token-burst')return '严重阈值：'+Number(rule.criticalThreshold).toLocaleString()+' tokens';if(def.key==='nginx-cc-or-rate-limit')return '严重：单 IP ≥ '+rule.criticalThreshold+' 次（或 429 ≥ 80 次）';if(def.key==='host-ssh-unexpected-login')return '任意非白名单 SSH 成功登录立即视为严重';if(def.key==='slo-error-budget-burn')return '严重燃烧：≥ '+rule.criticalThreshold+'x';if(def.category==='probe')return '严重延迟：≥ '+rule.criticalThreshold+' ms';return '严重阈值：'+rule.criticalThreshold}
       function resolvedChannel(rule){return rule.notificationChannel==='default'?state.config.notification.channel:rule.notificationChannel}
       function channelMeta(){const list=state.config&&state.config.notification&&Array.isArray(state.config.notification.channels)?state.config.notification.channels:[];const map={};list.forEach(item=>{map[item.channel]=item});return map}
       function channelLabel(channel){const meta=channelMeta()[channel];return meta?meta.label:(channel==='webhook'?'通用 Webhook':channel)}
@@ -234,60 +288,214 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
       function dataSourceName(def){if(def.key.startsWith('external-'))return '异地拨测';if(def.key.startsWith('synthetic-'))return '真实业务链路拨测';if(def.key==='slo-error-budget-burn')return 'SLO 错误预算引擎';if(def.key==='agent-model-target-degraded')return '3100/3101 gateway target-health';if(def.key==='nginx-5xx-log'||def.key==='nginx-auth-abuse'||def.key==='nginx-cc-or-rate-limit'||def.key==='nginx-vuln-scan')return 'Nginx access.log';if(def.key==='host-ssh-bruteforce'||def.key==='host-ssh-unexpected-login')return 'systemd / sshd';if(def.key==='postgres-error-log'||def.key==='central-database')return 'PostgreSQL';if(def.key==='node-memory-pressure'||def.key==='node-cpu-load'||def.key==='disk-space'||def.key==='host-tcp-syn-flood'||def.key==='host-network-egress-spike')return 'Prometheus · 本机指标';if(def.key==='service-crash-signature'||def.key==='process-unhandled-error'||def.key==='internal-health')return 'systemd / 本机';if(def.category==='metric')return 'RDK 运营遥测';return '独立巡检 Worker'}
       function targetName(def){return def.key.startsWith('external-')?'异地探针':'主站'}
       function ruleAuthor(def,rule){if(rule.createdBy)return rule.createdBy;const inFile=Boolean(state.config.configFilePresent)&&!(state.config.defaultOnlyRuleKeys||[]).includes(def.key);return inFile?'存量':'内置'}
-      function renderRuleSummary(definitions){const root=$('ruleSummary');root.replaceChildren();const enabled=definitions.filter(def=>state.config.rules[def.key].enabled).length;const firing=definitions.filter(def=>['warning','critical'].includes(checkStatus(def.key)?.status)).length;const pending=definitions.filter(def=>checkStatus(def.key)?.status==='observing').length;const routed=definitions.filter(def=>state.config.rules[def.key].enabled&&channelConfigured(state.config.rules[def.key])).length;[['全部策略',definitions.length,'','指标 / 日志 / 拨测'],['生效策略',enabled,'good',(definitions.length-enabled)+' 条停用'],['触发中',firing+pending,(firing+pending)?'bad':'good',firing+' 告警 · '+pending+' Pending'],['可投递',routed,routed?'good':'warn','已绑定有效发送模板']].forEach(item=>{const card=make('div','panel summary-card');add(card,'div','summary-label',item[0]);add(card,'div','summary-value '+item[2],item[1]);add(card,'div','summary-note',item[3]);root.appendChild(card)})}
-      function renderMetrics(){if(!state.config)return;const definitions=state.config.definitions.filter(def=>def.category==='metric');$('metricCount').textContent=String(definitions.length);const panel=make('section','panel metric-catalog');const head=make('div','metric-head');['指标名称','数据源','当前状态','告警阈值','严重阈值','查询窗口','操作'].forEach(value=>add(head,'div','',value));panel.appendChild(head);definitions.forEach(def=>{const rule=state.config.rules[def.key];const check=checkStatus(def.key);const status=rule.enabled?(check?.status||'healthy'):'disabled';const row=make('article','metric-row');const name=make('div');add(name,'div','rule-title',def.title);add(name,'div','metric-source',def.key);row.appendChild(name);const source=make('div');add(source,'div','',dataSourceName(def));add(source,'div','metric-source',def.description);row.appendChild(source);const stateCell=make('div','metric-status');stateCell.appendChild(make('span','state-dot '+status));add(stateCell,'span','',statusNames[status]||status);row.appendChild(stateCell);add(row,'div','',conditionText(def,rule));add(row,'div','',criticalText(def,rule));add(row,'div','',rule.windowMinutes?rule.windowMinutes+' 分钟':'每 60 秒');const edit=add(row,'button','icon-btn','✎');edit.type='button';edit.title='编辑指标阈值';edit.setAttribute('aria-label','编辑 '+def.title);edit.addEventListener('click',()=>openEditor(def.key));row.appendChild(edit);panel.appendChild(row)});const root=$('metricsContent');root.replaceChildren(panel)}
-      function updateFilterSummary(){const count=(state.category==='all'?0:1)+(state.statusFilter==='all'?0:1);$('filterText').textContent=count?'筛选('+count+')':'筛选';$('filterTrigger').classList.toggle('active',count>0)}
+${OPS_OBSERVABILITY_METRICS_WORKSPACE_SCRIPT}
       // 告警详情抽屉与静态 ruleDrawer/eventDrawer 同构：fixed 遮罩承载 .drawer，
       // 保证 ✕ 不随页面滚动移出视口；Esc 与点遮罩均可关闭。
       // 告警详情抽屉统一走 OpsUI.dialog：在既有 Esc / 点遮罩关闭之上补齐焦点
       // 圈定、关闭后焦点归还与 body 滚动锁；id 与 'open' 类名保持不变。
       // api 同时挂在 shell.opsui 上，closeAlertDetail 据此走统一关闭通道。
       function ensureAlertDetailDrawer(){let shell=document.getElementById('alertDetailDrawer');if(shell)return shell;shell=OpsUI.dialog({id:'alertDetailDrawer',label:'告警详情',closeOnBackdrop:true,closeOnEscape:true}).shell;document.body.appendChild(shell);return shell}
-      function openAlertDetail(def,evidenceAt=null){const rule=state.config.rules[def.key];if(!rule)return;const check=checkStatus(def.key);const status=rule.enabled?(check?.status||'stale'):'disabled';
+      function showAlertDetailDrawer(shell,initialFocus){
+        const alreadyOpen=shell.classList.contains('open');
+        if(shell.opsui)shell.opsui.open();else shell.classList.add('open');
+        if(alreadyOpen)initialFocus.focus?.({preventScroll:true});
+      }
+      function openAlertDetail(def,evidenceAt=null,evidenceOptions){const rule=state.config?.rules[def.key];if(!rule)return;const check=checkStatus(def.key);const status=ruleEvaluationStatus(rule,check);
         const shell=ensureAlertDetailDrawer();const drawer=shell.firstElementChild;
         drawer.replaceChildren();
-        const head=make('div','drawer-head');const headCopy=make('div');add(headCopy,'div','page-kicker','告警详情');add(headCopy,'h2','',def.title);head.appendChild(headCopy);const closeBtn=add(head,'button','icon-btn','✕');closeBtn.type='button';closeBtn.title='关闭';closeBtn.addEventListener('click',closeAlertDetail);drawer.appendChild(head);
+        const head=make('div','drawer-head');add(head,'h2','',def.title);const closeBtn=add(head,'button','icon-btn','✕');closeBtn.type='button';closeBtn.setAttribute('aria-label','关闭告警详情');closeBtn.addEventListener('click',closeAlertDetail);drawer.appendChild(head);
         const body=make('div','drawer-body');drawer.appendChild(body);
-        const statusRow=make('div','alert-detail-status');statusRow.appendChild(make('span','state-dot '+(rule.enabled?status:'disabled')));add(statusRow,'strong','',statusNames[status]||status);add(statusRow,'span','',dataSourceName(def)+' · '+def.key);body.appendChild(statusRow);
+        const statusRow=make('div','alert-detail-status');statusRow.appendChild(make('span','state-dot '+status));
+        add(statusRow,'strong','',(evidenceAt?'当前状态 · ':'')+(ruleStates[status]||status));
+        add(statusRow,'span','',dataSourceName(def));body.appendChild(statusRow);
         add(body,'div','check-summary',check?.summary||'暂无最近评估结果');
-        if(typeof mountAlertEvidence==='function')mountAlertEvidence(body,def,evidenceAt);
-        const infoRows=[['最近评估',check?.checkedAt?when(check.checkedAt):'等待首次评估'],['连续失败',String(check?.failureStreak??0)+' 次'],['连续恢复',String(check?.successStreak??0)+' 次'],['触发条件',conditionText(def,rule)],[criticalText(def,rule),''],['执行周期','每 60 秒 · 持续 '+rule.openAfter+' 次 · 恢复 '+rule.resolveAfter+' 次'],['通知渠道',channelLabel(resolvedChannel(rule))+(channelConfigured(rule)?'':'（未配置有效发送模板）')],['创建人',ruleAuthor(def,rule)],['创建时间',rule.createdAt?when(rule.createdAt):'—'],['最近修改',rule.updatedBy?rule.updatedBy+' · '+(rule.updatedAt?when(rule.updatedAt):''):'—']].filter(item=>item[1]);
-        const infoGrid=make('div','alert-detail-grid');infoRows.forEach(item=>{const cell=add(infoGrid,'div','alert-detail-cell');add(cell,'span','',item[0]);add(cell,'strong','',item[1])});body.appendChild(infoGrid);
+        if(typeof mountAlertEvidence==='function')mountAlertEvidence(body,def,evidenceAt,evidenceOptions);
+        const scopedEvidence=typeof alertEvidenceHasScopedInvestigation==='function'&&alertEvidenceHasScopedInvestigation(def.key);
+        const drawerActions=add(body,'div','form-actions');
+        if(typeof evidenceOptions?.returnToIncident==='function'){
+          const back=add(drawerActions,'button','btn alert-evidence-action','返回告警处置');back.type='button';back.addEventListener('click',evidenceOptions.returnToIncident);
+        }else if(scopedEvidence&&state.view==='overview'&&typeof openOverviewIncident==='function'){
+          const incidentsBtn=add(drawerActions,'button','btn alert-evidence-action','展开告警处置');incidentsBtn.type='button';incidentsBtn.addEventListener('click',()=>{closeAlertDetail();openOverviewIncident(def.key)});
+        }else if(typeof openIncidentDrawer==='function'){
+          const icList=typeof icData!=='undefined'&&icData&&Array.isArray(icData.incidents)?icData.incidents:[];
+          const rawInc=icList.find(item=>item.key===def.key&&item.status!=='resolved')||overviewIncidents(state.overview).find(item=>item.key===def.key&&item.status!=='resolved');
+          if(rawInc){
+            const activeInc=rawInc.stage?rawInc:Object.assign({},rawInc,{stage:rawInc.status==='resolved'?'closed':(rawInc.acknowledgedBy||rawInc.assignee?'processing':'pending')});
+            const disposeBtn=add(drawerActions,'button','btn primary alert-evidence-action','进入事故处置');disposeBtn.type='button';
+            disposeBtn.addEventListener('click',()=>openIncidentDrawer(activeInc));
+          }
+        }
+        const liveTarget=alertDetailMonitoringTarget(def.key);
+        if(liveTarget&&typeof setView==='function'&&(typeof alertEvidenceCanOpenEvent!=='function'||alertEvidenceCanOpenEvent())){
+          const jumpBtn=add(drawerActions,'button','btn alert-evidence-action',liveTarget.label+' →');jumpBtn.type='button';
+          jumpBtn.addEventListener('click',()=>{closeAlertDetail();setView(liveTarget.route)});
+        }
+        if(!drawerActions.children.length)drawerActions.remove();
+        const settings=add(body,'details','alert-detail-disclosure');
+        add(settings,'summary','','策略与通知');
+        const infoRows=[['规则标识',def.key],['配置来源',state.config.defaultOnlyRuleKeys?.includes(def.key)?'worker 内置默认值，保存后写入配置':null],['最近评估',check?.checkedAt?when(check.checkedAt):'等待首次评估'],['连续失败',check?.failureStreak==null?'—':check.failureStreak+' 次'],['连续恢复',check?.successStreak==null?'—':check.successStreak+' 次'],['触发条件',conditionText(def,rule)],['严重条件',criticalText(def,rule)],['执行周期','每 60 秒 · 持续 '+rule.openAfter+' 次 · 恢复 '+rule.resolveAfter+' 次'],['通知渠道',channelLabel(resolvedChannel(rule))+(channelConfigured(rule)?'':'（未配置有效发送模板）')],['创建人',ruleAuthor(def,rule)],['创建时间',rule.createdAt?when(rule.createdAt):'—'],['最近修改',rule.updatedBy?rule.updatedBy+' · '+(rule.updatedAt?when(rule.updatedAt):''):'—']].filter(item=>item[1]);
+        const infoGrid=add(settings,'div','alert-detail-grid');infoRows.forEach(item=>{const cell=add(infoGrid,'div','alert-detail-cell');add(cell,'span','',item[0]);add(cell,'strong','',item[1])});
+        const actionRow=add(settings,'div','form-actions');
+        const editBtn=add(actionRow,'button','btn','编辑策略');editBtn.type='button';editBtn.addEventListener('click',()=>{closeAlertDetail();openEditor(def.key)});
+        const toggleBtn=add(actionRow,'button','btn '+(rule.enabled?'danger':'primary'),rule.enabled?'暂停':'启用');toggleBtn.type='button';toggleBtn.addEventListener('click',async()=>{if(await toggleRule(def.key,!rule.enabled,toggleBtn))closeAlertDetail()});
         const incidents=overviewIncidents(state.overview).filter(item=>item.alertKey===def.key).slice(0,8);
         const notifications=(state.overview&&Array.isArray(state.overview.notifications)?state.overview.notifications:[]).filter(item=>item.alertKey===def.key).slice(0,8);
-        if(incidents.length)body.appendChild(buildTable('告警历史',['时间','动作','操作人','摘要'],incidents.map(item=>[when(item.occurredAt||item.firstSeenAt),item.alertKey,incidentActionLabel(item.action),item.actor,item.summary]),'暂无告警历史'));
-        if(notifications.length)body.appendChild(buildTable('通知投递',['时间','状态转换','渠道','结果'],notifications.map(item=>[when(item.occurredAt),item.transition,channelLabel(item.channel),item.delivered?'已投递':(item.error||'未投递')]),'暂无通知记录'));
-        const actionRow=make('div','form-actions');
-        const traceBtn=add(actionRow,'button','btn','查链路');traceBtn.type='button';traceBtn.title='跳转链路追踪排查';traceBtn.addEventListener('click',()=>{closeAlertDetail();setView('traces')});
-        const editBtn=add(actionRow,'button','btn','编辑策略');editBtn.type='button';editBtn.addEventListener('click',()=>{closeAlertDetail();openEditor(def.key)});
-        const toggleBtn=add(actionRow,'button','btn '+(rule.enabled?'danger':'primary'),rule.enabled?'暂停':'启用');toggleBtn.type='button';toggleBtn.addEventListener('click',()=>{closeAlertDetail();toggleRule(def.key,!rule.enabled,null)});
-        body.appendChild(actionRow);
+        if(incidents.length||notifications.length){
+          const records=add(body,'details','alert-detail-disclosure');
+          add(records,'summary','','历史与投递记录');
+          if(incidents.length)records.appendChild(buildTable('告警历史',['时间','动作','操作人','摘要'],incidents.map(item=>[when(item.occurredAt||item.firstSeenAt),incidentActionLabel(item.action),item.actor,item.summary]),'暂无告警历史'));
+          if(notifications.length)records.appendChild(buildTable('通知投递',['时间','状态转换','渠道','结果'],notifications.map(item=>[when(item.occurredAt),item.transition,channelLabel(item.channel),item.delivered?'已投递':(item.error||'未投递')]),'暂无通知记录'));
+        }
+        if(!scopedEvidence&&typeof alertEvidenceCanOpenEvent==='function'&&alertEvidenceCanOpenEvent()){
+          const traceBtn=add(body,'button','btn alert-evidence-action','打开链路列表');traceBtn.type='button';traceBtn.addEventListener('click',()=>{closeAlertDetail();setView('traces')});
+        }
         // 开/关一律走 OpsUI 通道：打开时锁定滚动、圈定焦点，关闭时归还焦点。
-        if(shell.opsui)shell.opsui.open();else shell.classList.add('open')}
+        showAlertDetailDrawer(shell,closeBtn)}
       function closeAlertDetail(){if(typeof invalidateAlertEvidence==='function')invalidateAlertEvidence();const shell=document.getElementById('alertDetailDrawer');if(!shell)return;if(shell.opsui)shell.opsui.close();else shell.classList.remove('open')}
+      function alertDetailMonitoringTarget(key){
+        const prom={
+          'disk-space':['max(100*(1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs",mountpoint="/"}))','1440'],
+          'node-memory-pressure':['max(100*(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes))','60'],
+          'node-cpu-load':['100 * node_load1 / scalar(count(node_cpu_seconds_total{mode="idle"}))','60'],
+          'host-tcp-syn-flood':['sum(increase(node_netstat_TcpExt_ListenOverflows[5m])) + sum(increase(node_netstat_TcpExt_ListenDrops[5m]))','60'],
+          'host-network-egress-spike':['sum(rate(node_network_transmit_bytes_total{device!~"lo|docker.*|veth.*|br-.*"}[5m])) / 1048576','60'],
+          'otlp-collector-export-health':['100 * max(otelcol_exporter_queue_size / clamp_min(otelcol_exporter_queue_capacity, 1))','60'],
+        }[key];
+        if(prom)return {label:'查看指标趋势',route:'signals/promql?'+new URLSearchParams({query:prom[0],minutes:prom[1]}).toString()};
+        if(key==='central-database')return {label:'查看指标趋势',route:'signals/metrics?'+new URLSearchParams({metric:'dobs.postgres.connections',minutes:'60'}).toString()};
+        if(key==='metric-anomaly'||key==='otlp-metrics-freshness')return {label:'查看指标趋势',route:'signals/metrics'};
+        if(key==='nginx-5xx-log')return {label:'查看 5xx 日志',route:'signals/logs?'+new URLSearchParams({service:'rdstudio-access',severity:'17',minutes:'60'}).toString()};
+        if(['nginx-auth-abuse','nginx-cc-or-rate-limit','nginx-vuln-scan'].includes(key))return {label:'查看访问日志',route:'signals/logs?'+new URLSearchParams({service:'rdstudio-access',minutes:'60'}).toString()};
+        if(['host-ssh-bruteforce','host-ssh-unexpected-login'].includes(key))return {label:'查看主机日志',route:'signals/logs?'+new URLSearchParams({minutes:'60'}).toString()};
+        if(['api-5xx-spike','sso-infrastructure-failure','process-unhandled-error','service-crash-signature'].includes(key))return {label:'查看错误日志',route:'signals/logs?'+new URLSearchParams({severity:'17',minutes:'60'}).toString()};
+        if(key==='gateway-request-quality'||key==='gateway-audit-freshness')return {label:'查看网关监控',route:'gateway'};
+        if(key==='agent-model-target-degraded')return {label:'查看模型池',route:'gateway/model-pool'};
+        if(['slo-error-budget-burn','public-health','external-health','external-dns','external-tls','external-entry-asset'].includes(key))return {label:'查看 SLO 趋势',route:'service-levels'};
+        if(['otlp-trace-freshness','ai-run-degraded-rate','ai-auth-or-quota','tool-failure-repeat'].includes(key))return {label:'查看链路追踪',route:'traces/runs'};
+        if(['llm-token-budget','llm-token-burst','north-star-retention-d1','north-star-first-success-rate'].includes(key))return {label:'查看运营指标',route:'operator-metrics'};
+        if(['north-star-skill-hit-rate','north-star-ai-human-consistency'].includes(key))return {label:'查看 Skill 闭环',route:'skill-loop'};
+        if(key==='evolution-worker-health')return {label:'查看进化状态',route:'evolution'};
+        if(key==='postgres-error-log')return {label:'查看数据库',route:'database'};
+        if(['synthetic-login','synthetic-ai-chat','synthetic-tool-call'].includes(key))return {label:'查看拨测状态',route:'platform/probing'};
+        return null;
+      }
       // 告警深链（#alert=<key>）的消费点：config 未就绪时保留待办，由 loadAll
-      // 成功后再次调用；定位到告警视图并打开该策略的详情抽屉，未知键回落列表。
-      function consumePendingAlertDetail(){const key=state.pendingAlertDetail;if(!key||!state.config)return;const evidenceAt=state.pendingAlertEvidenceAt;state.pendingAlertDetail=null;state.pendingAlertEvidenceAt=null;setView('alerts',false);const def=Array.isArray(state.config.definitions)?state.config.definitions.find(item=>item.key===key):null;if(def&&state.config.rules&&state.config.rules[def.key])openAlertDetail(def,evidenceAt);else{closeAlertDetail();toast('告警 '+key+' 无对应策略详情，已定位到告警策略列表',false)}}
-      let icScope='all';let icState='active';let icSeverity='';let icStageFilter='';let icPageError='';let icPageLoading=false;let icLoadRevision=0;let icPageRevision=0;let icLoadedContext='';let icLoadedOffset=0;let icDays=30;let icData=null;let icSummary=null;let icRetries=0;let icListError='';let icSummaryError='';
+      // 成功后再次调用；内置规则打开详情抽屉，自定义 PromQL 策略直达策略页并打开对应抽屉。
+      function consumePendingAlertDetail(){const key=state.pendingAlertDetail;if(!key||!state.config)return;const evidenceAt=state.pendingAlertEvidenceAt;state.pendingAlertDetail=null;state.pendingAlertEvidenceAt=null;const def=Array.isArray(state.config.definitions)?state.config.definitions.find(item=>item.key===key):null;if(def&&state.config.rules&&state.config.rules[def.key]){setView('alerts',false);openAlertDetail(def,evidenceAt);return}const stratMatch=/^(?:t\\.[^.]+\\.)?strat-([^-]+)-/.exec(key);if(stratMatch&&stratMatch[1]){closeAlertDetail();state.pendingStrategyId=stratMatch[1];setView('alerts/strategies?strategy='+encodeURIComponent(stratMatch[1]),false);return}setView('alerts',false);closeAlertDetail();toast('告警 '+key+' 无对应策略详情，已定位到告警策略列表',false)}
+      function consumePendingRemediate(){const key=state.pendingRemediate;if(!key||!state.overview)return;state.pendingRemediate=null;setView('overview',false);const details=$('overviewDiagnostics');if(details){details.open=true;state.overviewDisclosures=state.overviewDisclosures||{};state.overviewDisclosures.overviewDiagnostics=true}const node=$('remediationSection');if(node){node.scrollIntoView?.({behavior:'smooth',block:'start'});node.tabIndex=-1;node.focus?.({preventScroll:true})}toast('告警 '+key+' 已定位到自愈与证据化行动队列，请先完成 evidence proof、提案与审批')}
+      let icScope='all',icState='active',icSeverity='';
+      let icLoadRevision=0,icPageRevision=0,icLoadedOffset=0,icLoadedContext='';
+      let icData=null,icSummary=null,icSummaryError='',icPageLoading=false,icPageError='';
+      let icLinkedIncident='',icLinkedRevision=0;
+      const icOpenWarningGroups=new Set();
+      const icDays=30;
       const icStageNames={pending:'待认领',processing:'处理中',closed:'已关闭'};
       function icDuration(firstSeenAt,resolvedAt){if(!firstSeenAt)return '—';const end=resolvedAt?new Date(resolvedAt).getTime():Date.now();const mins=Math.max(0,Math.round((end-new Date(firstSeenAt).getTime())/60000));if(mins<60)return mins+' 分钟';if(mins<1440)return (mins/60).toFixed(1)+' 小时';return (mins/1440).toFixed(1)+' 天'}
-      function syncIncidentTabs(){document.querySelectorAll('#incidentTabs .ic-tab').forEach(tab=>{tab.classList.toggle('is-active',tab.dataset.icScope===icScope&&tab.dataset.icState===icState&&!icStageFilter)});document.querySelectorAll('#incidentSev .ic-tab').forEach(tab=>{tab.classList.toggle('is-active',(tab.dataset.icSev||'')===icSeverity)})}
       function incidentCenterContext(){const me=obsAuthState.me;return JSON.stringify([me&&me.user&&me.user.id,Boolean(me&&me.admin),opsSsoActiveTenant,obsActiveTenant(),opsAdminToken,opsTenantToken,Boolean(opsMemberMode),adminTenantQuery()])}
-      async function loadIncidentCenter(){
-        if(state.viewChild!=='center'||(!opsMemberMode&&!state.config))return;const listRoot=$('incidentList');if(!listRoot)return;
-        const revision=++icLoadRevision,context=incidentCenterContext();const current=()=>revision===icLoadRevision&&context===incidentCenterContext()&&state.viewChild==='center';
-        icPageRevision++;icPageLoading=false;icData=null;icSummary=null;icLoadedOffset=0;icLoadedContext='';
-        document.querySelectorAll('#incidentTabs .ic-tab').forEach(tab=>{if(!tab.dataset.icBound){tab.dataset.icBound='1';tab.addEventListener('click',()=>{icScope=tab.dataset.icScope;icState=tab.dataset.icState;icStageFilter='';loadIncidentCenter()})}});
-        document.querySelectorAll('#incidentSev .ic-tab').forEach(tab=>{if(!tab.dataset.icBound){tab.dataset.icBound='1';tab.addEventListener('click',()=>{icSeverity=tab.dataset.icSev||'';loadIncidentCenter()})}});
-        listRoot.replaceChildren();add(listRoot,'div','signals-empty','正在读取处置队列…');icListError='';icSummaryError='';icPageError='';const sumRoot=$('incidentSummary');if(sumRoot)renderIncidentCenterSummary(sumRoot);const tenantQ=adminTenantQuery();
-        try{const params='?scope='+icScope+'&state='+icState+(icSeverity?'&severity='+icSeverity:'')+'&days='+icDays+'&limit=100'+tenantQ;const list=await request('/api/ops/observability/incidents'+params);if(!current())return;icData=list&&list.ok?list:{incidents:[],total:0};icLoadedOffset=Array.isArray(icData.incidents)?icData.incidents.length:0;icLoadedContext=context}
-        catch(error){if(!current())return;icData=null;icListError=friendlyError(error&&error.message);console.warn('[incident-center] load failed:',error&&error.message)}
-        try{const sum=await request('/api/ops/observability/incidents/summary?days=7'+tenantQ);if(!current())return;icSummary=sum&&sum.ok?sum.summary:null}
-        catch(error){if(!current())return;icSummary=null;icSummaryError=friendlyError(error&&error.message);console.warn('[incident-center] summary failed:',error&&error.message)}
-        if(!icData||!icSummary){icRetries++;if(icRetries<=4)setTimeout(()=>{if(current())loadIncidentCenter()},1200*icRetries)}else icRetries=0;renderIncidentCenter();
+      function incidentOccurrencePath(key,opened,before=null){
+        const query=new URLSearchParams({opened});
+        if(before)query.set('before',before);
+        return '/api/ops/observability/incidents/'+encodeURIComponent(key)+'/occurrences?'+query+adminTenantQuery();
+      }
+      function incidentShareUrl(incident){
+        const url=new URL(location.pathname,location.origin);
+        const search=new URLSearchParams({incident:incident.key,opened:incident.firstSeenAt});
+        url.hash='alerts/center?'+search;
+        return url.toString();
+      }
+      async function loadLinkedIncident(){
+        if(state.view!=='alerts'||state.viewChild!=='center'||(!opsMemberMode&&!state.config))return;
+        const hash=location.hash;
+        const prefix='#alerts/center?';
+        const query=hash.startsWith(prefix)?new URLSearchParams(hash.slice(prefix.length)):null;
+        const key=query?.get('incident'),opened=query?.get('opened');
+        if(!key||!opened){icLinkedIncident='';icLinkedRevision++;$('incidentList')?.parentNode?.querySelector?.('.ic-linked-notice')?.remove();return}
+        const context=incidentCenterContext(),selection=JSON.stringify([hash,context]);
+        if(selection===icLinkedIncident)return;
+        icLinkedIncident=selection;
+        const revision=++icLinkedRevision;
+        const current=()=>revision===icLinkedRevision&&location.hash===hash&&context===incidentCenterContext()&&state.view==='alerts'&&state.viewChild==='center';
+        const root=$('incidentList');
+        root?.parentNode?.querySelector?.('.ic-linked-notice')?.remove();
+        try{
+          const detail=await request(incidentOccurrencePath(key,opened));
+          if(current())openIncidentDrawer(detail.incident,detail);
+        }catch(error){
+          if(!current())return;
+          const unavailable=[400,403,404].includes(error.status);
+          if(root?.parentNode){
+            const notice=make('div','notice error ic-linked-notice');notice.setAttribute('role','alert');
+            add(notice,'span','',unavailable?'这次告警已不可读取，或当前账号无权查看。':'告警链接读取失败。');
+            if(!unavailable){const retry=add(notice,'button','btn','重试');retry.type='button';retry.addEventListener('click',()=>{icLinkedIncident='';loadLinkedIncident()})}
+            root.parentNode.insertBefore(notice,root);
+          }else toast(unavailable?'告警记录不可读取':'告警链接读取失败',false);
+        }
       }
       function incidentSummaryNumber(field){const value=icSummary&&icSummary[field];return value!==null&&value!==undefined&&Number.isFinite(Number(value))?Number(value):null}
-      function filterIncidentCenter(kind){icScope='all';icState='active';icSeverity=kind==='critical'?'critical':'';icStageFilter=['pending','processing'].includes(kind)?kind:'';return loadIncidentCenter()}
+      function syncIncidentCenterFilters(){
+        const pending=incidentSummaryNumber('pending'),processing=incidentSummaryNumber('processing');
+        const counts={pending,processing,active:pending==null||processing==null?null:pending+processing};
+        const showCounts=icScope==='all'&&!icSeverity;
+        document.querySelectorAll('#incidentTabs [data-ic-state]').forEach(button=>{
+          button.setAttribute('aria-pressed',String(button.dataset.icState===icState));
+          const count=button.querySelector('.ic-count');
+          if(count){const value=counts[button.dataset.icState];count.hidden=!showCounts;count.textContent=value==null?'—':fmt(value)}
+          if(!button.dataset.icBound){
+            button.dataset.icBound='1';
+            button.addEventListener('click',()=>{if(icState!==button.dataset.icState){icState=button.dataset.icState;loadIncidentCenter()}});
+          }
+        });
+        [['incidentScope',icScope,value=>{icScope=value}],['incidentSeverity',icSeverity,value=>{icSeverity=value}]].forEach(([id,value,apply])=>{
+          const select=$(id);if(!select)return;
+          select.value=value;
+          if(!select.dataset.icBound){select.dataset.icBound='1';select.addEventListener('change',()=>{apply(select.value);loadIncidentCenter()})}
+        });
+      }
+      function incidentListPath(offset=0){
+        const params=new URLSearchParams({scope:icScope,state:icState==='closed'?'closed':'active',days:String(icDays),limit:'100'});
+        if(icState==='pending'||icState==='processing')params.set('stage',icState);
+        if(icSeverity)params.set('severity',icSeverity);
+        if(offset)params.set('offset',String(offset));
+        return '/api/ops/observability/incidents?'+params+adminTenantQuery();
+      }
+      function incidentCenterListState(root,title,message,error=false){
+        root.replaceChildren();
+        const note=add(root,'div','load-state'+(error?' error':''));
+        note.setAttribute('role',error?'alert':'status');
+        add(note,'strong','',title);
+        if(message)add(note,'span','',message);
+        if(error){const retry=add(note,'button','btn','重试队列');retry.type='button';retry.addEventListener('click',loadIncidentCenter)}
+      }
+      async function loadIncidentCenter(){
+        if(state.viewChild!=='center'||(!opsMemberMode&&!state.config))return;
+        const root=$('incidentList');if(!root)return;
+        const revision=++icLoadRevision,context=incidentCenterContext();
+        const current=()=>revision===icLoadRevision&&context===incidentCenterContext()&&state.viewChild==='center';
+        if(icLoadedContext!==context){icSummary=null;icSummaryError='';state.incidentAnalyticsExpanded=false;icOpenWarningGroups.clear()}
+        const linked=loadLinkedIncident();
+        icLoadedContext=context;
+        icData=null;icLoadedOffset=0;icPageRevision++;icPageLoading=false;icPageError='';
+        syncIncidentCenterFilters();
+        root.setAttribute('aria-busy','true');
+        incidentCenterListState(root,'正在读取告警队列…');
+        renderIncidentCenterSummary();
+        await Promise.all([
+          request(incidentListPath()).then(list=>{
+            if(!current())return;
+            icData=list;icLoadedOffset=list.incidents.length;renderIncidentCenter();
+          }).catch(error=>{
+            if(current())incidentCenterListState(root,'告警队列加载失败',friendlyError(error.message),true);
+          }).finally(()=>{if(current())root.setAttribute('aria-busy','false')}),
+          request('/api/ops/observability/incidents/summary?days=7'+adminTenantQuery()).then(result=>{
+            if(!current())return;
+            icSummary=result.summary;icSummaryError='';
+          }).catch(error=>{
+            if(!current())return;
+            icSummary=null;icSummaryError=friendlyError(error.message);
+          }).finally(()=>{if(current()){syncIncidentCenterFilters();renderIncidentCenterSummary()}}),
+          linked,
+        ]);
+      }
       function renderIncidentAnalytics(){
         const details=make('details','detail-sections ic-analysis');details.id='incidentAnalytics';details.open=Boolean(state.incidentAnalyticsExpanded);details.addEventListener('toggle',()=>{state.incidentAnalyticsExpanded=details.open});
         const summary=make('summary','detail-summary');add(summary,'strong','','响应效率与告警趋势');add(summary,'span','', '近 '+(icSummary.windowDays||7)+' 天 · MTTA / MTTR 与级别分布');details.appendChild(summary);
@@ -301,36 +509,314 @@ export const OPS_OBSERVABILITY_SCRIPT_A = `    (() => {
         viz.appendChild(donut('按级别',[['严重',incidentSummaryNumber('criticalActive')||0,'var(--red)'],['告警',incidentSummaryNumber('warningActive')||0,'var(--orange)']]));viz.appendChild(donut('按状态',[['待认领',incidentSummaryNumber('pending')||0,'var(--red)'],['处理中',incidentSummaryNumber('processing')||0,'var(--orange)'],['已关闭',incidentSummaryNumber('closed')||0,'var(--c27)']]));
         const trend=make('div','ic-trend');add(trend,'strong','', '近 '+(icSummary.windowDays||7)+' 天告警趋势');const bars=make('div','ic-bars');const daily=Array.isArray(icSummary.daily)?icSummary.daily:[];const maximum=Math.max(1,...daily.map(item=>Number(item.count)||0));daily.forEach(item=>{const bar=make('div','ic-bar');bar.title=item.day+': '+fmt(item.count);const fill=make('i');fill.style.height=Math.max(3,Math.round((Number(item.count)||0)/maximum*52))+'px';bar.appendChild(fill);add(bar,'em','',item.day);bars.appendChild(bar)});if(!daily.length)add(bars,'span','ic-hint','暂无趋势数据');trend.appendChild(bars);viz.appendChild(trend);details.appendChild(viz);return details;
       }
-      function renderIncidentCenterSummary(root){
-        root.replaceChildren();root.classList.add('ic-summary-priority');
-        const pending=incidentSummaryNumber('pending'),processing=incidentSummaryNumber('processing');const active=pending==null||processing==null?null:pending+processing;
-        const cards=[['全部进行中',active,'all'],['待认领',pending,'pending'],['处理中',processing,'processing'],['严重进行中',incidentSummaryNumber('criticalActive'),'critical']];
-        cards.forEach(item=>{const available=icSummary&&item[1]!=null;const card=make(available?'button':'div','summary-card ic-card'+(available?' ic-filter-card':''));if(available){card.type='button';card.title='筛选'+item[0];card.setAttribute('aria-label','查看'+item[0]+'事故');const selected=item[2]==='all'?icState==='active'&&icScope==='all'&&!icSeverity&&!icStageFilter:item[2]==='critical'?icState==='active'&&icSeverity==='critical':icStageFilter===item[2];card.setAttribute('aria-pressed',String(selected));card.addEventListener('click',()=>filterIncidentCenter(item[2]))}add(card,'div','summary-label',item[0]);add(card,'div','summary-value '+(item[1]&&['pending','critical'].includes(item[2])?'bad':''),item[1]==null?'—':fmt(item[1]));root.appendChild(card)});
-        if(icSummary&&['pending','processing','closed','criticalActive','warningActive'].every(field=>incidentSummaryNumber(field)!=null))root.appendChild(renderIncidentAnalytics());
-        else{const failed=add(root,'div','notice'+(icSummaryError?' error':''));failed.setAttribute('role',icSummaryError?'alert':'status');add(failed,'strong','',icSummaryError?'处置概览加载失败':'处置概览尚未确认');add(failed,'div','',icSummaryError||'汇总数据暂不可用，请重新读取。');const retry=add(failed,'button','btn','重试');retry.type='button';retry.addEventListener('click',loadIncidentCenter)}
+      function renderIncidentNoisePreview(){
+        const details=make('details','detail-sections ic-noise-preview');
+        const summary=add(details,'summary','detail-summary');
+        add(summary,'strong','','提醒合并预览');
+        add(summary,'span','','近 7 天投递回执');
+        const tools=add(details,'div','ic-action-fields');
+        const field=add(tools,'label','','重复提醒窗口');
+        const select=add(field,'select');select.setAttribute('aria-label','重复提醒窗口');
+        [5,15,30].forEach(value=>{const option=add(select,'option','',value+' 分钟');option.value=String(value)});
+        select.value='15';
+        const results=add(details,'div','ic-previews');
+        let revision=0,loaded=false;
+        async function load(){
+          const context=incidentCenterContext(),requestId=++revision;
+          loaded=false;results.replaceChildren();
+          const notice=add(results,'div','load-state','正在读取历史投递…');notice.setAttribute('role','status');
+          const current=()=>details.isConnected&&context===incidentCenterContext()&&requestId===revision;
+          try{
+            const {preview}=await request('/api/ops/observability/incidents/noise-preview?bucketMinutes='+select.value+adminTenantQuery());
+            if(!current())return;
+            loaded=true;results.replaceChildren();
+            add(results,'p','ic-hint','按规则、渠道和严重度合并同一窗口内的重复提醒，保留开启、升级和恢复。此处为历史估算。');
+            if(!preview.delivered){add(results,'div','load-state','过去 7 天没有符合条件的成功投递');return}
+            add(results,'strong','',fmt(preview.delivered)+' 条实际投递 · '+fmt(preview.projected)+' 条合并后估算');
+            const rows=preview.rules.map(row=>[(state.config?.definitions||[]).find(def=>def.key===row.key)?.title||row.key,fmt(row.delivered),fmt(row.reminders),fmt(row.projected)]);
+            results.appendChild(buildTable('按规则查看 · 最多 20 条',['规则','实际投递','重复提醒','估算投递'],rows,'暂无规则记录'));
+          }catch(error){
+            if(!current())return;
+            results.replaceChildren();
+            const message=add(results,'div','notice error','历史投递暂时不可用');message.setAttribute('role','alert');
+            const retry=add(message,'button','btn','重试');retry.type='button';retry.addEventListener('click',load);
+          }
+        }
+        details.addEventListener('toggle',()=>{if(details.open&&!loaded)load()});
+        select.addEventListener('change',load);
+        return details;
       }
-      async function loadMoreIncidentCenter(){
-        if(icPageLoading||!icData)return;if(icLoadedContext!==incidentCenterContext())return loadIncidentCenter();
-        const dataSnapshot=icData,loadRevision=icLoadRevision,pageRevision=++icPageRevision,context=incidentCenterContext(),offset=icLoadedOffset;const filters=JSON.stringify([icScope,icState,icSeverity,icStageFilter,icDays]);
-        const current=()=>pageRevision===icPageRevision&&loadRevision===icLoadRevision&&dataSnapshot===icData&&context===incidentCenterContext()&&filters===JSON.stringify([icScope,icState,icSeverity,icStageFilter,icDays])&&state.viewChild==='center';
-        icPageLoading=true;icPageError='';renderIncidentCenter();
-        try{const result=await request('/api/ops/observability/incidents?scope='+icScope+'&state='+icState+(icSeverity?'&severity='+icSeverity:'')+'&days='+icDays+'&limit=100&offset='+offset+adminTenantQuery());if(!current())return;const incoming=Array.isArray(result.incidents)?result.incidents:[];const merged=new Map(icData.incidents.map(item=>[item.key,item]));incoming.forEach(item=>merged.set(item.key,item));icData={incidents:Array.from(merged.values()),total:result.total};icLoadedOffset=offset+incoming.length}
-        catch(error){if(current())icPageError='更多事故加载失败：'+friendlyError(error.message)}
-        finally{if(pageRevision===icPageRevision){icPageLoading=false;if(loadRevision===icLoadRevision&&context===incidentCenterContext()&&filters===JSON.stringify([icScope,icState,icSeverity,icStageFilter,icDays])&&state.viewChild==='center')renderIncidentCenter()}}
+      function renderIncidentCenterSummary(){
+        const root=$('incidentSummary');if(!root)return;
+        const focusInside=root.querySelector('summary')===document.activeElement;
+        root.replaceChildren();
+        if(icSummary&&['pending','processing','closed','criticalActive','warningActive'].every(field=>incidentSummaryNumber(field)!=null)){
+          const analytics=renderIncidentAnalytics();
+          root.appendChild(analytics);
+          if(!opsTenantMode)root.appendChild(renderIncidentNoisePreview());
+          if(focusInside)analytics.querySelector('summary')?.focus({preventScroll:true});
+          return;
+        }
+        if(icSummary||icSummaryError){
+          const note=add(root,'div','notice'+(icSummaryError?' error':''));
+          note.setAttribute('role',icSummaryError?'alert':'status');
+          add(note,'strong','',icSummaryError?'处置概览加载失败':'处置概览尚未确认');
+          if(icSummaryError)add(note,'div','',icSummaryError);
+          const retry=add(note,'button','btn','重试统计');retry.type='button';retry.addEventListener('click',loadIncidentCenter);
+        }
       }
-      function renderIncidentListFooter(root,visibleCount,loadedCount){
-        const total=Number(icData&&icData.total)||loadedCount;const footer=make('div','ic-list-footer');add(footer,'div','ic-hint',(icStageFilter?icStageNames[icStageFilter]+' '+visibleCount+' 条 · ':'')+'已加载 '+loadedCount+' / '+total+' 条 · 近 '+icDays+' 天'+(icStageFilter?'（阶段筛选作用于已加载记录）':''));
-        if(total>icLoadedOffset){const more=add(footer,'button','btn',icPageLoading?'加载中…':'加载更多事故');more.type='button';more.disabled=icPageLoading;more.addEventListener('click',loadMoreIncidentCenter)}
-        if(icPageError){const error=add(footer,'div','notice error',icPageError);error.setAttribute('role','alert')}root.appendChild(footer);
+      async function loadMoreIncidentCenter(button){
+        if(icPageLoading||!icData)return;
+        if(icLoadedContext!==incidentCenterContext())return loadIncidentCenter();
+        const pageRevision=++icPageRevision,context=icLoadedContext,offset=icLoadedOffset;
+        const current=()=>pageRevision===icPageRevision&&context===incidentCenterContext()&&state.viewChild==='center';
+        const hadFocus=document.activeElement===button;
+        icPageLoading=true;icPageError='';button.setAttribute('aria-disabled','true');button.textContent='加载中…';
+        let firstNewKey;
+        try{
+          const result=await request(incidentListPath(offset));if(!current())return;
+          const merged=new Map(icData.incidents.map(item=>[item.key,item]));
+          firstNewKey=result.incidents.find(item=>!merged.has(item.key))?.key;
+          result.incidents.forEach(item=>merged.set(item.key,item));
+          icData={incidents:Array.from(merged.values()),total:result.total};icLoadedOffset=offset+result.incidents.length;
+        }catch(error){if(current())icPageError='更多告警加载失败 · '+friendlyError(error.message)}
+        finally{
+          if(current()){
+            icPageLoading=false;renderIncidentCenter();
+            if(hadFocus&&document.activeElement===document.body){
+              const list=$('incidentList');
+              const newRow=firstNewKey&&Array.from(list.querySelectorAll('.ic-row-open')).find(item=>item.dataset.incidentKey===firstNewKey);
+              (newRow||list.querySelector('.ic-load-more'))?.focus({preventScroll:true});
+            }
+          }
+        }
       }
       function renderIncidentCenter(){
-        if(state.viewChild!=='center')return;syncIncidentTabs();const sumRoot=$('incidentSummary');if(sumRoot)renderIncidentCenterSummary(sumRoot);
-      const listRoot=$('incidentList');if(!listRoot)return;listRoot.replaceChildren();if(icListError){const failed=add(listRoot,'div','load-state error');failed.setAttribute('role','alert');add(failed,'strong','','事故列表加载失败');add(failed,'span','',icListError);const retry=add(failed,'button','btn','重试');retry.type='button';retry.addEventListener('click',loadIncidentCenter);return}if(!icData){const missing=add(listRoot,'div','load-state');missing.setAttribute('role','status');add(missing,'strong','','事故列表尚未确认');const retry=add(missing,'button','btn','重试');retry.type='button';retry.addEventListener('click',loadIncidentCenter);return}const loaded=Array.isArray(icData.incidents)?icData.incidents:[];const incidents=(icStageFilter?loaded.filter(item=>item.stage===icStageFilter):loaded).slice().sort((a,b)=>Number(b.severity==='critical')-Number(a.severity==='critical')||String(b.firstSeenAt||'').localeCompare(String(a.firstSeenAt||'')));if(icStageFilter){const filter=make('div','ic-stage-filter');add(filter,'strong','', '仅看'+icStageNames[icStageFilter]);add(filter,'span','', '当前列表：近 '+icDays+' 天');const clear=add(filter,'button','btn','清除阶段筛选');clear.type='button';clear.addEventListener('click',()=>{icStageFilter='';icPageRevision++;icPageLoading=false;icPageError='';renderIncidentCenter()});listRoot.appendChild(filter)}if(!incidents.length){const incomplete=Number(icData.total)>icLoadedOffset;add(listRoot,'div','signals-empty',icStageFilter?(incomplete?'已加载记录中没有'+icStageNames[icStageFilter]+'事故，继续加载以核对其余记录。':'近 '+icDays+' 天范围内没有'+icStageNames[icStageFilter]+'事故。'):'没有匹配的事故');renderIncidentListFooter(listRoot,0,loaded.length);return}const table=document.createElement('table');table.className='ic-table';const thead=document.createElement('thead');const headRow=document.createElement('tr');['触发时间','策略','级别','处置阶段','告警对象','负责人','持续时长','操作'].forEach(label=>{const th=document.createElement('th');th.textContent=label;headRow.appendChild(th)});thead.appendChild(headRow);table.appendChild(thead);const tbody=document.createElement('tbody');incidents.forEach(inc=>{const tr=document.createElement('tr');const tdTime=document.createElement('td');tdTime.textContent=when(inc.firstSeenAt);tr.appendChild(tdTime);const tdTitle=document.createElement('td');const def=state.config&&state.config.definitions?state.config.definitions.find(item=>item.key===inc.key):null;if(def){const link=add(tdTitle,'a','rule-title',def.title);link.href='#';link.style.color='var(--orange)';link.addEventListener('click',event=>{event.preventDefault();openAlertDetail(def)})}else{add(tdTitle,'span','',inc.title||inc.key)}add(tdTitle,'div','metric-source',inc.key);tr.appendChild(tdTitle);const tdSev=document.createElement('td');tdSev.appendChild(make('span','category-chip '+(inc.severity==='critical'?'type-log':'type-metric'),inc.severity==='critical'?'严重':'告警'));tr.appendChild(tdSev);const tdStage=document.createElement('td');tdStage.appendChild(make('span','ic-stage '+inc.stage,icStageNames[inc.stage]||inc.status));tr.appendChild(tdStage);const tdObj=document.createElement('td');tdObj.textContent=(inc.objectId||'—').split('/').pop()||'—';tr.appendChild(tdObj);const tdOwner=document.createElement('td');tdOwner.textContent=inc.acknowledgedBy||inc.assignee||'未认领';tr.appendChild(tdOwner);const tdDur=document.createElement('td');tdDur.className='ic-dur';tdDur.textContent=icDuration(inc.firstSeenAt,inc.resolvedAt);tr.appendChild(tdDur);const tdOps=document.createElement('td');if(inc.stage!=='closed'){const claim=add(tdOps,'button','btn','认领');claim.type='button';claim.style.marginRight='6px';claim.addEventListener('click',async()=>{claim.disabled=true;await runCenterIncidentAction(inc.key,{action:'acknowledge'});loadIncidentCenter()});const handle=add(tdOps,'button','btn','处置');handle.type='button';handle.addEventListener('click',()=>openIncidentDrawer(inc))}else{const reopen=add(tdOps,'button','btn','重新打开');reopen.type='button';reopen.addEventListener('click',async()=>{reopen.disabled=true;await runCenterIncidentAction(inc.key,{action:'reopen'});loadIncidentCenter()})}tr.appendChild(tdOps);tbody.appendChild(tr)});table.appendChild(tbody);listRoot.appendChild(table);renderIncidentListFooter(listRoot,incidents.length,loaded.length)}
-      function openIncidentDrawer(inc){const shell=ensureAlertDetailDrawer();const drawer=shell.firstElementChild;drawer.replaceChildren();const head=make('div','drawer-head');const headCopy=make('div');add(headCopy,'div','page-kicker','告警处置');add(headCopy,'h2','',inc.title||inc.key);head.appendChild(headCopy);const closeBtn=add(head,'button','icon-btn','✕');closeBtn.type='button';closeBtn.title='关闭';closeBtn.addEventListener('click',closeAlertDetail);drawer.appendChild(head);const body=make('div','drawer-body');drawer.appendChild(body);const statusRow=make('div','alert-detail-status');statusRow.appendChild(make('span','state-dot '+(inc.severity==='critical'?'critical':'warning')));add(statusRow,'strong','',icStageNames[inc.stage]||inc.status);add(statusRow,'span','',inc.key);body.appendChild(statusRow);add(body,'div','check-summary',inc.summary||'暂无事故摘要');const grid=make('div','alert-detail-grid');[['触发时间',inc.firstSeenAt?when(inc.firstSeenAt):'—'],['最近发生',inc.lastSeenAt?when(inc.lastSeenAt):'—'],['持续时长',icDuration(inc.firstSeenAt,inc.resolvedAt)],['发生次数',String(inc.occurrences??1)+' 次'],['负责人',inc.acknowledgedBy||inc.assignee||'未认领'],['静默至',inc.silenceUntil?when(inc.silenceUntil):'—']].forEach(item=>{const cell=add(grid,'div','alert-detail-cell');add(cell,'span','',item[0]);add(cell,'strong','',item[1])});body.appendChild(grid);if(inc.resolutionNote)add(body,'div','check-summary','结案记录：'+inc.resolutionNote);if(inc.stage!=='closed'){const silenceRow=make('div','ic-silence');const claimBtn=add(silenceRow,'button','btn','认领');claimBtn.type='button';claimBtn.addEventListener('click',async()=>{claimBtn.disabled=true;await runCenterIncidentAction(inc.key,{action:'acknowledge'});loadIncidentCenter();openIncidentDrawer(Object.assign(inc,{stage:'processing',acknowledgedBy:'当前操作者'}))});[['静默 30 分钟',30],['静默 2 小时',120],['静默 6 小时',360]].forEach(pair=>{const btn=add(silenceRow,'button','btn',pair[0]);btn.type='button';btn.addEventListener('click',async()=>{btn.disabled=true;await runCenterIncidentAction(inc.key,{action:'silence',minutes:pair[1],reason:'人工静默观察'});closeAlertDetail();loadIncidentCenter()})});body.appendChild(silenceRow);add(body,'div','ic-hint','结案必须填写解决方案；告警恢复由 worker 对账自动闭环，此处用于人工提前结案与复盘沉淀。');const note=document.createElement('textarea');note.className='ic-resolution';note.id='incidentResolution';note.placeholder='解决方案 / 处置结论（必填，至少 2 个字符）';body.appendChild(note);const closeRow=make('div','ic-silence');const closeBtn=add(closeRow,'button','btn primary','确认结案');closeBtn.type='button';closeBtn.addEventListener('click',async()=>{const node=$('incidentResolution');const value=node?node.value:'';if(value.trim().length<2){toast('结案必须填写解决方案');return}closeBtn.disabled=true;await runCenterIncidentAction(inc.key,{action:'close',reason:value.trim()});closeAlertDetail();loadIncidentCenter()});closeRow.appendChild(closeBtn);body.appendChild(closeRow)}const acts=(state.overview&&Array.isArray(state.overview.incidentActivity)?state.overview.incidentActivity:[]).filter(item=>item.alertKey===inc.key).slice(0,8);if(acts.length)body.appendChild(buildTable('处置时间线',['时间','动作','操作人','摘要'],acts.map(item=>[when(item.occurredAt),incidentActionLabel(item.action),item.actor,item.summary]),'暂无处置记录'));
-        const noteRow=make('div','ic-silence');const noteInput=make('input');noteInput.type='text';noteInput.placeholder='补充备注（复盘留痕，不改变状态）';noteInput.style.flex='1';noteRow.appendChild(noteInput);const noteBtn=add(noteRow,'button','btn','记备注');noteBtn.type='button';noteBtn.addEventListener('click',async()=>{const value=noteInput.value.trim();if(value.length<2){toast('备注至少 2 个字符');return}noteBtn.disabled=true;await runCenterIncidentAction(inc.key,{action:'note',reason:value});noteInput.value='';noteBtn.disabled=false;loadIncidentCenter();openIncidentDrawer(inc)});body.appendChild(noteRow);if(shell.opsui)shell.opsui.open();else shell.classList.add('open')}
-      // 告警中心专用的处置动作：命名避开 script-overview 的 runIncidentAction
-      // （全部脚本片段共享同一 IIFE 作用域，同名函数声明后者覆盖前者，会静默
-      // 换掉调用约定——2026-09-24 组员 E2E 实测踩中）。
-      async function runCenterIncidentAction(key,payload){try{await request('/api/ops/observability/incidents/'+encodeURIComponent(key)+'/actions',{method:'POST',body:JSON.stringify(payload)});toast('操作成功')}catch(error){toast('操作失败，请稍后重试')}}
-      function renderRules(){if(!state.config)return;const definitions=state.config.definitions;const triggeredCount=definitions.filter(def=>{const rule=state.config.rules[def.key];if(!rule||!rule.enabled)return false;const status=checkStatus(def.key)?.status;return status==='warning'||status==='critical'}).length;const ruleCountNode=$('ruleCount');ruleCountNode.textContent=triggeredCount?String(triggeredCount):'';ruleCountNode.hidden=!triggeredCount;renderRuleSummary(definitions);updateFilterSummary();if(typeof setNavGroupAlerts==='function')setNavGroupAlerts(state.overview);const search=state.search.toLowerCase();const shown=definitions.filter(def=>{const rule=state.config.rules[def.key];const categoryMatch=state.category==='all'||def.category===state.category;const statusMatch=state.statusFilter==='all'||(state.statusFilter==='enabled'?rule.enabled:!rule.enabled);const searchMatch=!search||(def.title+' '+def.description+' '+def.key+' '+dataSourceName(def)).toLowerCase().includes(search);return categoryMatch&&statusMatch&&searchMatch});const root=$('rulesList');root.replaceChildren();if(!shown.length){root.appendChild(make('div','empty','没有匹配的告警策略'));return}shown.forEach(def=>{const rule=state.config.rules[def.key];const check=checkStatus(def.key);const status=rule.enabled?(check?.status||'healthy'):'disabled';const row=make('article','rule-row');const main=make('div','rule-main');main.appendChild(make('span','state-dot '+status));const titleBox=make('div');add(titleBox,'div','rule-title',def.title);add(titleBox,'div','rule-meta',dataSourceName(def)+' · '+def.key);if(Array.isArray(state.config.defaultOnlyRuleKeys)&&state.config.defaultOnlyRuleKeys.includes(def.key))add(titleBox,'div','rule-meta','未在配置文件中固定：线上用 worker 内置默认值（改动后会写入配置）');main.appendChild(titleBox);row.appendChild(main);row.appendChild(make('span','category-chip type-'+def.category,categoryNames[def.category]));const condition=make('div','rule-condition',conditionText(def,rule));add(condition,'small','',criticalText(def,rule));row.appendChild(condition);const evaluation=make('div','rule-eval','每 60 秒');add(evaluation,'small','','持续 '+rule.openAfter+' 次 · 恢复 '+rule.resolveAfter+' 次');row.appendChild(evaluation);row.appendChild(make('div','channel-chip '+(!channelConfigured(rule)?'silent':''),channelText(rule)));const audit=make('div','rule-audit');add(audit,'div','',ruleAuthor(def,rule));add(audit,'small','',rule.createdAt?when(rule.createdAt):'—');row.appendChild(audit);const toggle=make('button','strategy-toggle '+(rule.enabled?'on':''),rule.enabled?'开启':'关闭');toggle.type='button';toggle.title=(rule.enabled?'停用':'启用')+'此告警策略';toggle.setAttribute('aria-label',(rule.enabled?'停用 ':'启用 ')+def.title);toggle.setAttribute('aria-pressed',String(rule.enabled));toggle.addEventListener('click',()=>toggleRule(def.key,!rule.enabled,toggle));row.appendChild(toggle);const action=make('div','row-action');const detailBtn=add(action,'button','icon-btn','ⓘ');detailBtn.type='button';detailBtn.title='告警详情';detailBtn.setAttribute('aria-label','查看 '+def.title+' 详情');detailBtn.addEventListener('click',()=>openAlertDetail(def));const edit=add(action,'button','icon-btn','✎');edit.type='button';edit.title='编辑策略';edit.setAttribute('aria-label','编辑 '+def.title);edit.addEventListener('click',()=>openEditor(def.key));row.appendChild(action);root.appendChild(row)})}
+        if(state.viewChild!=='center'||!icData)return;
+        const root=$('incidentList');if(!root)return;
+        const incidents=icData.incidents.slice().sort((a,b)=>Number(b.severity==='critical')-Number(a.severity==='critical')||String(b.firstSeenAt||'').localeCompare(String(a.firstSeenAt||'')));
+        root.replaceChildren();
+        if(!incidents.length)incidentCenterListState(root,icState==='closed'?'近 '+icDays+' 天没有符合筛选的已关闭告警':'没有符合筛选的'+(icStageNames[icState]||'进行中')+'告警');
+        else{
+          const list=add(root,'ul','ic-queue-list');
+          const groupedWarnings=new Map();
+          const groupKey=incident=>JSON.stringify([/^t\\.([^.]+)\\./.exec(incident.key)?.[1]||'',incident.objectId]);
+          if(icState!=='closed')incidents.forEach(incident=>{
+            if(incident.severity!=='warning'||!incident.objectId)return;
+            const key=groupKey(incident),group=groupedWarnings.get(key)||[];
+            group.push(incident);groupedWarnings.set(key,group);
+          });
+          function renderRow(parent,incident){
+            const row=add(parent,'li','ic-queue-row');
+            const main=add(row,'div','ic-row-main');
+            const heading=add(main,'div','ic-row-title');
+            const open=add(heading,'button','ic-row-open',incident.title||incident.key);
+            open.type='button';open.dataset.incidentKey=incident.key;open.addEventListener('click',()=>openIncidentDrawer(incident));
+            add(heading,'span','incident-chip severity-'+incident.severity,incident.severity==='critical'?'严重':'警告');
+            add(heading,'span','ic-stage '+incident.stage,incident.status==='silenced'?'已静默':icStageNames[incident.stage]||incident.status);
+            if(incident.objectId)add(main,'span','ic-row-object',incident.objectId);
+            add(row,'div','ic-row-person',incident.assignee||incident.acknowledgedBy||'未认领');
+            const timing=add(row,'div','ic-row-time');
+            const occurred=add(timing,incident.firstSeenAt?'time':'span','',incident.firstSeenAt?when(incident.firstSeenAt):'触发时间未知');
+            if(incident.firstSeenAt)occurred.setAttribute('datetime',incident.firstSeenAt);
+            if(incident.firstSeenAt)add(timing,'small','',icDuration(incident.firstSeenAt,incident.resolvedAt));
+          }
+          const renderedGroups=new Set();
+          incidents.forEach(incident=>{
+            const key=groupKey(incident);
+            const group=incident.severity==='warning'&&groupedWarnings.get(key);
+            if(!group||group.length<2){renderRow(list,incident);return}
+            if(renderedGroups.has(key))return;
+            renderedGroups.add(key);
+            const item=add(list,'li','ic-warning-group');
+            const details=add(item,'details','detail-sections');
+            details.open=icOpenWarningGroups.has(key);
+            details.addEventListener('toggle',()=>{if(!details.isConnected)return;if(details.open)icOpenWarningGroups.add(key);else icOpenWarningGroups.delete(key)});
+            const summary=add(details,'summary','detail-summary');
+            add(summary,'strong','',incident.objectId);add(summary,'span','',group.length+' 条警告');
+            const nested=add(details,'ul','ic-queue-list');
+            group.forEach(warning=>renderRow(nested,warning));
+          });
+        }
+        const footer=add(root,'div','ic-list-footer');
+        add(footer,'div','ic-hint',(incidents.length<icData.total?'已显示 '+incidents.length+' / '+icData.total:incidents.length)+' 条'+(icState==='closed'?' · 近 '+icDays+' 天':''));
+        if(icData.total>icLoadedOffset){
+          const more=add(footer,'button','btn ic-load-more','加载更多告警');more.type='button';
+          more.addEventListener('click',()=>loadMoreIncidentCenter(more));
+        }
+        if(icPageError)add(footer,'div','notice error',icPageError).setAttribute('role','alert');
+      }
+      function openIncidentDrawer(incident,occurrence=null){
+        const shell=ensureAlertDetailDrawer(),drawer=shell.firstElementChild,context=incidentCenterContext();
+        drawer.replaceChildren();
+        const head=add(drawer,'div','drawer-head');
+        add(head,'h2','',incident.title||incident.key);
+        const dismiss=add(head,'button','icon-btn','✕');dismiss.type='button';dismiss.setAttribute('aria-label','关闭告警处置');
+        dismiss.addEventListener('click',closeAlertDetail);
+        const body=add(drawer,'div','drawer-body');
+        const status=add(body,'div','alert-detail-status');
+        add(status,'span','state-dot '+(incident.severity==='critical'?'critical':'warning'));
+        add(status,'strong','',incident.status==='silenced'?'已静默':icStageNames[incident.stage]||incident.status);
+        if(incident.summary)add(body,'div','check-summary',incident.summary);
+        const historical=occurrence?.current===false;
+        if(historical)add(body,'p','notice','历史告警已归档，可查看这次告警的处置记录。');
+        const actions=add(body,'div','ic-action-fields');
+        if(incident.firstSeenAt){
+          const share=add(actions,'button','btn','复制本次告警链接');share.type='button';
+          share.addEventListener('click',async()=>{
+            try{await navigator.clipboard.writeText(incidentShareUrl(incident));toast('已复制本次告警链接')}
+            catch{const link=add(actions,'a','btn','打开可分享链接');link.href=incidentShareUrl(incident);link.focus?.()}
+          });
+        }
+        const definition=state.config?.definitions?.find(item=>item.key===incident.key);
+        if(definition&&(!historical||definition.key==='gateway-request-quality')&&state.config.rules?.[definition.key]){
+          const evidence=add(actions,'button','btn','查看告警证据');evidence.type='button';
+          evidence.addEventListener('click',()=>{
+            if(context!==incidentCenterContext())return;
+            openAlertDetail(definition,null,{
+              incidentStartedAt:incident.stage!=='closed'&&incident.key!=='llm-token-budget'?incident.firstSeenAt:null,
+              gatewayOpenedAt:incident.key==='gateway-request-quality'?incident.firstSeenAt:undefined,
+              returnToIncident:()=>{if(context===incidentCenterContext())openIncidentDrawer(incident,occurrence)},
+            });
+          });
+        }
+        let busy=false;
+        const current=()=>context===incidentCenterContext()&&state.viewChild==='center'&&body.isConnected&&shell.classList.contains('open');
+        const message=make('div','ic-action-message');message.setAttribute('role','status');
+        async function submit(button,payload,input){
+          if(busy||!current())return;
+          button.parentNode.appendChild(message);
+          message.classList.remove('error');
+          busy=true;button.setAttribute('aria-disabled','true');message.textContent='';
+          const textAtSubmission=input?.value;
+          try{
+            await request('/api/ops/observability/incidents/'+encodeURIComponent(incident.key)+'/actions'+adminTenantQuery().replace(/^&/,'?'),{
+              method:'POST',body:JSON.stringify({...payload,openedAt:incident.firstSeenAt}),
+            });
+            if(payload.action==='note'){
+              if(current()){
+                if(input.value===textAtSubmission)input.value='';
+                message.textContent='备注已保存';
+                if(records?.open)loadTimeline();
+              }
+            }else{
+              if(current()){closeAlertDetail();toast('处置已更新')}
+              if(context===incidentCenterContext()&&state.viewChild==='center')await loadIncidentCenter();
+            }
+          }catch(error){
+            if(current()){
+              const titles={note:'备注保存失败',close:'结案失败',acknowledge:'认领失败',silence:'静默失败',reopen:'重新打开失败',assign:'指派失败'};
+              const reason=error.status===409?'告警已更新，请返回队列重新打开':error.message==='incident_assignee_unavailable'?'该成员不在当前团队名单中':friendlyError(error.message);
+              message.classList.add('error');
+              message.textContent=titles[payload.action]+' · '+(reason==='操作失败，请稍后重试'?'请稍后重试':reason);
+            }
+          }finally{busy=false;button.removeAttribute('aria-disabled')}
+        }
+        const canWrite=!historical&&!opsTenantMode&&!opsTenantToken&&Boolean(incident.firstSeenAt);
+        if(canWrite&&incident.stage==='pending'){
+          const claim=add(actions,'button','btn primary','认领');claim.type='button';
+          claim.addEventListener('click',()=>submit(claim,{action:'acknowledge'}));
+        }
+        if(canWrite&&incident.stage==='closed'){
+          const reopen=add(actions,'button','btn','重新打开');reopen.type='button';
+          reopen.addEventListener('click',()=>submit(reopen,{action:'reopen'}));
+        }
+        const facts=add(body,'div','alert-detail-grid');
+        [['规则标识',incident.key],['告警对象',incident.objectId],['负责人',incident.assignee||incident.acknowledgedBy||'未认领'],['触发时间',incident.firstSeenAt&&when(incident.firstSeenAt)],['最近发生',incident.lastSeenAt&&when(incident.lastSeenAt)],['持续时长',icDuration(incident.firstSeenAt,incident.resolvedAt)],['发生次数',incident.occurrences==null?null:incident.occurrences+' 次'],['静默至',incident.silenceUntil&&when(incident.silenceUntil)]].forEach(([label,value])=>{
+          if(!value)return;
+          const cell=add(facts,'div','alert-detail-cell');add(cell,'span','',label);add(cell,'strong','',value);
+        });
+        if(incident.resolutionNote)add(body,'p','check-summary',incident.resolutionNote);
+        if(canWrite&&incident.stage!=='closed'){
+          const id=obsAuthState.me?.user?.id,tenant=obsActiveTenant();
+          if(id){
+            const assign=add(body,'details','alert-detail-disclosure');add(assign,'summary','','指派负责人');
+            const self=add(assign,'button','btn','指派给我');self.type='button';
+            self.addEventListener('click',()=>submit(self,{action:'assign',assigneeId:id}));
+            if(tenant){
+              const memberTools=add(assign,'div','ic-action-fields');
+              const memberLabel=add(memberTools,'label','','团队成员');
+              const members=add(memberLabel,'select');members.setAttribute('aria-label','团队成员');members.disabled=true;
+              const transfer=add(memberTools,'button','btn','确认指派');transfer.type='button';transfer.disabled=true;
+              transfer.addEventListener('click',()=>{if(members.value)submit(transfer,{action:'assign',assigneeId:members.value})});
+              members.addEventListener('change',()=>{transfer.disabled=!members.value});
+              let rosterState='idle';
+              assign.addEventListener('toggle',async()=>{
+                if(!assign.open||rosterState!=='idle')return;
+                rosterState='loading';
+                members.replaceChildren(new Option('正在读取成员…',''));
+                try{
+                  const data=await request('/api/ops/observability/tenants/'+encodeURIComponent(tenant)+'/members');
+                  if(!current())return;
+                  rosterState='loaded';
+                  members.replaceChildren(new Option('选择团队成员',''));
+                  data.members.forEach(member=>members.appendChild(new Option(member.displayName||member.ssoUserId,member.ssoUserId)));
+                  members.disabled=data.members.length===0;
+                  if(members.disabled)members.replaceChildren(new Option('暂无可指派成员',''));
+                }catch(error){
+                  if(current()){rosterState='idle';members.replaceChildren(new Option('成员读取失败，收起后重试',''))}
+                }
+              });
+            }
+          }
+          const silence=add(body,'details','alert-detail-disclosure');add(silence,'summary','','静默告警');
+          const silenceActions=add(silence,'div','ic-action-fields');
+          [['30 分钟',30],['2 小时',120],['6 小时',360]].forEach(([label,minutes])=>{
+            const button=add(silenceActions,'button','btn',label);button.type='button';
+            button.addEventListener('click',()=>submit(button,{action:'silence',minutes,reason:'人工静默观察'}));
+          });
+          const resolution=add(body,'details','alert-detail-disclosure');add(resolution,'summary','','结案');
+          const label=add(resolution,'label','','解决方案');
+          const input=add(label,'textarea','ic-resolution');input.id='incidentResolution';input.maxLength=500;
+          const close=add(resolution,'button','btn','确认结案');close.type='button';
+          close.addEventListener('click',()=>{
+            const reason=input.value.trim();
+            if(reason.length<2){toast('请填写解决方案，至少 2 个字符',false);input.focus();return}
+            submit(close,{action:'close',reason},input);
+          });
+        }
+        if(canWrite){
+          const notes=add(body,'details','alert-detail-disclosure');add(notes,'summary','','添加备注');
+          const row=add(notes,'div','ic-action-fields');
+          const input=add(row,'input');input.type='text';input.maxLength=500;input.setAttribute('aria-label','处置备注');
+          const save=add(row,'button','btn','保存备注');save.type='button';
+          save.addEventListener('click',()=>{
+            const reason=input.value.trim();
+            if(reason.length<2){toast('备注至少 2 个字符',false);input.focus();return}
+            submit(save,{action:'note',reason},input);
+          });
+        }
+        const records=incident.firstSeenAt?add(body,'details','alert-detail-disclosure'):null;
+        let timeline=occurrence?.timeline||[],nextBefore=occurrence?.nextBefore||null,timelineLoaded=Boolean(occurrence),timelineRevision=0;
+        const timelineRoot=records?make('div','ic-timeline'):null;
+        function renderTimeline(){
+          timelineRoot.replaceChildren();
+          timelineRoot.appendChild(buildTable('处置时间线',['时间','动作','操作人','摘要'],timeline.map(item=>[when(item.occurredAt),incidentActionLabel(item.action),item.actor,item.summary]),'本次告警暂无处置记录'));
+          if(nextBefore){const next=add(timelineRoot,'button','btn','加载更早记录');next.type='button';next.addEventListener('click',()=>loadTimeline(nextBefore))}
+        }
+        async function loadTimeline(before=null){
+          if(!timelineRoot||!current())return;
+          const revision=++timelineRevision;
+          if(timelineLoaded)renderTimeline();else timelineRoot.replaceChildren();
+          timelineRoot.querySelectorAll('button').forEach(button=>{button.disabled=true});
+          const notice=add(timelineRoot,'div','load-state','正在读取处置记录…');notice.setAttribute('role','status');
+          try{
+            const result=await request(incidentOccurrencePath(incident.key,incident.firstSeenAt,before));
+            if(revision!==timelineRevision||!current())return;
+            timeline=before?timeline.concat(result.timeline):result.timeline;nextBefore=result.nextBefore;timelineLoaded=true;renderTimeline();
+          }catch(error){
+            if(revision!==timelineRevision||!current())return;
+            notice.setAttribute('role','alert');
+            notice.textContent=error.status===404?'本次告警记录不可用。':'处置记录读取失败。';
+            if(error.status!==404){const retry=add(notice,'button','btn','重试');retry.type='button';retry.addEventListener('click',()=>loadTimeline(before))}
+          }
+        }
+        if(records){
+          add(records,'summary','','处置时间线');records.appendChild(timelineRoot);
+          if(timelineLoaded)renderTimeline();
+          records.addEventListener('toggle',()=>{if(records.open&&!timelineLoaded)loadTimeline()});
+        }
+        showAlertDetailDrawer(shell,dismiss);
+      }
+${OPS_OBSERVABILITY_RULES_WORKSPACE_SCRIPT}
 `;

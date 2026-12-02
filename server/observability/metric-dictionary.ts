@@ -134,6 +134,42 @@ export const METRIC_CATALOG: MetricCatalogEntry[] = [
     description: '每台在线边缘设备的心跳与最新样本（CPU/内存/温度/磁盘等）经 /edge-metrics 暴露，标签带设备身份。',
     labels: ['device', 'tenant', 'model'], keywords: ['设备', '板子', '边缘', '心跳', '温度', 'cpu', '内存'],
   },
+  // ===== SSO 与账号认证 =====
+  {
+    metric: 'rdk.sso.requests', plane: 'otlp', category: 'SSO 账号认证',
+    zhName: 'SSO 认证请求总量', unit: '次',
+    description: '登录、发码、注册、重置密码、微信登录与回调等全部 SSO 接口请求计数（按动作/渠道/结果/阶段/错误类别分桶）。',
+    labels: ['service', 'route', 'sso_action', 'sso_channel', 'sso_outcome', 'sso_stage', 'sso_error_category', 'sso_client_type', 'status_code'],
+    keywords: ['sso', '登录', '注册', '验证码', '发码', '账号', '认证', '密码', '微信', '失败'],
+  },
+  {
+    metric: 'rdk.sso.duration_ms', plane: 'otlp', category: 'SSO 账号认证',
+    zhName: 'SSO 认证接口耗时', unit: 'ms',
+    description: '登录、发码、注册与微信认证接口的最近端到端响应耗时（毫秒）。',
+    labels: ['service', 'route', 'sso_action', 'sso_outcome', 'sso_stage'],
+    keywords: ['sso', '登录', '注册', '发码', '耗时', '延迟', '慢'],
+  },
+  {
+    metric: 'rdk.sso.upstream.requests', plane: 'otlp', category: 'SSO 账号认证',
+    zhName: 'SSO 上游依赖请求数', unit: '次',
+    description: '中心服调用上游 IdP（sso.d-robotics.cc）、社区微信接口与桌面中继调用的请求与错误计数。',
+    labels: ['service', 'sso_upstream', 'sso_upstream_op', 'sso_outcome', 'sso_error_category', 'status_code'],
+    keywords: ['sso', '上游', 'idp', '社区', '中继', '超时', '502', '验证码'],
+  },
+  {
+    metric: 'rdk.sso.upstream.duration_ms', plane: 'otlp', category: 'SSO 账号认证',
+    zhName: 'SSO 上游依赖耗时', unit: 'ms',
+    description: '调用 sso.d-robotics.cc / 社区微信接口 / 中心中继的耗时（毫秒）。',
+    labels: ['service', 'sso_upstream', 'sso_upstream_op', 'sso_outcome'],
+    keywords: ['sso', '上游', 'idp', '耗时', '延迟', '超时'],
+  },
+  {
+    metric: 'rdk.sso.client.failures', plane: 'otlp', category: 'SSO 账号认证',
+    zhName: '客户端预认证失败诊断', unit: '次',
+    description: '桌面/Web 客户端在登录与注册前发生的本地/中继/网络/TLS/代理失败上报（含未打到中心服的故障）。',
+    labels: ['service', 'sso_action', 'sso_channel', 'sso_stage', 'sso_error_category', 'sso_client_type', 'status_code'],
+    keywords: ['sso', '客户端', '登录失败', '注册失败', '发码失败', '代理', '证书', '中继', '账号服务不可用'],
+  },
   // ===== 平台内 OTLP 落库（数据面说明） =====
   {
     metric: 'otlp://<用户应用指标>', plane: 'otlp', category: '应用指标（平台内查询）',

@@ -1,4 +1,32 @@
-# 可验证进化实验
+# 平台助手自进化与可验证进化实验
+
+入口：工作台 → 每日自我进化。页面现在由三层构成：
+
+1. **平台助手自进化引擎**（主工作区，契约 `rdk.assistant-evolution.v1`，前缀 `/api/ops/observability/evolution/playbooks`）：从当前管理员账号的真实助手任务（失败、点踩、工具报错与好评工作流）及工具失败收件箱中自动提炼可执行 Playbook / 故障恢复 / 安全护栏策略，经三组确定性回放（`frozen` / `adaptive` / `holdout` + 不继承对照 + 目录校验 + 提示词预算门禁）验收后，**直接注入平台 AI 助手运行时生效**（对话前注入匹配策略 + 工具失败时即时提供恢复指引），并持续追踪命中任务的完成率、好评率与单条规则实效。
+2. **可验证进化实验（RSI 工具失败归因账本）**（次级工作区，契约 `rdk.rsi-learning.v1`，前缀 `/api/ops/observability/evolution/learning`）：管理结构化 HTTP/错误码失败归因实验；当绑定了已接受实验时，其归因结果也会同步提供给助手运行时的中段故障恢复提示。
+3. **旧版每日代码进化 Worker（兼容只读折叠视图）**：原主站 `rdstudio-evolution-worker` 状态面板默认折叠至底部，不再占据首屏；顶栏「立即生成候选」按钮直接驱动平台助手自进化候选生成。
+
+## 平台助手自进化接口（`rdk.assistant-evolution.v1`）
+
+前缀：`/api/ops/observability/evolution/playbooks`（严格按个人 SSO 管理员隔离，拒绝租户、只读写入与跨源请求；状态持久化于 `RDK_ASSISTANT_EVOLUTION_STATE_DIR` 或 `~/.local/state/d-obs/assistant-evolution/<ownerHash>.json`，权限 `0700`/`0600` + SHA-256 校验 + 排他文件锁）。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/overview` | 当前生效版本、运行时开关、规则列表、待验收候选、最新回放、实时痛点信号与线上实效统计 |
+| GET | `/signals` | 扫描当前账号真实助手任务与工具失败收件箱，返回去重痛点信号与切片统计 |
+| POST | `/propose` | `{expectedRevision,mode:'auto'\|'rehearsal'\|'custom',customRule?,disableRuleId?}` 生成候选并执行三组回放 |
+| POST | `/replay` | `{expectedRevision}` 对当前候选重新执行确定性三组回放 |
+| POST | `/accept` | `{expectedRevision}` 服务端复算回放与门禁后接受候选并激活助手运行时注入 |
+| POST | `/reject` | `{expectedRevision}` 拒绝当前候选并保留审计记录 |
+| POST | `/rollback` | `{expectedRevision,versionId}` 回退至已接受祖先版本或 `v0` 基线（立即生效于下一次助手对话） |
+| POST | `/runtime` | `{expectedRevision,enabled}` 暂停或恢复助手运行时注入，不丢失版本历史 |
+| POST | `/simulate` | `{message?,view?,failedOperationId?,httpStatus?,errorCode?,assistantErrorCode?,versionId?}` 只读试跑当前策略匹配结果 |
+
+> 约束：注入到平台助手的策略片段始终标记 `authorization: "none"`、`currentEvidence: false`，只提供排查步骤与避坑建议，不替代实时查询回执、不放宽权限、不跳过变更确认、不自动重试失败的写入操作。`mode: 'rehearsal'` 明确标注 `rehearsalOnly: true` 与 `source: 'synthetic_rehearsal'`，仅用于冷启动演练，不计为生产收益。
+
+---
+
+## 可验证进化实验（RSI 工具失败归因账本）
 
 此模块将 [Towards AI That Improves Itself](https://lee1003-lee.github.io/Awesome-RSI-Research/assets/rsi-survey.pdf) 的 Proposal → Feedback → Optimization 思路落到一个可执行的工具失败归因实验。
 

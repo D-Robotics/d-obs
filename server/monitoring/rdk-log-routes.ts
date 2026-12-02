@@ -108,7 +108,14 @@ export function registerRdkLogRoutes(router: Router, options: { getService?: () 
   const collector = options.getCollector ?? getConfiguredSshLogCollector;
   const get = (suffix: string, handler: (req: Request, res: Response) => unknown) => router.get(API + suffix, requireSshLogAccess, async (req, res) => { try { await handler(req, res); } catch (error) { fail(res, error); } });
   const post = (suffix: string, handler: (req: Request, res: Response) => unknown) => router.post(API + suffix, requireSshLogAccess, requireOpsMutationGuard, async (req, res) => { try { await handler(req, res); } catch (error) { fail(res, error); } });
-  get('/capabilities', (_req, res) => res.json({ ok: true, contract: RDK_LOG_CONTRACT, modelEnabled: rdkLogModelEnabled(), targetCount: service().listTargets().length, mcpEndpoint: MCP_API, maxSources: 3, modelInput: 'server-built-redacted-evidence', automaticRemediation: false }));
+  get('/capabilities', (_req, res) => {
+    const targetCount = service().listTargets().length;
+    res.json({
+      ok: true, contract: RDK_LOG_CONTRACT, modelEnabled: rdkLogModelEnabled(), targetCount,
+      transport: 'server-side-ssh', targetConfiguration: targetCount ? 'configured' : 'unconfigured',
+      mcpEndpoint: MCP_API, maxSources: 3, modelInput: 'server-built-redacted-evidence', automaticRemediation: false,
+    });
+  });
   get('/profiles', (_req, res) => res.json({ ok: true, profiles: service().listProfiles() }));
   get('/targets', (_req, res) => res.json({ ok: true, targets: service().listTargets() }));
   post('/targets/:id/probe', async (req, res) => { body(req.body ?? {}, []); res.json({ ok: true, probe: await service().probe(String(req.params.id), sessionOwner(req)) }); });

@@ -232,3 +232,36 @@ test('long, fenced and truncated JSON bodies redact credentials before losing JS
     assert.doesNotMatch(JSON.stringify(normalized), new RegExp(marker));
   }
 });
+
+test('tool errors hide quoted file paths and preserve the error code and cause on each read', () => {
+  const mac = "/private/tmp/Synthetic project's notes/missing.txt";
+  const relative = 'local draft.txt';
+  const openError = "ENOENT: no such file or directory, open '" + mac + "'";
+  const accessError = 'EACCES: permission denied, access "' + relative + '"';
+  const raw = {
+    content: [{ type: 'text', text: openError }],
+    structuredContent: { error: accessError, hint: '路径：/private/var/synthetic/missing.txt。请检查。' },
+  };
+  const expectMasked = (body: NonNullable<ReturnType<typeof createStudioTraceContentEntry>>) => {
+    assert.equal(body.redacted, true);
+    assert.doesNotMatch(body.entries[0]!.text, /Synthetic project|local draft|private\/var\/synthetic/);
+    assert.match(body.entries[0]!.text, /ENOENT: no such file or directory, open '\[REDACTED\]'/);
+  };
+  const plain = createStudioTraceContentEntry('tool_output', openError);
+  assert.ok(plain);
+  expectMasked(plain);
+  const fromStorage = normalizeStudioTraceContent({
+    schema: 'rdk.studio.trace-content.v1',
+    entries: [{ kind: 'tool_output', text: JSON.stringify(raw) }],
+    redacted: false,
+    truncated: false,
+  });
+  assert.ok(fromStorage);
+  expectMasked(fromStorage);
+  const nested = JSON.parse(fromStorage.entries[0]!.text);
+  assert.equal(nested.structuredContent.error, 'EACCES: permission denied, access "[REDACTED]"');
+  assert.equal(nested.structuredContent.hint, '路径：[REDACTED]。请检查。');
+  assert.deepEqual(normalizeStudioTraceContent(fromStorage), fromStorage);
+  const url = 'Documentation: https://example.com/tmp/error-reference';
+  assert.equal(createStudioTraceContentEntry('tool_output', url)?.entries[0]!.text, url);
+});

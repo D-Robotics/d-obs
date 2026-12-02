@@ -23,6 +23,7 @@ studio_alert_checks
 studio_alert_config
 studio_alert_configuration_audit
 studio_alert_incident_activity
+studio_alert_incident_occurrences
 studio_alert_incidents
 studio_alert_notifications
 studio_alert_evidence_snapshots

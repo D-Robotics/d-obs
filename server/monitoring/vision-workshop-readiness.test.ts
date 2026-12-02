@@ -106,3 +106,38 @@ test('saved daemon cleanup and unknown write flags fence an experiment without A
     } finally { await env.cleanup(); }
   }
 });
+
+
+test('saved operation history over 128 does not block AI admission when archive capacity is available', async () => {
+  const env=await fixture();try {
+    for(let i=0;i<132;i++) env.experiment.deviceRuns.push({id:randomUUID(),operation:'probe',adapterId:profile.id,sensorModel:profile.sensorModel,status:'completed',evidence:{result:{facts:{nativeSdkAvailable:true}}},createdAt:new Date().toISOString()});
+    const result=buildVisionWorkshopReadiness(env.experiment,[profile],true);
+    assert.equal(result.aiDebug.canStart,true);
+    assert.equal(result.aiDebug.maxRoundsAvailable,6);
+    assert.deepEqual(result.deviceHistory,{records:132,limit:'archive-bytes',evidenceSource:'persisted-device-history'});
+  } finally {await env.cleanup();}
+});
+
+
+test('saved transport failure remains distinct from SDK failure and clears only after a new successful probe', async () => {
+  const env = await fixture(); try {
+    const failed = { id: randomUUID(), operation: 'probe' as const, adapterId: profile.id, sensorModel: profile.sensorModel,
+      status: 'failed' as const, evidence: { code: 'vision_device_transport_failed', outcome: 'unconfirmed' }, createdAt: new Date().toISOString() };
+    env.experiment.deviceRuns.push(failed);
+    const result = buildVisionWorkshopReadiness(env.experiment, [profile], true);
+    assert.equal(result.aiDebug.canStart, false); assert.equal(result.aiDebug.reason, 'vision_device_transport_failed');
+    assert.equal(result.stages.find(stage => stage.id === 'connection')?.reason, 'vision_device_transport_failed');
+    for (const operation of ['capture_frame', 'tuning_get'] as const) {
+      env.experiment.deviceRuns.push({ ...failed, id: randomUUID(), operation });
+      const stage = buildVisionWorkshopReadiness(env.experiment, [profile], true).stages.find(stage => stage.id === (operation === 'capture_frame' ? 'pipeline' : 'isp'));
+      assert.equal(stage?.status, 'failed'); assert.equal(stage.reason, 'vision_device_transport_failed');
+    }
+    assert.equal(buildVisionWorkshopReadiness(env.experiment, [profile], true).aiDebug.canStart, false);
+    env.experiment.deviceRuns.push({ ...failed, id: randomUUID(), status: 'completed', evidence: { result: { facts: { nativeSdkAvailable: true } } } });
+    const cleared = buildVisionWorkshopReadiness(env.experiment, [profile], true);
+    assert.equal(cleared.aiDebug.canStart, true); assert.equal(cleared.stages.find(stage => stage.id === 'connection')?.status, 'observed');
+    assert.equal(cleared.hardwareVerification, 'unverified');
+    env.experiment.deviceRuns.push({ ...failed, id: randomUUID(), evidence: { code: 'sdk_error', outcome: 'unconfirmed' } });
+    assert.equal(buildVisionWorkshopReadiness(env.experiment, [profile], true).aiDebug.reason, 'saved_operation_failed');
+  } finally { await env.cleanup(); }
+});

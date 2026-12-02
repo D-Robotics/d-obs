@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { analyzeVisionRaw } from './vision-workshop-raw.js';
-import { generateVisionIspCandidate, resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, visionModelEnabled,
+import { generateVisionIspCandidate, resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, visionModelEnabled,
   type VisionCameraContext, type VisionModelInput, type VisionNumericRule } from './vision-workshop-model.js';
 
 const tuning = { isp: { gamma: { strength: 1 }, noise: 2 }, 'a/b': { '~gain': [3] }, api_key: 'UNRELATED_SECRET' };
@@ -40,9 +40,20 @@ test('invalid baseline paths, values, ranges, unsafe keys and oversized structur
   const cycle: Record<string, unknown> = { ...tuning }; cycle.self = cycle;
   assert.throws(() => validateVisionBaseline(cycle, rules), /vision_baseline_invalid/);
   assert.throws(() => validateVisionBaseline({ ...tuning, payload: 'x'.repeat(1024 * 1024) }, rules), /vision_baseline_invalid/);
-  assert.throws(() => validateVisionBaseline({ ...tuning, payload: Array.from({ length: 50_001 }, () => 0) }, rules), /vision_baseline_invalid/);
+  assert.throws(() => validateVisionBaseline({ ...tuning, payload: Array.from({ length: 100_001 }, () => 0) }, rules), /vision_baseline_invalid/);
   let deep: unknown = 0; for (let index = 0; index < 33; index++) deep = { nested: deep };
   assert.throws(() => validateVisionBaseline({ ...tuning, deep }, rules), /vision_baseline_invalid/);
+});
+
+test('baseline validation accepts a real ISP-sized JSON tree above fifty thousand nodes', () => {
+  const payload = Object.fromEntries(Array.from({ length: 50_100 }, (_, index) => [`n${index}`, index]));
+  const largeTuning = { payload };
+  const largeRules: VisionNumericRule[] = [{ path: '/payload/n50099', label: '现有数值', min: 0, max: 60_000 }];
+  const baseline = validateVisionBaseline(largeTuning, largeRules);
+  assert.equal(Object.keys(baseline.tuning.payload as object).length, 50_100);
+  assert.equal(validateVisionIspPatches(largeTuning, largeRules, [
+    { path: '/payload/n50099', value: 51_000, reason: '在已声明范围内验证候选生成' },
+  ])[0]!.value, 51_000);
 });
 
 test('candidate generation gives the model only validated numeric baseline projections and real Raw statistics', async () => {
@@ -96,8 +107,9 @@ test('an invented path, out-of-range value, duplicate, missing reason or extra o
   for (const patches of [
     [{ ...valid, path: '/isp/invented' }], [{ ...valid, value: 2.001 }], [{ ...valid, value: 0.499 }],
     [{ ...valid, value: '1.2' }], [valid, valid], [{ ...valid, reason: '' }], [{ ...valid, reason: 'x'.repeat(241) }],
-    [{ ...valid, op: 'remove' }], [], Array.from({ length: 33 }, () => valid), [valid, { ...valid, path: '/bad' }],
+    [{ ...valid, op: 'remove' }], Array.from({ length: 33 }, () => valid), [valid, { ...valid, path: '/bad' }],
   ]) await assert.rejects(generateVisionIspCandidate(input(), async () => ({ model: 'fixture', text: JSON.stringify({ patches }) })), /vision_model_invalid_output/);
+  await assert.rejects(generateVisionIspCandidate(input(), async () => ({ model: 'fixture', text: JSON.stringify({ patches: [] }) })), /vision_model_no_adjustment/);
   for (const value of [0.5, 2]) {
     assert.equal(validateVisionIspPatches(tuning, rules, [{ ...valid, value }])[0]!.value, value);
   }
@@ -107,10 +119,11 @@ test('model outages, absent statistics, invalid baseline and bounded-output fail
   await assert.rejects(generateVisionIspCandidate(input(), async () => { throw new Error('PRIVATE_PROVIDER_KEY'); }), error => {
     assert.equal((error as Error).message, 'vision_model_unavailable'); return true;
   });
-  for (const text of ['', 'not-json', '{}', '{"patches":[]}', 'x'.repeat(65_537),
+  for (const text of ['', 'not-json', '{}', 'x'.repeat(65_537),
     JSON.stringify({ patches: [{ path: rules[0]!.path, value: 1.2, reason: '候选' }], execute: 'ssh' })]) {
     await assert.rejects(generateVisionIspCandidate(input(), async () => ({ model: 'fixture', text })), /vision_model_invalid_output/);
   }
+  await assert.rejects(generateVisionIspCandidate(input(), async () => ({ model: 'fixture', text: '{"patches":[]}' })), /vision_model_no_adjustment/);
   let called = false;
   const caller = async () => { called = true; return { model: 'fixture', text: '{}' }; };
   await assert.rejects(generateVisionIspCandidate(input({ baseline: {} }), caller), /vision_baseline_invalid/);
@@ -200,9 +213,12 @@ test('default gateway call has a timeout signal, rejects redirects and oversized
         assert.ok(init?.signal instanceof AbortSignal);
         assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer fixture-vision-key');
         assert.equal(JSON.parse(String(init?.body)).model, 'fixture-model');
-        return new Response(JSON.stringify({ choices: [{ message: { content: '{"patches":[{"path":"/isp/gamma/strength","value":1.25,"reason":"需验证"}]}' } }] }));
+        return new Response(JSON.stringify({ model: 'served-fixture-model', choices: [{ message: { content: '{"patches":[{"path":"/isp/gamma/strength","value":1.25,"reason":"需验证"}]}' } }] }));
       };
-      assert.equal((await generateVisionIspCandidate(input())).patches[0]!.value, 1.25);
+      const proposal = await generateVisionIspCandidate(input());
+      assert.ok(proposal.source === 'model');
+      assert.equal(proposal.patches[0]!.value, 1.25);
+      assert.equal(proposal.model, 'served-fixture-model');
       globalThis.fetch = async () => new Response('UPSTREAM_PRIVATE_ERROR', { status: 403 });
       await assert.rejects(generateVisionIspCandidate(input()), /^Error: vision_model_unavailable$/);
       globalThis.fetch = async () => new Response('body', { headers: { 'content-length': String(1024 * 1024 + 1) } });
@@ -278,4 +294,42 @@ test('X5 native quantization rules align exposure lines, Q2.10 AWB gains, and Q3
   assert.throws(() => validateVisionBaseline(x5Baseline, [
     { path: '/modules/exposure/manual_attr.again', label: '冲突规则', min: 1, max: 16, precision: 'float32' as const, nativeFixedScale: 1024, nativeLog2GainSteps: 32 },
   ]), /vision_baseline_invalid/);
+});
+
+test('native exposure patches use the actual SDK integer-line grid before float32 identity',()=>{
+ const period=12.345679351710714;const current=Math.fround(810*period/1e6);
+ const config={kind:'x5-hbn-isp-v2',modules:{exposure:{'manual_attr.exp_time':current}}};
+ const rules=[{path:'/modules/exposure/manual_attr.exp_time',label:'Actual SDK seconds fixture',min:Math.fround(8*period/1e6),max:Math.fround(2430*period/1e6),precision:'float32' as const,nativeLinePeriodUs:period}];
+ const patches=validateVisionIspPatches(config,rules,[{path:rules[0].path,value:.02,reason:'Explicit line-grid protocol fixture'}]);
+ assert.equal(patches[0].value,Math.fround(1620*period/1e6));assert.notEqual(patches[0].value,Math.fround(.02));
+ assert.deepEqual(validateVisionIspPatches(config,rules,patches),patches);
+ assert.equal((applyVisionIspPatches(config,rules,patches).modules as any).exposure['manual_attr.exp_time'],patches[0].value);
+ assert.equal(validateVisionBaseline(config,rules).rules[0].nativeLinePeriodUs,period);
+ for(const patch of [{value:0},{value:.04}])assert.throws(()=>validateVisionIspPatches(config,rules,[{path:rules[0].path,reason:'Invalid range',...patch}]));
+ for(const alteration of [{nativeLinePeriodUs:0},{nativeLinePeriodUs:NaN},{nativeLinePeriodUs:Infinity},{nativeLinePeriodUs:1e-300},{precision:'seconds-float32-us'},{step:.0001}])assert.throws(()=>validateVisionBaseline(config,[{...rules[0],...alteration}]));
+ assert.throws(()=>validateVisionBaseline({...config,kind:'other'},rules));
+ assert.throws(()=>validateVisionBaseline({kind:config.kind,modules:{cproc:{value:current}}},[{...rules[0],path:'/modules/cproc/value'}]));
+ assert.throws(()=>validateVisionBaseline({kind:config.kind,modules:{exposure:{'manual_attr.exp_time':.010001}}},rules));
+});
+
+test('native Q3.5 analog gain and Q2.10 AWB gain rules quantize patches cleanly to SDK grids', () => {
+  const again = Math.fround(2 ** (16 / 32));
+  const rgain = Math.fround(2048 / 1024);
+  const config = { kind: 'x5-hbn-isp-v2', modules: { exposure: { 'manual_attr.again': again }, awb: { 'manual_attr.gain.rgain': rgain } } };
+  const rules = [
+    { path: '/modules/exposure/manual_attr.again', label: 'exposure.manual_attr.again', min: 1, max: 32, precision: 'float32' as const, nativeLog2GainSteps: 32 },
+    { path: '/modules/awb/manual_attr.gain.rgain', label: 'awb.manual_attr.gain.rgain', min: 1, max: 4, precision: 'float32' as const, nativeFixedScale: 1024 },
+  ];
+  const validated = validateVisionBaseline(config, rules);
+  assert.equal(validated.rules[0].nativeLog2GainSteps, 32);
+  assert.equal(validated.rules[1].nativeFixedScale, 1024);
+  const patches = validateVisionIspPatches(config, rules, [
+    { path: rules[0].path, value: 2.345, reason: 'Snap Q3.5 analog gain' },
+    { path: rules[1].path, value: 1.777, reason: 'Snap Q2.10 AWB gain' },
+  ]);
+  assert.equal(patches[0].value, Math.fround(2 ** (Math.round(Math.log2(2.345) * 32) / 32)));
+  assert.equal(patches[1].value, Math.fround(Math.round(1.777 * 1024) / 1024));
+  assert.deepEqual(validateVisionIspPatches(config, rules, patches), patches);
+  assert.throws(() => validateVisionBaseline({ kind: 'x5-hbn-isp-v2', modules: { exposure: { 'manual_attr.again': 1.2345 } } }, [rules[0]]));
+  assert.throws(() => validateVisionBaseline({ kind: 'x5-hbn-isp-v2', modules: { awb: { 'manual_attr.gain.rgain': 1.2345 } } }, [rules[1]]));
 });

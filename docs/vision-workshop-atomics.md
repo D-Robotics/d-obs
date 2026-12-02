@@ -67,6 +67,7 @@ UVC 保留 controls values 路径。动作仍受当前 SDK 资格、字段范围
 | `vision_camera_preview_start` / `vision_camera_preview_stop` / `vision_camera_preview_frame` | 启停实际设备预览，读取实际 PNG/JPEG 帧字节；不把设备私有 URL 交给浏览器 |
 | `vision_camera_controls_get` / `vision_camera_controls_set` | 读取相机支持的参数、范围和实际值，设置后回读；不支持的控制不会显示为可用 |
 | `vision_camera_capture_frame` | 保存处理后的实际视频帧、相机身份、控制快照和文件哈希，与 Bayer RAW 分开归档 |
+| `vision_camera_response_analyze` | 只读同实验A1/B/A2各3–8张归档PNG，核对实际哈希、配置、记录的场景与采集顺序，返回可选ROI的多帧输出码变化；不接硬件，不授予画质、物理曝光或完整恢复资格 |
 | `vision_raw_capture` | 采集场景 Raw，核对真实文件、格式和 SHA-256，保存采集信息 |
 | `vision_isp_generate` | 根据保存 Raw 的统计、基础 tuning、数值参数规则和目标生成 AI 候选 |
 | `vision_isp_process_raw` | 将已保存 Raw 和确切参数版本交给 SDK 处理，归档实际 PNG/JPEG 输出 |
@@ -105,6 +106,9 @@ REST 契约为 `rdk.vision-knowledge.v1`，沿用本模块前缀和现有运营�
 首份知识 `x5-yahboom-imx415` 覆盖亚博 IMX415 与 RDK X5，保存厂商镜像/包条件、22pin 同向排线、
 I²C 地址、IR-CUT/手动调焦、旧镜像限制、工具主机及 SDK 版本边界。
 来源区分厂商和官方，附 PDF 页码、表格定位及此次核查文件的 SHA-256；不保存提取码、主机、token 或本机路径。
+第二份知识 `s100-imx219-mipi` 覆盖 RDK S100 / IMX219：3×4-lane MIPI CSI-2 扩展接口、RX0/RX1/RX4 接口表、
+官方示例 sensor 列表、vcon 与 hobot-camera 驱动模板接入路径及 12 通道 GMSL 扩展板；
+该条目仅官方文档核对（documentation_only），无实机观察，平台尚无 S100 adapter，不进入执行适配器选项。
 
 `verification.documentation=verified` 只表示资料核对，`verification.hardware=unverified` 表示本知识没有实机验收证据。
 `readiness.status=adapter_unavailable` 表示当前未配置板型、Sensor、MIPI 接口一致的适配器；
@@ -234,7 +238,7 @@ SDK 包装器必须在 `{jobDir}/result.json` 写实际结果，stdout 不是成
 | apply_tuning | `{appliedHash,readbackHash,evidence?}`；两个哈希来自实际应用及回读的配置，不得直接回显请求冒充读取 |
 | restore_tuning | 与 apply_tuning 相同，从对应保存版本执行真实写入和回读 |
 | preview_start / preview_stop | `{running:boolean,...}`；返回实际启动/停止状态 |
-| preview_frame | 返回实际 PNG/JPEG artifactFile；平台传输已核验帧字节，不公开设备 URL |
+| preview_frame | 返回实际 PNG/JPEG artifactFile；平台传输已核验帧字节，不公开设备 URL；REST/MCP 的 frame.receivedAt 与 receivedAtSource=platform_receipt_after_sdk_frame_validation 由平台在校验后添加，不替换设备 capturedAt |
 | controls_get / controls_set | 返回 controls 描述符与实际回读值；不支持或未激活的字段不能写成可操作 |
 | capture_frame | `{filename,mimeType,artifactFile,scene?,controls?,tuningHash?,capturedAt?}`；真实视频帧独立归档，不标记为 RAW |
 
@@ -281,7 +285,11 @@ SDK 操作能力列表必须与 runner 实现一致。远程 endpoint 需 HTTPS�
 
 ## 保存、身份与交付
 
-`RDK_VISION_STATE_DIR` 指定持久目录，默认 `~/.local/state/d-obs/vision-workshop`。元数据原子落盘，Raw/图像读回校验 SHA-256。额度包含文件与元数据；单 Raw 最大 64 MiB、每实验默认 128 MiB。共享服务保持默认；单机 loopback 部署用 `RDK_VISION_MAX_EXPERIMENT_BYTES`（上限 1 GiB）放宽每实验额度，并可按需用 `RDK_VISION_MAX_EXPERIMENTS`（上限 100）下调实验数控制总盘，4K 帧约 9.4 MB/帧，512 MiB 约容纳 50 帧；未显式指定总盘额度时按 min(每实验 × 实验数, 12.8 GiB) 取，避免放大磁盘预算。具体以 capabilities.limits 为准。不可变候选保留各自基础配置和 Raw 版本；更换基础配置会清除当前选定状态。
+`RDK_VISION_STATE_DIR` 指定持久目录，默认 `~/.local/state/d-obs/vision-workshop`。元数据原子落盘，Raw/图像读回校验 SHA-256。额度包含文件与元数据。单 Raw 最大 64 MiB，每实验默认 128 MiB，最多 100 个实验。单机 loopback 部署可用 `RDK_VISION_MAX_EXPERIMENT_BYTES` 按需调整单实验额度（上限 1 GiB）。例如 512 MiB 约能归档 50 张 9.4 MB 的 4K 帧。
+
+`RDK_VISION_MAX_EXPERIMENTS` 设置服务的实验总数上限。可用 `RDK_VISION_MAX_TOTAL_BYTES` 固定归档字节预算，再增加实验名额，避免总盘预算随名额增长。未设置字节预算时，取单实验额度 × 实验数与 12.5 GiB 的较小值。共享多账号服务可设置 `RDK_VISION_MAX_EXPERIMENTS_PER_ACCOUNT`，该设置只限制新增实验，已保存记录仍可读取及在现有额度内更新。单机管理员共用同一身份。实际额度以 `capabilities.limits` 为准，`GET /experiment-capacity` 返回当前身份的创建额度，实际创建仍在写入时检查。
+
+不可变候选保留各自基础配置和 Raw 版本。更换基础配置会清除当前选定状态。
 
 沿用运营管理员 SSO 或 `x-admin-token`，所有 POST 需要 `x-rdk-ops-action: observability` 与既有同源守卫。`x-rdk-ops-read-only:1` 禁止修改。账号身份由请求确定，不能从 body 覆盖；所有实验、样本、回执和下载按身份隔离。共享运营令牌仍意味着共享账号，Workshop 分组应配置独立身份。
 
@@ -302,3 +310,5 @@ X5 v2 软件、SDK 模式资格、原生回灌与静态标定接入细节见 [X5
 完整 tuning/baseline 的公开配置不接受原生 SDK binary 结构；服务器私有 snapshotId 绑定编译 layout、SDK、模式和 CSI。
 大型 SDK LUT 的完整数值保存在实验 baseline；deviceRuns 保存配置摘要、真实配置哈希及字段目录，避免重复完整LUT超过账本预算。
 RAW 回灌回执必须含实际 rawHash、tuningHash、readbackHash，三个值不匹配不归档图像。
+
+X5 VIN 开启像素帧号注入时，原生正式RAW导出返回`raw_embedded_frame_id`阶段的unsupported：本ABI没有无效像素掩码，不能把覆盖的首像素当Bayer数据，即使其数值尚未超过10bit范围。NV12采集不受此保护影响。取消注入后的SDK帧号可实际为0，不能伪造编号或直接继承原帧身份资格；仅做时间戳配对的隔离诊断不得成为RAW回灌/标定输入。

@@ -1,11 +1,15 @@
 /** Numeric candidates only: baseline paths/ranges are supplied by the operator. */
 import { extractJson } from '../observability/copilot-model.js';
-import { callRdkLogGateway, redactRdkModelText, type RdkModelCaller } from './rdk-log-evidence.js';
+import { callRdkLogGatewayCompletion, redactRdkModelText, type RdkModelCaller } from './rdk-log-evidence.js';
 import type { VisionRawStatistics } from './vision-workshop-raw.js';
 import type { VisionOutputStatistics } from './vision-workshop-quality.js';
+import { validateVisionGammaTransform, gammaTransformValue, gammaTransformTable, gammaCanonicalStrength, type VisionGammaBandTransform } from './vision-workshop-gamma-transform.js';
+
+export const VISION_BASELINE_MAX_NODES = 100_000;
+export const VISION_BASELINE_MAX_BYTES = 1024 * 1024;
 
 export type VisionNumericPrecision = 'float32' | 'seconds-float32-us';
-export type VisionNumericRule = { path: string; label: string; min: number; max: number; step?: number; precision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number };
+export type VisionNumericRule = { path: string; label: string; min: number; max: number; step?: number; precision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; transform?: VisionGammaBandTransform };
 /** SDK precision is evidence supplied by the adapter/operator, never the model. */
 export function quantizeVisionNumericValue(
   value: number,
@@ -22,6 +26,8 @@ export function quantizeVisionNumericValue(
 export type VisionIspPatch = { path: string; value: number; reason: string };
 export type VisionIspCandidate = {
   source: 'model'; model: string; modelInput: 'raw_statistics_and_baseline' | 'processed_frame_statistics_and_baseline'; patches: VisionIspPatch[]; text: string;
+} | {
+  source: 'diagnostic'; diagnosticSource: string; modelInput: 'raw_statistics_and_baseline' | 'processed_frame_statistics_and_baseline'; patches: VisionIspPatch[]; text: string;
 };
 export type VisionCameraContext = {
   board?: string; sensorVendor?: string; sensorModel?: string; sdkVersion?: string;
@@ -61,12 +67,12 @@ export function validateVisionBaseline(input: unknown, inputRules: unknown): { t
   let nodes = 0; let stringBytes = 0;
   const active = new Set<object>();
   const clone = (value: unknown, depth: number): unknown => {
-    if (++nodes > 50_000 || depth > 32) return invalidBaseline();
+    if (++nodes > VISION_BASELINE_MAX_NODES || depth > 32) return invalidBaseline();
     if (value === null || typeof value === 'boolean') return value;
     if (typeof value === 'number') return finite(value) ? value : invalidBaseline();
     if (typeof value === 'string') {
       stringBytes += Buffer.byteLength(value);
-      if (stringBytes > 1024 * 1024 || CONTROL.test(value.replace(/[\n\r\t]/g, ''))) return invalidBaseline();
+      if (stringBytes > VISION_BASELINE_MAX_BYTES || CONTROL.test(value.replace(/[\n\r\t]/g, ''))) return invalidBaseline();
       return value;
     }
     if (!value || typeof value !== 'object' || active.has(value)) return invalidBaseline();
@@ -78,16 +84,16 @@ export function validateVisionBaseline(input: unknown, inputRules: unknown): { t
       if (Array.isArray(value) && key === 'length') continue;
       if (!key || BAD_KEYS.has(key) || CONTROL.test(key) || !('value' in descriptor)) return invalidBaseline();
       stringBytes += Buffer.byteLength(key);
-      if (stringBytes > 1024 * 1024) return invalidBaseline();
+      if (stringBytes > VISION_BASELINE_MAX_BYTES) return invalidBaseline();
       if (Array.isArray(value) && !/^(?:0|[1-9]\d*)$/.test(key)) return invalidBaseline();
       (output as Record<string, unknown>)[key] = clone(descriptor.value, depth + 1);
     }
-    if (Array.isArray(value) && (value.length > 50_000 || Object.keys(value).length !== value.length)) return invalidBaseline();
+    if (Array.isArray(value) && (value.length > VISION_BASELINE_MAX_NODES || Object.keys(value).length !== value.length)) return invalidBaseline();
     active.delete(value);
     return output;
   };
   const tuning = clone(input, 0) as Record<string, unknown>;
-  if (Buffer.byteLength(JSON.stringify(tuning)) > 1024 * 1024) return invalidBaseline();
+  if (Buffer.byteLength(JSON.stringify(tuning)) > VISION_BASELINE_MAX_BYTES) return invalidBaseline();
   const paths = new Set<string>();
   const rules = inputRules.map((value): VisionNumericRule => {
     if (!record(value) || typeof value.path !== 'string' || typeof value.label !== 'string' || !value.label.trim()
@@ -95,18 +101,22 @@ export function validateVisionBaseline(input: unknown, inputRules: unknown): { t
     pointer(value.path);
     if (paths.has(value.path)) return invalidBaseline();
     paths.add(value.path);
-    const current = existingValue(tuning, value.path);
+    let transform: VisionGammaBandTransform | undefined;
+    if (value.transform !== undefined) {
+      try { transform = validateVisionGammaTransform(value.transform, tuning, value as VisionNumericRule); } catch { return invalidBaseline(); }
+    }
+    const current = transform ? gammaTransformValue(tuning, { ...value, transform } as VisionNumericRule) : existingValue(tuning, value.path);
     if (current < value.min || current > value.max) return invalidBaseline();
     if (value.step !== undefined && (!finite(value.step) || value.step <= 0 || !onStep(current, value.min, value.step))) return invalidBaseline();
     if (value.precision !== undefined && !['float32', 'seconds-float32-us'].includes(value.precision as string)) return invalidBaseline();
-    if (value.nativeLinePeriodUs !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.exp_time' || value.precision !== 'float32' || value.step !== undefined ||
+    if (value.nativeLinePeriodUs !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.exp_time' || value.precision !== 'float32' || value.step !== undefined || transform !== undefined ||
       !finite(value.nativeLinePeriodUs) || value.nativeLinePeriodUs <= 0 || value.nativeLinePeriodUs > value.max * 1e6 || current <= 0 ||
       !Number.isSafeInteger(Math.round(current * 1e6 / value.nativeLinePeriodUs)) || quantizeVisionNumericValue(current, 'float32', value.nativeLinePeriodUs) !== current)) return invalidBaseline();
-    if (value.nativeFixedScale !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || !value.path.startsWith('/modules/awb/manual_attr.gain.') || value.precision !== 'float32' || value.step !== undefined ||
+    if (value.nativeFixedScale !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || !value.path.startsWith('/modules/awb/manual_attr.gain.') || value.precision !== 'float32' || value.step !== undefined || transform !== undefined ||
       value.nativeLinePeriodUs !== undefined || value.nativeLog2GainSteps !== undefined ||
       !Number.isSafeInteger(value.nativeFixedScale) || (value.nativeFixedScale as number) < 1 || (value.nativeFixedScale as number) > 65536 ||
       quantizeVisionNumericValue(current, 'float32', undefined, value.nativeFixedScale as number) !== current)) return invalidBaseline();
-    if (value.nativeLog2GainSteps !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.again' || value.precision !== 'float32' || value.step !== undefined ||
+    if (value.nativeLog2GainSteps !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.again' || value.precision !== 'float32' || value.step !== undefined || transform !== undefined ||
       value.nativeLinePeriodUs !== undefined || value.nativeFixedScale !== undefined ||
       !Number.isSafeInteger(value.nativeLog2GainSteps) || (value.nativeLog2GainSteps as number) < 1 || (value.nativeLog2GainSteps as number) > 1024 || current <= 0 ||
       quantizeVisionNumericValue(current, 'float32', undefined, undefined, value.nativeLog2GainSteps as number) !== current)) return invalidBaseline();
@@ -114,9 +124,17 @@ export function validateVisionBaseline(input: unknown, inputRules: unknown): { t
       ...(value.precision !== undefined ? { precision: value.precision as VisionNumericPrecision } : {}),
       ...(value.nativeLinePeriodUs !== undefined ? { nativeLinePeriodUs: value.nativeLinePeriodUs as number } : {}),
       ...(value.nativeFixedScale !== undefined ? { nativeFixedScale: value.nativeFixedScale as number } : {}),
-      ...(value.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: value.nativeLog2GainSteps as number } : {}) };
+      ...(value.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: value.nativeLog2GainSteps as number } : {}),
+      ...(transform ? { transform } : {}) };
   });
+  for (const rule of rules.filter(row => row.transform)) {
+    if (rules.some(other => other !== rule && (other.path.startsWith(rule.path + '/') || rule.path.startsWith(other.path + '/')))) return invalidBaseline();
+  }
   return { tuning, rules };
+}
+
+export function visionRuleCurrent(tuning: Record<string, unknown>, rule: VisionNumericRule): number {
+  return rule.transform ? gammaTransformValue(tuning, rule) : existingValue(tuning, rule.path);
 }
 
 /** All-or-nothing validation: silently dropping an invented parameter hides failure. */
@@ -135,12 +153,27 @@ export function validateVisionIspPatches(tuning: unknown, inputRules: unknown, i
     const precision = rule.precision ?? (baseline.tuning.kind === 'x5-hbn-isp-controls-v1'
       && ['/controls/brightness', '/controls/contrast', '/controls/saturation', '/controls/hue'].includes(value.path)
       ? 'float32' : undefined);
-    const nativeValue = quantizeVisionNumericValue(value.value, precision, rule.nativeLinePeriodUs, rule.nativeFixedScale, rule.nativeLog2GainSteps);
+    const nativeValue = rule.transform ? gammaCanonicalStrength(value.value, rule.step!) : quantizeVisionNumericValue(value.value, precision, rule.nativeLinePeriodUs, rule.nativeFixedScale, rule.nativeLog2GainSteps);
     if (!Number.isFinite(nativeValue) || nativeValue < rule.min || nativeValue > rule.max
       || rule.step !== undefined && !onStep(nativeValue, rule.min, rule.step)) return invalidPatch();
     used.add(value.path);
     return { path: value.path, value: nativeValue, reason: redactRdkModelText(value.reason.trim()) };
   });
+}
+
+/** Apply numeric leaves or a declared bounded transform; never assign strength to an SDK array. */
+export function applyVisionIspPatches(input: unknown, inputRules: unknown, inputPatches: unknown): Record<string, unknown> {
+  const baseline = validateVisionBaseline(input, inputRules);
+  const patches = validateVisionIspPatches(baseline.tuning, baseline.rules, inputPatches);
+  const rules = new Map(baseline.rules.map(rule => [rule.path, rule]));
+  for (const patch of patches) {
+    const rule = rules.get(patch.path)!;
+    const value = rule.transform ? gammaTransformTable(baseline.tuning, rule, patch.value) : patch.value;
+    const keys = pointer(patch.path); let node = baseline.tuning;
+    for (const key of keys.slice(0, -1)) node = node[key] as Record<string, unknown>;
+    node[keys.at(-1)!] = value;
+  }
+  return validateVisionBaseline(baseline.tuning, baseline.rules).tuning;
 }
 
 function onStep(value: number, minimum: number, step: number): boolean {
@@ -169,7 +202,7 @@ const defaultModelCaller: RdkModelCaller = async messages => {
   if (!visionModelEnabled()) throw new Error('vision_model_disabled');
   const target = resolveVisionModelTarget();
   if (!target) throw new Error('vision_model_unavailable');
-  return { model: target.model, text: await callRdkLogGateway(target, messages) };
+  return callRdkLogGatewayCompletion(target, messages);
 };
 
 function validateStatistics(input: unknown): VisionRawStatistics[] {
@@ -274,11 +307,12 @@ export async function generateVisionIspCandidate(input: VisionModelInput, callMo
     '只输出 JSON：{"patches":[{"path":"已有 JSON Pointer","value":数值,"reason":"简体中文理由"}]}。',
     '仅修改输入 baseline.values 中的 path，value 必须在给出的 min/max 范围内；最多 32 项，理由最多 240 字。',
     '若提供 step，value 必须等于 min + 整数 * step，不得输出设备无法应用的小数。优先少量温和改动，不同时大幅改变曝光和增益。',
+    '规则含transform时，value表示声明的带状曲线强度，完整活动表由服务端从绑定原始曲线生成；不得输出数组或修改transform元数据。',
     'precision 来自已记录的 SDK 规则；服务端按 float32 或 seconds-float32-us 量化并验证范围。秒单位的曝光叶子若带 nativeLinePeriodUs，先按实际 SDK 行周期量化为整数行，再转 float32；不得按帧率猜行周期，不得在 patches 更改规则。',
     '候选必须基于已给基线及统计，明确其是待验证的建议；Raw 均值和比例不等于 ISP 输出画质，不可声称达标或已应用到板端。',
   ].join('\n') }, { role: 'user', content: JSON.stringify({ modelInput, goal: redactRdkModelText(input.goal.trim()), ...(cameraContext ? { cameraContext } : {}),
     // The allowed numeric projection avoids sending unrelated vendor data or credentials.
-    baseline: { values: rules.map(rule => ({ path: rule.path, label: redactRdkModelText(rule.label), current: existingValue(tuning, rule.path), min: rule.min, max: rule.max, ...(rule.step !== undefined ? { step: rule.step } : {}), ...(rule.precision !== undefined ? { precision: rule.precision } : {}), ...(rule.nativeLinePeriodUs !== undefined ? { nativeLinePeriodUs: rule.nativeLinePeriodUs } : {}), ...(rule.nativeFixedScale !== undefined ? { nativeFixedScale: rule.nativeFixedScale } : {}), ...(rule.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: rule.nativeLog2GainSteps } : {}) })) }, ...evidence, ...(targetEvidence ? { targetAnalysis: targetEvidence } : {}) }) }];
+    baseline: { values: rules.map(rule => ({ path: rule.path, label: redactRdkModelText(rule.label), current: visionRuleCurrent(tuning, rule), min: rule.min, max: rule.max, ...(rule.step !== undefined ? { step: rule.step } : {}), ...(rule.precision !== undefined ? { precision: rule.precision } : {}), ...(rule.nativeLinePeriodUs !== undefined ? { nativeLinePeriodUs: rule.nativeLinePeriodUs } : {}), ...(rule.nativeFixedScale !== undefined ? { nativeFixedScale: rule.nativeFixedScale } : {}), ...(rule.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: rule.nativeLog2GainSteps } : {}), ...(rule.transform ? { transform: { kind: rule.transform.kind, lower: rule.transform.lower, upper: rule.transform.upper, activeRows: rule.transform.activeRows }, actuatorValue: 'derived_strength_not_SDK_array' } : {}) })) }, ...evidence, ...(targetEvidence ? { targetAnalysis: targetEvidence } : {}) }) }];
   let response: { model: string; text: string };
   try { response = await callModel(messages); }
   catch (error) {
@@ -289,6 +323,8 @@ export async function generateVisionIspCandidate(input: VisionModelInput, callMo
     || typeof response.text !== 'string' || Buffer.byteLength(response.text) > 64 * 1024) throw new Error('vision_model_invalid_output');
   const parsed = extractJson(response.text);
   if (!parsed || Object.keys(parsed).some(key => key !== 'patches')) throw new Error('vision_model_invalid_output');
+  // 空候选是模型对当前证据的合法判断（没有可验证的调整），不能当作格式错误上报。
+  if (Array.isArray(parsed.patches) && !parsed.patches.length) throw new Error('vision_model_no_adjustment');
   let patches: VisionIspPatch[];
   try { patches = validateVisionIspPatches(tuning, rules, parsed.patches); }
   catch { throw new Error('vision_model_invalid_output'); }

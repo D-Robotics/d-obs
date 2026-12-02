@@ -147,3 +147,74 @@ export const OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT = `
       const actionLoopBaseRenderCopilotAnalysis=renderCopilotAnalysis;
       renderCopilotAnalysis=function(root,analysis,o){actionLoopBaseRenderCopilotAnalysis(root,analysis,o);const rows=root.querySelectorAll('.copilot-action');const items=Array.isArray(analysis&&analysis.nextActions)?analysis.nextActions:[];Array.from(rows).forEach((row,index)=>{const item=items[index];if(!item)return;const controls=make('div','copilot-action-controls');let select=null;if(item.actionType==='remediate'){select=make('select','');select.setAttribute('aria-label','选择白名单剧本');const options=actionLoopCandidatePlaybooks(item);if(!options.length){const option=make('option','', '暂无匹配白名单剧本');option.value='';select.appendChild(option);select.disabled=true}else{const placeholder=make('option','', '选择白名单剧本…');placeholder.value='';placeholder.selected=true;select.appendChild(placeholder);options.forEach(playbook=>{const option=make('option','',playbook.title);option.value=playbook.id;select.appendChild(option)})}controls.appendChild(select)}const button=add(controls,'button','btn '+(item.actionType==='remediate'?'':'primary'),'加入行动队列');button.type='button';button.addEventListener('click',()=>proposeActionFromCopilot(item,analysis,o,button,select));row.appendChild(controls)})};
 `;
+
+export const OPS_OBSERVABILITY_INCIDENT_WORKSPACE_SCRIPT = `
+      // The incident occurrence remains the return target for both operational workspaces.
+      // The action queue is global to the current access scope and has no occurrence ID.
+      let incidentWorkspaceReturn=null;
+      function syncIncidentWorkspaceReturn(){
+        const header=document.querySelector('.page-head-controls');
+        if(!header)return;
+        let control=document.querySelector('#returnToIncidentWorkspace');
+        if(incidentWorkspaceReturn&&(incidentWorkspaceReturn.scope!==incidentCenterContext()||state.view!==incidentWorkspaceReturn.view)){
+          incidentWorkspaceReturn=null;
+        }
+        if(!incidentWorkspaceReturn){control?.remove();return;}
+        if(!control){
+          control=add(header,'button','btn','返回本次告警');
+          control.id='returnToIncidentWorkspace';control.type='button';
+          control.addEventListener('click',()=>{
+            const source=incidentWorkspaceReturn;
+            if(!source||source.scope!==incidentCenterContext())return;
+            icLinkedIncident='';
+            setView(source.route);
+          });
+        }
+      }
+      const incidentWorkspaceSetView=setView;
+      setView=function(){
+        const drawer=document.querySelector('#alertDetailDrawer');
+        const occurrence=drawer?.querySelector('[data-incident-occurrence]');
+        const result=incidentWorkspaceSetView.apply(this,arguments);
+        if(occurrence?.isConnected&&drawer.classList.contains('open')&&(state.view!=='alerts'||state.viewChild!=='center'))closeAlertDetail();
+        syncIncidentWorkspaceReturn();
+        return result;
+      };
+      const incidentWorkspaceOpenDrawer=openIncidentDrawer;
+      openIncidentDrawer=function(incident,occurrence){
+        const result=incidentWorkspaceOpenDrawer.apply(this,arguments);
+        const drawer=document.querySelector('#alertDetailDrawer');
+        if(state.view==='alerts'&&state.viewChild==='center'){
+          drawer?.querySelector('.drawer-body')?.setAttribute('data-incident-occurrence','');
+        }
+        if(opsMemberMode||opsTenantMode||!incident?.firstSeenAt||state.view!=='alerts'||state.viewChild!=='center')return result;
+        const controls=drawer?.querySelector('.ic-action-fields');
+        if(!controls)return result;
+        const scope=incidentCenterContext();
+        const route='alerts/center?'+new URLSearchParams({incident:incident.key,opened:incident.firstSeenAt});
+        const jump=(view)=>{
+          if(scope!==incidentCenterContext())return;
+          incidentWorkspaceReturn={scope,route,view};
+          closeAlertDetail();
+          setView(view);
+          if(view==='overview'){
+            const focusQueue=()=>{
+              if(incidentWorkspaceReturn?.route!==route||scope!==incidentCenterContext()||state.view!==view)return;
+              $('actionLoopMount')?.scrollIntoView({block:'start'});
+            };
+            void loadActionLoop(false).then(focusQueue);
+            requestAnimationFrame(focusQueue);
+          }else $('pageTitle')?.scrollIntoView({block:'start'});
+          document.querySelector('#returnToIncidentWorkspace')?.focus({preventScroll:true});
+        };
+        const investigate=add(controls,'button','btn','打开事故调查');
+        investigate.type='button';investigate.addEventListener('click',()=>jump('investigate'));
+        if(obsAuthState.me?.user){
+          const queue=add(controls,'button','btn','打开行动队列');
+          queue.type='button';queue.title='查看当前权限范围内的审批和恢复结果';
+          queue.addEventListener('click',()=>jump('overview'));
+        }
+        return result;
+      };
+
+`;

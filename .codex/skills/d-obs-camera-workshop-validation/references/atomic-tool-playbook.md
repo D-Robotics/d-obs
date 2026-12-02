@@ -13,6 +13,7 @@ API 前缀与请求形状见 [接口文档](../../../../docs/vision-workshop-ato
 | controls_get | `{}`；读取驱动描述符 | value、writable、active、实际 min/max/step、单位 |
 | controls_set | `{values:{...}}`；只写支持字段 | 实际回读值；失活手动曝光/色温须显式关闭对应自动模式 |
 | capture_frame | `{scene?,candidateId?}`；归档新画面 | 帧字节、哈希、controls/tuningHash 为同次快照，候选版本对应当前配置 |
+| vision_camera_response_analyze | 同实验A1/B/A2各3–8张PNG帧ID及可选ROI；只读归档 | 核对账号、实际字节、配置/场景/时序；返回多帧输出码变化，不接受客户端指标，不连接设备或授予画质/物理曝光/完整恢复资格 |
 | apply_tuning / restore_tuning | 选定候选或保存基线；执行完整配置 | 真实应用与回读哈希匹配；完整状态和键序不能只替换 patch |
 | capture_raw / process_raw | 仅配置相应厂商 SDK adapter 时使用 | 真实 Bayer 元数据/字节及同一 RAW 的实际处理结果；S100 UVC 未支持 |
 | tuning_get/load/export | get/export `{}`，load `{contentBase64,sha256}` | 实际模块快照与独立读回；导出真实JSON字节/哈希；未公开字段不可冒充已验证 |
@@ -89,8 +90,12 @@ done: 模型请求结束；不表示专业画质认证
 
 后端持有当前账号/profile 的 Run 与原子执行锁；最多 6 次实际调整，随后仅最终评价。
 adjust 调用 controls_set、真实回读、重新采图，再请模型决定；不能在模型外写死下一轮值。
-原生 `x5-hbn-isp-v2` 分支改用本次 probe 的完整配置及可写 rules，模型仅看规则数值投影并提交 patches；
-后端合入完整快照调用 apply_tuning、核对应用/独立回读完整 hash 和配置匹配的新帧，不降级借 controls 绕过 SDK 资格。
+原生 `x5-hbn-isp-v2` 分支使用本次 probe 的完整配置及可写 rules，数值仅按规则投影提交 patches。
+具备真实 controls_set、tuning_get 且布尔模式控制可写、与 native module.mode 读回一致时，模型可在独立一轮
+values 中请求 AE/AWB/CPROC 模式切换；只接受已取得资格的开关，不接受数字型 values 或同轮 patches。
+切换后用 tuning_get 获取当前模式的新可编辑快照，验证实际模式、其他模块配置及其他模块 rules 不变，读取该模块的新 rules 与新帧，再决定数值。tuning_export 仅观察而不更新私有编辑锚点，不能代替这一步；完整原始恢复快照不变。
+后端仍保留整份原始快照，apply_tuning／模式切换之后均核对完整 hash 与新帧；不借 controls 绕过数值资格。
+秒单位的原生曝光规则可携带实际 nativeLinePeriodUs，先按整数行再按 float32 量化，不能从帧率猜行周期。
 4K 原图仍归档；供模型观察的有界 PNG 记录源图与观察图 hash、尺寸及区域均值方法，观察图不作精细画质标定。
 saved-probe 的 recoveryOriginalHash 只有明确匹配保存的 AI original 或基线时才可选择恢复写入；
 缺绑定、离线或旧 adapter 未报告 hash 时先清理/查账本，不能把任意旧基线当设备原版。

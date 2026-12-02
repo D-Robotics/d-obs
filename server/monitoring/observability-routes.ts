@@ -1,6 +1,7 @@
 import { registerCollectionWorkspaceRoutes } from './collection-workspace-routes.js';
 import { registerRsiLearningRoutes } from './rsi-learning-routes.js';
 import { registerRsiFailureRoutes } from './rsi-failure-routes.js';
+import { registerAssistantEvolutionRoutes } from './assistant-evolution-routes.js';
 /**
  * 生产可观测看板 API。数据是跨租户聚合运维信号，因此复用增长看板的运营 allowlist：
  * web-cloud 仅运营账号或后台 token 可见，普通租户不能读取。
@@ -10,6 +11,7 @@ import { Router, type Request, type RequestHandler, type Response } from 'expres
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import {
   getSessionSsoUser,
   isMultiUserWebDeployment,
@@ -17,6 +19,8 @@ import {
 import {
   getLatestOpsConfigurationAuditDetails,
   getOpsEventDetail,
+  getOpsAlertNoisePreview,
+  getOpsIncidentOccurrence,
   getOpsIncidentSummary,
   getOpsObservabilityOverview,
   getOpsObservabilityPool,
@@ -35,13 +39,14 @@ import {
   updateRegisteredObjectIdentity,
 } from './observability-object-registry.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
+import { findMembership, validSsoUserId } from './tenant-members-store.js';
 import { renderStatusPage } from './ops-status-page.js';
 import {
   createMaintenanceWindow,
   deleteMaintenanceWindow,
   listMaintenanceWindows,
 } from './alert-maintenance-windows.js';
-import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
+import { DITING_LOGO_FILE, OPS_OBSERVABILITY_HTML } from './observability-page.js';
 import {
   createPostgresTableCsvExport,
   getPostgresDashboard,
@@ -75,6 +80,7 @@ import {
   type TelemetryActor,
 } from '../observability/governance-access-control.js';
 import { TelemetryAuditUnavailableError } from '../observability/governance-audit.js';
+import { observabilityTenantOperator } from './observability-tenant-operator.js';
 import { createCentralPostgresTelemetryAuditGuard } from '../observability/governance-postgres-audit-sink.js';
 import {
   telemetryGovernanceProtectedReadsReady,
@@ -118,6 +124,7 @@ import { PLATFORM_OPERATION_METADATA } from './platform-operation-metadata.js';
 import {
   hasInvalidAdminToken,
   hasInvalidTenantToken,
+  isDelegatedOpsRequest,
   isOpsAdminRequest,
   resolveOpsActorId,
   resolveTenantMemberAccess,
@@ -126,6 +133,8 @@ import {
 } from './observability-access.js';
 import {
   SSO_RELAY_TENANT_HEADER,
+  SSO_RELAY_SESSION_COOKIE,
+  SSO_RELAY_CLOUD_SESSION_COOKIE,
   SsoRelayError,
   configureSsoRelayObservabilityAccess,
   forgetSsoRelaySession,
@@ -133,6 +142,7 @@ import {
   loginViaSsoRelay,
   logoutViaSsoRelay,
   ssoRelayConfigured,
+  ssoRelayCloudSessionId,
   ssoRelayLoginRateAllow,
   ssoRelayRequestSessionId,
   ssoRelaySessionCandidates,
@@ -166,6 +176,8 @@ import { registerRdkLogRoutes } from './rdk-log-routes.js';
 import { registerVisionWorkshopRoutes } from './vision-workshop-routes.js';
 import { registerEdgeLlmRoutes } from './edge-llm-routes.js';
 import { renderEdgeLlmPage } from './edge-llm-page.js';
+import { renderSemanticInvestigationPage } from './semantic-investigation-page.js';
+import { registerSemanticEngineRoutes } from './semantic-engine-routes.js';
 import { registerDataCenterRoutes } from './data-center-routes.js';
 import { registerDataCenterVisionBridge } from './data-center-vision-bridge.js';
 import { registerStrategyRoutes } from './alert-strategy-routes.js';
@@ -231,6 +243,7 @@ export function createOpsObservabilityRouter(): Router {
     }
     next();
   });
+  router.use(observabilityTenantOperator);
 
   // ---- 公开状态页（只读、无身份信息；数据库不可用时降级为「暂不可用」页） ----
 
@@ -250,9 +263,9 @@ export function createOpsObservabilityRouter(): Router {
     const workbench = '../'.repeat(parentDepth) + 'ops-observability';
     const view = prometheus ? 'signals/promql' : 'signals/panels';
     res.status(503).type('html').send(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${label} 尚未接入 · d-obs</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地听 · ${label} 尚未接入</title>
 <style>body{margin:0;padding:24px;min-height:100vh;box-sizing:border-box;display:grid;place-items:center;background:#f5f6f7;color:#17252a;font:14px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}main{max-width:540px;padding:32px;border:1px solid #dfe5e7;border-radius:16px;background:#fff;box-shadow:0 12px 32px #17252a0c}h1{font-size:24px;line-height:1.3;margin:8px 0 16px}p{color:#52616b}small{color:#9a3412}a{display:inline-block;padding:8px 14px;border-radius:8px;color:#fff;background:#9a3412;text-decoration:none}@media(prefers-color-scheme:dark){body{background:#171a1f;color:#e6ebef}main{background:#22262d;border-color:#3d4650}p{color:#b2bdc7}small{color:#fcaa78}}</style></head>
-<body><main><small>d-obs · 外部观测工具</small><h1>${label} 尚未接入当前环境</h1><p>此环境的 ${label} 界面暂不可用，请联系平台管理员完成接入。</p><p>可以返回工作台查看平台内的指标、日志和自定义看板。</p><a href="${workbench}#${view}">返回可观测工作台</a></main></body></html>`);
+<body><main><small>地听 · 外部观测工具</small><h1>${label} 尚未接入当前环境</h1><p>此环境的 ${label} 界面暂不可用，请联系平台管理员完成接入。</p><p>可以返回工作台查看平台内的指标、日志和自定义看板。</p><a href="${workbench}#${view}">返回可观测工作台</a></main></body></html>`);
   };
   router.get(['/grafana', '/grafana/*', '/dobs/grafana', '/dobs/grafana/*', '/prometheus', '/prometheus/*', '/dobs/prometheus', '/dobs/prometheus/*'], externalToolFallback);
 
@@ -270,7 +283,7 @@ export function createOpsObservabilityRouter(): Router {
         .type('html')
         .status(503)
         .send(
-          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>服务状态 · d-obs</title></head><body style="font:14px/1.6 -apple-system,sans-serif;color:#1a1d1f;background:#f6f7f8;margin:0;display:grid;place-items:center;min-height:100vh"><div style="text-align:center"><h1 style="font-size:18px">状态页暂时不可用</h1><p style="color:#6f7478;font-size:12px">中心数据库未配置或不可达；请稍后重试。告警通知不受影响。</p></div></body></html>`,
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地听 · 服务状态</title></head><body style="font:14px/1.6 -apple-system,sans-serif;color:#1a1d1f;background:#f6f7f8;margin:0;display:grid;place-items:center;min-height:100vh"><div style="text-align:center"><h1 style="font-size:18px">状态页暂时不可用</h1><p style="color:#6f7478;font-size:12px">中心数据库未配置或不可达；请稍后重试。告警通知不受影响。</p></div></body></html>`,
         );
     }
   });
@@ -332,14 +345,27 @@ export function createOpsObservabilityRouter(): Router {
   });
 
   router.post('/api/ops/auth/logout', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const origin = String(req.headers.origin ?? '').trim();
+    if (origin) {
+      try {
+        if (new URL(origin).origin !== new URL(req.protocol + '://' + req.get('host')).origin) { res.status(403).json({ ok: false, error: 'cross_origin_logout_denied' }); return; }
+      } catch { res.status(403).json({ ok: false, error: 'invalid_origin' }); return; }
+    }
     // 候选链（头 → Cookie）逐个失效：浏览器可能只有 Cookie（免登路径），也可能
     // 两份镜像同时存在，只清头会留下另一份在 60s 缓存后复活。
     const candidates = ssoRelaySessionCandidates(req);
     const sid = ssoRelayRequestSessionId(req) || candidates[0] || '';
     for (const candidate of candidates) forgetSsoRelaySession(candidate);
-    await logoutViaSsoRelay(sid, { cookieHeader: ssoRelayUpstreamCookieHeader(req) }).catch(
-      () => undefined,
-    );
+    const result = await logoutViaSsoRelay(sid, { cookieHeader: ssoRelayUpstreamCookieHeader(req), cloudSessionId: ssoRelayCloudSessionId(req) });
+    if (result.upstreamRevocation === 'unconfirmed') {
+      res.status(503).json({ ok: false, error: 'sso_logout_unconfirmed', upstreamRevocation: result.upstreamRevocation });
+      return;
+    }
+    for (const cookie of result.setCookies) res.append('Set-Cookie', cookie);
+    // Known browser cookies are host-only Path=/; forward upstream domain-specific
+    // expirations too, while keeping credentials available for retry on failure.
+    for (const name of [SSO_RELAY_SESSION_COOKIE, SSO_RELAY_CLOUD_SESSION_COOKIE]) res.clearCookie(name, { path: '/', httpOnly: true, sameSite: 'lax' });
     if (sid) {
       await recordOpsConfigurationAudit({
         actor: resolveOpsActor(req),
@@ -347,7 +373,7 @@ export function createOpsObservabilityRouter(): Router {
         summary: '账号退出可观测工作台',
       }).catch(() => undefined);
     }
-    res.json({ ok: true });
+    res.json({ ok: true, upstreamRevocation: result.upstreamRevocation });
   });
 
   router.get('/api/ops/auth/me', async (req: Request, res: Response) => {
@@ -376,6 +402,7 @@ export function createOpsObservabilityRouter(): Router {
       user: { id: user.id, name: user.name, email: user.email },
       tenants,
       admin: isOpsAdminRequest(req),
+      tenantOperator: isDelegatedOpsRequest(req),
       relayConfigured: true,
     });
   });
@@ -423,11 +450,16 @@ export function createOpsObservabilityRouter(): Router {
   registerVisionWorkshopRoutes(router);
   registerEdgeLlmRoutes(router);
   router.get('/ops-observability/edge-llm', (_req, res) => res.type('html').send(renderEdgeLlmPage()));
+  router.get('/ops-observability/semantic-investigation', (_req, res) => {
+    res.set('Cache-Control', 'no-store').type('html').send(renderSemanticInvestigationPage());
+  });
+  registerSemanticEngineRoutes(router);
   registerDataCenterRoutes(router);
   registerDataCenterVisionBridge(router);
   registerCollectionWorkspaceRoutes(router);
   registerRsiLearningRoutes(router);
   registerRsiFailureRoutes(router);
+  registerAssistantEvolutionRoutes(router);
   registerStrategyRoutes(router);
   registerSearchRoutes(router);
   registerAlertEvidenceRoutes(router);
@@ -499,9 +531,17 @@ export function createOpsObservabilityRouter(): Router {
     return `<details class="detail-sections"><summary class="detail-summary">Langfuse 外部看板</summary><iframe src="${safeUrl}" title="Langfuse Agent 追踪看板" loading="lazy" style="width:100%;height:72vh;border:1px solid rgba(148,163,184,.25);border-radius:12px;background:#fff"></iframe></details>`;
   };
 
+  router.get(`/ops-observability/brand/${DITING_LOGO_FILE}`, (_req: Request, res: Response) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(DITING_LOGO_FILE, {
+      root: fileURLToPath(new URL('./assets/', import.meta.url)),
+      maxAge: '1d',
+    });
+  });
+
   // HTML 壳本身不含任何运维数据，允许直接打开；真实数据 API 仍由下面的运营权限门控保护。
   // 这样无会话浏览器会看到明确登录引导，而不是裸露的 not_authorized JSON。
-  router.get('/ops-observability', (_req: Request, res: Response) => {
+  router.get('/ops-observability', (req: Request, res: Response) => {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -511,11 +551,11 @@ export function createOpsObservabilityRouter(): Router {
     );
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res
-      .type('html')
-      .send(
-        OPS_OBSERVABILITY_HTML.replace('__LANGFUSE_DASHBOARD_EMBED__', langfuseDashboardEmbed()),
-      );
+    const html = OPS_OBSERVABILITY_HTML.replace('__LANGFUSE_DASHBOARD_EMBED__', langfuseDashboardEmbed());
+    const body = req.path.endsWith('/')
+      ? html.replace(`./ops-observability/brand/${DITING_LOGO_FILE}`, `./brand/${DITING_LOGO_FILE}`)
+      : html;
+    res.type('html').send(body);
   });
 
   router.get('/api/ops/observability/access', (req: Request, res: Response) => {
@@ -797,6 +837,57 @@ export function createOpsObservabilityRouter(): Router {
   );
 
   router.get(
+    '/api/ops/observability/incidents/noise-preview',
+    tenantScopeGate,
+    requireObservabilityAccessTenantAware,
+    async (req: Request, res: Response) => {
+      const raw = String(req.query.bucketMinutes ?? '15');
+      if (raw !== '5' && raw !== '15' && raw !== '30') {
+        res.status(400).json({ ok: false, error: 'invalid_notification_group_window' });
+        return;
+      }
+      try {
+        const scopedTenant = req.opsTenantAccess?.tenantId ?? await resolveAdminTenantScope(req);
+        const preview = await getOpsAlertNoisePreview(scopedTenant, Number(raw) as 5 | 15 | 30);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, preview });
+      } catch (error) {
+        res.status(503).json({ ok: false, error: clientErrorCode(error, 'incident_noise_preview_unavailable') });
+      }
+    },
+  );
+
+  router.get(
+    '/api/ops/observability/incidents/:incidentKey/occurrences',
+    tenantScopeGate,
+    requireObservabilityAccessTenantAware,
+    async (req: Request, res: Response) => {
+      try {
+        const tenantScope = req.opsTenantAccess?.tenantId ?? await resolveAdminTenantScope(req);
+        const result = await getOpsIncidentOccurrence(
+          String(req.params.incidentKey ?? ''),
+          String(req.query.opened ?? ''),
+          tenantScope,
+          req.query.before === undefined ? null : String(req.query.before),
+        );
+        if (!result) {
+          res.status(404).json({ ok: false, error: 'incident_occurrence_unavailable' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : '';
+        if (['invalid_incident_key', 'invalid_incident_occurrence', 'invalid_incident_activity_cursor'].includes(reason)) {
+          res.status(400).json({ ok: false, error: reason });
+        } else {
+          res.status(503).json({ ok: false, error: clientErrorCode(error, 'incident_occurrence_query_failed') });
+        }
+      }
+    },
+  );
+
+  router.get(
     '/api/ops/observability/incidents',
     tenantScopeGate,
     requireObservabilityAccessTenantAware,
@@ -810,6 +901,7 @@ export function createOpsObservabilityRouter(): Router {
         const severity = query.severity === 'critical' || query.severity === 'warning'
           ? (query.severity as 'critical' | 'warning')
           : undefined;
+        const stage = query.stage === 'pending' || query.stage === 'processing' ? query.stage : undefined;
         const target = queryText(query, 'target', 200) || undefined;
         const tenantScope = req.opsTenantAccess
           ? req.opsTenantAccess.tenantId
@@ -817,8 +909,10 @@ export function createOpsObservabilityRouter(): Router {
         const result = await listOpsIncidents({
           scope,
           actor: scope === 'mine' ? resolveOpsActor(req) : undefined,
+          actorId: scope === 'mine' ? getSessionSsoUser(req)?.id : undefined,
           state,
           severity,
+          stage,
           target,
           tenantScope,
           days: queryInteger(query, 'days', 30, 1, 90),
@@ -1002,20 +1096,49 @@ export function createOpsObservabilityRouter(): Router {
         tenantScope = req.opsTenantAccess.tenantId;
       }
       try {
+        const effectiveTenant = tenantScope ?? await resolveAdminTenantScope(req);
+        const user = getSessionSsoUser(req);
+        const submittedAssigneeId = req.body?.assigneeId;
+        let assignee = req.body?.assignee;
+        let assigneeId: string | undefined;
+        if (action === 'assign' && submittedAssigneeId !== undefined) {
+          if (!user || !validSsoUserId(submittedAssigneeId) || req.body?.openedAt === undefined) {
+            res.status(400).json({ ok: false, error: 'invalid_incident_assignee' });
+            return;
+          }
+          if (effectiveTenant) {
+            const membership = await findMembership(effectiveTenant, submittedAssigneeId);
+            if (!membership) {
+              res.status(404).json({ ok: false, error: 'incident_assignee_unavailable' });
+              return;
+            }
+            assignee = membership.memberDisplayName || membership.ssoUserId;
+            assigneeId = membership.ssoUserId;
+          } else if (submittedAssigneeId === user.id) {
+            assignee = user.name || user.id;
+            assigneeId = user.id;
+          } else {
+            res.status(400).json({ ok: false, error: 'invalid_incident_assignee' });
+            return;
+          }
+        }
         await updateOpsIncident(
           incidentKey,
           {
             action: action as 'acknowledge' | 'assign' | 'silence' | 'reopen' | 'close' | 'note',
             actor: resolveOpsActor(req),
-            assignee: req.body?.assignee,
+            assignee,
+            assigneeId,
+            openedAt: req.body?.openedAt,
             minutes: Number(req.body?.minutes),
             reason: req.body?.reason,
           },
-          tenantScope,
+          effectiveTenant,
         );
         res.json({ ok: true });
       } catch (error) {
-        res.status(400).json({
+        const missing = error instanceof Error && error.message === 'incident_not_found';
+        res.status(missing && req.body?.openedAt !== undefined ? 409 : 400).json({
           ok: false,
           error: clientErrorCode(error, 'incident_action_failed'),
         });

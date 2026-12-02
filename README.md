@@ -1,4 +1,4 @@
-# d-obs — RDK 可观测平台
+# 地听（d-obs）— RDK 可观测平台
 
 项目许可证、贡献流程和适配层边界见 [docs/open-source.md](./docs/open-source.md)；贡献规范见
 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全问题见 [SECURITY.md](./SECURITY.md)。当前产品评分口径
@@ -152,7 +152,7 @@ flowchart LR
 npm install
 npm run doctor       # 启动前检查 Node、中心库、凭据、TLS 和 Worker 状态目录
 npm start
-# → [d-obs] observability workbench listening on http://1270.0.0.1:47110/ops-observability
+# → [d-obs] observability workbench listening on http://127.0.0.1:47110/ops-observability
 ```
 
 打开 `http://127.0.0.1:47110/ops-observability`，默认进“当前态势”。
@@ -396,6 +396,7 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | `RDK_DB_PANEL_TABLES` |  | **数据库面板表白名单**（逗号/空白分隔，`table` 或 `schema.table`；显式设 `*` = 整库可见）。未配置时使用内置默认名单（`DEFAULT_POSTGRES_DASHBOARD_TABLES`，与 `ops/db-panel-allowlist.txt` 同步），只放行本服务运行时读写的可观测相关表——用于收敛 admin token 对共用中心库的整库只读面（目录、关系图、表详情、整表 CSV 四个面一致生效） |
 | `RDK_TRUST_PROXY` |  | 反代信任范围。默认 `loopback`（只在直连对端是回环时采信 X-Forwarded-For，匹配同机 nginx）；`0`/`off` 关闭；也可填 CIDR 列表。影响登录限流按真实客户端 IP 计数。**注意**：与本仓库 `server/studio-deployment.ts` 里的 `EXPRESS_TRUST_PROXY`（上游部署自检用的声明式开关，不配置 express）不是同一个东西 |
 | `PORT` |  | HTTP 端口，默认 `47110` |
+| `RDK_OBSERVABILITY_HOST` |  | HTTP 监听地址，默认 `127.0.0.1`；容器或需要远程直连时显式设置，例如 `0.0.0.0`，并配置对应认证与网络入口 |
 | `RDK_DATA_DIR` |  | 本地状态/配置目录（默认数据布局） |
 | `RDK_GATEWAY_ADMIN_URL` / `GATEWAY_ADMIN_KEY` |  | 模型池网关 admin API 地址与密钥（默认 `127.0.0.1:3100`） |
 | `RDK_PUBLIC_OBSERVABILITY_API_TOKEN` |  | OTLP 与公共观测写入 token；配置后所有 `/v1/*` 写入必须使用该 Bearer/API key |

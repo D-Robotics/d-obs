@@ -178,6 +178,43 @@ export class DataCenterService {
       const dataset: DataDataset = { ...parsed, id: randomUUID(), version, assets: structuredClone(assets), createdAt: iso() }; account.datasets.push(dataset); await this.save(store); return dataset;
     });
   }
+  /** Server-verified, reviewed Trace projection and the new immutable dataset version commit together. */
+  async archiveTraceRegressionCase(owner: string, input: { project: string; datasetName: string; bytes: Buffer }) {
+    const project = text(120).parse(input.project);
+    const name = text(160).parse(input.datasetName);
+    const hash = digest(input.bytes);
+    this.validateBytes(hash, input.bytes);
+    const idHash = digest(JSON.stringify(['rdk.trace-regression-case.v1', owner, project, hash]));
+    const assetId = idHash.slice(0,8)+'-'+idHash.slice(8,12)+'-5'+idHash.slice(13,16)+'-a'+idHash.slice(17,20)+'-'+idHash.slice(20,32);
+    return this.transaction(owner, async (store, account) => {
+      const latest = account.datasets.reduce<DataDataset | undefined>((best, item) =>
+        item.project === project && item.name === name && (!best || item.version > best.version) ? item : best, undefined);
+      let asset = account.assets.find((item) => item.id === assetId);
+      if (asset) {
+        if (asset.sha256 !== hash || asset.project !== project) fail('trace_case_artifact_conflict', 409);
+        await this.bytes(asset);
+        if (latest?.assetIds.includes(asset.id)) return { asset, dataset: latest, reused: true };
+      }
+      const existing = latest?.assets ?? [];
+      if (existing.length >= MAX_DATASET_ASSETS) fail('trace_case_dataset_full', 409);
+      this.assertQuota(store, 'datasets');
+      for (const entry of existing) if (entry.storage === 'uploaded') await this.bytes(entry);
+      if (!asset) {
+        const metadata = uploadAssetInputSchema.parse({ title: 'Trace 回归案例 · '+hash.slice(0, 12),
+          kind: 'document', source:'cloud', project, filename:'trace-regression-'+hash.slice(0, 12)+'.json',
+          mimeType:'application/json', sha256:hash, tags:['trace-regression-case'] });
+        asset = await this.archive(store, account, metadata, input.bytes, undefined, false, assetId);
+      }
+      const assets = [...existing, asset];
+      const dataset = datasetSchema.parse({
+        id:randomUUID(), project, name, version:(latest?.version ?? 0)+1, assets,
+        assetIds:assets.map((entry)=>entry.id), description:'人工复核的 Trace 回归样本及既有快照资产', createdAt:iso(),
+      });
+      account.datasets.push(dataset);
+      await this.save(store);
+      return { asset, dataset, reused: false };
+    });
+  }
   /** Internal driver bridge: atomically bind verified outputs and a fixed run snapshot. */
   async archiveCollectionRun(owner: string, input: {
     runId: string; pipelineId: string; pipelineVersion: number; moduleId: string; upstreamId: string;

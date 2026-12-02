@@ -220,6 +220,33 @@ test('typed MCP retains trusted owner internally and never exposes or executes a
   assert.equal((await request('POST', '/api/ops/mcp', {})).status, 403); assert.equal(unrelatedCalls, 0);
 });
 
+test('signed Studio proxy downloads the exact archived effect library only for its account', async () => {
+  const bytes = Buffer.from('{"archivedInput":{"gain":1}}\n');
+  const profile = { ...registry.get('alice-camera').profile, operations: ['tuning_export'] as const };
+  registry = new VisionDeviceRegistry([{ profile: { ...profile, operations: [...profile.operations] }, execute: async operation => {
+    assert.equal(operation, 'tuning_export');
+    executed.push(operation);
+    return { contentBase64: bytes.toString('base64'), sha256: hash(bytes), mimeType: 'application/json' };
+  } }]);
+  const exp = await create('alice', profile.id);
+  const receipt = await tool('vision_isp_tuning_export', { experimentId: exp.id });
+  assert.equal(receipt.result.isError, false);
+  const artifact = decoded(receipt).data.artifact;
+  assert.equal(artifact.experimentId, exp.id);
+  assert.equal(artifact.downloadOnly, true);
+  assert.match(artifact.downloadUrl, new RegExp('^' + API + '/experiments/' + exp.id + '/vendor-artifacts/'));
+  const auth = signed('GET', artifact.downloadUrl);
+  const response = await fetch(origin + artifact.downloadUrl, { headers: auth });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-vision-sha256'), hash(bytes));
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  assert.equal((await fetch(origin + artifact.downloadUrl, { headers: auth })).status, 403);
+  assert.equal((await request('GET', artifact.downloadUrl, undefined, 'bob')).status, 404);
+  assert.ok([401, 403].includes((await fetch(origin + artifact.downloadUrl)).status));
+  assert.deepEqual(executed, ['tuning_export']);
+});
+
 test('calibration and binary uploads preserve actor ownership and bind actual bytes and metadata', async () => {
   const exp = await create(); const target = API + '/experiments/' + exp.id + '/samples';
   const bytes = Buffer.alloc(16); for (let i = 0; i < 8; i++) bytes.writeUInt16LE(64 + i, i * 2);

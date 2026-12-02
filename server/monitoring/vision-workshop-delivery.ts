@@ -1,5 +1,6 @@
 /** Project acceptance records, never an implicit hardware or calibrated-quality certificate. */
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import type { VisionExperiment, VisionJsonObject, VisionDeviceRun, VisionCameraFrame } from './vision-workshop-service.js';
 import { visionRecoveryStatus } from './vision-workshop-readiness.js';
 
@@ -41,6 +42,7 @@ interface VisionVendorTarget {
   candidateSha256: string; bindingHash: string; sourceReadbackHash: string; sourceModulesSha256: string;
   templateSha256: string; baselineModulesSha256: string; exportRunId: string; exportCreatedAt: string;
   reloadRunId?: string; reloadCreatedAt?: string; reloadStatus: 'not_recorded' | 'target_reload_recorded' | 'fresh_session_reload_recorded';
+  configuredScopeHash?: string; configurationModules?: string[]; readbackScope?: string;
 }
 export interface VisionDeliveryTarget { id: string; label: string; hash: string; source: 'candidate' | 'ai-run' | 'vendor-library'; tuning: VisionJsonObject; createdAt: string; vendor?: VisionVendorTarget }
 function object(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
@@ -57,7 +59,34 @@ function nativeStream(value: unknown): boolean {
   return stream.status === 'verified' && stream.source === 'x5-hbn-sdk' && typeof stream.frameId === 'string' && /^\d+$/.test(stream.frameId) &&
     typeof stream.sdkTimestampNs === 'string' && /^[1-9]\d*$/.test(stream.sdkTimestampNs);
 }
-function vendorReload(experiment: VisionExperiment, target: VisionVendorTarget, run: VisionDeviceRun): { fresh: boolean; hash: string } | undefined {
+// A linear sensor has no usable HDR/RGBIR/AF configuration on some SDK builds.
+// Recognize the complete compiled configuration with those qualified exclusions
+// and the dependent CPROC alias; an arbitrary operator-selected subset cannot
+// acquire this qualification. The source and reload scopes must be identical.
+function configuredNativeScope(experiment: VisionExperiment, result: Record<string, unknown>) {
+  const ev = object(result.evidence), scope = object(result.configurationScope ?? ev.configurationScope);
+  const excluded = object(result.excludedModules ?? ev.excludedModules);
+  const modules = scope.configurationModules;
+  if (scope.explicitConfigurationScope !== false || !Array.isArray(modules) || modules.some(name => typeof name !== 'string') || new Set(modules).size !== modules.length) return undefined;
+  const dependencies = object(scope.dependentObservations);
+  if (Object.keys(dependencies).some(name => name !== 'color_process' || dependencies[name] !== 'dependent_cproc_observation')) return undefined;
+  const exclusions = Object.keys(excluded).sort();
+  if (exclusions.some(name => !['hdr_exposure', 'autofocus', 'rgbir'].includes(name))) return undefined;
+  const evidence = exclusions.map(name => {
+    const row = object(excluded[name]);
+    if (row.sdkVersion !== experiment.sdkVersion || row.cameraMode !== experiment.cameraMode || typeof row.sensorConfig !== 'string' ||
+      !Number.isSafeInteger(row.observedSdkCode) || Number(row.observedSdkCode) >= 0 || typeof row.evidenceRef !== 'string' || !/#sha256=[a-f0-9]{64}$/.test(row.evidenceRef)) return undefined;
+    return { name, sdkVersion: row.sdkVersion, cameraMode: row.cameraMode, sensorConfig: row.sensorConfig, observedSdkCode: row.observedSdkCode, evidenceRef: row.evidenceRef };
+  });
+  if (evidence.some(row => row === undefined)) return undefined;
+  const compiled = ['exposure', 'awb', 'module_control', 'cproc', 'lsc', 'ccm', 'gamma', 'nr2d', 'nr3d', 'wdr', 'demosaic', 'edge_enhancement', 'dpcc', 'hdr_exposure', 'color_process', 'ae_zone_weight', 'af_zone_weight', 'exposure_table', 'exposure_roi', 'awb_preference', 'awb_calibration', 'lsc_calibration', 'afm', 'histogram', 'autofocus', 'rgbir', 'afmv1'];
+  const ordered = [...modules].sort();
+  const accounted = [...modules, ...exclusions, ...Object.keys(dependencies)].sort();
+  if (new Set(accounted).size !== accounted.length || JSON.stringify(accounted) !== JSON.stringify(compiled.sort())) return undefined;
+  const identity = { modules: ordered, dependencies, evidence };
+  return { modules: ordered as string[], hash: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
+}
+function vendorReload(experiment: VisionExperiment, target: VisionVendorTarget, run: VisionDeviceRun): { fresh: boolean; hash: string; scope: string } | undefined {
   const result = resultOf(run), receipt = object(evidenceOf(run).vendorCandidateValidation);
   const modes = object(receipt.modeQualifications);
   if (!matchedDevice(experiment, run) || run.operation !== 'tuning_load' || run.status !== 'completed' || run.createdAt <= target.exportCreatedAt ||
@@ -67,9 +96,13 @@ function vendorReload(experiment: VisionExperiment, target: VisionVendorTarget, 
     receipt.source !== 'x5-hbn-sdk' || !nativeStream(receipt.streamVerification) ||
     receipt.sessionBoundary !== 'native_sdk_pipeline_open' || !sessionId(receipt.exportSessionId) || !sessionId(receipt.reloadSessionId) ||
     modes.exposure !== 'private_evidence_configured' || modes.awb !== 'private_evidence_configured' || Object.values(modes).some(value => value !== 'private_evidence_configured') ||
-    typeof receipt.validationScope !== 'string' || !receipt.validationScope.startsWith('public_sdk_modules_normalized_selected_mode_configuration')) return undefined;
+    !['public_sdk_modules_normalized_selected_mode_configuration', 'configured_public_modules_partial_normalized_selected_mode_configuration'].includes(String(receipt.validationScope))) return undefined;
+  if (receipt.validationScope === 'configured_public_modules_partial_normalized_selected_mode_configuration') {
+    const scope = configuredNativeScope(experiment, result);
+    if (!scope || !target.configuredScopeHash || scope.hash !== target.configuredScopeHash) return undefined;
+  }
   const fresh = receipt.freshSessionObserved === true && receipt.exportSessionId !== receipt.reloadSessionId;
-  return { fresh, hash: receipt.actualReloadReadbackHash };
+  return { fresh, hash: receipt.actualReloadReadbackHash, scope: String(receipt.validationScope) };
 }
 export function visionDeliveryTargets(experiment: VisionExperiment): VisionDeliveryTarget[] {
   const candidates: VisionDeliveryTarget[] = experiment.candidates.map(candidate => ({ id: candidate.id, label: candidate.title, hash: candidate.hash, source: 'candidate', tuning: candidate.tuning, createdAt: candidate.createdAt }));
@@ -82,15 +115,16 @@ export function visionDeliveryTargets(experiment: VisionExperiment): VisionDeliv
       metadata.coverageScope !== 'all_modified_normalized_sdk_readable_configuration_fields') continue;
     const checksum = metadata.sha256 as string, old = vendors.get(checksum);
     if (old && old.bindingHash === metadata.bindingHash && old.sourceReadbackHash === metadata.sourceReadbackHash && old.sourceModulesSha256 === metadata.sourceModulesSha256) continue;
+    const scope = configuredNativeScope(experiment, resultOf(run));
     vendors.set(checksum, { candidateSha256: checksum, bindingHash: metadata.bindingHash as string, sourceReadbackHash: metadata.sourceReadbackHash as string,
       sourceModulesSha256: metadata.sourceModulesSha256 as string, templateSha256: metadata.templateSha256 as string, baselineModulesSha256: metadata.baselineModulesSha256 as string,
-      exportRunId: run.id, exportCreatedAt: run.createdAt, reloadStatus: 'not_recorded' });
+      exportRunId: run.id, exportCreatedAt: run.createdAt, reloadStatus: 'not_recorded', ...(scope ? { configuredScopeHash: scope.hash, configurationModules: scope.modules } : {}) });
   }
   for (const vendor of vendors.values()) {
     let actualHash = vendor.sourceReadbackHash;
     for (const run of experiment.deviceRuns) {
       const reload = vendorReload(experiment, vendor, run);
-      if (reload) { actualHash = reload.hash; vendor.reloadRunId = run.id; vendor.reloadCreatedAt = run.createdAt; vendor.reloadStatus = reload.fresh ? 'fresh_session_reload_recorded' : 'target_reload_recorded'; }
+      if (reload) { actualHash = reload.hash; vendor.reloadRunId = run.id; vendor.reloadCreatedAt = run.createdAt; vendor.reloadStatus = reload.fresh ? 'fresh_session_reload_recorded' : 'target_reload_recorded'; vendor.readbackScope = reload.scope; }
     }
     candidates.push({ id: 'vendor:' + vendor.candidateSha256, label: 'Vendor effect-library candidate', hash: actualHash, source: 'vendor-library',
       tuning: { kind: 'vendor_effect_library_candidate', sha256: vendor.candidateSha256, bindingHash: vendor.bindingHash }, createdAt: vendor.reloadCreatedAt ?? vendor.exportCreatedAt, vendor });
@@ -187,6 +221,7 @@ export function buildVisionWorkshopDelivery(experiment: VisionExperiment) {
     status: !selected ? 'missing' as const : selected.source === 'vendor-library' ? 'vendor_library_candidate' as const : sessionBound ? 'session_bound_configuration' as const : 'configuration_exportable' as const,
     kind: typeof selected?.tuning.kind === 'string' ? selected.tuning.kind : 'unspecified', hash: selected?.hash ?? null,
     independentDeployment: selected?.vendor?.reloadStatus ?? 'unverified' as const,
+    ...(selected?.vendor?.readbackScope ? { readbackScope: selected.vendor.readbackScope, ...(selected.vendor.configurationModules ? { configurationModules: selected.vendor.configurationModules } : {}) } : {}),
     ...(selected?.vendor ? { candidateSha256: selected.vendor.candidateSha256, bindingHash: selected.vendor.bindingHash, exportRunId: selected.vendor.exportRunId, reloadRunId: selected.vendor.reloadRunId } : {}),
     ...(artifact ? { artifactId: artifact.id } : {}),
     requiredValidation: ['matched_sdk_format', 'fresh_session_reload', 'independent_readback', 'new_frame', 'restore_original'],

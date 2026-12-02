@@ -76,6 +76,16 @@ const LABEL_ALIASES: Record<string, string> = {
   'enduser.id': 'sso_user_id',
   'user.id': 'sso_user_id',
   'sso_user_name': 'sso_user_name',
+  // SSO 认证与注册/发码低基数指标标签（全链路故障分桶）
+  'sso.action': 'sso_action',
+  'sso.channel': 'sso_channel',
+  'sso.outcome': 'sso_outcome',
+  'sso.stage': 'sso_stage',
+  'sso.error_category': 'sso_error_category',
+  'sso.client_type': 'sso_client_type',
+  'sso.upstream': 'sso_upstream',
+  'sso.upstream_op': 'sso_upstream_op',
+  'http.status_code': 'status_code',
 };
 
 export function increment(name: string, value = 1): void {
@@ -97,6 +107,10 @@ function labelValue(value: unknown): string {
 export function normalizeMetricLabels(attributes: Record<string, unknown>): Record<string, string> {
   const labels: Record<string, string> = {};
   for (const [key, rawValue] of Object.entries(attributes)) {
+    if (key === 'rdk.studio.instance' || key === 'studio_instance') {
+      if (rawValue === 'studio-web-primary' || rawValue === 'studio-web-standby') labels.studio_instance = rawValue;
+      continue;
+    }
     const alias = LABEL_ALIASES[key] ?? (Object.values(LABEL_ALIASES).includes(key) ? key : undefined);
     if (!alias) continue;
     const value = labelValue(rawValue);
@@ -249,4 +263,18 @@ export function resetAiEcosystemMetricsForTest(): void {
   counters.clear();
   upstreamMetrics.clear();
   histograms.clear();
+}
+
+/** Counts recorded by this d-obs process, reset at process restart. */
+export function otlpIntakeCounters() {
+  const value = (name: string) => counters.get(name) ?? 0;
+  return {
+    traces: { received: value('rdk_ai_otlp_spans_received_total'), accepted: value('rdk_ai_otlp_spans_accepted_total'),
+      rejected: value('rdk_ai_otlp_spans_rejected_total'), requestErrors: value('rdk_ai_otlp_traces_request_errors_total') },
+    logs: { received: value('rdk_ai_otlp_log_records_received_total'), accepted: value('rdk_ai_otlp_log_records_accepted_total'),
+      rejected: value('rdk_ai_otlp_log_records_rejected_total'), requestErrors: value('rdk_ai_otlp_logs_request_errors_total') },
+    // The legacy metric name says received, but the ingest path passes only the committed count.
+    metrics: { received: null, accepted: value('rdk_ai_otlp_metric_points_received_total'),
+      rejected: null, requestErrors: value('rdk_ai_otlp_metrics_request_errors_total') },
+  };
 }

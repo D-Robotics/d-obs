@@ -28,6 +28,10 @@ export interface OpsEventCorrelation {
   channel?: string | null;
   /** 客户端自报版本（semver）；仅遥测归因用，不参与权限判断。 */
   appVersion?: string | null;
+  /** W3C Trace ID（32 位小写十六进制）；用于跨日志/事件/链路关联。 */
+  traceId?: string | null;
+  /** W3C Span ID（16 位小写十六进制）。 */
+  spanId?: string | null;
   /**
    * Deployment environment is always overwritten with the server-derived
    * value by the sanitizer.  It is retained in correlation (rather than only
@@ -90,6 +94,8 @@ export interface OpsEventInput {
   correlation?: OpsEventCorrelation;
   occurredAt?: string;
   dedupeWithinMs?: number;
+  /** Durable client retries use receipt time, retaining occurrence time for display. */
+  dedupeByReceipt?: boolean;
 }
 
 function centralDbUrl(): string {
@@ -314,6 +320,8 @@ export function sanitizeOpsEventCorrelation(
     clientType: correlation?.clientType,
     channel: correlation?.channel,
     appVersion: correlation?.appVersion,
+    traceId: correlation?.traceId,
+    spanId: correlation?.spanId,
     // Never trust a producer/body supplied environment.  The observability
     // store resolves it from process configuration and NODE_ENV instead.
     environment: resolveStudioTraceStoreEnvironment(),
@@ -338,6 +346,14 @@ export function sanitizeOpsEventCorrelation(
       preserveDirectIdentifier: inputKey === 'userId',
     });
     if (value) out[outputKey] = value;
+  }
+  const traceIdRaw = String(source.traceId ?? '').trim().toLowerCase();
+  if (/^[0-9a-f]{32}$/.test(traceIdRaw) && !/^0+$/.test(traceIdRaw)) {
+    out.trace_id = traceIdRaw;
+  }
+  const spanIdRaw = String(source.spanId ?? '').trim().toLowerCase();
+  if (/^[0-9a-f]{16}$/.test(spanIdRaw) && !/^0+$/.test(spanIdRaw)) {
+    out.span_id = spanIdRaw;
   }
   out.environment = resolveStudioTraceStoreEnvironment();
   return out;
@@ -416,7 +432,7 @@ export async function recordOpsEvent(input: OpsEventInput): Promise<boolean> {
         `select 1
          from public.${table}
          where fingerprint = $1
-           and occurred_at >= now() - make_interval(secs => $2::double precision)
+           and ${input.dedupeByReceipt ? 'created_at' : 'occurred_at'} >= now() - make_interval(secs => $2::double precision)
            and coalesce(correlation->>'user_id', '') = $3
            and tenant_id = $4
          limit 1`,

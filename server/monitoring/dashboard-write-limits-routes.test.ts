@@ -24,6 +24,15 @@ test('HTTP board create and PUT reject panel overflow before any schema, migrati
       assert.equal(response.status, 400); assert.deepEqual(await response.json(), { ok: false, error: 'invalid_board_spec' });
     }
     assert.equal(databaseCalls, 0);
+    for (const method of ['PUT','DELETE']) {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/ops/observability/boards/00000000-0000-4000-8000-000000000000`, { method, headers: { 'x-admin-token': 'board-write-limits-admin', 'x-rdk-ops-action': 'observability', 'content-type': 'application/json' }, body: JSON.stringify(method === 'PUT' ? { name:'Needs a revision' } : {}) });
+      assert.equal(response.status,428);assert.deepEqual(await response.json(),{ok:false,error:'board_revision_required'});
+      for (const expectedRevision of [0,1,'0','-1','1.5','01','9223372036854775808',null]) {
+        const invalid=await fetch(`http://127.0.0.1:${address.port}/api/ops/observability/boards/00000000-0000-4000-8000-000000000000`, { method, headers: { 'x-admin-token': 'board-write-limits-admin', 'x-rdk-ops-action': 'observability', 'content-type': 'application/json' }, body: JSON.stringify({...(method==='PUT'?{name:'Invalid revision'}:{}),expectedRevision}) });
+        assert.equal(invalid.status,400);assert.deepEqual(await invalid.json(),{ok:false,error:'invalid_board_revision'});
+      }
+    }
+    assert.equal(databaseCalls,0);
   } finally {
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
     configureDashboardPoolForTest(null); resetObservabilityAccessAdapter();

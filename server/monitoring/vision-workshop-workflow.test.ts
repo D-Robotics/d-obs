@@ -139,13 +139,19 @@ test('all emitted action arguments match the actual strict MCP tool declarations
   completed.final = { controls: {}, hash, restored: true, reason: 'restored', streamVerification: 'verified', visualVerification: 'unverified' }; delivered.aiDebugRuns.push(completed);
   plans.push(buildVisionCameraWorkflow(delivered, [profile], true));
   delivered.goal = 'calibrate'; plans.push(buildVisionCameraWorkflow(delivered, [profile], true));
+  const full=prepared();for(let i=full.deviceRuns.length;i<132;i++)full.deviceRuns.push(run(i,'probe',{facts:{nativeSdkAvailable:true}}));
+  plans.push(buildVisionCameraWorkflow(full,[profile],true));
   const actions = plans.flatMap(plan => plan.nextActions);
   for (const action of actions) {
     const declaration = catalog.get(action.tool); assert.ok(declaration, action.tool + ' must be an actual MCP tool');
-    const schema = declaration as { properties: Record<string, { type?: string; minLength?: number; maxLength?: number; pattern?: string }>; required?: string[]; additionalProperties: boolean };
+    const schema = declaration as { properties: Record<string, { type?: string; minLength?: number; maxLength?: number; pattern?: string; minimum?: number; maximum?: number }>; required?: string[]; additionalProperties: boolean };
     assert.equal(schema.additionalProperties, false);
     const shape = Object.fromEntries(Object.entries(schema.properties).filter(([key]) => Object.hasOwn(action.arguments, key) || schema.required?.includes(key)).map(([key, property]) => {
-      // Workflow arguments currently use only the catalog's scalar string fields.
+      if (property.type === 'integer') {
+        let field = z.number().int(); if (property.minimum !== undefined) field = field.min(property.minimum);
+        if (property.maximum !== undefined) field = field.max(property.maximum);
+        return [key, schema.required?.includes(key) ? field : field.optional()];
+      }
       assert.equal(property.type, 'string', action.tool + '.' + key);
       let field = z.string(); if (property.minLength !== undefined) field = field.min(property.minLength);
       if (property.maxLength !== undefined) field = field.max(property.maxLength);
@@ -233,4 +239,16 @@ test('owned AI receipts are accepted separately; precomputed untrusted FPS and c
   assert.equal(analyzeVisionCameraStreamEvidence(exp).groups.length, 1);
   assert.throws(() => analyzeVisionCameraStreamEvidence(exp, { samples: [{ frameId: 1 }] } as never), /options_invalid/);
   for (const input of [{ expectedFps: NaN }, { expectedFps: Infinity }, { expectedFps: 0 }, { tolerancePercent: -1 }, { minimumDurationSeconds: 0 }, { runIds: ['unknown'] }]) assert.throws(() => analyzeVisionCameraStreamEvidence(exp, input));
+});
+
+
+test('an exhausted byte budget offers review and recovery before a fresh experiment',()=>{
+ const exp=prepared();for(let i=exp.deviceRuns.length;i<132;i++)exp.deviceRuns.push(run(i,'probe',{facts:{nativeSdkAvailable:true}}));
+ const before=structuredClone(exp);const plan=buildVisionCameraWorkflow(exp,[profile],true,[],{
+  maxRoundsAvailable:0,rounds:[{maxRounds:1,requiredFrames:3,requiredDeviceRecords:4,reason:'vision_ai_debug_archive_capacity'}],evidenceSource:'persisted-store-and-configured-limits',
+ });
+ assert.ok(plan.blockedBy.includes('vision_ai_debug_archive_capacity'));
+ assert.deepEqual(plan.nextActions.map(a=>a.tool),['vision_experiment_get','vision_camera_preview_stop','vision_experiment_create']);
+ assert.equal(plan.nextActions.at(-1)!.arguments.targetId,profile.id);
+ assert.deepEqual(exp,before);
 });

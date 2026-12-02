@@ -77,7 +77,7 @@ test('运行证据链为唯一原生列表，旧 agent 视图状态回落到运�
   h.state.viewChild = 'agent';
   h.hooks.render();
   assert.equal(h.byId('nativeTraceContent').parentElement, h.byId('nativeRunTraceHost'));
-  assert.ok(h.all().some((node)=>node.tagName==='h2'&&node.textContent==='运行列表'));
+  assert.ok(h.all().some(node=>node.id==='nativeTraceResults'));
   assert.match(h.text('nativeTraceContent'), /run-safe-1/);
   assert.equal(h.requests.length, 0);
   const modeSwitch = h.all().find((node) => String(node.className).includes('trace-mode-switch'));
@@ -122,7 +122,7 @@ test('会话查询携带账号上下文，分页按会话合并并按运行去�
   assert.match(h.requests[0].path, /^\/api\/ops\/observability\/sessions\?hours=24&environment=production&limit=40$/);
   assert.match(h.requests[1].path, /&cursor=safe-cursor-1$/);
   assert.equal(h.requests[0].options.headers['X-RDK-Ops-Action'], 'observability-context');
-  assert.match(h.text('nativeSessionTraceContent'), /统计基于已加载样本/);
+  assert.match(h.text('nativeSessionTraceContent'), /个已加载会话/);
   assert.match(h.text('nativeSessionTraceContent'), /3 次已加载运行未关联会话/);
 });
 

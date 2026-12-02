@@ -176,7 +176,7 @@ export function evidenceOnlyRdkAnalysis(evidence: RdkLogEvidence): RdkLogAnalysi
 
 export type RdkModelCaller = (messages: Array<{ role: string; content: string }>) => Promise<{ model: string; text: string }>;
 /** Dedicated inference path: no admin credential or unbounded provider body. */
-export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<string> {
+export async function callRdkLogGatewayCompletion(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<{ model: string; text: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {
@@ -197,11 +197,16 @@ export async function callRdkLogGateway(target: { baseUrl: string; model: string
         chunks.push(next.value);
       }
     } finally { reader.releaseLock(); }
-    const json = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { choices?: Array<{ message?: { content?: unknown }; text?: unknown }> };
+    const json = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: unknown; choices?: Array<{ message?: { content?: unknown }; text?: unknown }> };
     const content = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text;
     if (typeof content !== 'string' || !content.trim()) throw new Error('rdk_log_gateway_empty_response');
-    return content;
+    const model = typeof json.model === 'string' && json.model.trim() && json.model.length <= 120 && !/[\x00-\x1f\x7f]/.test(json.model) ? json.model.trim() : target.model;
+    return { model, text: content };
   } finally { clearTimeout(timer); }
+}
+/** Preserve the existing text-only inference contract for log consumers. */
+export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<string> {
+  return (await callRdkLogGatewayCompletion(target, messages, fetcher)).text;
 }
 const defaultModelCaller: RdkModelCaller = async (messages) => {
   if (!rdkLogModelEnabled()) throw new Error('rdk_log_model_disabled');

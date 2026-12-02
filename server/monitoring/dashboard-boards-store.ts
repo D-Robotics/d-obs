@@ -43,6 +43,7 @@ export type BoardSpec = {
 
 export type BoardRecord = {
   id: string;
+  revision: string;
   name: string;
   spec: BoardSpec;
   position: number;
@@ -56,6 +57,10 @@ export const BOARD_WINDOW_MINUTES_MIN = 5;
 export const BOARD_WINDOW_MINUTES_MAX = 60 * 24 * 14;
 const BOARD_PANELS_MAX = 48;
 const BOARDS_PER_OWNER_MAX = 20;
+/** Decimal string: PostgreSQL bigint versions must not pass through JS numbers. */
+export function normalizeBoardRevision(value: unknown): string | null {
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n ? value : null;
+}
 // OTLP 指标名天生带点号，正则必须放行。
 const METRIC_PATTERN = /^[a-zA-Z_:][a-zA-Z0-9_.:]{0,127}$/;
 
@@ -263,6 +268,7 @@ create table if not exists public.studio_obs_dashboards (
   updated_at timestamptz not null default now()
 );
 alter table public.studio_obs_dashboards add column if not exists visibility text not null default 'private';
+alter table public.studio_obs_dashboards add column if not exists revision bigint not null default 1;
 create index if not exists studio_obs_dashboards_owner_idx
   on public.studio_obs_dashboards (owner, position);
 `;
@@ -309,6 +315,7 @@ function rowToBoard(row: Record<string, unknown>, actor: string): BoardRecord {
   const spec = normalizeBoardSpec(row.spec);
   return {
     id: String(row.id ?? ''),
+    revision: String(row.revision ?? ''),
     name: String(row.name ?? ''),
     spec: spec ?? { ...DEFAULT_BOARD_SPEC, panels: [] },
     position: Number(row.position ?? 0),
@@ -336,7 +343,7 @@ export async function migrateDashboardOwner(legacyOwners: string[], stableOwner:
   if (!aliases.length) return;
   const p = await pool();
   await ensureSchema(p);
-  await p.query('update public.studio_obs_dashboards set owner = $1 where owner = any($2::text[])', [stableOwner, aliases]);
+  await p.query('update public.studio_obs_dashboards set owner = $1, revision = revision + 1, updated_at = now() where owner = any($2::text[])', [stableOwner, aliases]);
   try {
     await p.query('update public.studio_obs_library_panels set owner = $1 where owner = any($2::text[])', [stableOwner, aliases]);
   } catch (error) {
@@ -377,8 +384,9 @@ export async function createBoard(input: {
 export async function updateBoard(
   owner: string,
   boardId: string,
-  patch: { name?: string; spec?: BoardSpec; visibility?: 'private' | 'team' },
+  patch: { expectedRevision: string; name?: string; spec?: BoardSpec; visibility?: 'private' | 'team' },
 ): Promise<BoardRecord | null> {
+  if (!normalizeBoardRevision(patch.expectedRevision)) throw new Error('invalid_board_revision');
   const p = await pool();
   await ensureSchema(p);
   const sets: string[] = [];
@@ -401,23 +409,54 @@ export async function updateBoard(
       `select * from public.studio_obs_dashboards where owner = $1 and id = $2`,
       [owner, boardId],
     );
-    return existing.rows[0] ? rowToBoard(existing.rows[0], owner) : null;
+    if (!existing.rows[0]) return null;
+    if (String(existing.rows[0].revision) !== patch.expectedRevision) throw new Error('board_revision_conflict');
+    return rowToBoard(existing.rows[0], owner);
   }
-  params.push(owner, boardId);
+  params.push(patch.expectedRevision, owner, boardId);
   const result = await p.query(
-    `update public.studio_obs_dashboards set ${sets.join(', ')}, updated_at = now()
-     where owner = $${params.length - 1} and id = $${params.length} returning *`,
+    `update public.studio_obs_dashboards set ${sets.join(', ')}, revision = revision + 1, updated_at = now()
+     where owner = $${params.length - 1} and id = $${params.length} and revision = $${params.length - 2}::bigint returning *`,
     params,
   );
-  return result.rows[0] ? rowToBoard(result.rows[0], owner) : null;
+  if (result.rows[0]) return rowToBoard(result.rows[0], owner);
+  await rejectStaleBoard(p, owner, boardId);
+  return null;
 }
 
-export async function deleteBoard(owner: string, boardId: string): Promise<boolean> {
+async function rejectStaleBoard(p: Pool, owner: string, boardId: string): Promise<void> {
+  const existing = await p.query('select * from public.studio_obs_dashboards where owner = $1 and id = $2', [owner, boardId]);
+  if (existing.rows[0]) throw new Error('board_revision_conflict');
+}
+
+export async function deleteBoard(owner: string, boardId: string, expectedRevision: string): Promise<boolean> {
+  if (!normalizeBoardRevision(expectedRevision)) throw new Error('invalid_board_revision');
   const p = await pool();
   await ensureSchema(p);
   const result = await p.query(
-    `delete from public.studio_obs_dashboards where owner = $1 and id = $2`,
-    [owner, boardId],
+    `delete from public.studio_obs_dashboards where owner = $1 and id = $2 and revision = $3::bigint`,
+    [owner, boardId, expectedRevision],
   );
-  return (result.rowCount ?? 0) > 0;
+  if ((result.rowCount ?? 0) > 0) return true;
+  await rejectStaleBoard(p, owner, boardId);
+  return false;
+}
+
+/** Transform the current row under PostgreSQL's UPDATE lock; never rewrite a stale full spec. */
+export async function syncLibraryPanel(owner: string, libraryId: string): Promise<number> {
+  const p = await pool();
+  await ensureSchema(p);
+  // Lock and read the latest library row in this statement. A delayed propagation
+  // must not apply its old request payload after another library update commits.
+  const result = await p.query(`with current_library as materialized (
+    select panel from public.studio_obs_library_panels where owner = $1 and id = $2::uuid for update
+  ) update public.studio_obs_dashboards as b set
+    spec = jsonb_set(b.spec, '{panels}', (
+      select jsonb_agg(case when elem->>'libraryId' = $2::text then lib.panel || jsonb_build_object('libraryId', $2::text) else elem end order by ord)
+      from jsonb_array_elements(b.spec->'panels') with ordinality as e(elem, ord)
+    )), revision = b.revision + 1, updated_at = now()
+    from current_library as lib
+    where b.owner = $1 and exists (select 1 from jsonb_array_elements(b.spec->'panels') as p where p->>'libraryId' = $2::text)`,
+    [owner, libraryId]);
+  return result.rowCount ?? 0;
 }

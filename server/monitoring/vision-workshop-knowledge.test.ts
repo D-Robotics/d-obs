@@ -24,8 +24,24 @@ test('camera knowledge is searchable across board aliases, Chinese ISP concepts 
     assert.equal(searchVisionCameraKnowledge({ q })[0]?.id, key, q);
   }
   assert.equal(searchVisionCameraKnowledge({ q: 'unknown-camera-model' }).length, 0);
-  assert.equal(searchVisionCameraKnowledge({ board: 'RDK S100' }).length, 0);
+  assert.equal(searchVisionCameraKnowledge({ board: 'RDK S100' })[0]?.id, 's100-imx219-mipi');
+  assert.equal(searchVisionCameraKnowledge({ q: 'MAX96712', board: 'rdks100' })[0]?.id, 's100-imx219-mipi');
+  assert.equal(searchVisionCameraKnowledge({ q: 'imx219', sensorModel: 'imx219' })[0]?.id, 's100-imx219-mipi');
+  assert.equal(searchVisionCameraKnowledge({ board: 'RDK S9' }).length, 0);
   assert.equal(getVisionCameraKnowledge('not-a-reviewed-camera'), undefined);
+});
+
+test('S100 knowledge stays documentation-only and sources every board fact', () => {
+  const entry = getVisionCameraKnowledge('s100-imx219-mipi')!;
+  assert.deepEqual([entry.verification.documentation, entry.verification.hardware], ['verified', 'unverified']);
+  assert.equal(entry.verification.scope, 'documentation_only');
+  assert.deepEqual(entry.historicalObservations, []);
+  assert.ok(entry.sources.length >= 3);
+  const sourceIds = new Set(entry.sources.map(source => source.id));
+  for (const source of entry.sources) { const url = new URL(source.url); assert.equal(url.protocol, 'https:'); assert.ok('sha256' in source && typeof source.sha256 === 'string' && source.sha256.length === 64); assert.equal(url.hostname, 'developer.d-robotics.cc'); }
+  for (const fact of entry.facts) { assert.ok(fact.sourceIds.length); for (const id of fact.sourceIds) assert.ok(sourceIds.has(id), id); }
+  assert.equal(entry.admission.status, 'not_admitted');
+  assert.doesNotMatch(JSON.stringify(entry), /pfvt|\/Users\/|192\.168\.|Bearer\s|sshpass|token["']?\s*:/i);
 });
 
 test('reviewed knowledge preserves public provenance and cannot mutate its stored record', () => {
@@ -42,7 +58,7 @@ test('reviewed knowledge preserves public provenance and cannot mutate its store
 
 test('X5 v2 knowledge records implemented SDK scope without granting hardware or calibration readiness', () => {
   const entry = VISION_X5_IMX415_KNOWLEDGE;
-  assert.equal(entry.version, '2.0.2');
+  assert.equal(entry.version, '2.0.3');
   assert.equal(entry.implementation.nativeAbi, 2);
   assert.equal(entry.implementation.tuningFormat, 'x5-hbn-isp-v2');
   assert.deepEqual([entry.implementation.modules.total, entry.implementation.modules.writableSnapshots, entry.implementation.modules.readonlyObservations], [34, 27, 7]);
@@ -58,6 +74,11 @@ test('X5 v2 knowledge records implemented SDK scope without granting hardware or
   assert.equal(entry.implementation.replay.sensorExposureTimestampClaimed, false);
   assert.equal(entry.verification.hardware, 'unverified');
   assert.equal(entry.admission.status, 'not_admitted');
+  assert.equal(entry.scopedHardwareObservations.automaticallySelectForUnknownModules, false);
+  assert.equal(entry.scopedHardwareObservations.fullObjectiveComplete, false);
+  assert.equal(entry.scopedHardwareObservations.receiverCompatibility.physicalInckMeasured, false);
+  assert.equal(entry.scopedHardwareObservations.receiverCompatibility.systemDriverReplaced, false);
+  assert.equal(entry.scopedHardwareObservations.receiverCompatibility.qualityAccepted, false);
   const prerequisites = entry.implementation.controlPrerequisite;
   assert.match(prerequisites, /modeReadbackEvidence/);
   assert.match(prerequisites, /私有 WB 限值/);
@@ -197,10 +218,39 @@ test('platform assistant operations and typed MCP knowledge tools use the same r
   const index = JSON.parse(searched.result.content[0].text).data; assert.equal(index.entries[0].id, key);
   const fetched = await mcp('vision_camera_knowledge_get', { knowledgeId: key }); assert.equal(fetched.result.isError, false);
   const detail = JSON.parse(fetched.result.content[0].text).data; assert.equal(detail.knowledge.id, key); assert.equal(detail.readiness.status, 'adapter_unavailable');
+  assert.equal(detail.projection, 'knowledge-section-index'); assert.ok(fetched.result.content[0].text.length < 9000);
+  assert.equal(detail.persistedRecordUrl, API + '/knowledge/' + key); assert.ok(detail.knowledge.sections.includes('facts'));
+  assert.equal(detail.knowledge.facts, undefined);
+  assert.equal(detail.knowledge.admission, undefined); assert.equal(detail.knowledge.referenceAdmission.record.status, 'not_admitted');
+  assert.equal(detail.knowledge.referenceAdmission.scope, 'knowledge_reference_only_not_device_eligibility');
+  const section = await mcp('vision_camera_knowledge_get', { knowledgeId: key, section: 'facts' });
+  assert.deepEqual(JSON.parse(section.result.content[0].text).data.knowledge.facts, VISION_X5_IMX415_KNOWLEDGE.facts);
   assert.equal(detail.knowledge.teamExperience.provenance.kind, 'user_reported');
   const experienceSearch = await mcp('vision_camera_knowledge_search', { q: 'SC835HAI' });
   assert.equal(JSON.parse(experienceSearch.result.content[0].text).data.entries[0].teamExperience.provenance.independentlyVerified, false);
   const generic = await mcp('vision_workshop_execute', { operationId: 'GET ' + API + '/knowledge', query: { sensorModel: 'IMX415' } }); assert.equal(generic.result.isError, false);
   const invalid = await mcp('vision_camera_knowledge_get', { knowledgeId: key, command: 'untrusted' }); assert.equal(invalid.result.isError, true);
+  assert.equal(deviceCalls, 0); assert.equal(serviceCalls, 0);
+});
+
+test('flat controls unavailability never erases a separate configured native ISP channel or admits hardware', () => {
+  const entry = getVisionCameraKnowledge(key)!;
+  const native: VisionDeviceProfile = { ...fixtureProfile, operations: ['probe', 'tuning_get', 'apply_tuning', 'restore_tuning'] };
+  const result = visionKnowledgeReadiness(entry, [native]);
+  assert.equal(result.atomics.find(row => row.id === 'controls')?.status, 'unavailable');
+  assert.equal(result.executionEligibility.flatControlsWrite, 'unavailable');
+  assert.equal(result.executionEligibility.nativeIspWrite, 'configured_unverified');
+  assert.equal(result.executionEligibility.authoritativeTool, 'vision_camera_readiness'); assert.equal(result.hardwareVerification, 'unverified');
+  const split: VisionDeviceProfile[] = [{ ...native, id: 'read-only', operations: ['tuning_get', 'restore_tuning'] }, { ...native, id: 'write-only', operations: ['apply_tuning'] }];
+  assert.equal(visionKnowledgeReadiness(entry, split).executionEligibility.nativeIspWrite, 'unavailable');
+});
+
+test('native knowledge section reads preserve exact source facts and reject unreviewed section names', async () => {
+  const response = await httpGet('/knowledge/' + key + '?section=facts'); assert.equal(response.status, 200);
+  const detail = await response.json() as DetailPayload;
+  assert.deepEqual(detail.knowledge.facts, VISION_X5_IMX415_KNOWLEDGE.facts);
+  assert.equal(detail.knowledge.diagnosticCases, undefined);
+  assert.equal((await httpGet('/knowledge/' + key + '?section=__proto__')).status, 400);
+  assert.equal((await httpGet('/knowledge/' + key + '?section=facts&section=sources')).status, 400);
   assert.equal(deviceCalls, 0); assert.equal(serviceCalls, 0);
 });

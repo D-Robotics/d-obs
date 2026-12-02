@@ -112,6 +112,83 @@ test('vision operations isolate authenticated accounts including direct asset re
   } finally { await env.cleanup(); }
 });
 
+test('persisted deterministic hardware probes migrate to diagnostic provenance and cannot be selected', async () => {
+  const env = await fixture();
+  try {
+    const experiment = await env.service.createExperiment('account-a', input);
+    const baseline = await env.service.setBaseline('account-a', experiment.id, baselineInput);
+    const sample = await env.service.addRawSample('account-a', experiment.id, { metadata }, raw);
+    const candidate = await env.service.createCandidate('account-a', experiment.id, { baselineHash: baseline.hash, sampleIds: [sample.id], source: 'model', model: 'deterministic-hw-probe', patches: [{ path: '/denoise/strength', value: 3, reason: 'diagnostic fixture' }] });
+    const manifestPath = join(env.dataDir, 'manifest.json');
+    const stored = JSON.parse(await readFile(manifestPath, 'utf8'));
+    const experimentRecord = stored.experiments.find((entry: any) => entry.experiment.id === experiment.id).experiment;
+    experimentRecord.selectedCandidateId = candidate.id; experimentRecord.deliveryTargetId = candidate.id;
+    await writeFile(manifestPath, JSON.stringify(stored));
+
+    const restarted = new VisionWorkshopService({ dataDir: env.dataDir });
+    const migrated = await restarted.getExperiment('account-a', experiment.id);
+    assert.equal(migrated.candidates[0]?.source, 'diagnostic');
+    assert.equal(migrated.candidates[0]?.diagnosticSource, 'deterministic-hw-probe');
+    assert.equal(migrated.candidates[0]?.model, undefined);
+    assert.equal(migrated.selectedCandidateId, null);
+    assert.equal(migrated.deliveryTargetId, undefined);
+    const saved = JSON.parse(await readFile(manifestPath, 'utf8'));
+    assert.equal(saved.experiments[0].experiment.candidates[0].source, 'diagnostic');
+    await assert.rejects(restarted.selectCandidate('account-a', experiment.id, candidate.id), errorCode('diagnostic_candidate_not_selectable'));
+  } finally { await env.cleanup(); }
+});
+
+test('migration I/O failures preserve valid stored bytes and never diagnose data corruption', async () => {
+  for (const code of ['ENOSPC', 'EDQUOT', 'EIO']) {
+    const env = await fixture();
+    try {
+      const experiment = await env.service.createExperiment('account-a', input);
+      const baseline = await env.service.setBaseline('account-a', experiment.id, baselineInput);
+      const sample = await env.service.addRawSample('account-a', experiment.id, { metadata }, raw);
+      await env.service.createCandidate('account-a', experiment.id, { baselineHash: baseline.hash, sampleIds: [sample.id], source: 'model', model: 'deterministic-hw-probe', patches: [{ path: '/denoise/strength', value: 3, reason: 'migration fixture' }] });
+      const manifestPath = join(env.dataDir, 'manifest.json');
+      const before = await readFile(manifestPath);
+      const restarted = new VisionWorkshopService({ dataDir: env.dataDir });
+      const internals = restarted as unknown as { atomicFile(path: string, data: Buffer): Promise<void> };
+      const atomic = internals.atomicFile.bind(restarted);
+      internals.atomicFile = async (path, data) => {
+        if (path === manifestPath) throw Object.assign(new Error('injected storage failure'), { code });
+        return atomic(path, data);
+      };
+      await assert.rejects(restarted.getExperiment('account-a', experiment.id), error => {
+        if (code === 'EIO') return (error as NodeJS.ErrnoException).code === 'EIO' && !(error instanceof VisionWorkshopError);
+        return error instanceof VisionWorkshopError && error.code === 'vision_storage_full' && error.status === 503;
+      });
+      assert.deepEqual(await readFile(manifestPath), before, 'failed migration must keep the exact original manifest');
+      assert.equal((await restarted.getRecoveryExperiment('account-a', experiment.id)).candidates[0]?.source, 'diagnostic');
+      assert.deepEqual(await readFile(manifestPath), before, 'recovery lookup must not try to persist a migration');
+      await assert.rejects(restarted.getRecoveryExperiment('account-b', experiment.id), errorCode('not_found'));
+
+      assert.ok(!(await readdir(env.dataDir)).some(name => name.startsWith('store.lock')));
+      internals.atomicFile = atomic;
+      assert.equal((await restarted.getExperiment('account-a', experiment.id)).candidates[0]?.source, 'diagnostic');
+      assert.deepEqual(await restarted.listExperiments('account-b'), [], 'a retry must retain account isolation');
+    } finally { await env.cleanup(); }
+  }
+});
+
+test('disk exhaustion before acquiring a store lock is explicit and does not strand the queue', async () => {
+  const env = await fixture();
+  try {
+    const internals = env.service as unknown as { atomicFile(path: string, data: Buffer): Promise<void> };
+    const atomic = internals.atomicFile.bind(env.service);
+    internals.atomicFile = async (path, data) => {
+      if (path.includes('store.lock.owner.')) throw Object.assign(new Error('injected full disk'), { code: 'ENOSPC' });
+      return atomic(path, data);
+    };
+    await assert.rejects(env.service.createExperiment('account-a', input), errorCode('vision_storage_full'));
+    assert.ok(!(await readdir(env.dataDir)).some(name => name.startsWith('store.lock')));
+    internals.atomicFile = atomic;
+    const created = await env.service.createExperiment('account-a', input);
+    assert.deepEqual((await env.service.listExperiments('account-a')).map(item => item.id), [created.id]);
+  } finally { await env.cleanup(); }
+});
+
 test('vision candidates reject an entire invalid patch batch and foreign evidence without mutating the baseline', async () => {
   const env = await fixture();
   try {
@@ -200,9 +277,34 @@ test('storage limits are deployable per host, default unchanged and never exceed
   assert.equal(loopback.maxExperimentBytes, 512 * 1024 * 1024);
   assert.equal(loopback.maxExperiments, 20);
   assert.equal(loopback.maxTotalBytes, 10 * 1024 * 1024 * 1024);
+  const classLimits = limits(visionWorkshopLimitsFromEnv({
+    RDK_VISION_MAX_EXPERIMENT_BYTES: '536870912', RDK_VISION_MAX_EXPERIMENTS: '50',
+    RDK_VISION_MAX_TOTAL_BYTES: '10737418240', RDK_VISION_MAX_EXPERIMENTS_PER_ACCOUNT: '8',
+  }));
+  assert.equal(classLimits.maxExperiments, 50);
+  assert.equal(classLimits.maxExperimentsPerAccount, 8);
+  assert.equal(classLimits.maxTotalBytes, loopback.maxTotalBytes);
+  assert.throws(() => visionWorkshopLimitsFromEnv({ RDK_VISION_MAX_TOTAL_BYTES: '13421772801' }), /RDK_VISION_MAX_TOTAL_BYTES/);
+  assert.throws(() => visionWorkshopLimitsFromEnv({ RDK_VISION_MAX_EXPERIMENTS_PER_ACCOUNT: '101' }), /RDK_VISION_MAX_EXPERIMENTS_PER_ACCOUNT/);
   // A raised per-experiment limit alone must not raise the host disk budget.
   assert.equal(limits({ maxExperimentBytes: 512 * 1024 * 1024 }).maxTotalBytes, 128 * 1024 * 1024 * 100);
   assert.throws(() => new VisionWorkshopService({ maxExperimentBytes: 1024 * 1024 * 1024 + 1 }), /between 1 and 1073741824/);
+});
+
+test('more experiment slots do not weaken the shared byte budget or erase old archives', async () => {
+  const env = await fixture({ maxExperiments: 20 });
+  try {
+    const first = await env.service.createExperiment('existing', input);
+    const metadataBytes = Buffer.byteLength(JSON.stringify(first));
+    const limited = new VisionWorkshopService({ dataDir: env.dataDir, maxExperiments: 50, maxTotalBytes: metadataBytes });
+    const estimate = await limited.experimentCreationCapacity('other');
+    assert.equal(estimate.status, 'blocked');
+    assert.equal(estimate.reason, 'global_storage_limit');
+    assert.equal(estimate.globalRemaining, 49);
+    await assert.rejects(limited.createExperiment('other', input), errorCode('quota_exceeded'));
+    assert.deepEqual(await limited.getExperiment('existing', first.id), first);
+    assert.deepEqual(await limited.listExperiments('other'), []);
+  } finally { await env.cleanup(); }
 });
 
 test('camera frame deletion reclaims quota while cited evidence frames are preserved', async () => {
@@ -467,5 +569,46 @@ test('camera frames remain processed evidence across recovery and support evalua
     assert.deepEqual((await restarted.readCameraFrame('camera-a', experiment.id, frame.id)).data, png());
     assert.equal((await restarted.getExperiment('camera-a', experiment.id)).cameraFrames.length, 2);
     assert.equal((await restarted.exportHandbook('camera-a', experiment.id)).cameraFrames.length, 2);
+  } finally { await env.cleanup(); }
+});
+
+
+test('AI capacity projection agrees with admission for every round, preserves the store and hides other accounts',async()=>{
+ const env=await fixture();try {
+  const exp=await env.service.createExperiment('account-a',input);const path=join(env.dataDir,'manifest.json');const before=await readFile(path);
+  const operations=['probe','controls_get','controls_set','capture_frame','restore_tuning'] as const;
+  const capacity=await env.service.aiDebugArchiveCapacity('account-a',exp.id,operations);
+  assert.equal(capacity.maxRoundsAvailable,5,'default bytes cannot reserve eight maximal images and complete native run metadata');
+  assert.equal(capacity.rounds.at(-1)?.reason,'vision_ai_debug_archive_capacity');
+  for(const round of capacity.rounds) {
+   if(round.reason)await assert.rejects(env.service.assertAiDebugArchiveCapacity('account-a',exp.id,round.requiredFrames,operations),errorCode(round.reason));
+   else await env.service.assertAiDebugArchiveCapacity('account-a',exp.id,round.requiredFrames,operations);
+  }
+  assert.deepEqual(await readFile(path),before);
+  await assert.rejects(env.service.aiDebugArchiveCapacity('account-b',exp.id,operations),errorCode('not_found'));
+ }finally{await env.cleanup();}
+});
+
+test('experiment index paginates only the authenticated owner and does not clone full histories into list entries', async () => {
+  const env = await fixture(); try {
+    const first = await env.service.createExperiment('account-a', { title: '一号', goal: '只读目录' });
+    await env.service.setBaseline('account-a', first.id, baselineInput);
+    await env.service.addRawSample('account-a', first.id, { metadata }, raw);
+    await env.service.createExperiment('account-a', { title: '二号', goal: '只读目录' });
+    await env.service.createExperiment('account-b', { title: '其他账号', goal: '不能泄露' });
+    const full = await env.service.listExperiments('account-a');
+    const page = await env.service.listExperimentIndex('account-a', 1, 0);
+    assert.equal(page.total, 2); assert.equal(page.nextOffset, 1); assert.equal(page.experiments[0].id, full[0].id);
+    const second = await env.service.listExperimentIndex('account-a', 1, 1);
+    assert.equal(second.experiments[0].id, full[1].id); assert.equal(second.nextOffset, null);
+    const own = (await env.service.listExperimentIndex('account-a', 100, 0)).experiments.find(item => item.id === first.id)!;
+    assert.deepEqual(own.counts, { samples: 1, cameraFrames: 0, candidates: 0 });
+    assert.equal(Object.hasOwn(own, 'baseline'), false); assert.equal(Object.hasOwn(own, 'deviceRuns'), false);
+    own.counts.samples = 500;
+    assert.equal((await env.service.listExperimentIndex('account-a', 100, 0)).experiments.find(item => item.id === first.id)!.counts.samples, 1);
+    assert.deepEqual(await env.service.listExperiments('account-a'), full);
+    assert.equal((await env.service.listExperimentIndex('account-b', 100, 0)).total, 1);
+    assert.equal((await env.service.listExperimentIndex('missing-account', 100, 0)).total, 0);
+    for (const [limit, offset] of [[0, 0], [101, 0], [1, -1], [1, 101], [1.5, 0]]) await assert.rejects(env.service.listExperimentIndex('account-a', limit, offset), errorCode('invalid_input'));
   } finally { await env.cleanup(); }
 });

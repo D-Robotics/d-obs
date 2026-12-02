@@ -185,17 +185,39 @@ test('assistant proposals and confirmations preserve real board, tenant and stra
     });
 
     await t.test('update waits for confirmation and original handlers enforce owner isolation', async () => {
-      const item = await proposal('把看板改名为更新验收', `PUT ${BOARDS}/:boardId`, { params: { boardId }, body: { name: '更新验收' } });
+      const before = (await list()).find((row: Json) => row.id === boardId); assert.ok(before);
+      const item = await proposal('把看板改名为更新验收', `PUT ${BOARDS}/:boardId`, { params: { boardId }, body: { name: '更新验收', expectedRevision: before.revision } });
       assert.equal((await list())[0].name, '流程验收');
       const updated = await confirm(item); assert.equal(updated.operations[0].ok, true);
       assert.equal((await list())[0].name, '更新验收');
+      const latest = (await list()).find((row: Json) => row.id === boardId); assert.ok(latest);
       const foreign = await proposal('修改这个看板名称', `PUT ${BOARDS}/:boardId`,
-        { params: { boardId }, body: { name: '跨用户写入' } }, actorB);
+        { params: { boardId }, body: { name: '跨用户写入', expectedRevision: latest.revision } }, actorB);
       const denied = await confirm(foreign, actorB);
       assert.equal(denied.operations[0].status, 404); assert.equal(denied.operations[0].ok, false);
       assert.equal(denied.operations[0].data.error, 'board_not_found');
       assert.equal((await list())[0].name, '更新验收');
       assert.equal((await post(API + '/confirm', { token: foreign.token }, { 'fixture-actor': actorB })).status, 409);
+    });
+
+    await t.test('a confirmed proposal retains its original revision and cannot overwrite a newer edit', async () => {
+      const before = (await list()).find((row: Json) => row.id === boardId); assert.ok(before);
+      const item = await proposal('把看板改名为过期提案', `PUT ${BOARDS}/:boardId`,
+        { params: { boardId }, body: { name: '过期提案', expectedRevision: before.revision } });
+      const edit = await fetch(service.origin + `${BOARDS}/${boardId}`, {
+        method: 'PUT', headers, body: JSON.stringify({ name: '独立编辑', expectedRevision: before.revision }),
+      });
+      assert.equal(edit.status, 200);
+      const conflicted = await confirm(item);
+      assert.equal(conflicted.operations[0].status, 409);
+      assert.equal(conflicted.operations[0].ok, false);
+      const current = (await list()).find((row: Json) => row.id === boardId); assert.ok(current);
+      assert.equal(current.name, '独立编辑'); assert.notEqual(current.revision, before.revision);
+      assert.equal((await post(API + '/confirm', { token: item.token })).status, 409);
+      const restored = await fetch(service.origin + `${BOARDS}/${boardId}`, {
+        method: 'PUT', headers, body: JSON.stringify({ name: '更新验收', expectedRevision: current.revision }),
+      });
+      assert.equal(restored.status, 200);
     });
 
     await t.test('import and guarded Grafana export retain real data and authenticated download access', async () => {
@@ -240,7 +262,8 @@ test('assistant proposals and confirmations preserve real board, tenant and stra
     });
 
     await t.test('deletion requires its own confirmation and subsequent live reads see persisted changes', async () => {
-      const item = await proposal('删除更新验收看板', `DELETE ${BOARDS}/:boardId`, { params: { boardId } });
+      const before = (await list()).find((row: Json) => row.id === boardId); assert.ok(before);
+      const item = await proposal('删除更新验收看板', `DELETE ${BOARDS}/:boardId`, { params: { boardId }, body: { expectedRevision: before.revision } });
       assert.equal((await list()).length, 2);
       const deleted = await confirm(item); assert.equal(deleted.operations[0].ok, true);
       assert.equal((await post(API + '/confirm', { token: item.token })).status, 409);

@@ -11,11 +11,11 @@ test('stable dashboard owners survive display-name changes and collisions, with 
     bob: { id: 'bob', name: 'Repeated name' },
   };
   const rows: Array<Record<string, unknown>> = [
-    { id: 'legacy-id', owner: 'alice', name: 'Id legacy', visibility: 'private', spec: {} },
-    { id: 'legacy-email', owner: 'alice@example.test', name: 'Email legacy', visibility: 'private', spec: {} },
-    { id: 'ambiguous-name', owner: 'Repeated name', name: 'Name legacy', visibility: 'private', spec: {} },
-    { id: 'shared', owner: 'sso:alice', name: 'Shared', visibility: 'team', spec: {} },
-    { id: 'token-owned', owner: 'admin-token', name: 'Token', visibility: 'private', spec: {} },
+    { id: 'legacy-id', owner: 'alice', name: 'Id legacy', visibility: 'private', spec: {}, revision: '1' },
+    { id: 'legacy-email', owner: 'alice@example.test', name: 'Email legacy', visibility: 'private', spec: {}, revision: '1' },
+    { id: 'ambiguous-name', owner: 'Repeated name', name: 'Name legacy', visibility: 'private', spec: {}, revision: '1' },
+    { id: 'shared', owner: 'sso:alice', name: 'Shared', visibility: 'team', spec: {}, revision: '1' },
+    { id: 'token-owned', owner: 'admin-token', name: 'Token', visibility: 'private', spec: {}, revision: '1' },
   ];
   const libraries: Array<Record<string, unknown>> = [{ owner: 'alice@example.test' }, { owner: 'Repeated name' }];
   const migrations: unknown[][] = [];
@@ -26,11 +26,11 @@ test('stable dashboard owners survive display-name changes and collisions, with 
       for (const row of sql.includes('studio_obs_library_panels') ? libraries : rows) if (aliases.includes(String(row.owner))) row.owner = params[0];
       return { rows: [] };
     }
-    if (sql.startsWith('select *')) return { rows: rows.filter((row) => row.owner === params[0] || sql.includes("visibility = 'team'") && row.visibility === 'team') };
+    if (sql.startsWith('select *')) return { rows: rows.filter((row) => (row.owner === params[0] && (params[1] === undefined || row.id === params[1])) || sql.includes("visibility = 'team'") && row.visibility === 'team') };
     if (sql.startsWith('update public.studio_obs_dashboards set')) {
       assert.match(sql, /where owner = \$\d+ and id = \$\d+/);
       const row = rows.find((row) => row.owner === params.at(-2) && row.id === params.at(-1));
-      if (row) row.name = params[0];
+      if (row && row.revision === params.at(-3)) { row.name = params[0]; row.revision = String(BigInt(String(row.revision)) + 1n); } else return { rows: [] };
       return { rows: row ? [row] : [] };
     }
     if (sql.startsWith('delete from public.studio_obs_dashboards')) {
@@ -49,10 +49,10 @@ test('stable dashboard owners survive display-name changes and collisions, with 
     assert.ok(migrations.every((params) => !(params[1] as string[]).includes('Repeated name')));
     const bob = await resolveDashboardOwner(request('bob')); assert.equal(bob, 'sso:bob');
     const visible = await listBoards(bob); assert.equal(visible.length, 1); assert.equal(visible[0].id, 'shared'); assert.equal(visible[0].editable, false);
-    assert.equal(await updateBoard(bob, 'shared', { name: 'Takeover' }), null); assert.equal(await deleteBoard(bob, 'shared'), false);
+    assert.equal(await updateBoard(bob, 'shared', { expectedRevision: '1', name: 'Takeover' }), null); assert.equal(await deleteBoard(bob, 'shared', '1'), false);
     users.alice.name = 'Changed name';
     const renamed = await resolveDashboardOwner(request('alice')); assert.equal(renamed, alice);
-    assert.equal((await updateBoard(renamed, 'shared', { name: 'Still mine' }))?.editable, true);
+    assert.equal((await updateBoard(renamed, 'shared', { expectedRevision: '1', name: 'Still mine' }))?.editable, true);
     const before = migrations.length; await resolveDashboardOwner(request('anonymous')); assert.equal(migrations.length, before);
     assert.equal(rows.find((row) => row.id === 'ambiguous-name')?.owner, 'Repeated name');
   } finally { configureDashboardPoolForTest(null); resetObservabilityAccessAdapter(); }

@@ -98,3 +98,17 @@ test('upload reservations survive client disconnect until buffered service work 
   } finally { for (const done of pending) done(); for (const client of clients) client.destroy(); while ((await service.listAssets('sso:alice')).length < 4) await new Promise<void>((done) => setTimeout(done, 5)); }
   service.uploadAsset = original; assert.equal((await upload(Buffer.from('next available slot'))).status, 201);
 });
+
+test('exact quality comparison keeps global operator access and rejects unbounded or malformed selectors', async () => {
+  const hashes = new URLSearchParams({days:'7',definitionId:'a'.repeat(64),baselineId:'b'.repeat(64),candidateId:'c'.repeat(64)});
+  const route = '/quality-comparison?';
+  assert.equal((await fetch(origin+API+route+hashes)).status,403);
+  assert.equal((await get(route+hashes,'outsider')).status,403);
+  for (const params of [
+    new URLSearchParams({...Object.fromEntries(hashes),days:'91'}),
+    new URLSearchParams({...Object.fromEntries(hashes),definitionId:'public-case-label'}),
+    new URLSearchParams({...Object.fromEntries(hashes),tenant:'arbitrary'}),
+  ]) {
+    assert.equal((await json(await get(route+params),400)).error,'data_center_invalid_request');
+  }
+});

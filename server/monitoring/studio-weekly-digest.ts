@@ -16,6 +16,8 @@ import { loadAlertConfig, type AlertConfig } from './alert-config.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry.js';
 import { ensureAlertHistorySchema, sendAlertWebhookWithRetry } from './studio-alert-delivery.js';
+import { analyzeFeishuOps, feishuDigestFacts, withFeishuOpsAnalysis } from './feishu-ops-analysis.js';
+import { feishuAppReportTarget, sendFeishuAppCard } from './feishu-ops-app.js';
 
 const WEEKLY_DIGEST_SCHEMA = 'rdk.studio.weekly_digest.v1' as const;
 export const WEEKLY_LOOKBACK_HOURS = 168;
@@ -55,6 +57,7 @@ function number(value: unknown): number {
 }
 
 function nullableNumber(value: unknown): number | null {
+  if (value == null) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -429,7 +432,8 @@ export async function deliverWeeklyOpsDigest(
   digest: WeeklyOpsDigest,
   config: AlertConfig,
 ): Promise<WeeklyOpsDigestDelivery> {
-  const url = config.notification.feishuWebhookUrl.trim();
+  const appTarget = feishuAppReportTarget();
+  const url = appTarget?.chatId ?? config.notification.feishuWebhookUrl.trim();
   if (!config.notification.enabled) {
     return { delivered: false, channel: 'disabled', attempts: 0, error: 'notification_disabled' };
   }
@@ -447,14 +451,17 @@ export async function deliverWeeklyOpsDigest(
       error: 'feishu_contact_point_not_configured',
     };
   }
+  const analysis = await analyzeFeishuOps({ facts: feishuDigestFacts(digest.core, digest.weekly) });
+  const card = withFeishuOpsAnalysis(buildFeishuWeeklyOpsDigestCard(digest, config), analysis);
   const result = await sendAlertWebhookWithRetry(url, digest, {
     feishuSignSecret: config.notification.feishuSignSecret || undefined,
     forceFeishuFormat: true,
-    feishuText: buildWeeklyOpsDigestText(digest, config),
-    feishuCard: buildFeishuWeeklyOpsDigestCard(digest, config),
+    feishuCard: card,
     logTag: 'weekly-digest',
     suppressResponseBodyInLogs: true,
-  });
+  }, undefined, appTarget
+    ? () => sendFeishuAppCard(appTarget, card, `weekly:${appTarget.chatId}:${digest.window.to}`)
+    : undefined);
   return {
     delivered: result.delivered,
     channel: 'feishu',

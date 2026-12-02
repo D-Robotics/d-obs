@@ -223,5 +223,5 @@ export const PLUGIN_CENTER_SCRIPT = String.raw`
 
 /** Compatibility/debug landing. Operational editing stays inside the authenticated shell. */
 export function renderPluginCenterPage(): string {
-  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>插件中心 · d-obs</title></head><body><main><h1>插件中心</h1><p>请在可观测工作台登录后打开插件中心。账号、租户与操作权限沿用工作台。</p><a href="/ops-observability#plugins">打开插件中心</a></main></body></html>';
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>地听 · 插件中心</title></head><body><main><h1>插件中心</h1><p>请在可观测工作台登录后打开插件中心。账号、租户与操作权限沿用工作台。</p><a href="/ops-observability#plugins">打开插件中心</a></main></body></html>';
 }

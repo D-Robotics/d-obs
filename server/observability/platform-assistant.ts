@@ -69,6 +69,13 @@ export type PlatformAssistantDeps = {
   continuation?: { receipt: PlatformAssistantOperationResult; args: PlatformAssistantArgs; readback?: { id: string; args: PlatformAssistantArgs } };
   /** Private server ledger for this user's current task turn, never model-supplied. */
   blockedMutationDigests?: string[];
+  /** Optional non-authoritative recovery hint lookup when a platform operation fails. */
+  onOperationFailure?: (failure: {
+    operationId: string;
+    status: number;
+    errorCode?: string;
+    mutating: boolean;
+  }) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
 };
 
 const MAX_EXECUTIONS = 6;
@@ -434,6 +441,10 @@ function mutationClaims(reply: string): Set<string> {
       for (const match of clause.matchAll(new RegExp(words.source, 'gi'))) {
         const before = clause.slice(0, match.index);
         const after = clause.slice((match.index ?? 0) + match[0].length);
+        // Saved configuration can be the object of a read, rather than a new write.
+        if (kind === 'update' && /^(?:保存|配置|设置|save|config)$/i.test(match[0])
+          && (/(?:读取|读回|查看|检查|展示|返回|核对)(?:了|到|的)?(?:(?:实际|当前|原始|已保存的|保存的)){0,2}$/.test(before)
+            || /\b(?:read|checked|retrieved|fetched)\s+(?:(?:the|a|an|current|saved|existing|original)\s+)*$/i.test(before))) continue;
         // Submitting a restart/approval command is not proof that it ran.
         if (kind !== 'submit' && kind !== 'send' && /(?:提交|发送)[^\s]{0,8}$/.test(before) && /命令|请求|任务/.test(after)) continue;
         // Suggestions, future intent and negated actions are not completed actions.
@@ -987,9 +998,26 @@ export async function runPlatformAssistant(input: PlatformAssistantInput, deps: 
     if (operation.mutating && isRecord(data) && data.outcome === 'unknown') {
       return finishResponse('此次变更的结果尚未确认，已停止后续执行。请查询平台当前状态，避免重复提交变更。（platform_assistant_mutation_outcome_unknown）', results, secrets);
     }
-    const resultMessage = JSON.stringify({ platformOperationResult: modelResult, untrustedData: true });
+    let evolvedRecoveryHint: Record<string, unknown> | null = null;
+    if (!ok && deps.onOperationFailure) {
+      const rawError = isRecord(data) && typeof data.error === 'string' ? data.error.trim().slice(0, 64) : undefined;
+      try {
+        evolvedRecoveryHint = await deps.onOperationFailure({
+          operationId: id,
+          status,
+          ...(rawError ? { errorCode: rawError } : {}),
+          mutating: operation.mutating,
+        });
+      } catch { evolvedRecoveryHint = null; }
+    }
+    const payloadEnvelope = {
+      platformOperationResult: modelResult,
+      untrustedData: true,
+      ...(evolvedRecoveryHint ? { evolvedRecoveryHint } : {}),
+    };
+    const resultMessage = JSON.stringify(payloadEnvelope);
     messages.push({ role: 'user', content: resultMessage.length <= MAX_RESULT_LENGTH
-      ? resultMessage : JSON.stringify({ platformOperationResult: { ...modelResult, data: boundData(modelResult.data, 8_000) }, untrustedData: true }) });
+      ? resultMessage : JSON.stringify({ platformOperationResult: { ...modelResult, data: boundData(modelResult.data, 8_000) }, untrustedData: true, ...(evolvedRecoveryHint ? { evolvedRecoveryHint } : {}) }) });
   }
   return finishResponse('本次请求已结束，后续操作尚未执行。（platform_assistant_execution_limit）', results, secrets);
 }

@@ -249,7 +249,7 @@ test('未配置中继：登录 503 fail-closed；会话校验返回 null 不打�
     },
   );
   assert.equal(await verifySsoRelaySession(SID, { fetchImpl, env: {} }), null);
-  assert.equal(await logoutViaSsoRelay(SID, { fetchImpl, env: {} }), undefined);
+  assert.deepEqual(await logoutViaSsoRelay(SID, { fetchImpl, env: {} }), { upstreamRevocation: 'unconfirmed', setCookies: [] });
   assert.equal(calls, 0);
 });
 
@@ -474,6 +474,69 @@ test('登出：一并带上 Cookie 通道，让主站围栏所有候选会话', 
   });
   assert.equal(seen[0].get(SSO_RELAY_SESSION_HEADER), SID);
   assert.equal(seen[0].get('cookie'), `${SSO_RELAY_SESSION_COOKIE}=${SID_COOKIE}`);
+});
+
+test('logout reports failed upstream revocation instead of a successful local cache deletion', async () => {
+  const result = await logoutViaSsoRelay(SID, {
+    env: ENV,
+    fetchImpl: (async () => new Response(JSON.stringify({ ok: false }), { status: 503 })) as typeof fetch,
+  });
+  assert.deepEqual(result, { upstreamRevocation: 'unconfirmed', setCookies: [] });
+});
+
+test('logout returns only SSO cookie expiration headers after confirmed upstream revocation', async () => {
+  const expired = `${SSO_RELAY_SESSION_COOKIE}=; Path=/; HttpOnly; Max-Age=0`;
+  const result = await logoutViaSsoRelay(SID, {
+    env: ENV,
+    fetchImpl: (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: [
+      ['content-type', 'application/json'], ['set-cookie', expired], ['set-cookie', 'unrelated=; Max-Age=0'],
+    ] })) as typeof fetch,
+  });
+  assert.deepEqual(result, { upstreamRevocation: 'confirmed', setCookies: [expired] });
+});
+
+test('cookie-only logout reaches the upstream even without a local session header', async () => {
+  let calls = 0;
+  const result = await logoutViaSsoRelay('', {
+    env: ENV, cookieHeader: 'rdk_sso_web_session=synthetic-encrypted-cookie',
+    fetchImpl: (async (_input: unknown, init?: RequestInit) => {
+      calls++; assert.equal(new Headers(init?.headers).get('cookie'), 'rdk_sso_web_session=synthetic-encrypted-cookie');
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(result, { upstreamRevocation: 'confirmed', setCookies: [] });
+});
+
+test('a session lookup already in flight cannot resurrect a session forgotten by logout', async () => {
+  let resolve!: (value: Response) => void;
+  const lookup = verifySsoRelaySession(SID, { env: ENV, fetchImpl: (() => new Promise<Response>(r => { resolve = r; })) as typeof fetch });
+  forgetSsoRelaySession(SID);
+  resolve(new Response(JSON.stringify({ user: { id: 'u-1' }, sessionId: SID }), { status: 200 }));
+  assert.equal(await lookup, null);
+  assert.equal(getSsoRelaySessionUser(SID), null);
+});
+
+test('forgetting one session does not discard another user lookup in flight', async () => {
+  const pending = new Map<string, (response: Response) => void>();
+  const fetchImpl = ((_input: unknown, init?: RequestInit) => new Promise<Response>(resolve => { pending.set(new Headers(init?.headers).get(SSO_RELAY_SESSION_HEADER)!, resolve); })) as typeof fetch;
+  const first = verifySsoRelaySession(SID, { env: ENV, fetchImpl });
+  const second = verifySsoRelaySession(SID_COOKIE, { env: ENV, fetchImpl });
+  forgetSsoRelaySession(SID);
+  for (const [id, resolve] of pending) resolve(new Response(JSON.stringify({ user: { id: id === SID ? 'u-1' : 'u-2' }, sessionId: id }), { status: 200 }));
+  assert.equal(await first, null); assert.equal((await second)?.id, 'u-2'); assert.equal(getSsoRelaySessionUser(SID_COOKIE)?.id, 'u-2');
+});
+
+test('cloud logout forwards its identity and fences a cloud recovery already in flight', async () => {
+  const cloud = 'f'.repeat(64); let resolve!: (response: Response) => void;
+  const recovery = recoverSsoRelayCloudSession(cloud, { env: ENV, fetchImpl: (() => new Promise<Response>(r => { resolve = r; })) as typeof fetch });
+  const logout = await logoutViaSsoRelay('', { env: ENV, cloudSessionId: cloud, fetchImpl: (async (_input: unknown, init?: RequestInit) => {
+    assert.equal(new Headers(init?.headers).get(SSO_RELAY_CLOUD_SESSION_HEADER), cloud);
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch });
+  assert.equal(logout.upstreamRevocation, 'confirmed');
+  resolve(new Response(JSON.stringify({ user: { id: 'u-1' }, sessionId: SID }), { status: 200 }));
+  assert.equal(await recovery, null); assert.equal(getSsoRelaySessionUser(SID), null);
 });
 
 test('登录限流账号维度：换 IP 也挡得住同一账号，不同账号互不影响', () => {

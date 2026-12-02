@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import { beforeEach, afterEach, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import express, { type Router } from 'express';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
 import { VisionWorkshopService, type VisionCandidate, type VisionExperiment, type VisionRawMetadata, type VisionRawSample } from './vision-workshop-service.js';
-import { VisionDeviceRegistry, VISION_DEVICE_OPERATIONS, type VisionDeviceAdapter, type VisionDeviceOperation, type VisionDeviceContext, type VisionDeviceProfile } from './vision-workshop-device.js';
+import { VisionDeviceRegistry, VisionDeviceExecutionError, VISION_DEVICE_OPERATIONS, type VisionDeviceAdapter, type VisionDeviceOperation, type VisionDeviceContext, type VisionDeviceProfile } from './vision-workshop-device.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP, VISION_WORKSHOP_OPERATIONS } from './vision-workshop-routes.js';
 import { listPlatformOperations } from './platform-operations.js';
 import { visionCrc32 } from './vision-workshop-export.js';
@@ -43,7 +45,7 @@ function noisePng(width = 256, height = 256): Buffer {
   };
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
   const rows = Buffer.alloc((1 + width * 3) * height); let seed = 123456789;
-  for (let y = 0; y < height; y++) for (let i = 1; i <= width * 3; i++) { seed = (1103515245 * seed + 12345) & 0x7fffffff; rows[y * (1 + width * 3) + i] = seed >>> 16; }
+  for (let y = 0; y < height; y++) for (let i = 1; i <= width * 3; i++) { seed = (Math.imul(1103515245, seed) + 12345) >>> 0; rows[y * (1 + width * 3) + i] = seed >>> 24; }
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
@@ -75,18 +77,22 @@ class FixtureAdapter implements VisionDeviceAdapter {
 }
 let server: Server; let origin: string; let dir: string; let service: VisionWorkshopService; let adapter: FixtureAdapter; let registry: VisionDeviceRegistry; let router: Router;
 let saved: Record<string, string | undefined>; let enabled: boolean;
-let generate: (input: VisionModelInput) => Promise<VisionIspCandidate>; let modelCalls: VisionModelInput[];
+let generate: (input: VisionModelInput) => Promise<VisionIspCandidate>; let diagnosticEnabled: boolean; let diagnosticProposal: VisionIspCandidate; let modelCalls: VisionModelInput[];
 let debugPlan: (input: VisionAiDebugInput) => Promise<VisionAiDebugDecision>;
 beforeEach(async () => {
   saved = { RDK_CREDITS_ADMIN_TOKEN: process.env.RDK_CREDITS_ADMIN_TOKEN, RDK_FLYWHEEL_ADMIN_USER_IDS: process.env.RDK_FLYWHEEL_ADMIN_USER_IDS };
   process.env.RDK_CREDITS_ADMIN_TOKEN = 'fixture-admin'; process.env.RDK_FLYWHEEL_ADMIN_USER_IDS = 'alice,bob';
-  configureObservabilityAccess({ getSessionSsoUser: (req) => { const id = req.header('x-fixture-user'); return id ? { id, email: 'shared@example.invalid' } : null; }, isMultiUserWebDeployment: () => true, allowsAnonymousLocalOperator: () => false, resolveChatPrincipalAccountId: () => '' });
+  configureObservabilityAccess({ getSessionSsoUser: (req) => {
+    const id = req.header('x-rdk-sso-session') === 'fixture-alice-session' ? 'alice' : req.header('x-fixture-user');
+    return id ? { id, email: 'shared@example.invalid' } : null;
+  }, isMultiUserWebDeployment: () => true, allowsAnonymousLocalOperator: () => false, resolveChatPrincipalAccountId: () => '' });
   dir = await mkdtemp(join(tmpdir(), 'd-obs-vision-routes-')); service = new VisionWorkshopService({ dataDir: dir });
-  adapter = new FixtureAdapter(); registry = new VisionDeviceRegistry([adapter]); enabled = true; modelCalls = [];
+  adapter = new FixtureAdapter(); registry = new VisionDeviceRegistry([adapter]); enabled = true; diagnosticEnabled = false; modelCalls = [];
   generate = async () => structuredClone(defaultProposal);
+  diagnosticProposal = { source: 'diagnostic', diagnosticSource: 'deterministic-hw-probe', modelInput: 'raw_statistics_and_baseline', patches: [{ path: '/denoise/strength', value: 3, reason: '仅用于硬件写路径连通性诊断' }], text: 'diagnostic fixture' };
   debugPlan = async () => ({ source: 'model', model: 'explicit-vision-fixture', modelInput: 'camera_images_controls_and_history', action: 'keep', notes: '仅为HTTP协议测试的明确模型fixture', assessment: { improved: false, sceneUsable: true, goalSatisfied: false, issue: 'acceptable', reason: '保留原始参数' }, done: true });
   const app = express(); app.use(express.json({ limit: '2mb' })); router = express.Router();
-  registerVisionWorkshopRoutes(router, { getService: () => service, getDevices: () => registry, modelEnabled: () => enabled, generateCandidate: async (input) => { modelCalls.push(structuredClone(input)); return generate(input); }, planDebug: input => debugPlan(input) });
+  registerVisionWorkshopRoutes(router, { getService: () => service, getDevices: () => registry, modelEnabled: () => enabled, generateCandidate: async (input) => { modelCalls.push(structuredClone(input)); return generate(input); }, diagnosticCandidateEnabled: () => diagnosticEnabled, diagnosticCandidateGenerator: async () => structuredClone(diagnosticProposal), planDebug: input => debugPlan(input) });
   app.use('/prefix', router); app.use(router); server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); assert.ok(address && typeof address !== 'string'); origin = `http://127.0.0.1:${address.port}`;
@@ -102,6 +108,14 @@ async function post(suffix: string, body: unknown, actor = 'alice', extra: Recor
 async function get(suffix: string, actor = 'alice') { return fetch(origin + API + suffix, { headers: headers(actor) }); }
 async function expectJson(response: Response, status = 200): Promise<any> { assert.equal(response.status, status, await response.clone().text()); return response.json(); }
 async function create(extra: Record<string, unknown> = {}, actor = 'alice'): Promise<VisionExperiment> { return (await expectJson(await post('/experiments', { title: 'Sony IMX415 调优', goal: '改善逆光暗部细节', ...extra }, actor), 201)).experiment; }
+test('invented baseline candidate is rejected before camera acquisition with a distinct candidate error', async () => {
+  const experiment = await create({ targetId: adapter.profile.id, board: 'RDK X5', sensorModel: 'IMX415', sdkVersion: 'fixture-sdk' });
+  const response = await post('/experiments/' + experiment.id + '/device/capture_frame', { scene: 'classroom-text', candidateId: 'baseline' });
+  const body = await expectJson(response, 404);
+  assert.equal(body.error, 'vision_candidate_not_found');
+  assert.equal(adapter.calls.length, 0);
+  assert.equal((await expectJson(await get('/experiments/' + experiment.id))).experiment.cameraFrames.length, 0);
+});
 async function upload(experimentId: string, bytes = raw, info = metadata): Promise<VisionRawSample> {
   const response = await fetch(origin + API + '/experiments/' + experimentId + '/samples', { method: 'POST', headers: { ...headers(), 'content-type': 'application/octet-stream', 'x-vision-sample': encodeURIComponent(JSON.stringify(info)) }, body: bytes });
   return (await expectJson(response, 201)).sample;
@@ -114,6 +128,60 @@ async function prepared(extra: Record<string, unknown> = {}) {
 }
 async function candidate(experimentId: string): Promise<VisionCandidate> { return (await expectJson(await post('/experiments/' + experimentId + '/candidates', {}), 201)).candidate; }
 async function rpc(body: unknown, actor = 'alice', extra: Record<string, string> = {}) { return fetch(origin + MCP, { method: 'POST', headers: { ...headers(actor), ...extra }, body: JSON.stringify(body) }); }
+
+test('15 authenticated groups can start after a legacy account filled all 20 slots, with archives and ownership intact', async () => {
+  const groups = Array.from({ length: 15 }, (_, index) => 'group-' + (index + 1));
+  process.env.RDK_FLYWHEEL_ADMIN_USER_IDS = ['alice', 'bob', ...groups].join(',');
+  const input = { title: '课堂实验', goal: '核对容量与账号隔离' };
+  service = new VisionWorkshopService({ dataDir: dir, maxExperiments: 20 });
+  const previous = await Promise.all(Array.from({ length: 20 }, () => create({}, 'alice')));
+  const before = await expectJson(await post('/experiments', input, groups[0]), 409);
+  assert.equal(before.error, 'quota_exceeded');
+  assert.equal(before.experimentCreationCapacity.reason, 'global_experiment_limit');
+  assert.match(before.message, /联系助教/);
+
+  service = new VisionWorkshopService({ dataDir: dir, maxExperiments: 50, maxExperimentsPerAccount: 8 });
+  const anonymous = await fetch(origin + API + '/experiment-capacity');
+  assert.equal(anonymous.status, 403);
+  await anonymous.body?.cancel();
+  const beforeGroup = (await expectJson(await get('/experiment-capacity', groups[0]))).experimentCreationCapacity;
+  assert.deepEqual(beforeGroup, { status: 'available', globalRemaining: 30, accountRemaining: 8 });
+  const capped = await expectJson(await post('/experiments', input, 'alice'), 409);
+  assert.equal(capped.experimentCreationCapacity.reason, 'account_experiment_limit');
+  assert.match(capped.message, /继续使用已有实验/);
+  const groupIds = await Promise.all(groups.map(async group => (await expectJson(await post('/experiments', input, group), 201)).experiment.id));
+  assert.equal(new Set(groupIds).size, 15);
+  const owners = await Promise.all(groups.map(async group => (await expectJson(await get('/experiments', group))).experiments.map((item: VisionExperiment) => item.id)));
+  assert.deepEqual(owners, groupIds.map(id => [id]));
+  await expectJson(await get('/experiments/' + groupIds[0], groups[1]), 404);
+  assert.deepEqual(new Set((await expectJson(await get('/experiments', 'alice'))).experiments.map((item: VisionExperiment) => item.id)), new Set(previous.map(item => item.id)));
+  const capabilities = await expectJson(await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_workshop_runtime_status', arguments: {} } }, groups[0]));
+  assert.equal(capabilities.result.isError, false);
+  assert.match(JSON.stringify(capabilities.result), /"experimentCreationCapacity"|experimentCreationCapacity/);
+  assert.deepEqual((await expectJson(await get('/experiment-capacity', groups[0]))).experimentCreationCapacity, { status: 'available', globalRemaining: 15, accountRemaining: 7 });
+  assert.equal(adapter.calls.length, 0);
+});
+
+test('disk exhaustion keeps HTTP and MCP errors actionable without exposing storage paths or touching a camera', async () => {
+  const internals = service as unknown as { atomicFile(path: string, data: Buffer): Promise<void> };
+  const atomic = internals.atomicFile.bind(service);
+  internals.atomicFile = async () => { throw Object.assign(new Error('ENOSPC /private/fixture-store secret-fixture-value'), { code: 'ENOSPC' }); };
+  try {
+    const denied = await fetch(origin + API + '/experiments');
+    assert.equal(denied.status, 403); await denied.body?.cancel();
+    const http = await expectJson(await post('/experiments', { title: 'capacity fixture', goal: 'no SDK execution' }), 503);
+    assert.equal(http.error, 'vision_storage_full');
+    const mcp = await expectJson(await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_experiment_create', arguments: { title: 'capacity fixture', goal: 'no SDK execution' } } }));
+    const serialized = JSON.stringify({ http, mcp });
+    assert.match(serialized, /vision_storage_full/);
+    assert.ok(mcp.error || mcp.result?.isError);
+    assert.doesNotMatch(serialized, /private\/fixture-store|secret-fixture-value|store_corrupt/);
+    assert.equal(adapter.calls.length, 0);
+  } finally { internals.atomicFile = atomic; }
+  const created = await create();
+  assert.equal((await expectJson(await get('/experiments'))).experiments.length, 1);
+  assert.ok(created.id);
+});
 function call(operationId: string, body: Record<string, unknown> = {}, params?: Record<string, string>, messageId = 1) { return { jsonrpc: '2.0', id: messageId, method: 'tools/call', params: { name: 'vision_workshop_execute', arguments: { operationId, body, ...(params ? { params } : {}) } } }; }
 function unzipStored(bytes: Buffer): Map<string, Buffer> {
   const files = new Map<string, Buffer>(); let offset = 0;
@@ -130,14 +198,41 @@ test('a storage quota rejection on a read-only capture is not recorded as an unc
   const experiment = await create({ targetId: adapter.profile.id });
   const savedBaseline = (await expectJson(await post('/experiments/' + experiment.id + '/baseline', baseline))).baseline;
   const docBytes = Buffer.byteLength(JSON.stringify(await service.getExperiment('sso:alice', experiment.id)));
-  service = new VisionWorkshopService({ dataDir: dir, maxExperimentBytes: docBytes + 8192, maxTotalBytes: 1024 * 1024 });
+  const availableBytes = 144 * 1024;
+  service = new VisionWorkshopService({ dataDir: dir, maxExperimentBytes: docBytes + availableBytes, maxTotalBytes: 1024 * 1024 });
   const frame = noisePng();
+  assert.ok(frame.length > availableBytes, 'the image must exceed the byte quota after receipt admission');
   adapter.reply = (operation: VisionDeviceOperation) => operation === 'capture_frame' ? { filename: 'fixture-camera.png', mimeType: 'image/png', contentBase64: frame.toString('base64'), sha256: hash(frame), tuningHash: savedBaseline.hash, capturedAt: '2026-10-13T00:00:01.000Z' } : { facts: { source: 'protocol-fixture-only' } };
   const failed = await expectJson(await post('/experiments/' + experiment.id + '/device/capture_frame', { scene: '存储额度不足' }), 409);
   assert.equal(failed.error, 'quota_exceeded');
   const run = (await service.getExperiment('sso:alice', experiment.id)).deviceRuns.at(-1)!;
   assert.equal(run.operation, 'capture_frame'); assert.equal(run.status, 'failed');
   assert.equal(run.evidence.outcome, undefined); assert.equal(run.evidence.code, 'quota_exceeded');
+});
+test('cold control requests expose bringup guidance and persist no attempted write through HTTP and MCP', async () => {
+  const experiment = await create({targetId:adapter.profile.id,board:'RDK X5',sensorModel:'IMX415',sdkVersion:'fixture-sdk'});
+  adapter.reply = operation => {
+    assert.equal(operation,'controls_get','cold preflight must not call a write');
+    throw new VisionDeviceExecutionError('vision_device_execution_failed','Read failed in /private/adapter-path',502,
+      {operation,adapterCode:'camera_bringup_required',outcome:'unconfirmed',note:'/private/adapter-path'});
+  };
+  const http = await expectJson(await post('/experiments/'+experiment.id+'/device/controls_set',{values:{brightness:1}}),409);
+  assert.equal(http.error,'vision_camera_bringup_required');
+  assert.deepEqual(http.failure,{operation:'controls_get',requestedOperation:'controls_set',adapterCode:'camera_bringup_required',
+    outcome:'not_attempted',phase:'controls_preflight'});
+  assert.doesNotMatch(JSON.stringify(http),/private\/adapter-path/);
+  const mcp = await expectJson(await rpc({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'vision_camera_controls_set',arguments:{experimentId:experiment.id,values:{brightness:1}}}}));
+  assert.ok(mcp.error || mcp.result?.isError); assert.match(JSON.stringify(mcp),/vision_camera_bringup_required/);
+  assert.match(JSON.stringify(mcp),/not_attempted/);
+  assert.doesNotMatch(JSON.stringify(mcp),/private\/adapter-path/);
+  const runs = (await service.getExperiment('sso:alice',experiment.id)).deviceRuns;
+  assert.equal(runs.length,2);
+  for (const run of runs) {
+    assert.equal(run.status,'failed'); assert.equal(run.operation,'controls_set');
+    assert.equal(run.evidence.outcome,'not_attempted'); assert.equal(run.evidence.phase,'controls_preflight');
+    assert.equal(run.evidence.adapterCode,'camera_bringup_required');
+  }
+  assert.deepEqual(adapter.calls.map(call=>call.operation),['controls_get','controls_get']);
 });
 test('frame deletion route reclaims storage while cited frames stay as evidence', async () => {
   const experiment = await create();
@@ -168,6 +263,57 @@ test('experiment readiness is account-scoped persisted evidence and never calls 
   assert.equal(adapter.calls.length, 0);
 });
 
+test('classroom plan is account scoped and does not start a camera while showing explicit RAW inputs', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const route = '/experiments/' + experiment.id + '/workshop-plan';
+  const { plan } = await expectJson(await get(route));
+  assert.equal(plan.contract, 'rdk.vision-workshop-classroom.v1');
+  assert.equal(plan.experimentId, experiment.id);
+  assert.deepEqual(plan.steps.find((step: any) => step.operation === 'capture_raw').inputs, { scene: 'Workshop fixed scene' });
+  assert.equal(adapter.calls.length, 0);
+  assert.equal((await get(route, 'bob')).status, 404);
+  assert.equal((await get(route + '?execute=1')).status, 400);
+});
+
+test('large read-only SDK observations do not turn a saved tuning snapshot into a failed ledger operation', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const observations = { fixtureGetter: { table: Array.from({ length: 20_000 }, (_, index) => index % 256) } };
+  adapter.reply = () => ({ config: baseline.config, readbackHash: hash(Buffer.from(JSON.stringify(baseline.config))),
+    baseline, observations });
+  const result = await expectJson(await post('/experiments/' + experiment.id + '/device/tuning_get', {}));
+  assert.deepEqual(result.result.observations, observations);
+  const evidence = result.deviceRun.evidence.result.observations;
+  assert.equal(evidence.sha256, hash(Buffer.from(JSON.stringify(observations))));
+  assert.deepEqual(evidence.fields, ['fixtureGetter']);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.deviceRun.evidence)) < 64 * 1024);
+  const state = await service.getExperiment('sso:alice', experiment.id);
+  assert.equal(state.baselineHistory.length, 1);
+  assert.deepEqual(state.deviceRuns.map(run => run.status), ['completed']);
+});
+
+test('MCP preview returns verified receipts with a real freshness cursor while REST retains image pixels', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  let stamp = 1000;
+  adapter.reply = () => ({ filename: 'fixture.png', mimeType: 'image/png', contentBase64: png().toString('base64'),
+    sha256: hash(png()), capturedAt: '2000-01-06T11:00:00.000Z', receivedAt: '2001-01-01T00:00:00.000Z', evidence: { sdkTimestampNs: String(++stamp) } });
+  const callFrame = (cursor?: string) => rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_camera_preview_frame', arguments: { experimentId: experiment.id, ...(cursor ? { afterSdkTimestampNs: cursor } : {}) } } });
+  const first = JSON.parse((await expectJson(await callFrame())).result.content[0].text).data.frame;
+  assert.equal(first.capturedAt, '2000-01-06T11:00:00.000Z');
+  assert.equal(first.receivedAtSource, 'platform_receipt_after_sdk_frame_validation');
+  assert.ok(Math.abs(Date.now() - Date.parse(first.receivedAt)) < 30_000, 'platform receipt time must not be copied from the unsynchronized device');
+  assert.equal(first.contentBase64, undefined);
+  assert.equal(first.pixels, 'native_studio_preview_only');
+  assert.equal(first.sha256, hash(png()));
+  const second = JSON.parse((await expectJson(await callFrame(first.evidence.sdkTimestampNs))).result.content[0].text).data.frame;
+  assert.ok(BigInt(second.evidence.sdkTimestampNs) > BigInt(first.evidence.sdkTimestampNs));
+  assert.equal(adapter.calls.at(-1)!.inputs.afterSdkTimestampNs, first.evidence.sdkTimestampNs);
+  assert.equal('receiptOnly' in adapter.calls.at(-1)!.inputs, false);
+  const direct = await expectJson(await post('/experiments/' + experiment.id + '/device/preview_frame', { afterSdkTimestampNs: second.evidence.sdkTimestampNs }));
+  assert.deepEqual(Buffer.from(direct.frame.contentBase64, 'base64'), png());
+  const stale = await callFrame('99999');
+  assert.equal((await expectJson(stale)).result.isError, true);
+});
+
 test('baseline typed schema advertises the actual native rule limit and canonical precision', async () => {
   const list = await expectJson(await rpc({ jsonrpc: '2.0', id: 8, method: 'tools/list' }));
   const schema = list.result.tools.find((tool: any) => tool.name === 'vision_tuning_baseline_import').inputSchema;
@@ -180,6 +326,25 @@ test('baseline typed schema advertises the actual native rule limit and canonica
   assert.equal(call.result.isError, false);
   assert.equal((await service.getExperiment('sso:alice', experiment.id)).baseline?.rules.length, 128);
   assert.equal(adapter.calls.length, 0);
+});
+
+test('MCP preserves a bound Gamma transform and candidate generation renders the complete table', async () => {
+  const experiment = await create();
+  const curve = Array.from({ length: 64 }, (_, i) => Math.round(92 + 931 * i / 63));
+  const gains = [1, 2, ...Array(18).fill(0)];
+  const config = { kind: 'x5-hbn-isp-v2', snapshotId: 'a'.repeat(32), layoutHash: 'b'.repeat(64), modules: { gamma: { mode: 0, 'auto_attr.auto_level': 2, 'auto_attr.gain': gains, 'auto_attr.curve': [...curve, ...curve, ...Array(1152).fill(0)] } } };
+  const rule = { path: '/modules/gamma/auto_attr.curve', label: 'Bound Gamma strength', min: 0, max: .95, step: .05,
+    transform: { kind: 'x5-common-auto-gamma-band-v1', lower: 160, upper: 552, activeRows: 2, sourceCurve: curve, gainGrid: [...gains], snapshotId: config.snapshotId, layoutHash: config.layoutHash } };
+  const imported = await expectJson(await rpc({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'vision_tuning_baseline_import', arguments: { experimentId: experiment.id, config, rules: [rule] } } }));
+  assert.equal(imported.result.isError, false);
+  assert.deepEqual((await service.getExperiment('sso:alice', experiment.id)).baseline?.rules[0].transform, rule.transform);
+  await upload(experiment.id);
+  generate = async () => ({ ...defaultProposal, patches: [{ path: rule.path, value: .8, reason: 'Explicit fixture, no hardware qualification' }] });
+  const proposed = await candidate(experiment.id);
+  const table = (proposed.tuning as typeof config).modules.gamma['auto_attr.curve'];
+  assert.equal(table.length, 1280); assert.notDeepEqual(table.slice(0, 64), curve);
+  assert.deepEqual(table.slice(0, 64), table.slice(64, 128)); assert.deepEqual(table.slice(128), config.modules.gamma['auto_attr.curve'].slice(128));
+  assert.equal(proposed.verification, 'unverified'); assert.equal(adapter.calls.length, 0);
 });
 
 test('vision HTTP and MCP require current admin identity and protected mutation intent', async () => {
@@ -219,6 +384,25 @@ test('vision HTTP completes real bytes → Raw preview → controlled model → 
   const files = unzipStored(Buffer.from(await zipResponse.arrayBuffer())); assert.deepEqual(files.get('raw/' + sample.id + '.raw'), raw); assert.deepEqual(files.get('images/' + image.id + '.png'), png());
   assert.deepEqual(JSON.parse(files.get('candidate_tuning.json')!.toString()), proposed.tuning); assert.match(files.get('handbook.md')!.toString(), /未获得完整.*画质验收/);
   const manifest = JSON.parse(files.get('manifest.json')!.toString()); assert.equal(manifest.provenance.boardValidation, 'unavailable'); assert.equal(manifest.experiment.selectedCandidateId, proposed.id);
+});
+
+test('diagnostic candidate stubs keep their provenance separate from model capabilities and cannot be selected', async () => {
+  enabled = false; diagnosticEnabled = true;
+  const { experiment, sample } = await prepared(); const suffix = '/experiments/' + experiment.id;
+  const capabilities = await expectJson(await get('/capabilities'));
+  assert.equal(capabilities.modelEnabled, false);
+  assert.equal(capabilities.candidateGeneration.status, 'unavailable');
+  assert.equal(capabilities.aiDebug.status, 'unavailable');
+  const proposed = await candidate(experiment.id);
+  assert.equal(proposed.source, 'diagnostic'); assert.equal(proposed.diagnosticSource, 'deterministic-hw-probe');
+  assert.equal(proposed.model, undefined); assert.equal(proposed.verification, 'unverified'); assert.equal(modelCalls.length, 0);
+  const current = await expectJson(await get(suffix));
+  assert.match((await service.exportHandbook('sso:alice', experiment.id)).stages.find(stage => stage.title === 'ISP 参数候选')!.detail, /0 个模型候选.*1 个诊断桩；诊断桩不证明模型运行/);
+  const image = (await expectJson(await post(suffix + '/results', { sampleId: sample.id, candidateId: proposed.id, mimeType: 'image/png', contentBase64: png().toString('base64') }), 201)).image;
+  await expectJson(await post(suffix + '/evaluations', { imageId: image.id, rating: 3, notes: '仅用于接口联调' }), 201);
+  const selection = await expectJson(await post(suffix + '/selection', { candidateId: proposed.id }), 409);
+  assert.equal(selection.error, 'diagnostic_candidate_not_selectable');
+  assert.equal(current.experiment.candidates[0].source, 'diagnostic');
 });
 
 test('vision uploads reject forged source, unknown metadata, caller addresses and falsely labelled images', async () => {
@@ -284,6 +468,28 @@ test('vision failed SDK checks preserve their actual failure rather than claimin
   assert.equal((await service.exportHandbook('sso:alice', experiment.id)).stages[0]?.status, 'unavailable');
 });
 
+for(const scenario of ['missing-capture-settings','automatic-baseline','automatic-white-balance','exposure-mismatch','gain-mismatch'] as const)test('native RAW replay preflight rejects '+scenario+' without executing SDK or recording an uncertain write',async()=>{
+  const experiment=await create({targetId:adapter.profile.id}),suffix='/experiments/'+experiment.id;
+  const exposure=Math.fround(.001),gain=2;
+  await expectJson(await post(suffix+'/baseline',{config:{kind:'x5-hbn-isp-v2',snapshotId:'a'.repeat(32),layoutHash:'b'.repeat(64),modules:{exposure:{mode:scenario==='automatic-baseline'?0:1,'manual_attr.exp_time':exposure,'manual_attr.again':gain},awb:{mode:scenario==='automatic-white-balance'?0:1}}},rules:[{path:'/modules/exposure/manual_attr.again',label:'Analog gain',min:1,max:16}]}));
+  const info={...metadata,...(scenario==='missing-capture-settings'?{}:{exposureUs:scenario==='exposure-mismatch'?2000:exposure*1e6,gain:scenario==='gain-mismatch'?3:gain})};
+  const sample=await upload(experiment.id,raw,info);const before=adapter.calls.length;
+  const rejected=await expectJson(await post(suffix+'/device/process_raw',{sampleId:sample.id}),409);
+  assert.equal(rejected.phase,'raw_replay_preflight');assert.equal(rejected.writeOutcome,'not_attempted');
+  assert.equal(rejected.error,scenario==='missing-capture-settings'?'vision_raw_replay_capture_metadata_required':scenario==='automatic-baseline'?'vision_raw_replay_manual_exposure_required':scenario==='automatic-white-balance'?'vision_raw_replay_manual_white_balance_required':'vision_raw_replay_capture_settings_mismatch');
+  assert.match(rejected.message,/RAW|曝光|增益/);assert.equal(adapter.calls.length,before);assert.equal((await service.getExperiment('sso:alice',experiment.id)).deviceRuns.length,0);
+});
+
+test('native RAW replay accepts an exact captured manual exposure and gain without inventing parameters for the original sample',async()=>{
+  const experiment=await create({targetId:adapter.profile.id}),suffix='/experiments/'+experiment.id;
+  const exposure=Math.fround(.001),gain=2,config={kind:'x5-hbn-isp-v2',snapshotId:'a'.repeat(32),layoutHash:'b'.repeat(64),modules:{exposure:{mode:1,'manual_attr.exp_time':exposure,'manual_attr.again':gain},awb:{mode:1}}};
+  await expectJson(await post(suffix+'/baseline',{config,rules:[{path:'/modules/exposure/manual_attr.again',label:'Analog gain',min:1,max:16}]}));
+  const sample=await upload(experiment.id,raw,{...metadata,exposureUs:exposure*1e6,gain});
+  const processed=await expectJson(await post(suffix+'/device/process_raw',{sampleId:sample.id}));assert.equal(processed.asset.sampleId,sample.id);
+  const sent=adapter.calls.find(call=>call.operation==='process_raw')!.inputs;
+  assert.deepEqual((sent.raw as {metadata:unknown}).metadata,sample.metadata);assert.deepEqual(sent.tuning,config);
+});
+
 test('vision device receipts reject tampered Raw and mismatched application readback without granting proof', async () => {
   const { experiment, sample } = await prepared({ targetId: adapter.profile.id }); const suffix = '/experiments/' + experiment.id; const proposed = await candidate(experiment.id);
   adapter.reply = () => ({ filename: 'capture.raw', metadata, contentBase64: raw.toString('base64'), sha256: '0'.repeat(64) });
@@ -309,7 +515,10 @@ test('vision adapter Sensor/SDK mismatches and absent capabilities fail before e
   assert.equal((await post('/experiments', { title: 'bad', goal: 'bad', targetId: adapter.profile.id, sensorModel: 'IMX219' })).status, 409);
   for (const identity of [{ sdkVersion: 'other-sdk' }, { board: 'other-board' }, { cameraMode: 'unconfigured-mode' }, { cameraInterface: 'unconfigured-interface' }]) assert.equal((await post('/experiments', { title: 'bad', goal: 'bad', targetId: adapter.profile.id, ...identity })).status, 409);
   assert.equal(adapter.calls.length, 0);
-  registry = new VisionDeviceRegistry([]); const caps = await expectJson(await get('/capabilities')); assert.equal(caps.apply.status, 'unavailable'); assert.equal(caps.capture.status, 'unavailable');
+  registry = new VisionDeviceRegistry([]); const caps = await expectJson(await get('/capabilities')); assert.equal(caps.apply.status, 'unavailable'); assert.equal(caps.capture.status, 'unavailable'); assert.equal(caps.rawCapture.status, 'unavailable');
+  const frameOnly = new FixtureAdapter(); frameOnly.profile.operations = frameOnly.profile.operations.filter(operation => operation !== 'capture_raw');
+  registry = new VisionDeviceRegistry([frameOnly]); const frameCaps = await expectJson(await get('/capabilities'));
+  assert.equal(frameCaps.capture.status, 'available'); assert.equal(frameCaps.rawCapture.status, 'unavailable');
   const manual = await create(); assert.equal((await post('/experiments/' + manual.id + '/device/probe', {})).status, 409);
 });
 
@@ -374,7 +583,16 @@ test('two camera profiles reuse the identical REST sequence with different Raw l
 test('vision MCP exposes reviewed typed atomic operations and preserves direct HTTP guards', async () => {
   const declarations = listPlatformOperations(router); assert.deepEqual(new Set(declarations.map(row => row.id)), new Set([...Object.keys(VISION_WORKSHOP_OPERATIONS), ...Object.keys(VISION_CALIBRATION_OPERATIONS)])); assert.ok(declarations.every((operation) => operation.tenantAccessible === false)); assert.ok(declarations.some((operation) => operation.id.endsWith('/device/apply_tuning') && operation.mutating));
   const tools = await expectJson(await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })); const names = tools.result.tools.map((tool: { name: string }) => tool.name); for (const name of ['vision_workshop_capabilities', 'vision_workshop_execute', 'vision_camera_probe', 'vision_pipeline_validate', 'vision_camera_bringup', 'vision_raw_capture', 'vision_isp_generate', 'vision_isp_process_raw', 'vision_isp_apply', 'vision_image_evaluate', 'vision_image_compare', 'vision_workshop_export']) assert.ok(names.includes(name));
-  const catalog = await expectJson(await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vision_workshop_capabilities', arguments: {} } })); const operationList = JSON.parse(catalog.result.content[0].text).operations; assert.equal(operationList.length, declarations.length);
+  const catalog = await expectJson(await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vision_workshop_capabilities', arguments: {} } }));
+  let page = JSON.parse(catalog.result.content[0].text); const operationList = [...page.operations];
+  assert.equal(page.projection, 'operation-catalog-page'); assert.equal(page.total, declarations.length); assert.ok(page.operations.length <= 8);
+  while (page.nextOffset !== null) {
+    const next = await expectJson(await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vision_workshop_capabilities', arguments: { offset: page.nextOffset, limit: 12 } } }));
+    assert.ok(next.result.content[0].text.length < 7500); page = JSON.parse(next.result.content[0].text); operationList.push(...page.operations);
+  }
+  assert.equal(operationList.length, declarations.length); assert.deepEqual(new Set(operationList.map(row => row.id)), new Set(declarations.map(row => row.id)));
+  const searched = await expectJson(await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vision_workshop_capabilities', arguments: { search: 'device/tuning_load' } } }));
+  assert.equal(JSON.parse(searched.result.content[0].text).operations[0].id, 'POST ' + API + '/experiments/:id/device/tuning_load'); assert.equal(adapter.calls.length, 0);
   const createArgs = call('POST ' + API + '/experiments', { title: 'MCP 创建实验', goal: '测试原子工具', targetId: adapter.profile.id });
   const created = await expectJson(await rpc(createArgs)); assert.equal(created.result.isError, false); const experiment = JSON.parse(created.result.content[0].text).data.experiment;
   const probe = await expectJson(await rpc(call('POST ' + API + '/experiments/:id/device/probe', {}, { id: experiment.id }))); assert.equal(probe.result.isError, false); assert.equal(adapter.calls.length, 1);
@@ -403,6 +621,93 @@ test('vision ZIP capabilities use the same current model and configured-adapter 
   const files = unzipStored(Buffer.from(await (await get('/experiments/' + experiment.id + '/bundle')).arrayBuffer()));
   const manifest = JSON.parse(files.get('manifest.json')!.toString()); assert.equal(manifest.capabilities.modelEnabled, false); assert.equal(manifest.capabilities.candidateGeneration.status, 'unavailable'); assert.equal(manifest.capabilities.bringup.status, 'available'); assert.equal(manifest.capabilities.deviceAdapters[0].id, adapter.profile.id); assert.ok(!JSON.stringify(manifest.capabilities).includes('token'));
   assert.match(files.get('handbook.md')!.toString(), /配置存在不能代替设备探测/); assert.equal(adapter.calls.length, 0);
+});
+
+test('MCP exports file references and reloads exact saved bytes without crossing experiment or account boundaries', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const sameOwnerOther = await create({ targetId: adapter.profile.id });
+  const foreign = await create({ targetId: adapter.profile.id }, 'bob');
+  // The two valid exports together exceed the generic MCP response budget.
+  // A typed call must still archive the candidate and return its reference.
+  const bytes = Buffer.from(JSON.stringify({ tuning: { table: 'fixture'.repeat(150000) } }));
+  const sha256 = hash(bytes); const config = { gain: 1 }; const readbackHash = hash(Buffer.from(JSON.stringify(config)));
+  adapter.reply = operation => operation === 'tuning_export' ? {
+    filename: 'sdk-original.json', mimeType: 'application/json', contentBase64: bytes.toString('base64'), sha256,
+    vendorCandidate: { status: 'generated_requires_target_validation', artifactRole: 'vendor_effect_library_candidate', filename: 'vendor.json', mimeType: 'application/json', contentBase64: bytes.toString('base64'), sha256, bindingHash: 'a'.repeat(64), sourceReadbackHash: 'b'.repeat(64) },
+  } : { baseline: { config, rules: [{ path: '/gain', label: 'fixture', min: 0, max: 2 }] }, readbackHash, appliedHash: readbackHash };
+  async function call(name: string, args: Record<string, unknown>, extra: Record<string, string> = {}, mount = '') {
+    const r = await fetch(origin + mount + MCP, { method: 'POST', headers: { ...headers(), ...extra }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    return (await expectJson(r)).result;
+  }
+  const exported = await call('vision_isp_tuning_export', { experimentId: experiment.id });
+  assert.equal(exported.isError, false); assert.ok(exported.content[0].text.length < 16000);
+  assert.doesNotMatch(exported.content[0].text, /contentBase64/);
+  const { vendorArtifact: artifact, artifact: original } = JSON.parse(exported.content[0].text).data;
+  assert.equal(artifact.sha256, sha256);
+  assert.equal(original.sha256, sha256);
+  assert.match(original.downloadUrl, /^\/api\/ops\/observability\/vision-workshop\//);
+  assert.notEqual(original.id, artifact.id, 'the original remains a separate, download-only asset');
+  assert.equal(adapter.calls.length, 1);
+  assert.deepEqual(adapter.calls[0]!.inputs, {});
+  const downloaded = await fetch(origin + artifact.downloadUrl, { headers: headers() });
+  assert.equal(downloaded.status, 200); assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+  assert.equal((await fetch(origin + artifact.downloadUrl, { headers: headers('bob') })).status, 404);
+  const mounted = await call('vision_isp_tuning_export', { experimentId: experiment.id }, {}, '/prefix');
+  const mountedAssets = JSON.parse(mounted.content[0].text).data;
+  assert.equal(mountedAssets.vendorArtifact.downloadUrl, '/prefix' + artifact.downloadUrl);
+  assert.equal(mountedAssets.artifact.downloadUrl, '/prefix' + original.downloadUrl);
+  assert.equal(mountedAssets.artifact.experimentId, experiment.id);
+  assert.equal(mountedAssets.artifact.downloadOnly, true);
+  service = new VisionWorkshopService({ dataDir: dir });
+  const originalDownload = await fetch(origin + mountedAssets.artifact.downloadUrl, { headers: headers() });
+  assert.equal(originalDownload.status, 200);
+  assert.equal(originalDownload.headers.get('x-vision-sha256'), sha256);
+  assert.deepEqual(Buffer.from(await originalDownload.arrayBuffer()), bytes);
+  assert.equal((await fetch(origin + mountedAssets.artifact.downloadUrl, { headers: headers('bob') })).status, 404);
+  const credentialFile = join(dir, 'bridge-fixture-session');
+  const configFile = join(dir, 'bridge-fixture-config.json');
+  const mediaDir = join(dir, 'agent-downloads');
+  await writeFile(credentialFile, 'fixture-alice-session', { mode: 0o600 });
+  await writeFile(configFile, JSON.stringify({ url: origin + '/prefix' + MCP, auth: { type: 'sso', credentialFile } }), { mode: 0o600 });
+  const bridge = spawn(process.execPath, [fileURLToPath(new URL('../../plugins/rdk-camera-workshop/mcp/bridge.mjs', import.meta.url))], {
+    env: { ...process.env, RDK_CAMERA_WORKSHOP_CONFIG: configFile, RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR: mediaDir },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let messages = '', errors = '';
+  bridge.stdout.setEncoding('utf8').on('data', chunk => { messages += chunk; });
+  bridge.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+  const exit = new Promise<number | null>((resolve, reject) => { bridge.once('error', reject); bridge.once('close', resolve); });
+  bridge.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_isp_tuning_download',
+    arguments: { experimentId: experiment.id, artifactId: original.id, sha256, byteLength: bytes.length } } }) + '\n');
+  assert.equal(await exit, 0, errors);
+  const attachment = JSON.parse(JSON.parse(messages).result.content[0].text);
+  assert.equal(attachment.downloadUrl, '/api/local-files/' + attachment.filename);
+  assert.deepEqual(await readFile(join(mediaDir, attachment.filename)), bytes);
+  assert.equal(adapter.calls.length, 2, 'all download paths read the same stored bytes without another SDK call');
+  const bundle = unzipStored(Buffer.from(await (await get('/experiments/' + experiment.id + '/bundle')).arrayBuffer()));
+  assert.deepEqual(bundle.get('sdk-effects/' + original.id + '.json'), bytes);
+  assert.deepEqual(bundle.get('vendor-tuning/' + artifact.id + '.json'), bytes);
+  const legacyExport = await expectJson(await post('/experiments/' + experiment.id + '/device/tuning_export', {}));
+  assert.deepEqual(Buffer.from(legacyExport.artifact.contentBase64, 'base64'), bytes);
+  assert.deepEqual(Buffer.from(legacyExport.vendorArtifact.contentBase64, 'base64'), bytes);
+  const loaded = await call('vision_isp_tuning_load', { experimentId: experiment.id, artifactId: artifact.id });
+  assert.equal(loaded.isError, false);
+  assert.deepEqual(adapter.calls.at(-1)!.inputs, { contentBase64: bytes.toString('base64'), sha256, artifactRole: 'vendor_effect_library_candidate' });
+  const before = adapter.calls.length;
+  for (const args of [
+    { experimentId: sameOwnerOther.id, artifactId: artifact.id },
+    { experimentId: foreign.id, artifactId: artifact.id },
+    { experimentId: experiment.id, artifactId: 'missing' },
+    { experimentId: experiment.id, artifactId: original.id },
+    { experimentId: experiment.id, artifactId: artifact.id, contentBase64: bytes.toString('base64'), sha256 },
+    { experimentId: experiment.id, artifactId: artifact.id, artifactRole: 'archived_original_library' },
+  ]) assert.equal((await call('vision_isp_tuning_load', args)).isError, true);
+  assert.equal((await call('vision_isp_tuning_load', { experimentId: experiment.id, artifactId: artifact.id }, { 'x-rdk-ops-read-only': '1' })).isError, true);
+  assert.equal(adapter.calls.length, before);
+  assert.equal((await call('vision_isp_tuning_load', { experimentId: experiment.id, artifactId: artifact.id, artifactRole:'vendor_effect_library_candidate' })).isError, false);
+  const legacy = await post('/experiments/' + experiment.id + '/device/tuning_load', { contentBase64: bytes.toString('base64'), sha256 });
+  assert.equal(legacy.status, 200);
+  assert.equal(adapter.calls.at(-1)!.inputs.contentBase64, bytes.toString('base64'));
 });
 
 test('vision captures normal IMX415 4K frames from Base64 receipts and supports large binary imports', async () => {
@@ -540,4 +845,208 @@ test('AI-native HTTP start preserves action guard, account isolation, async prog
   assert.ok(tools.result.tools.some((tool: any) => tool.name === 'vision_ai_debug_start'));
   const status = await expectJson(await rpc({ jsonrpc: '2.0', id: 778, method: 'tools/call', params: { name: 'vision_ai_debug_status', arguments: { experimentId: experiment.id, runId: started.run.id } } }));
   assert.equal(status.result.isError, false);
+});
+
+test('MCP reads a native experiment larger than the generic capture limit before projecting its history', async () => {
+  const experiment = await create();
+  const actualGet = service.getExperiment.bind(service);
+  const configuration = { kind: 'x5-hbn-isp-v2', modules: { lsc: { table: Array(4096).fill(12345) } } };
+  service.getExperiment = async (owner, experimentId) => {
+    const owned = await actualGet(owner, experimentId);
+    return { ...owned, deviceRuns: Array.from({ length: 100 }, (_, index) => ({
+      id: 'fixture-' + index, operation: 'tuning_get' as const, adapterId: adapter.profile.id,
+      board: adapter.profile.board, sensorModel: adapter.profile.sensorModel, sdkVersion: adapter.profile.sdkVersion,
+      status: 'completed' as const, createdAt: owned.createdAt, evidence: { result: { config: configuration, readbackHash: hash(Buffer.from(JSON.stringify(configuration))) } },
+    })) };
+  };
+  const full = await service.getExperiment('sso:alice', experiment.id);
+  assert.ok(Buffer.byteLength(JSON.stringify(full)) > 2 * 1024 * 1024);
+  const response = await expectJson(await rpc({ jsonrpc: '2.0', id: 81, method: 'tools/call', params: { name: 'vision_experiment_get', arguments: { experimentId: experiment.id } } }));
+  assert.equal(response.result.isError, false);
+  const projected = response.result.structuredContent ?? JSON.parse(response.result.content[0].text);
+  const data = projected.data ?? projected;
+  assert.equal(data.projection, 'bounded_mcp_receipt');
+  assert.equal(data.experiment.id, experiment.id);
+  assert.equal(data.experiment.recordCounts.deviceRuns, 100);
+  assert.equal(data.experiment.deviceRuns.length, 6);
+  assert.ok(JSON.stringify(data).length < 16000);
+  assert.equal(adapter.calls.length, 0);
+  assert.equal((await get('/experiments/' + experiment.id, 'bob')).status, 404);
+});
+
+test('operation history can pass the former count limit and preserve archived receipts', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const savedBaseline = await service.setBaseline('sso:alice', experiment.id, { tuning: baseline.config, rules: baseline.rules });
+  const receipt = { operation: 'probe' as const, adapterId: adapter.profile.id, board: adapter.profile.board,
+    sensorModel: adapter.profile.sensorModel, sdkVersion: adapter.profile.sdkVersion, status: 'completed' as const, evidence: {} };
+  const originalReceipt = await service.recordDeviceRun('sso:alice', experiment.id, receipt);
+  for (let i = 1; i < 144; ++i) await service.recordDeviceRun('sso:alice', experiment.id, receipt);
+  const probe = await expectJson(await post('/experiments/' + experiment.id + '/device/probe', {}));
+  assert.equal(probe.deviceRun.status, 'completed');
+  await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', { baselineId: savedBaseline.id }));
+  assert.deepEqual(adapter.calls.map(call => call.operation), ['probe', 'restore_tuning']);
+  const after = await service.getExperiment('sso:alice', experiment.id);
+  assert.equal(after.deviceRuns.length, 146);
+  assert.equal(after.deviceRuns[0].id, originalReceipt.id);
+  assert.equal(after.deviceRuns.at(-1)?.status, 'completed');
+  // A released session must permit a read-only actual status query afterward.
+  adapter.reply = () => ({ controls: {} });
+  await expectJson(await post('/experiments/' + experiment.id + '/device/controls_get', {}));
+});
+
+
+test('exhausted archive bytes block normal operations but SDK restore and stop return truthful unsaved receipts', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const original = await service.setBaseline('sso:alice', experiment.id, { tuning: baseline.config, rules: baseline.rules });
+  await service.recordDeviceRun('sso:alice', experiment.id, { operation: 'probe', adapterId: adapter.profile.id, board: adapter.profile.board, sensorModel: adapter.profile.sensorModel, sdkVersion: adapter.profile.sdkVersion, status: 'completed', evidence: {} });
+  const savedExperiment = await service.getExperiment('sso:alice', experiment.id);
+  service = new VisionWorkshopService({ dataDir: dir, maxExperimentBytes: savedExperiment.bytesStored + Buffer.byteLength(JSON.stringify(savedExperiment)) });
+  const path = join(dir, 'manifest.json');
+  const before = await readFile(path);
+  const blocked = await expectJson(await post('/experiments/' + experiment.id + '/device/probe', {}), 409);
+  assert.equal(blocked.error, 'vision_device_archive_capacity');
+  assert.equal(adapter.calls.length, 0, 'preflight blocks before any SDK execution');
+  const restored = await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', { baselineId: original.id }), 503);
+  assert.equal(restored.error, 'vision_recovery_recording_failed');
+  assert.equal(restored.recovery.status, 'readback_verified');
+  assert.equal(restored.result.readbackHash, original.hash);
+  assert.equal(restored.recording.error, 'quota_exceeded');
+  adapter.reply = () => ({ running: false });
+  const stopped = await expectJson(await post('/experiments/' + experiment.id + '/device/preview_stop', {}), 503);
+  assert.equal(stopped.recovery.status, 'stopped');
+  assert.equal(stopped.recording.status, 'unconfirmed');
+  assert.equal(adapter.calls.length, 2, 'never replay SDK commands or record a contradictory device failure');
+  assert.deepEqual(await readFile(path), before, 'all original receipts remain intact');
+  await expectJson(await post('/experiments/' + experiment.id + '/device/preview_stop', {}, 'bob'), 404);
+  assert.equal(adapter.calls.length, 2);
+  adapter.reply = () => ({ controls: {} });
+  await expectJson(await post('/experiments/' + experiment.id + '/device/controls_get', {}));
+});
+
+test('recovery admission needs no writable store lock and returns actual readback when recording fails', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  const original = await service.setBaseline('sso:alice', experiment.id, { tuning: baseline.config, rules: baseline.rules });
+  const internals = service as unknown as { lock: () => Promise<() => Promise<void>> };
+  const originalLock = internals.lock;
+  internals.lock = async () => { throw Object.assign(new Error('fixture quota exhausted'), { code: 'EDQUOT' }); };
+  try {
+    const restored = await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', { baselineId: original.id }), 503);
+    assert.equal(restored.error, 'vision_recovery_recording_failed');
+    assert.equal(restored.recovery.status, 'readback_verified');
+    assert.equal(restored.recording.error, 'vision_storage_full');
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(restored.result.readbackHash, original.hash);
+    await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', { baselineId: original.id }, 'bob'), 404);
+    await expectJson(await post('/experiments/' + experiment.id + '/device/controls_set', { values: { brightness: 1 } }), 503);
+    assert.equal(adapter.calls.length, 1);
+  } finally { internals.lock = originalLock; }
+  await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', { baselineId: original.id }));
+  assert.equal(adapter.calls.length, 2, 'session released after the degraded response');
+});
+
+
+test('recovery recording degradation cannot turn a bad SDK readback or ambiguous stop into success', async () => {
+  const experiment = await create({ targetId: adapter.profile.id });
+  await service.setBaseline('sso:alice', experiment.id, { tuning: baseline.config, rules: baseline.rules });
+  const record = service.recordDeviceRun.bind(service);
+  service.recordDeviceRun = async () => { throw new Error('fixture disk unavailable'); };
+  try {
+    adapter.reply = () => ({ appliedHash: '0'.repeat(64), readbackHash: '0'.repeat(64) });
+    const mismatch = await expectJson(await post('/experiments/' + experiment.id + '/device/restore_tuning', {}), 502);
+    assert.equal(mismatch.error, 'vision_device_readback_mismatch');
+    assert.equal(mismatch.recovery, undefined);
+    for (const result of [{}, { running: true }]) {
+      adapter.reply = () => result;
+      const stop = await expectJson(await post('/experiments/' + experiment.id + '/device/preview_stop', {}), 502);
+      assert.equal(stop.error, 'vision_device_invalid_receipt');
+      assert.equal(stop.recovery, undefined);
+    }
+    adapter.reply = () => ({ running: false });
+    const response = await fetch(origin + MCP, { method: 'POST', headers: headers(), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_camera_preview_stop', arguments: { experimentId: experiment.id } } }) });
+    const body = await expectJson(response);
+    assert.equal(body.result.isError, true);
+    const text = body.result.content[0].text;
+    assert.match(text, /vision_recovery_recording_failed/);
+    assert.match(text, /"status":"stopped"/);
+    assert.match(text, /"retrySdkOperation":false/);
+    assert.equal(adapter.calls.length, 4);
+  } finally { service.recordDeviceRun = record; }
+});
+
+
+test('an error after saving a recovery receipt reports persistence as unconfirmed, without a contradictory failed run', async () => {
+  const experiment=await create({targetId:adapter.profile.id});
+  await service.setBaseline('sso:alice',experiment.id,{tuning:baseline.config,rules:baseline.rules});
+  const record=service.recordDeviceRun.bind(service);
+  service.recordDeviceRun=async (...args)=>{await record(...args);throw Object.assign(new Error('fixture post-commit failure'),{code:'EIO'});};
+  try {
+    const data=await expectJson(await post('/experiments/'+experiment.id+'/device/restore_tuning',{}),503);
+    assert.equal(data.recovery.status,'readback_verified');assert.equal(data.recording.status,'unconfirmed');
+    assert.equal(adapter.calls.length,1);
+    const stored=await service.getExperiment('sso:alice',experiment.id);
+    assert.equal(stored.deviceRuns.length,1);assert.equal(stored.deviceRuns[0].status,'completed');
+  } finally {service.recordDeviceRun=record;}
+});
+
+
+test('REST and typed MCP expose the same actual configured AI capacity without invoking a device or model',async()=>{
+ const exp=await create({targetId:adapter.profile.id});
+ const rest=await expectJson(await get('/experiments/'+exp.id+'/readiness'));
+ assert.equal(rest.readiness.aiDebug.maxRoundsAvailable,5);assert.equal(rest.readiness.aiDebug.archiveCapacity.rounds[5].reason,'vision_ai_debug_archive_capacity');
+ const mcp=await expectJson(await fetch(origin+MCP,{method:'POST',headers:headers(),body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'vision_camera_readiness',arguments:{experimentId:exp.id}}})}));
+ assert.equal(mcp.result.isError,false);const payload=JSON.parse(mcp.result.content[0].text);const data=payload.data??payload;
+ assert.deepEqual(data.readiness.aiDebug,rest.readiness.aiDebug);
+ assert.equal(adapter.calls.length,0);assert.equal(modelCalls.length,0);
+ await expectJson(await get('/experiments/'+exp.id+'/readiness','bob'),404);
+});
+
+test('REST and MCP list indexes page before the generic capture limit without returning full SDK histories', async () => {
+  for (let i = 0; i < 3; i++) {
+    const experiment = await create({ title: 'SDK历史目录 ' + i });
+    await service.setBaseline('sso:alice', experiment.id, { tuning: { gain: 1, archivedSdkData: 'FULL_SDK_HISTORY_' + 'x'.repeat(550_000) }, rules: [{ path: '/gain', label: '增益', min: 0, max: 10 }] });
+  }
+  await create({ title: '其他账号的实验' }, 'bob');
+  const legacyResponse = await get('/experiments'); const legacyText = await legacyResponse.text();
+  assert.ok(Buffer.byteLength(legacyText) > 2 * 1024 * 1024); const full = JSON.parse(legacyText).experiments;
+  const first = await expectJson(await get('/experiments?view=index&limit=2&offset=0'));
+  assert.equal(first.projection, 'experiment-index'); assert.equal(first.total, 3); assert.equal(first.nextOffset, 2);
+  assert.deepEqual(first.experiments.map((entry: any) => entry.id), full.slice(0, 2).map((entry: any) => entry.id));
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) < 10_000); assert.doesNotMatch(JSON.stringify(first), /FULL_SDK_HISTORY|baseline|deviceRuns|aiDebugRuns/);
+  assert.equal((await expectJson(await get('/experiments?view=index&limit=2&offset=2'))).experiments.length, 1);
+  assert.equal((await expectJson(await get('/experiments?view=index', 'bob'))).total, 1);
+  for (const query of ['view=full', 'view=index&limit=0', 'view=index&limit=101', 'view=index&offset=-1', 'view=index&limit=1&limit=2', 'view=index&unknown=1']) assert.equal((await get('/experiments?' + query)).status, 400);
+  const call = async (name: string, args: unknown, actor = 'alice') => expectJson(await fetch(origin + MCP, { method: 'POST', headers: headers(actor), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }));
+  const typed = await call('vision_experiment_list', { limit: 2, offset: 0 }); assert.equal(typed.result.isError, false);
+  const data = JSON.parse(typed.result.content[0].text).data;
+  assert.deepEqual(data, first); assert.ok(JSON.stringify(typed).length < 20_000);
+  const generic = await call('vision_workshop_execute', { operationId: 'GET ' + API + '/experiments', query: { limit: '2', offset: '2' } }); assert.equal(generic.result.isError, false);
+  assert.equal(JSON.parse(generic.result.content[0].text).data.experiments[0].id, full[2].id);
+  const other = await call('vision_experiment_list', {}, 'bob'); assert.equal(JSON.parse(other.result.content[0].text).data.total, 1);
+  assert.equal(adapter.calls.length, 0);
+});
+
+test('classroom native sharpness requires one bounded field and a frame owned by the current camera baseline', async () => {
+  enabled = false;
+  const experiment = await create({ targetId: adapter.profile.id, board: 'RDK X5', sensorModel: 'IMX415', sdkVersion: 'fixture-sdk' });
+  const field = 'manual_attr.enhancement_attr.sharp_gain.up';
+  const path = '/modules/edge_enhancement/' + field;
+  const config = { kind: 'x5-hbn-isp-v2', snapshotId: 'a'.repeat(32), layoutHash: 'b'.repeat(64),
+    modules: { edge_enhancement: { mode: 1, [field]: 47, 'manual_attr.enhancement_attr.sharp_gain.down': 47 } } };
+  const current = await service.setBaseline('sso:alice', experiment.id, { tuning: config, rules: [{ path, label: 'Qualified fixture edge', min: 40, max: 60, step: 1 }] });
+  const frame = await service.addCameraFrame('sso:alice', experiment.id,
+    { adapterId: adapter.profile.id, mimeType: 'image/png', tuningHash: current.hash }, png());
+  const suffix = '/experiments/' + experiment.id + '/classroom-sharpness-candidate';
+  const input = { baselineId: current.id, baselineHash: current.hash, frameId: frame.id, path, value: 55 };
+  assert.equal((await expectJson(await get('/capabilities'))).classroomSharpnessCandidate, true);
+  await expectJson(await post(suffix, input, 'bob'), 404);
+  await expectJson(await post(suffix, input, 'alice', { 'x-rdk-ops-read-only': '1' }), 403);
+  await expectJson(await post(suffix, { ...input, value: 100 }), 400);
+  await expectJson(await post(suffix, { ...input, path: '/modules/edge_enhancement/mode' }), 400);
+  await expectJson(await post(suffix, { ...input, frameId: experiment.id }), 409);
+  const { candidate } = await expectJson(await post(suffix, input), 201);
+  assert.deepEqual(candidate.tuning.modules.edge_enhancement, { ...config.modules.edge_enhancement, [field]: 55 });
+  assert.equal(candidate.source, 'manual');
+  assert.deepEqual(candidate.frameIds, [frame.id]);
+  assert.equal(candidate.patches.length, 1);
+  assert.deepEqual(adapter.calls, []);
 });

@@ -75,6 +75,9 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'nginx-cc-or-rate-limit': 'gateway/nginx',
   'nginx-vuln-scan': 'gateway/nginx',
   'agent-model-target-degraded': 'gateway/model-3100-3101',
+  'gateway-audit-freshness': 'gateway/model-3100-3101',
+  'gateway-request-quality': 'gateway/model-3100-3101',
+  'otlp-collector-export-health': 'service/d-obs',
   'external-dns': 'gateway/external-entry',
   'external-tls': 'gateway/external-entry',
   'external-health': 'gateway/external-entry',
@@ -97,6 +100,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   // d-obs 平台自身
   'evolution-worker-health': 'service/d-obs',
   'otlp-trace-freshness': 'service/d-obs',
+  'otlp-metrics-freshness': 'service/d-obs',
   'metric-anomaly': 'service/d-obs',
   'public-health': 'service/d-obs',
   'north-star-skill-hit-rate': 'service/d-obs',
@@ -130,7 +134,28 @@ export const ALERT_RULE_DEFINITIONS = [
     category: 'metric',
     title: '受管 Agent 模型 Target 退化',
     description:
-      '读取 3100/3101 gateway 的低敏 target-health 状态，识别 DeepSeek/模型 target 的 502、限流、并发耗尽与熔断；即使最终请求由 standby 成功，也保留退化信号。',
+      '读取 3100/3101 模型网关各上游目标的近期状态，识别 5xx、限流、并发耗尽与熔断。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'gateway-audit-freshness',
+    category: 'metric',
+    title: '模型网关审计采集异常',
+    description: '按秒检查审计入库进程及各网关实例的心跳。审计数据不可读时按严重异常评估。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'gateway-request-quality',
+    category: 'metric',
+    title: '模型网关真实请求质量下降',
+    description: '按百分比检查全网关及有足够样本的路由。失败包括服务端错误、上游超时、空回复和流中断。',
+    fields: ['windowMinutes', 'minSamples', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'otlp-collector-export-health',
+    category: 'metric',
+    title: 'OTLP 采集网关抓取或导出异常',
+    description: '巡检 Collector 指标抓取与导出失败。占用阈值为队列容量百分比。',
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
@@ -233,6 +258,13 @@ export const ALERT_RULE_DEFINITIONS = [
     title: 'OTLP 链路断报',
     description:
       '中心库 trace span 的最近落库时间；超过阈值说明接入应用停止上报（部署丢配置、上报通道被切换等静默故障）。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'otlp-metrics-freshness',
+    category: 'metric',
+    title: '云业务指标断报',
+    description: '核对云采集业务指标的最新落库时间，识别接收端可用但数据停更的情况。',
     fields: ['threshold', 'criticalThreshold'],
   },
   {
@@ -619,6 +651,16 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       openAfter: 1,
       resolveAfter: 2,
     }),
+    'gateway-audit-freshness': rule({
+      enabled: false, threshold: 60, criticalThreshold: 180, openAfter: 2, resolveAfter: 2,
+    }),
+    'gateway-request-quality': rule({
+      enabled: false, windowMinutes: 10, minSamples: 20,
+      threshold: 5, criticalThreshold: 15, openAfter: 2, resolveAfter: 3,
+    }),
+    'otlp-collector-export-health': rule({
+      enabled: false, windowMinutes: 5, threshold: 65, criticalThreshold: 85, openAfter: 2, resolveAfter: 3,
+    }),
     // 阈值基于 2026-07-29~08-05 生产基线（日耗 4.8M~54.9M tokens）：
     // 预警取 P95 之上留余量，严重约 2 倍 P95；旧默认 2M/5M 低于日均，永久 critical。
     'llm-token-budget': rule({
@@ -701,6 +743,11 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       threshold: 2_880,
       criticalThreshold: 8_640,
       openAfter: 1,
+    }),
+    'otlp-metrics-freshness': rule({
+      threshold: 5,
+      criticalThreshold: 15,
+      openAfter: 2,
     }),
     // 阈值单位为 z 分数：比观测查询页的 3.5 粗筛更保守，避免每次波动都告警。
     'metric-anomaly': rule({

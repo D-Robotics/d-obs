@@ -1,9 +1,10 @@
 import type { AlertRuleKey } from './alert-config.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import type { SyntheticProbeResult } from './synthetic-probes.js';
-import type { AlertEvidence } from './studio-alert-evidence-types.js';
+import type { AlertEvidence, AlertMetricSnapshot } from './studio-alert-evidence-types.js';
 
 const STATE_VERSION = 1;
+const CRITICAL_ESCALATION_CHECKS = 3;
 
 export type AlertSeverity = 'warning' | 'critical';
 
@@ -54,6 +55,9 @@ export interface AlertKeyState {
   notified: boolean;
   failureStreak: number;
   successStreak: number;
+  criticalStreak?: number;
+  criticalNotified?: boolean;
+  lastCriticalAttemptAt?: string;
   firstSeenAt?: string;
   lastSeenAt?: string;
   lastAttemptAt?: string;
@@ -69,8 +73,10 @@ export interface AlertWorkerState {
   lastServiceRestarts?: number;
   lastCleanupAt?: string;
   lastSyntheticAt?: string;
+  syntheticProbeVersion?: number;
   syntheticResults?: Partial<Record<AlertRuleKey, SyntheticProbeResult>>;
   notificationHistory?: string[];
+  priorityNotificationHistory?: string[];
   /** ops 事件 → 日志域镜像的 created_at 游标（ISO 字符串）。 */
   logMirrorCursor?: string;
   /** 外来评估器侵入告警的上次时间（ISO 字符串），24h 节流。 */
@@ -79,6 +85,8 @@ export interface AlertWorkerState {
 
 export interface AlertTransition {
   evidence?: AlertEvidence;
+  /** Optional monitoring curve snapshot rendered in Feishu cards and persisted with evidence. */
+  metricSnapshot?: AlertMetricSnapshot;
   /** Facts remain useful when persistence failed, but no historical link may be promised. */
   evidenceUnavailable?: boolean;
   kind: 'opened' | 'escalated' | 'reminder' | 'resolved';
@@ -132,7 +140,11 @@ export function reconcileAlertState(
       successStreak: 0,
     };
     const next: AlertKeyState = { ...prior };
-    const priorSeverity = prior.severity;
+    next.criticalNotified ??= prior.active && prior.notified && prior.severity === 'critical';
+    const isCritical = observation.enabled !== false && !observation.unknown
+      && observation.unhealthy && observation.severity === 'critical';
+    const newCheck = prior.lastSeenAt !== at;
+    next.criticalStreak = isCritical ? (prior.criticalStreak ?? 0) + Number(newCheck) : 0;
     next.title = observation.title;
     next.summary = sanitizeOpsSummary(observation.summary, 800);
     next.severity = observation.severity;
@@ -156,6 +168,8 @@ export function reconcileAlertState(
       }
       next.active = false;
       next.notified = false;
+      next.criticalNotified = false;
+      next.lastCriticalAttemptAt = undefined;
       next.firstSeenAt = undefined;
       next.lastAttemptAt = undefined;
       next.lastNotifiedAt = undefined;
@@ -170,6 +184,9 @@ export function reconcileAlertState(
       next.successStreak = 0;
       if (!next.firstSeenAt) next.firstSeenAt = at;
       const shouldOpen = next.failureStreak >= (observation.openAfter ?? 1);
+      const lastCriticalAttempt = Date.parse(next.lastCriticalAttemptAt ?? '');
+      const canEscalate = newCheck && !next.criticalNotified && next.criticalStreak >= CRITICAL_ESCALATION_CHECKS
+        && (!Number.isFinite(lastCriticalAttempt) || nowMs - lastCriticalAttempt >= cooldownMs);
       if (shouldOpen && !next.active) {
         next.active = true;
         transitions.push({
@@ -187,8 +204,7 @@ export function reconcileAlertState(
         shouldOpen &&
         next.active &&
         next.notified &&
-        priorSeverity === 'warning' &&
-        observation.severity === 'critical'
+        canEscalate
       ) {
         transitions.push({
           kind: 'escalated',
@@ -265,6 +281,8 @@ export function reconcileAlertState(
         });
         next.active = false;
         next.notified = false;
+        next.criticalNotified = false;
+        next.lastCriticalAttemptAt = undefined;
         next.firstSeenAt = undefined;
         next.lastAttemptAt = undefined;
         next.lastNotifiedAt = undefined;

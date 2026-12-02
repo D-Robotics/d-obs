@@ -28,6 +28,40 @@ Studio 原生工作区 / 按 Run 装配的相机 MCP 工具
 6. 在 Studio 点击下载成果，用 ZIP 内 manifest、每个 Run 的 original/best tuning 和 report 核对配置/图片哈希及来源。
 7. 中英文切换、刷新恢复、插件中心入口和诊断信息按受影响范围验证。
 
+## 安装版旧宿主的本机兼容验证
+
+安装版没有原生相机路由时，先保留 404 原始结果；不要把完整 MCP 连接器说成已补上原生工作区。
+可以按用户授权范围验证独立完整插件的自然语言调用，作为本机兼容路径：
+
+1. 对比插件中心、实际 MCP `tools/list` 和**新 Moss Run** 的 `toolCallNames`。旧宿主的插件 registry
+   与 `data/mcp.json` 可能分别服务于不同运行时；前者启用不证明后者接到工具。需要增补时，备份、
+   比对原文件未变、只添加独立服务配置，保留所有原连接及权限。原生 companion 可用的宿主不重复注册。
+2. 独立完整 bridge 必须有仓库外的 0600 `connection.json` 和实际凭据；匿名本机网页可访问，不表示
+   随意填写的 `x-admin-token` 可通过鉴权。`tools/vision-workshop-local.mts` 支持
+   `adminCredentialFile`，读取真实私有管理员凭据供本机连接器使用；它仅监听 loopback，不代表云账号桥。
+3. 模型配置中的空 API Key 不等于已登录 Studio 没有模型能力。先核对受管网关凭据的实际解析机制；
+   仅复用当前已验证会话用户对应的凭据，绝不取缓存中另一个用户、共享服务密钥或伪造身份。
+   不把凭据写入插件包、命令行、链接、SSE 摘要或共享报告。模型实际看图返回前不记 AI 成功。
+   安装自检须走真实stdio目录及runtime_status成功契约，不把content数组存在或普通文本当作成功。
+   使用隔离HTTP服务分别注入空回执、错误契约和缺少工具，核对实际安装CLI非零退出、对应JSON诊断、
+   私有正文不回显及配置字节不变。目录链ready只代表工具齐备；模型配置、硬件资格、宿主Agent调用各自取证。
+4. 只能经已连接 Studio 访问设备时，复用 `tools/vision-studio-device-proxy.py` 与
+   `tools/vision-studio-device-relay.py`。前者绑定本机 loopback、固定用户/设备/身份/操作；后者放在板端
+   0700 私有目录，`relay.json` 为 0600，固定板端 loopback daemon 端口与 token。
+   请求/响应通过 Studio 文件接口，不向 exec 填大文件或任意命令。保持串行、拒绝重定向，写入超时
+   不重试，返回未确认。SDK daemon 的启动、独占、恢复和停止仍需另行验证；代理不会自动启动相机。
+5. 先用新自然语言会话完成实验、probe、bringup、pipeline、新图、AI start，再查询真正的异步 Run。
+   模型选择 stop、调整次数为零且原始回读/终态新图一致，是有效的无改善分支；不能写成 AI 改善。
+6. 导出 ZIP 后实际下载并校验 CRC、手册、Run 报告和图片哈希。厂商候选另经目标加载、独立 getter、
+   新帧和关闭重开后的新 native session 验证；工程候选和 AI 选择分开标注。
+
+本路径已在安装版 Studio 1.4.4 的真实 Moss 与 X5/IMX415 验证，范围见
+`docs/workshop2-fixes-validation-2026-10-20.md`。不是正式发布、完整原生界面或十组并发验收。
+RAW 的 `raw_embedded_frame_id/-95` 表示当前模式的帧号写入会污染像素；不能删除 guard、
+屏蔽像素或只关闭注入便授予 Bayer/帧身份资格。无注入模式仍需独立 SDK/格式与身份验证。
+BPU 示例可复用 `tools/vision-x5-bpu-preview.py` 的单消费者 NV12 路径，须测采集到 JPEG 的整体速度；
+板端 FPS、单次 forward 与 Studio 实际显示速度分别记录。
+
 ## 知识补丁与两种插件包
 
 知识改动须同时检查 d-obs 完整插件和 Studio 原生薄包。平台知识搜索返回摘要，详情 GET 才返回

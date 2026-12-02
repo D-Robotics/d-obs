@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
 import { registerDashboardQueryRoutes } from './dashboard-query-routes.js';
-import { interpolateDashboardExpression } from './dashboard-query.js';
+import { interpolateDashboardExpression, queryDashboardPanel } from './dashboard-query.js';
 import { normalizeBoardSpec } from './dashboard-boards-store.js';
 import type { MetricRangeQuery } from '../observability/ai-ecosystem-metrics-store.js';
 
@@ -13,6 +13,17 @@ const ADMIN = 'dashboard-query-test-admin';
 const headers = { 'x-admin-token': ADMIN, 'x-rdk-ops-action': 'observability', 'content-type': 'application/json' };
 const NOW = 1_800_000_000_000;
 const promPanel = { title: 'Requests', metric: '', source: 'prometheus', queries: [{ refId: 'A', expr: 'sum(rate(requests_total{service="$service"}[$__rate_interval]))', legendFormat: '{{service}} requests' }] };
+
+test('OTLP summary panels request and preserve raw range statistics instead of reducing averaged buckets', async () => {
+  const statistics = { kind: 'raw-range-samples-v1' as const, sampleCount: 4, lastTs: NOW, last: 25, sum: 86, avg: 21.5, min: 11, max: 27 };
+  const seen: MetricRangeQuery[] = [];
+  for (const chart of ['stat', 'table', 'line'] as const) {
+    const result = await queryDashboardPanel({ panel: { title: 'Raw summary', metric: 'raw.metric', chart }, windowMinutes: 240 }, { now: () => NOW,
+      queryMetric: async input => { seen.push(input); return [{ seriesId: 1, metric: 'raw.metric', labels: {}, bucketMs: 60000, points: [{ ts: NOW, value: 21.5 }], ...(input.includeStatistics ? { statistics } : {}) }]; } });
+    assert.equal(Boolean(seen.at(-1)?.includeStatistics), chart !== 'line');
+    assert.deepEqual(result.series[0].statistics, chart === 'line' ? undefined : statistics);
+  }
+});
 function json(res: ServerResponse, value: unknown, status = 200) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); }
 async function listen(server: Server) { await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${(server.address() as AddressInfo).port}`; }
 async function close(server: Server) { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }

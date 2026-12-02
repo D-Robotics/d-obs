@@ -176,3 +176,20 @@ ingest 代码自动迁移（删除单列 source 主键、补复合主键），�
 表在 web 端 store（`observability-store.ts`）与 worker
 （`studio-alert-worker.ts`）各自 ensure——即使某个库只跑过老版本 worker（或
 从没跑过 worker），看板/状态页也不会因缺列查询失败。
+
+## 飞书群值班助手
+
+飞书群自定义 Webhook 机器人只负责推送。要在群里问「现在哪些告警还在处理？」或继续追问，使用飞书企业自建应用的机器人能力。启用 `im:message.group_at_msg:readonly` 和 `im:message:send_as_bot`，选择「将事件发送至开发者服务器」，订阅 `im.message.receive_v1`，发布应用并把机器人加入专用告警群。[飞书机器人能力说明](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/guide/faq)
+
+在服务端环境文件 `/etc/d-obs.env` 配置以下变量，加载新配置后再到飞书验证回调地址 `https://rdkstudio.d-robotics.cc/dobs/api/ops/integrations/feishu/events`。服务端只接受对应飞书应用及指定告警群的加密、签名事件。配置 URL 时会单独验证飞书的加密 challenge 和 Verification Token。[飞书加密事件指南](https://open.feishu.cn/document/server-docs/event-subscription-guide/event-subscription-configure-/encrypt-key-encryption-configuration-case)
+
+| 变量 | 值 |
+| --- | --- |
+| `RDK_FEISHU_APP_ID`、`RDK_FEISHU_APP_SECRET` | 企业自建应用的 App ID 和 App Secret。 |
+| `RDK_FEISHU_CHAT_ID` | 允许提问的原生产告警群 chat ID（`oc_…`）。 |
+| `RDK_FEISHU_BOT_OPEN_ID` | 机器人在应用下的 open ID（`ou_…`）。 |
+| `RDK_FEISHU_ENCRYPT_KEY`、`RDK_FEISHU_VERIFICATION_TOKEN` | 飞书应用事件订阅页面的 Encrypt Key 和 Verification Token。 |
+| `RDK_FEISHU_APP_SEND_REPORTS=1` | 切换飞书告警、日报和周报到同一应用机器人发送。默认使用现有 Webhook 联系点。切换后的飞书目的群由服务端 Chat ID 配置。 |
+| `RDK_COPILOT_MODEL_ENABLED=1` | 启用 AI 研判。模型连接复用 [平台 AI 助手](platform-assistant.md) 的服务端网关配置。 |
+
+告警、稳定性日报和运营周报以当次观测生成「AI 研判」，列出依据、待核实项和下一步只读排查。模型不可用时照常投递原报告，并标明本次研判未生成。群内 @ 问答查询平台事故台账及巡检，模型的观测输入只包含聚合事实和内置规则名称，续问上下文按应用、群与提问者在进程内保留 30 分钟。机器人通过回复原消息作答。切换时先使用测试群核对问答和报告投递身份，再将 Chat ID 指向原告警群。测试完成后，现有告警通知开关仍控制报告投递。

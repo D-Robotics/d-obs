@@ -21,7 +21,10 @@ export const OPS_OBSERVABILITY_UI_STYLE = `
     /* ---- OpsUI 组件层样式：sr-only 工具类、模态滚动锁、异步状态、焦点可见性 ---- */
     .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
     body.opsui-modal-open{overflow:hidden}
+    body.ops-observability .opsui-dialog-backdrop{z-index:60}
     .toast{cursor:default;pointer-events:none}
+    body.ops-observability .toast{bottom:90px;max-width:min(380px,calc(100vw - 48px));overflow-wrap:anywhere}
+    @media(max-width:720px){body.ops-observability .toast{right:12px;bottom:calc(140px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 24px)}}
     .load-state{display:flex;align-items:flex-start;gap:12px;padding:16px}
     .load-state .load-state-icon{flex:none;box-sizing:border-box;width:22px;height:22px;border:2px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:opsui-spin .8s linear infinite}
     .load-state.error .load-state-icon{border:0;background:color-mix(in srgb,var(--danger,#b42318) 14%,transparent);color:var(--danger,#b42318);animation:none;font-size:14px;font-weight:700}
@@ -46,11 +49,11 @@ export const OPS_OBSERVABILITY_SCRIPT_UI = `
         let dialogStack=[];
         function lockScroll(){modalLockCount++;document.body.classList.add('opsui-modal-open')}
         function unlockScroll(){modalLockCount=Math.max(0,modalLockCount-1);if(!modalLockCount)document.body.classList.remove('opsui-modal-open')}
-        const FOCUS_SELECTOR='a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+        const FOCUS_SELECTOR='a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
         function focusableNodes(panel){
           try{
             const found=panel.querySelectorAll?panel.querySelectorAll(FOCUS_SELECTOR):[];
-            return Array.prototype.filter.call(found,function(node){return node&&node.disabled!==true&&node.getAttribute('tabindex')!=='-1'});
+            return Array.prototype.filter.call(found,function(node){return node&&node.disabled!==true&&node.getAttribute('tabindex')!=='-1'&&!(typeof node.getClientRects==='function'&&!node.getClientRects().length)});
           }catch(error){return[]}
         }
         function focusNode(node){if(node&&typeof node.focus==='function'){try{node.focus()}catch(error){}}}

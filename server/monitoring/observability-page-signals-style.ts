@@ -23,6 +23,43 @@ export const OPS_OBSERVABILITY_SIGNALS_STYLE = `
 .nl-hint{margin:8px 1px 0;font-size:11px;color:var(--muted)}
 #nlQueryResult{margin-top:12px}
 #nlQueryResult:empty{display:none}
+.metric-query-form{display:grid;gap:8px;margin-bottom:12px}
+body.ops-observability[data-restraint-view="signals"] .page-head:has(~ #view-signals:is([data-active-module="signals/metrics"],[data-active-module="signals/logs"],[data-active-module="signals/promql"])) .workspace-facts:not(:has(.scope-status:is(.stale,.error,.unauthorized))){display:none}
+body.ops-observability[data-restraint-view="signals"] .page-head:has(~ #view-signals:is([data-active-module="signals/metrics"],[data-active-module="signals/logs"],[data-active-module="signals/promql"])) .workspace-facts :is(#fresh,#globalIncidentFact){display:none}
+.metric-query-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,175px) auto;align-items:end;gap:8px 12px}
+.metric-query-fields label,.metric-query-account label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--muted)}
+.metric-query-fields :is(input,select),.metric-query-account input,.metric-sample-tools select{box-sizing:border-box;width:100%;min-width:0;min-height:40px;padding:6px 9px;border:1px solid var(--line2);border-radius:7px;background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+.metric-query-fields .btn{min-height:40px}
+.metric-query-tools,.metric-query-notice{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;font-size:12px;line-height:1.5;color:var(--muted)}
+.metric-query-tools .btn,.metric-query-notice .btn{min-height:32px}
+.metric-query-account{min-width:0}
+.metric-query-account summary{cursor:pointer;color:var(--text);padding:7px 0}
+.metric-query-account label{margin:4px 0 8px}
+.metric-query-notice:empty,.metric-query-result:empty{display:none}
+#signalsMetricNotice:not(:empty){margin:8px 0;padding:8px 10px;border-left:2px solid var(--line2)}
+.metric-query-result{min-width:0;margin:10px 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.metric-query-result-head h2{margin:0 0 3px;font-size:15px;overflow-wrap:anywhere}
+.metric-query-result-head p{margin:0 0 8px;font-size:12px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.metric-query-result .metric-query-plot{min-width:0;padding:0;border:0;background:none}
+.metric-query-result .signals-legend span{overflow-wrap:anywhere}
+.metric-sample-details{margin-top:8px}
+.metric-sample-tools label{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--muted)}
+.metric-sample-tools select{min-height:34px;width:min(420px,85%)}
+.metric-sample-scroll{max-height:300px;overflow:auto}
+.metric-query-plot .signals-chart-tip{max-width:calc(100% - 10px);overflow-wrap:anywhere}
+.metric-generated-query{display:block;margin:8px 0;overflow-wrap:anywhere}
+@media(max-width:720px){
+  body.ops-observability[data-restraint-view="signals"] .page-head:has(~ #view-signals:is([data-active-module="signals/metrics"],[data-active-module="signals/logs"],[data-active-module="signals/promql"])){flex-direction:row;justify-content:space-between;gap:8px;margin-bottom:16px}
+  body.ops-observability[data-restraint-view="signals"] .page-head:has(~ #view-signals:is([data-active-module="signals/metrics"],[data-active-module="signals/logs"],[data-active-module="signals/promql"])) .page-head-actions{width:auto;align-items:flex-end}
+  #mainContent:has(#view-signals[data-active-module="signals/metrics"]:not(.hidden))>.page-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
+  #mainContent:has(#view-signals[data-active-module="signals/metrics"]:not(.hidden)) .page-head-actions{display:contents}
+  #mainContent:has(#view-signals[data-active-module="signals/metrics"]:not(.hidden)) .page-head-controls{grid-column:2;grid-row:1}
+  #mainContent:has(#view-signals[data-active-module="signals/metrics"]:not(.hidden)) .workspace-facts{grid-column:1/-1;grid-row:2}
+  #mainContent:has(#view-signals[data-active-module="signals/metrics"]:not(.hidden)) #globalIncidentFact{display:none}
+  .metric-query-fields{grid-template-columns:minmax(0,1fr) auto}
+  .metric-query-fields>label:first-child{grid-column:1/-1}
+  .metric-query-result{padding:10px}
+}
 .signals-note{margin:0 0 10px;color:var(--muted);font-size:12px}
 .board-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 .board-toolbar-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

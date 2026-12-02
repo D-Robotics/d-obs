@@ -13,6 +13,17 @@ import {
   ALERT_RULE_DEFINITIONS,
   type AlertConfig,
 } from './alert-config.js';
+import {
+  buildFeishuMetricChartElement,
+  collectAlertMetricSnapshot,
+  formatMetricValue,
+  resolveAlertMonitoringTarget,
+  summarizeMetricSnapshot,
+  type MetricSnapshotPool,
+} from './alert-metric-snapshot.js';
+import { formatBeijingTimestamp } from './alert-time-format.js';
+import { analyzeFeishuOps, feishuAlertFacts, withFeishuOpsAnalysis } from './feishu-ops-analysis.js';
+import { feishuAppReportTarget, sendFeishuAppCard } from './feishu-ops-app.js';
 import { resolveAlertRuleObjectTarget } from './observability-object-registry.js';
 import { remediationDeepLink, remediationPlaybooksForRule } from './alert-remediation.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
@@ -26,19 +37,30 @@ type Pool = {
   end: () => Promise<void>;
 };
 
-type FeishuCardTemplate = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'grey';
+type FeishuCardSpec = {
+  template: 'red' | 'orange' | 'green' | 'blue';
+  emoji: string;
+  status: string;
+  level?: '低级' | '中级' | '高级';
+};
+
+// 观察性规则的预警可低优先级跟进，达到严重阈值时仍按高级显示。
+const LOW_PRIORITY_FEISHU_RULES: ReadonlySet<string> = new Set([
+  'llm-token-budget',
+  'metric-anomaly',
+  'north-star-skill-hit-rate',
+  'north-star-ai-human-consistency',
+  'north-star-retention-d1',
+  'north-star-first-success-rate',
+  'l4-shadow-ready-to-observe',
+  'l4-canary-ready-for-approval',
+]);
 
 const ALERT_RULE_CATEGORY_LABELS: Record<string, string> = {
   metric: '指标聚合',
   log: '日志签名',
   probe: '异地拨测',
 };
-
-function formatUtcTimestamp(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  return `${new Date(ms).toISOString().replace('T', ' ').replace(/\.\d+Z$/, '')} UTC`;
-}
 
 function formatDuration(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes)) return '-';
@@ -47,23 +69,21 @@ function formatDuration(minutes: number | null | undefined): string {
   return `${Math.floor(whole / 60)} 小时 ${whole % 60} 分钟`;
 }
 
-/** 卡片 header 颜色与状态标签：告警红/橙、升级红、持续黄、恢复绿、测试蓝。 */
-function transitionCardSpec(
-  transition: AlertTransition,
-  isTest: boolean,
-): { template: FeishuCardTemplate; emoji: string; status: string } {
+function transitionCardSpec(transition: AlertTransition, isTest: boolean): FeishuCardSpec {
   if (isTest) return { template: 'blue', emoji: '🧪', status: '测试' };
+  if (transition.kind === 'resolved') return { template: 'green', emoji: '✅', status: '恢复' };
+  const priority = transition.severity === 'critical'
+    ? { template: 'red', emoji: '🚨', level: '高级' } as const
+    : LOW_PRIORITY_FEISHU_RULES.has(transition.key)
+      ? { template: 'blue', emoji: 'ℹ️', level: '低级' } as const
+      : { template: 'orange', emoji: '⚠️', level: '中级' } as const;
   switch (transition.kind) {
-    case 'resolved':
-      return { template: 'green', emoji: '✅', status: '恢复' };
     case 'escalated':
-      return { template: 'red', emoji: '🚨', status: '升级' };
+      return { ...priority, status: `${priority.level} · 升级` };
     case 'reminder':
-      return { template: 'yellow', emoji: '⏰', status: '持续' };
+      return { ...priority, status: `${priority.level} · 持续` };
     default:
-      return transition.severity === 'critical'
-        ? { template: 'red', emoji: '🚨', status: '严重' }
-        : { template: 'orange', emoji: '⚠️', status: '告警' };
+      return { ...priority, status: priority.level };
   }
 }
 
@@ -72,6 +92,33 @@ export function alertDetailDeepLink(config: AlertConfig, key: string, at?: strin
   const base = config.notification.dashboardUrl.split('#')[0];
   const time = at && Number.isFinite(Date.parse(at)) ? `&at=${encodeURIComponent(new Date(at).toISOString())}` : '';
   return `${base}#alert=${encodeURIComponent(key)}${time}`;
+}
+
+export function alertMetricsDeepLink(config: AlertConfig, transition?: AlertTransition): string {
+  const base = config.notification.dashboardUrl.split('#')[0];
+  if (transition) {
+    const target = resolveAlertMonitoringTarget({
+      alertKey: transition.key,
+      summary: transition.summary,
+      metricSnapshot: transition.metricSnapshot ?? transition.evidence?.metricSnapshot ?? null,
+    });
+    if (target) return `${base}#${target.hash}`;
+  }
+  return `${base}#signals/metrics`;
+}
+
+export function alertMonitoringDeepLink(
+  transition: AlertTransition,
+  config: AlertConfig,
+): { label: string; url: string } | null {
+  const target = resolveAlertMonitoringTarget({
+    alertKey: transition.key,
+    summary: transition.summary,
+    metricSnapshot: transition.metricSnapshot ?? transition.evidence?.metricSnapshot ?? null,
+  });
+  if (!target) return null;
+  const base = config.notification.dashboardUrl.split('#')[0];
+  return { label: target.label, url: `${base}#${target.hash}` };
 }
 
 function cardFact(value: string | null | undefined): string {
@@ -110,26 +157,106 @@ function transitionDetailLink(config: AlertConfig, transition: AlertTransition):
     transition.evidence && !transition.evidenceUnavailable ? transition.at : undefined);
 }
 
+function buildFeishuUrlButton(
+  label: string,
+  url: string,
+  type: 'default' | 'primary' | 'primary_filled' | 'danger_filled' = 'default',
+): Record<string, unknown> {
+  return {
+    tag: 'button',
+    text: { tag: 'plain_text', content: label },
+    type,
+    size: 'small',
+    behaviors: [
+      {
+        type: 'open_url',
+        default_url: url,
+      },
+    ],
+  };
+}
+
+function buildFeishuEvidenceElements(
+  transition: AlertTransition,
+  isTest: boolean,
+): Array<Record<string, unknown>> {
+  const evidence = transition.evidence;
+  const elements: Array<Record<string, unknown>> = [];
+  if (!evidence) {
+    if (!isTest) {
+      elements.push({
+        tag: 'markdown',
+        content: `<font color='grey'>关联维度：暂未采集到账号、版本及客户端信息，可在看板详情查看可用证据。</font>`,
+      });
+    }
+    return elements;
+  }
+  if (evidence.applicability === 'infrastructure') {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>影响维度：基础设施告警（SSO 账号 / 版本 / 客户端维度不适用）</font>`,
+    });
+    if (transition.evidenceUnavailable) {
+      elements.push({
+        tag: 'markdown',
+        content: `<font color='orange'>提示：历史证据未保存，详情入口展示当前状态；请结合本卡片信息排查。</font>`,
+      });
+    }
+    return elements;
+  }
+  const lines = [
+    `🔍 **影响范围**　${evidence.runCount} 个独立 run · ${evidence.eventCount} 条异常记录 · ${evidence.totalGroups} 组来源`,
+  ];
+  for (const group of evidence.groups.slice(0, 4)) {
+    const client = cardFact(group.clientType ? CLIENT_LABELS[group.clientType] ?? group.clientType : null);
+    lines.push(
+      `• **SSO** ${cardFact(group.accountId)} · **版本** ${cardFact(group.appVersion)} · **客户端** ${client} · ${cardFact(group.module)}（${group.runCount} run / ${group.failureCount} 次）`,
+    );
+  }
+  if (!evidence.groups.length) {
+    lines.push('<font color=\'grey\'>SSO 账号 / 版本 / 客户端 / 功能模块：未上报</font>');
+  }
+  if (evidence.totalGroups > 4) {
+    lines.push(`<font color='grey'>展示前 4 / ${evidence.totalGroups} 组，点击下方「查看看板」核对完整样本。</font>`);
+  }
+  if (transition.evidenceUnavailable) {
+    lines.push(`<font color='orange'>提示：历史证据未保存，详情入口展示当前状态；请结合本卡片信息排查。</font>`);
+  }
+  elements.push({ tag: 'hr' });
+  elements.push({ tag: 'markdown', content: lines.join('\n') });
+  return elements;
+}
+
 export function buildFeishuAlertCard(
   transition: AlertTransition,
   config: AlertConfig,
   options?: { forceTest?: boolean },
 ): Record<string, unknown> {
-  const spec = transitionCardSpec(transition, Boolean(options?.forceTest));
+  const isTest = Boolean(options?.forceTest);
+  const spec = transitionCardSpec(transition, isTest);
   const rule = ALERT_RULE_DEFINITIONS.find((definition) => definition.key === transition.key);
-  const severityLabel = transition.severity === 'critical' ? '严重' : '警告';
-  const severityColor = transition.severity === 'critical' ? 'red' : 'orange';
-  const factLines = [
-    `**环境** ${config.global.environmentLabel}　|　**级别** <font color='${severityColor}'>${severityLabel}</font>${
-      rule ? `　|　**类别** ${ALERT_RULE_CATEGORY_LABELS[rule.category] ?? rule.category}` : ''
-    }`,
-    `**本次时间** ${formatUtcTimestamp(transition.at)}`,
-  ];
+  const categoryLabel = rule ? ALERT_RULE_CATEGORY_LABELS[rule.category] ?? rule.category : '';
+  const subtitleParts = [
+    config.notification.titlePrefix,
+    config.global.environmentLabel,
+    ...(categoryLabel ? [categoryLabel] : []),
+  ].filter(Boolean);
+
+  const summaryHeading = isTest ? '测试说明' : transition.kind === 'resolved' ? '恢复说明' : '告警摘要';
+  const summaryBg = `${spec.template}-50`;
+
+  const leftMeta: string[] = [`**本次时间**\n${formatBeijingTimestamp(transition.at)}`];
+  const rightMeta: string[] = [];
+
   if (transition.kind === 'resolved') {
-    factLines.push(
-      `**持续时长** ${formatDuration(transition.durationMinutes)}　|　**连续正常检查** ${transition.successStreak ?? '-'} 次`,
+    leftMeta.push(`**持续时长**\n${formatDuration(transition.durationMinutes)}`);
+    rightMeta.push(
+      `**恢复确认**\n<font color='green'>已恢复</font> · 连续正常 ${transition.successStreak ?? '-'} 次`,
     );
+  } else if (isTest) {
+    rightMeta.push(`**渠道状态**\n<font color='blue'>飞书测试</font> · 链路验证`);
   } else {
+    let ongoingText = '';
     if (transition.firstSeenAt) {
       const firstSeen = Date.parse(transition.firstSeenAt);
       const current = Date.parse(transition.at);
@@ -137,58 +264,174 @@ export function buildFeishuAlertCard(
         Number.isFinite(firstSeen) && Number.isFinite(current)
           ? Math.max(0, Math.round((current - firstSeen) / 60_000))
           : null;
-      factLines.push(
-        `**首次发现** ${formatUtcTimestamp(transition.firstSeenAt)}　|　**已持续** ${formatDuration(ongoingMinutes)}`,
-      );
+      leftMeta.push(`**首次发现**\n${formatBeijingTimestamp(transition.firstSeenAt)}`);
+      ongoingText = `已持续 ${formatDuration(ongoingMinutes)}`;
     }
-    if (transition.failureStreak) {
-      factLines.push(`**连续异常检查** ${transition.failureStreak} 次`);
-    }
+    const streakText = transition.failureStreak ? `连续异常 ${transition.failureStreak} 次` : '';
+    const detailParts = [ongoingText, streakText].filter(Boolean).join(' · ');
+    const levelLabel = spec.level
+      ? `<font color='${spec.template}'>${spec.level}</font>`
+      : spec.status;
+    rightMeta.push(`**级别 / 状态**\n${levelLabel}${detailParts ? ` · ${detailParts}` : ''}`);
   }
+  rightMeta.push(`**规则指纹**\n\`${transition.key}\``);
+
+  const elements: Array<Record<string, unknown>> = [
+    {
+      tag: 'column_set',
+      flex_mode: 'none',
+      columns: [
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 1,
+          background_style: summaryBg,
+          padding: '10px 12px 10px 12px',
+          elements: [
+            {
+              tag: 'markdown',
+              content: `**${summaryHeading}**\n${transition.summary}`,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      tag: 'column_set',
+      flex_mode: 'bisect',
+      horizontal_spacing: 'medium',
+      columns: [
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 1,
+          elements: [{ tag: 'markdown', content: leftMeta.join('\n\n') }],
+        },
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 1,
+          elements: [{ tag: 'markdown', content: rightMeta.join('\n\n') }],
+        },
+      ],
+    },
+  ];
+
+  // Monitoring trend curve snapshot (Feishu Card JSON 2.0 native VChart)
+  const snapshot = transition.metricSnapshot ?? transition.evidence?.metricSnapshot;
+  if (snapshot && snapshot.points.length >= 2) {
+    const stats = summarizeMetricSnapshot(snapshot);
+    const thresholdParts: string[] = [];
+    if (snapshot.threshold != null && Number.isFinite(snapshot.threshold)) {
+      thresholdParts.push(`预警 ${formatMetricValue(snapshot.threshold, snapshot.unit)}`);
+    }
+    if (
+      snapshot.criticalThreshold != null
+      && Number.isFinite(snapshot.criticalThreshold)
+      && snapshot.criticalThreshold !== snapshot.threshold
+    ) {
+      thresholdParts.push(`严重 ${formatMetricValue(snapshot.criticalThreshold, snapshot.unit)}`);
+    }
+    const thresholdLine = thresholdParts.length ? `　|　阈值 ${thresholdParts.join(' / ')}` : '';
+    const seriesHint = snapshot.seriesLabel ? ` · \`${cardFact(snapshot.seriesLabel)}\`` : '';
+    elements.push({ tag: 'hr' });
+    elements.push({
+      tag: 'markdown',
+      content: [
+        `📈 **监控曲线快照 · ${snapshot.title}**${seriesHint}　<font color='grey'>${snapshot.windowLabel}</font>`,
+        `当前 **${stats.formattedLatest}**　|　峰值 **${stats.formattedMax}**　|　均值 **${stats.formattedAvg}**　|　谷值 **${stats.formattedMin}**${thresholdLine}`,
+      ].join('\n'),
+    });
+    elements.push(buildFeishuMetricChartElement(snapshot, spec.template));
+  }
+
+  elements.push(...buildFeishuEvidenceElements(transition, isTest));
+
   const actionGuide =
     transition.kind === 'resolved'
       ? '告警已恢复，可在看板确认事故状态。'
       : config.notification.actionGuide;
-  const elements: Array<Record<string, unknown>> = [
-    { tag: 'markdown', content: factLines.join('\n') },
-    { tag: 'markdown', content: `**摘要** ${transition.summary}` },
-    { tag: 'markdown', content: transitionEvidenceLines(transition).join('\n') },
-    { tag: 'hr' },
+
+  const hasRemediation =
+    (transition.kind === 'opened' || transition.kind === 'escalated')
+    && remediationPlaybooksForRule(transition.key).length > 0;
+
+  const buttonColumns: Array<Record<string, unknown>> = [
     {
-      tag: 'markdown',
-      content: `**指纹** \`${transition.key}\`\n**处置** ${actionGuide}`,
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        buildFeishuUrlButton(
+          '查看看板',
+          transitionDetailLink(config, transition),
+          hasRemediation ? 'default' : 'primary_filled',
+        ),
+      ],
     },
   ];
-  const actions: Array<Record<string, unknown>> = [
-    {
-      tag: 'button',
-      text: { tag: 'plain_text', content: '查看看板' },
-      type: 'default',
-      url: transitionDetailLink(config, transition),
-    },
-  ];
-  if (
-    (transition.kind === 'opened' || transition.kind === 'escalated') &&
-    remediationPlaybooksForRule(transition.key).length > 0
-  ) {
-    actions.push({
-      tag: 'button',
-      text: { tag: 'plain_text', content: '一键自愈' },
-      type: 'primary',
-      url: remediationDeepLink(config, transition.key),
+  const monitoringLink = alertMonitoringDeepLink(transition, config);
+  if (monitoringLink) {
+    buttonColumns.push({
+      tag: 'column',
+      width: 'auto',
+      elements: [buildFeishuUrlButton(monitoringLink.label, monitoringLink.url, 'default')],
     });
   }
-  elements.push({ tag: 'action', actions });
+  if (hasRemediation) {
+    buttonColumns.push({
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        buildFeishuUrlButton(
+          '一键自愈',
+          remediationDeepLink(config, transition.key),
+          transition.severity === 'critical' ? 'danger_filled' : 'primary_filled',
+        ),
+      ],
+    });
+  }
+
+  elements.push(
+    { tag: 'hr' },
+    { tag: 'markdown', content: `<font color='grey'>💡 **处置建议**　${actionGuide}</font>` },
+    {
+      tag: 'column_set',
+      flex_mode: 'none',
+      horizontal_spacing: 'small',
+      columns: buttonColumns,
+    },
+  );
+
   return {
-    config: { wide_screen_mode: true },
+    schema: '2.0',
+    config: {
+      update_multi: true,
+      enable_forward: true,
+      width_mode: 'default',
+    },
     header: {
       template: spec.template,
       title: {
         tag: 'plain_text',
-        content: `${spec.emoji} [${config.notification.titlePrefix} · ${spec.status}] ${transition.title}`,
+        content: `${spec.emoji} ${transition.title}`,
       },
+      subtitle: {
+        tag: 'plain_text',
+        content: subtitleParts.join(' · '),
+      },
+      text_tag_list: [
+        {
+          tag: 'text_tag',
+          text: { tag: 'plain_text', content: spec.status },
+          color: spec.template,
+        },
+      ],
     },
-    elements,
+    body: {
+      direction: 'vertical',
+      padding: '12px 12px 12px 12px',
+      elements,
+    },
   };
 }
 
@@ -766,7 +1009,8 @@ export async function deliverTransition(
   }
   const channel: AlertDeliveryChannel = rawChannel;
   const channelField = ALERT_CHANNEL_WEBHOOK_FIELDS[channel];
-  const url = alertChannelUrl(channel, config);
+  const appTarget = channel === 'feishu' ? feishuAppReportTarget() : null;
+  const url = appTarget?.chatId ?? alertChannelUrl(channel, config);
   const message = buildNotificationText(transition, config);
   if (!options?.forceTest && transition.kind === 'resolved' && !config.global.notifyOnRecovery) {
     return {
@@ -828,6 +1072,14 @@ export async function deliverTransition(
     dashboardUrl: transitionDetailLink(config, transition),
     evidence: transition.evidence,
   };
+  let feishuCard: Record<string, unknown> | undefined;
+  if (channel === 'feishu') {
+    feishuCard = buildFeishuAlertCard(transition, config, options);
+    if (!options?.forceTest) {
+      const analysis = await analyzeFeishuOps({ facts: feishuAlertFacts(transition), timeoutMs: 6_000 });
+      feishuCard = withFeishuOpsAnalysis(feishuCard, analysis);
+    }
+  }
   const result = await sendAlertWebhookWithRetry(
     url,
     payload,
@@ -838,19 +1090,18 @@ export async function deliverTransition(
       suppressResponseBodyInLogs: true,
     },
     alertNotificationRetryPolicy(),
-    async (target, body, sendOptions) =>
-      sendAlertChannelPayload(channel, target, {
+    async (target, body) => {
+      if (appTarget && feishuCard) {
+        return sendFeishuAppCard(appTarget, feishuCard, `alert:${appTarget.chatId}:${transition.key}:${transition.kind}:${transition.at}`);
+      }
+      return sendAlertChannelPayload(channel, target, {
         message,
         title: transition.title,
         secret: alertChannelSecret(channel, config) || undefined,
         payload: body,
-        feishuCard:
-          channel === 'feishu' ? buildFeishuAlertCard(transition, config, options) : undefined,
-      }).then((sendResult) => ({
-        ok: sendResult.ok,
-        ...(sendResult.status == null ? {} : { status: sendResult.status }),
-        ...(sendResult.error == null ? {} : { error: sendResult.error }),
-      })),
+        feishuCard,
+      });
+    },
   );
   return {
     delivered: result.delivered,
@@ -863,7 +1114,14 @@ export async function deliverTransition(
 export async function sendAlertTestNotification(
   config: AlertConfig,
   channel: AlertDeliveryChannel = config.notification.channel,
+  options?: { pool?: MetricSnapshotPool | null },
 ): Promise<{ delivered: boolean; channel: string; error?: string }> {
+  const at = new Date().toISOString();
+  const metricSnapshot =
+    (await collectAlertMetricSnapshot({ alertKey: 'node-memory-pressure', at, config, pool: options?.pool }))
+    ?? (await collectAlertMetricSnapshot({ alertKey: 'node-cpu-load', at, config, pool: options?.pool }))
+    ?? (await collectAlertMetricSnapshot({ alertKey: 'public-health', at, config, pool: options?.pool }))
+    ?? undefined;
   return deliverTransition(
     {
       kind: 'opened',
@@ -871,7 +1129,8 @@ export async function sendAlertTestNotification(
       title: '通知渠道测试',
       severity: 'warning',
       summary: '这是一条由生产可观测看板主动发送的测试通知，不代表真实故障。',
-      at: new Date().toISOString(),
+      at,
+      ...(metricSnapshot ? { metricSnapshot } : {}),
     },
     config,
     { forceTest: true, channel },
@@ -881,7 +1140,7 @@ export async function sendAlertTestNotification(
 /** Worker 状态单例行：所有已配置渠道（供看板如实展示通知能力）。 */
 export function configuredAlertChannelSummary(config: AlertConfig): string {
   const configured = (Object.keys(ALERT_CHANNEL_WEBHOOK_FIELDS) as AlertDeliveryChannel[]).filter(
-    (channel) => alertChannelUrl(channel, config),
+    (channel) => (channel === 'feishu' && feishuAppReportTarget() !== null) || alertChannelUrl(channel, config),
   );
   return configured.join(',') || 'none';
 }

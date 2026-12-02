@@ -5,6 +5,8 @@ import type { AlertEvidence } from './studio-alert-evidence-types.js';
 import { configureOpsObservabilityPoolForTest as configureObjectResolverPool } from './observability-store.js';
 import { recordIncident, recordIncidentSnapshots } from './studio-alert-delivery.js';
 import { reconcileAlertState, type AlertObservation } from './studio-alert-state.js';
+import { inspectAdministratorRunLocator } from '../observability/run-locator.js';
+import { readTokenBudgetEvidence } from './studio-alert-token-budget-evidence.js';
 
 const databaseUrl = String(process.env.DOBS_ALERT_EVIDENCE_TEST_DATABASE_URL ?? '').trim();
 type Client = {
@@ -146,6 +148,54 @@ test('alert history and recurrent incidents use a dedicated real PostgreSQL fixt
       assert.ok(own.incidents.some((item: { key: string }) => item.key === observation.key));
       const platform = await store.listOpsIncidents({ state: 'all', tenantScope: 'platform', days: 30 });
       assert.equal(platform.incidents.some((item: { key: string }) => item.key === observation.key), false);
+    });
+    await t.test('token-budget trends reconstruct each point and issue only scoped, retained Run locators', async () => {
+      await client.query(`
+        create table public.agent_run_records (
+          run_id text, sso_user_id text, session_id text, environment text, client_type text,
+          started_at timestamptz, created_at timestamptz, prompt_tokens int, completion_tokens int
+        );
+        create table public.studio_telemetry_tombstones (
+          account_scope_id text, environment text, user_id text, run_id text,
+          session_id text, trace_id text, grant_id text
+        );
+        insert into public.studio_telemetry_tombstones (account_scope_id, environment, run_id)
+        values ('account-b', 'production', 'run-deleted');
+      `);
+      await client.query(`insert into public.studio_alert_checks (alert_key,title,checked_at,enabled,severity,unhealthy,active,summary)
+        values ('llm-token-budget','Token budget',$1,true,'critical',true,true,$2)`,
+      [at, '20 分钟内 4 个 run 共消耗 155 tokens（预警 ≥100，严重 ≥150）']);
+      await client.query(`insert into public.agent_run_records
+        select v.run_id, v.account_id, null, 'production', v.client,
+               $1::timestamptz + v.start_minutes * interval '1 minute',
+               $1::timestamptz + v.ingest_minutes * interval '1 minute',
+               v.prompt, v.completion
+        from (values
+          ('run-active', 'account-a', 'desktop', -16, -15, 5, 5),
+          ('run-active', 'account-a', 'desktop', -16, -4, 30, 10),
+          ('run-deleted', 'account-b', 'desktop', -4, -3, 85, 15),
+          ('run-local', 'account-b', 'local-dev', -9, -8, 999, 999),
+          ('run-late', 'account-a', 'desktop', -6, 1, 999, 999),
+          ('run-skew', 'account-a', 'desktop', 4, -1, 9, 1),
+          ('run-anonymous', null, 'desktop', -1, -1, 5, null)
+        ) v(run_id, account_id, client, start_minutes, ingest_minutes, prompt, completion)`, [at]);
+      const result = await readTokenBudgetEvidence(client, { hours: 2, includeRunReferences: true });
+      assert.ok(result);
+      assert.equal(result.selected.at, at);
+      assert.equal(result.selected.totalTokens, 155);
+      assert.equal(result.selected.runCount, 4);
+      assert.equal(result.points[0].totalTokens, null);
+      assert.equal(result.selected.topRuns.length, 2);
+      assert.deepEqual(result.selected.topRuns.map(run => run.tokens), [40, 10]);
+      assert.equal(inspectAdministratorRunLocator(result.selected.topRuns[0].locator)?.runId, 'run-active');
+      assert.doesNotMatch(JSON.stringify(result), /account-a|run-active|run-deleted|run-local|run-late/);
+      const earlier = new Date(Date.parse(at) - 10 * 60_000).toISOString();
+      const historicalPoint = await readTokenBudgetEvidence(client, { hours: 2, point: earlier, includeRunReferences: true });
+      assert.equal(historicalPoint?.selected.at, earlier);
+      assert.equal(historicalPoint?.selected.totalTokens, 10, 'the later version must not rewrite an earlier sample');
+      const summary = await readTokenBudgetEvidence(client, { hours: 2, includeRunReferences: false });
+      assert.deepEqual(summary?.points, result.points);
+      assert.deepEqual(summary?.selected.topRuns, []);
     });
   } finally {
     store.configureOpsObservabilityPoolForTest(null);

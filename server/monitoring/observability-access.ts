@@ -45,6 +45,17 @@ function opsAdminUserIds(): Set<string> {
   );
 }
 
+const delegatedOpsRequests = new WeakSet<Request>();
+
+/** The router grants this only after resolving a permitted route and SSO membership. */
+export function grantDelegatedOpsRequest(req: Request): void {
+  delegatedOpsRequests.add(req);
+}
+
+export function isDelegatedOpsRequest(req: Request): boolean {
+  return delegatedOpsRequests.has(req);
+}
+
 /**
  * Operations access is intentionally independent of the central-store
  * feature flag: the caller may need a clear 403/503 from either route family.
@@ -52,6 +63,7 @@ function opsAdminUserIds(): Set<string> {
  * explicitly configured SSO administrator is accepted.
  */
 export function isOpsAdminRequest(req: Request): boolean {
+  if (isDelegatedOpsRequest(req)) return true;
   const providedToken = String(req.header('x-admin-token') ?? '').trim();
   if (providedToken) {
     if (adminTokenMatches(providedToken)) return true;

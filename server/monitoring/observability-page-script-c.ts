@@ -58,7 +58,7 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
         const logout=add(actions,'button','btn','退出登录');logout.type='button';logout.addEventListener('click',()=>obsLogout());
         box.appendChild(actions);
         let gate=document.getElementById('authGate');if(!gate){gate=make('div');gate.id='authGate'}
-        gate.replaceChildren();const brand=make('div','auth-gate-brand');const mark=add(brand,'div','brand-mark','d');const brandCopy=make('div','auth-gate-brand-copy');add(brandCopy,'strong','','可观测中心');add(brandCopy,'small','','D-OBS · Reliability Operations');brand.appendChild(brandCopy);gate.appendChild(brand);gate.appendChild(box);
+        gate.replaceChildren();gate.appendChild(renderObsLoginBrand());gate.appendChild(box);
         document.body.appendChild(gate);
         projectTelemetryState('unauthorized','账号未加入租户');
       }
@@ -68,11 +68,9 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
       document.querySelectorAll('[data-module-tab]').forEach(tab=>tab.addEventListener('click',()=>setView(tab.dataset.moduleTab)));
       $('saveSettings').addEventListener('click',saveSettings);
       document.querySelectorAll('[data-domain-tab]').forEach(button=>button.addEventListener('click',()=>setDomain(button.dataset.domainTab)));
-      document.querySelectorAll('[data-category]').forEach(button=>button.addEventListener('click',()=>{state.category=button.dataset.category;document.querySelectorAll('[data-category]').forEach(item=>item.classList.toggle('active',item===button));renderRules()}));
-      document.querySelectorAll('[data-status]').forEach(button=>button.addEventListener('click',()=>{state.statusFilter=button.dataset.status;document.querySelectorAll('[data-status]').forEach(item=>item.classList.toggle('active',item===button));renderRules()}));
-      $('ruleSearch').value='';$('ruleSearch').addEventListener('focus',()=>$('ruleSearch').removeAttribute('readonly'),{once:true});$('ruleSearch').addEventListener('input',event=>{state.search=event.target.value.trim();renderRules()});
-      $('filterTrigger').addEventListener('click',event=>{event.stopPropagation();$('ruleFilters').classList.toggle('hidden')});$('ruleFilters').addEventListener('click',event=>event.stopPropagation());$('closeFilters').addEventListener('click',()=>$('ruleFilters').classList.add('hidden'));$('clearFilters').addEventListener('click',()=>{state.category='all';state.statusFilter='all';document.querySelectorAll('[data-category]').forEach(item=>item.classList.toggle('active',item.dataset.category==='all'));document.querySelectorAll('[data-status]').forEach(item=>item.classList.toggle('active',item.dataset.status==='all'));renderRules()});document.addEventListener('click',()=>$('ruleFilters').classList.add('hidden'));
-      bindOverviewWindow();$('refresh').addEventListener('click',()=>loadAll(true));$('runChecks').addEventListener('click',runChecks);$('runEvolution').addEventListener('click',runEvolution);$('closeEditor').addEventListener('click',closeEditor);$('cancelEditor').addEventListener('click',closeEditor);$('testRule').addEventListener('click',testRule);$('saveRule').addEventListener('click',saveRule);$('closeTemplateEditor').addEventListener('click',()=>{state.templateEditing=false;$('templateEditorZone').classList.add('hidden');$('templateSummary').scrollIntoView({behavior:'smooth',block:'start'})});$('ruleDrawer').addEventListener('click',event=>{if(event.target===$('ruleDrawer'))closeEditor()});document.addEventListener('keydown',event=>{if(event.key==='Escape')closeEditor()});window.addEventListener('hashchange',()=>{const raw=location.hash.replace(/^#/,'');if(raw.startsWith('remediate=')){try{state.pendingRemediate=decodeURIComponent(raw.slice(10))}catch{state.pendingRemediate=raw.slice(10)}setView('overview',false);return}if(raw.startsWith('alert=')){queueAlertEvidenceHash(raw);consumePendingAlertDetail();return}setView(raw,false)});
+      bindRuleWorkspace();
+      if(typeof bindRuleEditor==='function')bindRuleEditor();
+      bindOverviewWindow();$('refresh').addEventListener('click',()=>loadAll(true));$('runChecks').addEventListener('click',runChecks);$('runEvolution').addEventListener('click',runEvolution);$('closeTemplateEditor').addEventListener('click',()=>{if(typeof closeNotificationEditor==='function')closeNotificationEditor()});window.addEventListener('hashchange',()=>{const raw=location.hash.replace(/^#/,'');if(typeof restoreAlertRunDrilldownFromHash==='function'&&restoreAlertRunDrilldownFromHash(raw))return;if(typeof restoreAlertLogDrilldownFromHash==='function'&&restoreAlertLogDrilldownFromHash(raw))return;if(raw.startsWith('remediate=')){try{state.pendingRemediate=decodeURIComponent(raw.slice(10))}catch{state.pendingRemediate=raw.slice(10)}if(typeof consumePendingRemediate==='function'&&state.overview)consumePendingRemediate();else setView('overview',false);return}if(raw.startsWith('alert=')){queueAlertEvidenceHash(raw);consumePendingAlertDetail();return}setView(raw,false)});
       const hashRaw=location.hash.replace(/^#/,'');let bootRequest='overview';if(hashRaw.startsWith('remediate=')){try{state.pendingRemediate=decodeURIComponent(hashRaw.slice(10))}catch{state.pendingRemediate=hashRaw.slice(10)}}else if(hashRaw.startsWith('alert=')){queueAlertEvidenceHash(hashRaw);bootRequest='alerts'}else if(hashRaw){bootRequest=hashRaw}
       // 启动即按「视图/子模块」两级解析；未知 hash 由 setView 统一回落到总览。
       const bootResolved=resolveViewRequest(bootRequest);state.view=viewNames.includes(bootResolved.name)?bootResolved.name:'overview';setDomain(state.view==='devices'?'edge':'cloud',false);setView(bootRequest,false);
@@ -92,7 +90,14 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
           renderAccess();return
         }
         renderObsAccountBar();
-        if(me.admin){applyAuthMode(me);loadAll();return}
+        if(me.admin){
+          applyAuthMode(me);
+          if(state.view==='signals'&&['metrics','logs','promql'].includes(state.viewChild)&&typeof renderSignalsView==='function')renderSignalsView();
+          if(state.view==='alerts'&&state.viewChild==='strategies'&&typeof loadStrategyList==='function')loadStrategyList();
+          if(state.view==='alerts'&&state.viewChild==='silence'&&typeof renderSilencePage==='function')renderSilencePage();
+          if(state.view==='alerts'&&state.viewChild==='objects'&&typeof renderObjects==='function')renderObjects();
+          loadAll();return;
+        }
         const tenants=me.tenants||[];
         if(!tenants.length){renderObsNoTenantScreen(user);return}
         const active=obsActiveTenant();
@@ -104,6 +109,7 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
         }
         applyAuthMode(me);
         if(opsMemberMode&&typeof pruneMemberNav==='function')pruneMemberNav();
+        if(state.view==='alerts'&&state.viewChild==='strategies'&&typeof loadStrategyList==='function')loadStrategyList();
         // 免登通道下 setView 早于身份解析执行过（当时按管理员判定放行）；
         // 组员身份到手后按裁剪后的可见面复核当前视图，越权深链回落总览。
         if(opsMemberMode&&!(state.view==='overview'||state.view==='tenants'||(state.view==='alerts'&&(state.viewChild==='center'||state.viewChild==='strategies'))))setView('overview',false);

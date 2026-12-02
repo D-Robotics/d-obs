@@ -2,7 +2,9 @@ import express, { type Request, type RequestHandler, type Response, type Router 
 import { z, ZodError } from 'zod';
 import { DataCenterError, DataCenterService, dataAssetKindSchema, dataSourceSchema } from './data-center-service.js';
 import { requireSshLogAccess, sessionOwner } from './ssh-log-routes.js';
-import { requireOpsMutationGuard } from './observability-route-kit.js';
+import { requireOpsMutationGuard, requireTelemetryGovernanceReadiness } from './observability-route-kit.js';
+import { loadPairedQuality } from '../public-api/public-observability-quality-trend.js';
+import { requireTraceRegressionSession, saveTraceRegressionCase } from './trace-regression-case.js';
 import { registerPlatformOperations } from './platform-operations.js';
 import { renderDataCenterCompatibilityPage } from './data-center-compatibility-page.js';
 import { DATA_CENTER_API, DATA_CENTER_CONTRACT, DATA_CENTER_OPERATIONS } from './data-center-operations.js';
@@ -59,6 +61,16 @@ export function registerDataCenterRoutes(router: Router, options: Options = {}) 
   post('/tasks', async (req, res) => reply(res, { task: await service().createTask(sessionOwner(req), req.body) }, 201));
   post('/tasks/:id/status', async (req, res) => reply(res, { task: await service().updateTaskStatus(sessionOwner(req), String(req.params.id), req.body) }));
   post('/tasks/:id/token', async (req, res) => { z.object({}).strict().parse(req.body ?? {}); reply(res, await service().rotateCollectionToken(sessionOwner(req), String(req.params.id))); });
+  router.post(DATA_CENTER_API + '/regression-cases', requireSshLogAccess, identity, requireOpsMutationGuard, readOnly,
+    requireTraceRegressionSession, requireTelemetryGovernanceReadiness, wrap(saveTraceRegressionCase(service, reply)));
+  get('/quality-comparison', async (req, res) => {
+    const ref = z.string().regex(/^[a-f0-9]{64}$/);
+    const query = z.object({
+      days: z.string().regex(/^\d{1,2}$/).transform(Number).pipe(z.number().int().min(1).max(90)),
+      definitionId: ref, baselineId: ref, candidateId: ref,
+    }).strict().parse(req.query);
+    reply(res, { comparison: await loadPairedQuality(query) });
+  });
   get('/datasets', async (req, res) => reply(res, { datasets: await service().listDatasets(sessionOwner(req)) }));
   get('/datasets/:id', async (req, res) => reply(res, { dataset: await service().getDataset(sessionOwner(req), String(req.params.id)) }));
   post('/datasets', async (req, res) => reply(res, { dataset: await service().createDataset(sessionOwner(req), req.body) }, 201));

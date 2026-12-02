@@ -1,3 +1,4 @@
+import { ssoAuthInfraFailureSql } from './sso-observability.js';
 import { CLIENT_ERROR_NON_ACTIONABLE_API_CODES } from '../../shared/client-error-telemetry.js';
 import type { AlertEvidence, AlertEvidenceGroup, AlertEvidenceSample } from './studio-alert-evidence-types.js';
 
@@ -7,11 +8,10 @@ const RUN_RULES = new Set(['ai-run-degraded-rate', 'ai-auth-or-quota']);
 // Only explicitly infrastructure-owned signals may declare account dimensions
 // inapplicable. Missing collectors and future/custom rules are not proof of that.
 const INFRASTRUCTURE_RULES = new Set([
+  'gateway-request-quality', 'gateway-audit-freshness', 'otlp-collector-export-health',
   'agent-model-target-degraded', 'process-unhandled-error', 'disk-space',
-  'node-memory-pressure', 'node-cpu-load',
-  'host-tcp-syn-flood', 'host-network-egress-spike',
-  'host-ssh-bruteforce', 'host-ssh-unexpected-login',
-  'evolution-worker-health',
+  'node-memory-pressure', 'node-cpu-load', 'host-tcp-syn-flood', 'host-network-egress-spike',
+  'host-ssh-bruteforce', 'host-ssh-unexpected-login', 'evolution-worker-health',
   'otlp-trace-freshness', 'service-crash-signature', 'nginx-5xx-log',
   'nginx-auth-abuse', 'nginx-cc-or-rate-limit', 'nginx-vuln-scan',
   'postgres-error-log', 'internal-health', 'public-health', 'central-database',
@@ -28,12 +28,13 @@ function count(value: unknown): number {
 
 // The selected columns are identifiers and codes, never arbitrary error text.
 // Reject path/credential-shaped content even if a producer put it in a label.
-function label(value: unknown, max = 120): string | null {
+export function alertEvidenceLabel(value: unknown, max = 120): string | null {
   const text = String(value ?? '').trim();
   if (!text || text.length > max || /[\u0000-\u001f\u007f/\\=<>]/.test(text)) return null;
   if (/\bBearer\s|\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{12,})|\b(?:password|token|secret|cookie|authorization|api[_-]?key)\s*:/i.test(text)) return null;
   return /^[\p{L}\p{N}_.:@+ ()-]+$/u.test(text) ? text : null;
 }
+const label = alertEvidenceLabel;
 
 function version(value: unknown): string | null {
   const text = String(value ?? '').trim();
@@ -91,12 +92,12 @@ const CLIENT_PROBLEM_SQL = `e.event_code = 'client_error' and e.outcome = 'error
   and coalesce(e.safe_summary, '') !~* 'No handler registered for .rdk:(client-errors-drain|get-pending-desktop-update)'
   and coalesce(e.metadata->>'top_frame', '') not like '%://localhost:5173/%'`;
 
-function eventSource(alertKey: string, tenantId: string): string {
+export function alertEvidenceEventSource(alertKey: string, tenantId: string, exactStart = false): string {
   const table = tenantId === 'platform' ? 'studio_ops_events' : 'studio_ops_events_tenant';
   const predicate = alertKey === 'tool-failure-repeat'
     ? "e.event_code = 'tool_call' and e.outcome = 'error'"
     : alertKey === 'sso-infrastructure-failure'
-      ? "e.event_code = 'sso_login_attempt' and e.outcome = 'error'"
+      ? ssoAuthInfraFailureSql('e.')
       : `((e.event_code = 'http_5xx' and e.outcome = 'error'
             and not (coalesce(e.metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
                      and coalesce(e.metadata->>'status', '') in ('503', '504')))
@@ -107,11 +108,11 @@ function eventSource(alertKey: string, tenantId: string): string {
       coalesce(nullif(trim(e.correlation->>'run_id'), ''), nullif(trim(e.metadata->>'run_id'), '')) run_id,
       coalesce(nullif(trim(e.correlation->>'app_version'), ''), nullif(trim(e.metadata->>'app_version'), ''), nullif(trim(e.metadata->>'release'), '')) app_version,
       coalesce(nullif(trim(e.correlation->>'client_type'), ''), nullif(trim(e.metadata->>'client_type'), '')) client_type,
-      coalesce(nullif(trim(e.metadata->>'feature_module'), ''), nullif(trim(e.metadata->>'module'), ''), nullif(trim(e.metadata->>'surface'), '')) module_hint,
+      coalesce(nullif(trim(e.metadata->>'feature_module'), ''), nullif(trim(e.metadata->>'module'), ''), nullif(trim(e.metadata->>'surface'), ''), nullif(trim(e.metadata->>'action'), '')) module_hint,
       nullif(trim(e.component), '') component,
       coalesce(nullif(trim(e.metadata->>'tool_name'), ''), 'unknown') tool_name,
-      coalesce(nullif(trim(e.metadata->>'failure_category'), ''), nullif(trim(e.metadata->>'error_category'), '')) failure_category,
-      coalesce(nullif(trim(e.metadata->>'error_code'), ''), nullif(trim(e.metadata->>'code'), ''),
+      coalesce(nullif(trim(e.metadata->>'failure_category'), ''), nullif(trim(e.metadata->>'error_category'), ''), nullif(trim(e.metadata->>'stage'), '')) failure_category,
+      coalesce(nullif(trim(e.metadata->>'cause_code'), ''), nullif(trim(e.metadata->>'error_code'), ''), nullif(trim(e.metadata->>'code'), ''),
                case when e.metadata->>'status' ~ '^[45][0-9]{2}$' then 'HTTP ' || (e.metadata->>'status') end) failure_detail,
       case when coalesce(e.metadata->>'failure_category', '') = 'legacy_unclassified'
            then coalesce(nullif(e.metadata->>'run_id', ''), nullif(e.correlation->>'run_id', ''), e.id::text)
@@ -125,7 +126,7 @@ function eventSource(alertKey: string, tenantId: string): string {
              when e.metadata->>'occurrence_count' ~ '^[0-9]+$' then 100 else 1 end)
         else 1 end failure_weight
     from public.${table} e
-    where e.occurred_at >= $1::timestamptz - make_interval(mins => $2::int)
+    where e.occurred_at >= ${exactStart ? '$2::timestamptz' : '$1::timestamptz - make_interval(mins => $2::int)'}
       and e.occurred_at <= $1::timestamptz
       and e.tenant_id = $3::text
       and coalesce(e.metadata->>'client_type', '') <> 'local-dev'
@@ -217,7 +218,7 @@ export async function collectAlertEvidence(
   if (!supported) return evidence;
   if (RUN_RULES.has(alertKey) && tenantId !== 'platform') throw new Error('tenant_run_evidence_unavailable');
   const toolRule = alertKey === 'tool-failure-repeat';
-  const source = EVENT_RULES.has(alertKey) ? eventSource(alertKey, tenantId) : runSource(alertKey);
+  const source = EVENT_RULES.has(alertKey) ? alertEvidenceEventSource(alertKey, tenantId) : runSource(alertKey);
   const values: unknown[] = [evidence.windowEnd, minutes, tenantId, toolRule ? toolName ?? null : null];
   if (alertKey === 'api-5xx-spike') values.push([...CLIENT_ERROR_NON_ACTIONABLE_API_CODES]);
   const result = await p.query(aggregationSql(source, toolRule), values);

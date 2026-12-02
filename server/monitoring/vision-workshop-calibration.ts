@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import type { Request, Response, Router } from 'express';
 import { z, ZodError } from 'zod';
 import type { McpTool } from '../observability/agent-mcp.js';
@@ -16,6 +17,8 @@ import type { PlatformOperationMetadata } from './platform-operation-metadata.js
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
 import { VisionWorkshopError, type VisionExperiment, type VisionRawMetadata, type VisionWorkshopService } from './vision-workshop-service.js';
 import type { VisionDeviceRegistry } from './vision-workshop-device.js';
+import { visionCalibrationMapping } from './vision-workshop-calibration-mapping.js';
+import { projectVisionMcpPayload } from './vision-workshop-mcp-projection.js';
 
 export const VISION_CALIBRATION_CONTRACT = 'rdk.vision-calibration.v1';
 export const VISION_CALIBRATION_API = VISION_WORKSHOP_API + '/experiments/:id/calibration';
@@ -26,8 +29,19 @@ const MAX_JSON = MIB;
 const MAX_OUTPUT = 2 * MIB;
 const MAX_STATE = 8 * MIB;
 const MAX_DATASET = 256 * MIB;
+const calibrationEngines = ['numpy', 'ispstudio', 'ispcal-lsc'] as const;
+const verifiedSourceAdapters = { ispstudio: 'rdk.ispstudio-kernels.v1', 'ispcal-lsc': 'rdk.ispcal-lsc.v1' } as const;
+const pinnedIspcalCommit = '889d1a02e8a4eaca16b4df44cc54b24ab7a100f0';
+type CalibrationEngine = typeof calibrationEngines[number];
+type CalibrationExecutor = `cpu-offline-${CalibrationEngine}`;
+type CalibrationSource = {
+  id: keyof typeof verifiedSourceAdapters; adapter: string; sourceSha256: string; sourceCommit?: string;
+  entrypoint: string; runtime: string; scope: string;
+};
 // Only reviewed static algorithm codes can cross the subprocess boundary.
 const ALGORITHM_ERRORS = new Set([
+  'engine_invalid', 'ispstudio_unavailable', 'ispstudio_source_changed', 'ispstudio_mesh_minimum_six_nodes', 'ispstudio_computation_failed', 'ispstudio_ccm_eighteen_training_patches_required', 'ispstudio_ccm_chromatic_training_order_required', 'ispstudio_ccm_not_converged',
+  'ispcal_lsc_unavailable', 'ispcal_lsc_source_changed', 'ispcal_lsc_mesh_minimum_six_nodes', 'ispcal_lsc_operation_unsupported',
   'artifact_bytes_required', 'artifact_or_dataset_id_invalid', 'artifact_reference_invalid', 'at_least_three_frames_required',
   'awb_conflicting_temperature_labels', 'awb_explicit_gray_card_roi_required', 'awb_gains_invalid_or_unstable', 'awb_gray_card_low_signal_or_texture', 'awb_gray_card_saturated', 'awb_green_channels_inconsistent', 'awb_multiple_recorded_illuminants_required',
   'blocked_light_dark_capture_required', 'ccm_duplicate_patch', 'ccm_explicit_reference_illumination_required', 'ccm_explicit_split_required', 'ccm_invalid_or_saturated_rgb', 'ccm_overlapping_patch_rois', 'ccm_rank_or_condition_invalid', 'ccm_recorded_linear_chart_required', 'ccm_reference_encoding_required', 'ccm_roi_outside_image', 'ccm_training_and_heldout_required', 'ccm_training_or_heldout_residual_exceeded',
@@ -60,7 +74,7 @@ const optionsSchema = z.object({
 }).strict();
 const inputSchema = z.object({ sampleId: uuid.optional(), artifactId: uuid.optional(), capture: captureSchema.optional() }).strict()
   .refine(row => Boolean(row.sampleId) !== Boolean(row.artifactId), 'Supply exactly one owned artifact/sample ID');
-const taskInput = z.object({ operation: z.enum(['blc', 'lsc', 'ccm', 'awb']), inputs: z.array(inputSchema).min(1).max(32), options: optionsSchema.optional() }).strict();
+const taskInput = z.object({ operation: z.enum(['blc', 'lsc', 'ccm', 'awb']), engine: z.enum(calibrationEngines).optional(), inputs: z.array(inputSchema).min(1).max(32), options: optionsSchema.optional() }).strict();
 const measurementSchema = z.object({
   target: z.literal('recorded_color_chart'), measurementSpace: z.literal('camera-linear-rgb'), preprocessing: z.string().trim().min(1).max(300),
   referenceEncoding: z.enum(['srgb', 'linear-srgb']), referenceWhitePoint: z.literal('D65'), referenceIlluminantId: label,
@@ -74,24 +88,28 @@ type TaskInput = z.infer<typeof taskInput>;
 export type VisionCalibrationInput = { artifactId: string; sha256: string; bytes: number; kind: 'raw-sample' | 'measurement'; metadata?: VisionRawMetadata; capture?: Capture; source: string };
 export type VisionCalibrationAsset = { id: string; kind: 'ccm-measurement'; sha256: string; bytes: number; createdAt: string; source: 'recorded-measurements'; verification: 'unverified'; sourceArtifacts: Array<{ id: string; sha256: string; kind: string }> };
 export type VisionCalibrationResult = {
-  schema: typeof RESULT_SCHEMA; datasetId: string; operation: TaskInput['operation']; executor: 'cpu-offline-numpy'; format: 'sdk-neutral-calibration-values-v1'; status: 'computed';
+  schema: typeof RESULT_SCHEMA; datasetId: string; operation: TaskInput['operation']; executor: CalibrationExecutor; format: 'sdk-neutral-calibration-values-v1'; status: 'computed';
+  algorithm?: CalibrationSource;
   hardwareVerification: 'unverified'; qualityVerification: 'unverified'; taskManifestSha256: string; outputSha256: string;
   inputArtifacts: Array<{ artifactId: string; sha256: string; bytes: number }>;
+  /** Optional only for archived legacy results; newly executed jobs require it. */
+  inputProfile?: { schema: 'rdk.calibration-input-profile.v1'; inputs: Array<Record<string, unknown>> };
   parameters: { method: string; values: unknown; constraints: string[]; [key: string]: unknown }; provenanceLimitation: string;
 };
 export type VisionCalibrationTask = {
   id: string; operation: TaskInput['operation']; status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  engine?: CalibrationEngine; engineSourceSha256?: string;
   inputs: VisionCalibrationInput[]; options: z.infer<typeof optionsSchema>; createdAt: string; updatedAt: string;
   attempt: number; hardwareVerification: 'unverified'; qualityVerification: 'unverified';
   result?: { sha256: string; outputSha256: string; bytes: number }; error?: string;
-  execution?: { executor: 'cpu-offline-numpy'; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }; submittedManifestSha256?: string;
+  execution?: { executor: CalibrationExecutor; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }; submittedManifestSha256?: string;
 };
 type StoredTask = VisionCalibrationTask & { coordinatorPid?: number };
 type Store = { schema: typeof VISION_CALIBRATION_CONTRACT; assets: VisionCalibrationAsset[]; tasks: StoredTask[] };
 export type VisionCalibrationOptions = {
   service: () => VisionWorkshopService; devices: () => VisionDeviceRegistry; requestDevices?: (request: Request) => VisionDeviceRegistry;
   /** Trusted server configuration only; never read from request arguments. */
-  stateDir?: string; scriptPath?: string; pythonExecutable?: string; timeoutMs?: number;
+  stateDir?: string; scriptPath?: string; pythonExecutable?: string; timeoutMs?: number; ispstudioRoot?: string; ispcalRepository?: string;
 };
 const locks = new Map<string, Promise<void>>();
 const activeJobs = new Set<string>();
@@ -146,13 +164,25 @@ export class VisionCalibrationService {
   private readonly scriptPath: string;
   private readonly python: string;
   private readonly timeout: number;
+  private readonly ispstudioRoot: string | undefined;
+  private readonly ispcalRepository: string | undefined;
   constructor(private readonly config: VisionCalibrationOptions) {
     const moduleRoot = fileURLToPath(new URL('../../', import.meta.url));
     const packageRoot = path.basename(moduleRoot) === 'dist' ? path.dirname(moduleRoot) : moduleRoot;
     this.scriptPath = path.resolve(config.scriptPath ?? process.env.RDK_VISION_CALIBRATION_SCRIPT_PATH ?? path.join(packageRoot, 'tools', 'vision-x5-calibration.py'));
     this.python = config.pythonExecutable ?? process.env.RDK_VISION_CALIBRATION_PYTHON ?? 'python3';
     this.timeout = config.timeoutMs ?? 120_000;
+    this.ispstudioRoot = config.ispstudioRoot ?? process.env.RDK_VISION_ISPSTUDIO_ROOT;
+    this.ispcalRepository = config.ispcalRepository ?? process.env.RDK_VISION_ISPCAL_REPOSITORY;
+    if ([this.ispstudioRoot, this.ispcalRepository].some(root => root !== undefined && (!path.isAbsolute(root) || /[\x00-\x1f\x7f]/.test(root)))) fail('server_config_invalid', 503);
     if (!this.python || /[\x00-\x1f\x7f]/.test(this.python) || !Number.isSafeInteger(this.timeout) || this.timeout < 10 || this.timeout > 120_000) fail('server_config_invalid', 503);
+  }
+  async listEngines(owner: string, experimentId: string) {
+    await this.config.service().getExperiment(owner, uuid.parse(experimentId));
+    const run = await this.subprocess('', '', '', true);
+    if (run.exitCode !== 0 || run.termination || run.summary.ok !== true || !Array.isArray(run.summary.engines)) fail('engine_probe_failed', 503);
+    return z.array(z.object({ id: z.enum(calibrationEngines), available: z.boolean(), sourceSha256: digest.optional(), adapter: z.string().optional(), sourceCommit: z.literal(pinnedIspcalCommit).optional(),
+      operations: z.array(taskInput.shape.operation).optional(), error: z.string().optional() }).strip()).parse(run.summary.engines);
   }
   private async directory(owner: string, experimentId: string): Promise<{ directory: string; experiment: VisionExperiment }> {
     // Authorize before creating directories, resolving assets or starting Python.
@@ -252,6 +282,15 @@ export class VisionCalibrationService {
   async listAssets(owner: string, experimentId: string): Promise<VisionCalibrationAsset[]> { return this.transaction(owner, experimentId, async store => structuredClone(store.assets)); }
   async createTask(owner: string, experimentId: string, input: unknown): Promise<VisionCalibrationTask> {
     const request = taskInput.parse(input);
+    const engine = request.engine ?? 'numpy';
+    let engineSourceSha256: string | undefined;
+    if (engine === 'ispcal-lsc' && request.operation !== 'lsc') fail('ispcal_lsc_operation_unsupported');
+    if (engine !== 'numpy') {
+      const available = (await this.listEngines(owner, experimentId)).find(row => row.id === engine);
+      if (!available?.available || !available.sourceSha256 || engine === 'ispcal-lsc' &&
+        (available.sourceCommit !== pinnedIspcalCommit || available.adapter !== verifiedSourceAdapters[engine])) fail(engine === 'ispstudio' ? 'ispstudio_unavailable' : 'ispcal_lsc_unavailable', 503);
+      engineSourceSha256 = available.sourceSha256;
+    }
     if (request.operation === 'ccm' ? request.inputs.length !== 1 || !request.inputs[0].artifactId || request.inputs[0].capture : request.inputs.some(row => !row.sampleId || !row.capture)) fail('input_kind_mismatch');
     const allowedOptions: Record<TaskInput['operation'], string[]> = { blc: ['maxDarkFraction', 'maxFrameDriftCodes'], lsc: ['blackLevels', 'grid', 'maxIlluminationRelativeSpread', 'maxGain', 'maxCellRelativeMad', 'maxFrameRelativeSpread'], ccm: ['maxCondition', 'maxRmse'], awb: ['blackLevels', 'maxGain'] };
     if (Object.keys(request.options ?? {}).some(key => !allowedOptions[request.operation].includes(key))) fail('option_mismatch');
@@ -274,7 +313,7 @@ export class VisionCalibrationService {
       if (new Set(inputs.map(row => row.artifactId)).size !== inputs.length) fail('duplicate_input');
       if (inputs.reduce((total, row) => total + row.bytes, 0) > MAX_DATASET) fail('dataset_limit', 413);
       const now = new Date().toISOString();
-      const task: StoredTask = { id: randomUUID(), operation: request.operation, status: 'queued', inputs, options: request.options ?? {}, createdAt: now, updatedAt: now, attempt: 0, hardwareVerification: 'unverified', qualityVerification: 'unverified' };
+      const task: StoredTask = { id: randomUUID(), operation: request.operation, engine, ...(engineSourceSha256 ? { engineSourceSha256 } : {}), status: 'queued', inputs, options: request.options ?? {}, createdAt: now, updatedAt: now, attempt: 0, hardwareVerification: 'unverified', qualityVerification: 'unverified' };
       store.tasks.push(task); return visible(task);
     });
   }
@@ -288,6 +327,7 @@ export class VisionCalibrationService {
     const result = this.validateResult(JSON.parse(bytes.toString()), task);
     verifyOutputHash(bytes, result.outputSha256);
     if (result.outputSha256 !== task.result.outputSha256) fail('result_corrupt', 503);
+    await this.validateInputProfile(result, task, directory, false);
     return { task, result, bytes };
   }
   async getResult(owner: string, experimentId: string, taskId: string): Promise<VisionCalibrationResult> { return this.transaction(owner, experimentId, async (store, directory) => (await this.result(store, directory, taskId)).result); }
@@ -306,14 +346,41 @@ export class VisionCalibrationService {
     });
   }
   private validateResult(value: unknown, task: StoredTask): VisionCalibrationResult {
-    if (!isRecord(value) || value.schema !== RESULT_SCHEMA || value.datasetId !== task.id || value.operation !== task.operation || value.executor !== 'cpu-offline-numpy' || value.format !== 'sdk-neutral-calibration-values-v1' || value.status !== 'computed' || value.hardwareVerification !== 'unverified' || value.qualityVerification !== 'unverified' || !digest.safeParse(value.outputSha256).success || !digest.safeParse(value.taskManifestSha256).success || !isRecord(value.parameters) || typeof value.parameters.method !== 'string' || !('values' in value.parameters) || !Array.isArray(value.parameters.constraints) || value.parameters.constraints.some(row => typeof row !== 'string') || !Array.isArray(value.inputArtifacts) || value.inputArtifacts.length !== task.inputs.length || value.inputArtifacts.some((row, index) => !isRecord(row) || row.artifactId !== task.inputs[index].artifactId || row.sha256 !== task.inputs[index].sha256 || row.bytes !== task.inputs[index].bytes) || typeof value.provenanceLimitation !== 'string') fail('output_contract_invalid', 502);
+    if (!isRecord(value) || value.schema !== RESULT_SCHEMA || value.datasetId !== task.id || value.operation !== task.operation || value.executor !== 'cpu-offline-' + (task.engine ?? 'numpy') || value.format !== 'sdk-neutral-calibration-values-v1' || value.status !== 'computed' || value.hardwareVerification !== 'unverified' || value.qualityVerification !== 'unverified' || !digest.safeParse(value.outputSha256).success || !digest.safeParse(value.taskManifestSha256).success || !isRecord(value.parameters) || typeof value.parameters.method !== 'string' || !('values' in value.parameters) || !Array.isArray(value.parameters.constraints) || value.parameters.constraints.some(row => typeof row !== 'string') || !Array.isArray(value.inputArtifacts) || value.inputArtifacts.length !== task.inputs.length || value.inputArtifacts.some((row, index) => !isRecord(row) || row.artifactId !== task.inputs[index].artifactId || row.sha256 !== task.inputs[index].sha256 || row.bytes !== task.inputs[index].bytes) || typeof value.provenanceLimitation !== 'string') fail('output_contract_invalid', 502);
+    if (task.engine && task.engine !== 'numpy' && (!isRecord(value.algorithm) || value.algorithm.id !== task.engine || value.algorithm.adapter !== verifiedSourceAdapters[task.engine] || value.algorithm.sourceSha256 !== task.engineSourceSha256 || !digest.safeParse(task.engineSourceSha256).success || typeof value.algorithm.entrypoint !== 'string' || typeof value.algorithm.runtime !== 'string' || typeof value.algorithm.scope !== 'string'
+      || task.engine === 'ispcal-lsc' && value.algorithm.sourceCommit !== pinnedIspcalCommit)) fail('output_contract_invalid', 502);
+    if ((task.engine ?? 'numpy') === 'numpy' && value.algorithm !== undefined) fail('output_contract_invalid', 502);
     return value as VisionCalibrationResult;
   }
-  private async subprocess(manifest: string, mapping: string, output: string): Promise<{ summary: Record<string, unknown>; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }> {
+  private async validateInputProfile(result: VisionCalibrationResult, task: StoredTask, directory: string, required: boolean): Promise<void> {
+    if (result.inputProfile === undefined) {
+      if (required) fail('input_profile_required', 502);
+      return; // Archived legacy output remains readable; no units are inferred.
+    }
+    const pick = (value: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
+    const inputs: Array<Record<string, unknown>> = [];
+    for (const input of task.inputs) {
+      const row = { artifactId: input.artifactId, sha256: input.sha256 };
+      if (input.kind === 'measurement') {
+        const bytes = await readBounded(path.join(directory, input.artifactId + '.measurement.json'), MAX_JSON);
+        if (bytes.length !== input.bytes || sha(bytes) !== input.sha256) fail('input_hash_changed', 409);
+        const measurement = JSON.parse(bytes.toString()) as Record<string, unknown>;
+        inputs.push({ ...row, kind: 'measurement', measurement: pick(measurement, ['measurementSpace', 'preprocessing', 'referenceEncoding', 'referenceWhitePoint', 'referenceIlluminantId', 'imageWidth', 'imageHeight', 'illuminant']) });
+      } else {
+        inputs.push({ ...row, kind: 'raw-sample', metadata: pick(input.metadata as unknown as Record<string, unknown>, ['width', 'height', 'bitDepth', 'bayer', 'packing', 'stride', 'blackLevel', 'whiteLevel']),
+          capture: pick(input.capture as unknown as Record<string, unknown>, ['target', 'source', 'preprocessing', 'sensorMode', 'exposureUs', 'analogGain', 'lightBlocked', 'illuminantId', 'colorTemperatureK', 'roi']) });
+      }
+    }
+    if (!isDeepStrictEqual(result.inputProfile, { schema: 'rdk.calibration-input-profile.v1', inputs })) fail('input_profile_mismatch', 502);
+  }
+  private async subprocess(manifest: string, mapping: string, output: string, inspect = false): Promise<{ summary: Record<string, unknown>; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }> {
     // Do not pass service credentials, model keys, client commands or PYTHONPATH.
-    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1', PYTHONUNBUFFERED: '1', ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) };
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1', PYTHONUNBUFFERED: '1',
+      ...(this.ispstudioRoot ? { RDK_VISION_ISPSTUDIO_ROOT: this.ispstudioRoot } : {}),
+      ...(this.ispcalRepository ? { RDK_VISION_ISPCAL_REPOSITORY: this.ispcalRepository } : {}),
+      ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) };
     return new Promise(resolve => {
-      const child = spawn(this.python, [this.scriptPath, '--manifest', manifest, '--artifact-map', mapping, '--output', output], { shell: false, cwd: path.dirname(this.scriptPath), env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(this.python, [this.scriptPath, ...(inspect ? ['--engines'] : ['--manifest', manifest, '--artifact-map', mapping, '--output', output])], { shell: false, cwd: path.dirname(this.scriptPath), env, stdio: ['ignore', 'pipe', 'pipe'] });
       const chunks: Buffer[] = []; let stdoutBytes = 0; let stderrBytes = 0; let termination: 'timeout' | 'output_limit' | 'process_error' | undefined; let settled = false;
       const kill = () => { child.kill('SIGKILL'); };
       const timer = setTimeout(() => { termination = 'timeout'; kill(); }, this.timeout);
@@ -353,12 +420,12 @@ export class VisionCalibrationService {
         if (bytes.length !== input.bytes || sha(bytes) !== input.sha256) fail('input_hash_changed', 409);
         const filename = path.join(jobDir, input.artifactId + '.input'); await atomicFile(filename, bytes); artifactMap[input.artifactId] = filename;
       }
-      const manifest = { schema: TASK_SCHEMA, datasetId: task.id, operation: task.operation, inputs: task.inputs.map(row => ({ artifactId: row.artifactId, sha256: row.sha256, ...(row.metadata ? { metadata: row.metadata } : {}), ...(row.capture ? { capture: row.capture } : {}) })), options: task.options };
+      const manifest = { schema: TASK_SCHEMA, datasetId: task.id, operation: task.operation, ...(task.engine ? { engine: task.engine } : {}), ...(task.engineSourceSha256 ? { engineSourceSha256: task.engineSourceSha256 } : {}), inputs: task.inputs.map(row => ({ artifactId: row.artifactId, sha256: row.sha256, ...(row.metadata ? { metadata: row.metadata } : {}), ...(row.capture ? { capture: row.capture } : {}) })), options: task.options };
       const manifestBytes = boundedJson(manifest); submittedManifestSha256 = sha(manifestBytes);
       const manifestPath = path.join(jobDir, 'task.json'); const mappingPath = path.join(jobDir, 'artifact-map.json'); const outputPath = path.join(jobDir, 'result.json');
       await atomicFile(manifestPath, manifestBytes); await atomicFile(path.join(directory, task.id + '.manifest.json'), manifestBytes); await atomicFile(mappingPath, boundedJson(artifactMap));
       const run = await this.subprocess(manifestPath, mappingPath, outputPath);
-      execution = { executor: 'cpu-offline-numpy', exitCode: run.exitCode, ...(run.termination ? { termination: run.termination } : {}) };
+      execution = { executor: `cpu-offline-${task.engine ?? 'numpy'}`, exitCode: run.exitCode, ...(run.termination ? { termination: run.termination } : {}) };
       if (run.termination) fail(run.termination === 'process_error' ? 'python_unavailable' : run.termination, 503);
       if (run.exitCode !== 0 || run.summary.ok !== true) {
         const reported = run.summary.error;
@@ -367,6 +434,7 @@ export class VisionCalibrationService {
       } else {
         resultBytes = await readBounded(outputPath, MAX_OUTPUT); result = this.validateResult(JSON.parse(resultBytes.toString()), task);
         verifyOutputHash(resultBytes, result.outputSha256);
+        await this.validateInputProfile(result, task, directory, true);
         if (run.summary.submittedManifestSha256 !== submittedManifestSha256 || run.summary.outputSha256 !== result.outputSha256 || run.summary.operation !== task.operation || run.summary.hardwareVerification !== 'unverified' || run.summary.qualityVerification !== 'unverified') fail('output_contract_invalid', 502);
       }
     } catch (error) { errorCode = error instanceof VisionWorkshopError ? error.code : 'vision_calibration_process_failed'; }
@@ -389,14 +457,20 @@ export class VisionCalibrationService {
       const profile = (registry ?? this.config.devices()).list().find(row => row.id === experiment.targetId);
       const fields = ['board', 'sensorVendor', 'sensorModel', 'sdkVersion', 'cameraInterface', 'cameraMode'] as const;
       const matching = !!profile && fields.every(field => profile[field] === experiment[field]);
-      const mappingConfigured = matching && profile!.operations.includes('calibration_apply');
+      const runtimeMapping = visionCalibrationMapping(experiment, profile, task.operation);
+      const mappingConfigured = matching && profile!.operations.includes('calibration_apply') && runtimeMapping.status !== 'unavailable';
       return {
         contract: VISION_CALIBRATION_CONTRACT, taskId: task.id, experimentId, operation: task.operation,
         status: mappingConfigured ? 'mapping_requires_runtime_qualification' : 'sdk_mapping_required', mappingAvailability: mappingConfigured ? 'configured-adapter' : 'unavailable', writesDevice: false, hardwareVerification: 'unverified', qualityVerification: 'unverified',
+        runtimeMapping,
         target: { ...(experiment.targetId ? { id: experiment.targetId } : {}), ...Object.fromEntries(fields.filter(field => experiment[field] !== undefined).map(field => [field, experiment[field]])), adapterStatus: matching ? 'configured-identity-match' : profile ? 'identity-mismatch' : 'unconfigured' },
-        lineage: { inputs: task.inputs, submittedManifestSha256: task.submittedManifestSha256, algorithmManifestSha256: result.taskManifestSha256, resultFileSha256: task.result!.sha256, calibrationOutputSha256: result.outputSha256 },
-        calibration: { format: result.format, method: result.parameters.method, values: result.parameters.values, parameters: result.parameters },
-        prerequisites: ['Use a matched SDK mapper with explicit channel order, units, coefficient ranges and quantization.', 'Bind BLC to the matching effect library; do not invent a native BLC setter.', 'Capture a complete original ISP snapshot; apply and independently read back the supported full snapshot before accepting a write.', 'Measure held-out real camera images before claiming calibration or image-quality verification.'],
+        lineage: { inputs: task.inputs, submittedManifestSha256: task.submittedManifestSha256, algorithmManifestSha256: result.taskManifestSha256, resultFileSha256: task.result!.sha256, calibrationOutputSha256: result.outputSha256, ...(result.algorithm ? { algorithm: result.algorithm } : {}) },
+        calibration: { format: result.format, method: result.parameters.method, values: result.parameters.values, parameters: result.parameters,
+          inputProfile: result.inputProfile ?? null, inputProfileVerification: result.inputProfile ? 'matched-owned-task-inputs' : 'legacy-unavailable' },
+        prerequisites: ['Use a matched SDK mapper with explicit channel order, units, coefficient ranges and quantization.',
+          ...(task.operation === 'ccm' ? ['Verify the active SDK MANUAL mode and fixed WB/LSC/offset stage; check declared coefficient encoding, error and row sums. A cached matrix getter does not prove that CCM is active or prove hardware coefficient precision.'] : []),
+          ...(task.operation === 'awb' ? ['If SDK gain limits require a common RGB multiplier, declare it explicitly and retain it in the receipt; preserve colour ratios and verify brightness and clipping after application.'] : []),
+          'Bind BLC to the matching effect library; do not invent a native BLC setter.', 'Capture a complete original ISP snapshot; apply and independently read back the supported full snapshot before accepting a write.', 'Measure held-out real camera images before claiming calibration or image-quality verification.'],
       };
     });
   }
@@ -413,6 +487,7 @@ export function registerVisionCalibrationRoutes(router: Router, options: VisionC
   const post = (suffix: string, fn: (owner: string, experimentId: string, req: Request) => Promise<unknown>, status = 200) => router.post(VISION_CALIBRATION_API + suffix, requireVisionWorkshopAccess, requireOpsMutationGuard,
     (req, res, next) => { if (req.header('x-rdk-ops-read-only') === '1') res.status(403).json({ ok: false, error: 'platform_read_only_operation_denied' }); else next(); },
     async (req, res) => { try { res.status(status).json({ ok: true, ...(await fn(visionWorkshopOwner(req), String(req.params.id), req) as object) }); } catch (error) { routeFailure(res, error); } });
+  get('/engines', async (owner, exp) => ({ engines: await calibration.listEngines(owner, exp) }));
   post('/assets', async (owner, exp, req) => ({ asset: await calibration.importAsset(owner, exp, req.body) }), 201);
   get('/assets', async (owner, exp) => ({ assets: await calibration.listAssets(owner, exp) }));
   post('/tasks', async (owner, exp, req) => ({ task: await calibration.createTask(owner, exp, req.body) }), 201);
@@ -452,17 +527,25 @@ export function buildVisionCalibrationMcpTools(router: Router, req: Request, res
     name, description: VISION_CALIBRATION_OPERATIONS[method + ' ' + VISION_CALIBRATION_API + suffix].description,
     inputSchema: { type: 'object', properties: { experimentId: prop, ...properties }, required: ['experimentId', ...required], additionalProperties: false },
     handler: async args => {
-      const { experimentId, taskId, ...body } = schema.parse(args); const result = await executePlatformOperation(router, req, res, method + ' ' + VISION_CALIBRATION_API + suffix, { params: { id: String(experimentId), ...(taskId ? { taskId: String(taskId) } : {}) }, ...(method === 'POST' ? { body } : {}) }, { timeoutMs: 130_000 });
-      if (!result.ok) throw new Error('platform_http_' + result.status + ': ' + JSON.stringify(result.data)); return result;
+      const { experimentId, taskId, ...body } = schema.parse(args);
+      const operationId = method + ' ' + VISION_CALIBRATION_API + suffix;
+      const largeTable = suffix === '/tasks/:taskId/result' || suffix === '/tasks/:taskId/apply-plan';
+      // A result is bounded at 2 MiB; its derived plan can repeat the table.
+      // Capture the full owned REST response before making the model projection.
+      const result = await executePlatformOperation(router, req, res, operationId, { params: { id: String(experimentId), ...(taskId ? { taskId: String(taskId) } : {}) }, ...(method === 'POST' ? { body } : {}) }, { timeoutMs: 130_000, ...(largeTable ? { maxResultBytes: 8 * MIB } : {}) });
+      if (!result.ok) throw new Error('platform_http_' + result.status + ': ' + JSON.stringify(result.data));
+      const recordUrl = VISION_WORKSHOP_API + '/experiments/' + encodeURIComponent(String(experimentId)) + '/calibration' + suffix.replace(':taskId', encodeURIComponent(String(taskId)));
+      return { ...result, data: projectVisionMcpPayload(result.data, operationId, recordUrl) };
     },
   });
   // Tools expose recorded capture fields; REST remains the strict authority.
-  const inputProps = { operation: { type: 'string', enum: ['blc', 'lsc', 'ccm', 'awb'] }, inputs: { type: 'array', minItems: 1, maxItems: 32, items: { ...object({ sampleId: prop, artifactId: prop, capture }, []), oneOf: [{ required: ['sampleId', 'capture'] }, { required: ['artifactId'] }] } }, options: object({
+  const inputProps = { engine: { type: 'string', enum: [...calibrationEngines], description: 'ispcal-lsc is the pinned isp-calibration-tool engine for LSC only. Use enrolled flat-field RAW and recorded illumination. Source engines require a configured server dependency.' }, operation: { type: 'string', enum: ['blc', 'lsc', 'ccm', 'awb'] }, inputs: { type: 'array', minItems: 1, maxItems: 32, items: { ...object({ sampleId: prop, artifactId: prop, capture }, []), oneOf: [{ required: ['sampleId', 'capture'] }, { required: ['artifactId'] }] } }, options: object({
     blackLevels: object(Object.fromEntries(['R', 'Gr', 'Gb', 'B'].map(channel => [channel, number(0, 65534)]))), grid: object({ rows: { type: 'integer', minimum: 2, maximum: 33 }, cols: { type: 'integer', minimum: 2, maximum: 33 } }),
     maxDarkFraction: number(.001, .5), maxFrameDriftCodes: number(0, 65535), maxIlluminationRelativeSpread: number(.001, .5), maxGain: number(1, 32), maxCellRelativeMad: number(.001, .5), maxFrameRelativeSpread: number(.001, .5), maxCondition: number(1, 10000), maxRmse: number(.000001, .5),
   }, []) };
   const target = z.object({ ...exp, taskId: uuid }).strict();
   return [
+    alias('vision_calibration_engines', '/engines', 'GET', z.object(exp).strict()),
     alias('vision_calibration_asset_import', '/assets', 'POST', z.object({ ...exp, ...assetInput.shape }).strict(), { measurement }, ['measurement']),
     alias('vision_calibration_asset_list', '/assets', 'GET', z.object(exp).strict()),
     alias('vision_calibration_task_create', '/tasks', 'POST', z.object({ ...exp, ...taskInput.shape }).strict(), inputProps, ['operation', 'inputs']),

@@ -1,0 +1,123 @@
+{
+  "schema": "workshop2-fix-verification.v1",
+  "date": "2026-10-20",
+  "overallStatus": "partial_fixes_verified_classroom_release_not_ready",
+  "installedStudio": "1.4.4",
+  "integration": "local_standalone_MCP_compatibility_not_native_workspace",
+  "studioRunId": "dd565c13-21df-43a0-92a2-2ea42571e660",
+  "experimentId": "e9408dc6-b3bb-4b3d-a120-c2b7ff6fe8f2",
+  "aiRunId": "79fabffa-b1a4-411f-9a1d-1808c54d630b",
+  "ai": {
+    "status": "completed",
+    "adjustmentCount": 0,
+    "stopReason": "model_completed",
+    "goalSatisfied": true
+  },
+  "aiDecision": {
+    "source": "model",
+    "model": "qwen3.6-plus",
+    "modelInput": "camera_images_controls_and_history",
+    "action": "stop",
+    "assessment": {
+      "improved": false,
+      "sceneUsable": true,
+      "goalSatisfied": true,
+      "issue": "acceptable",
+      "reason": "当前帧与最好帧、原始帧为同一图像，场景可辨识、文字与二维码清晰、颜色自然、曝光合理，无过曝或噪点问题；Gamma 曲线强度为0且无证据表明需要调整，故停止并保留原始参数。",
+      "regressions": []
+    }
+  },
+  "aiFinal": {
+    "restored": true,
+    "streamVerification": "verified",
+    "visualVerification": "unverified",
+    "reason": "no_verified_usable_improvement_original_retained",
+    "hash": "d9bb1254bdeeb609ca8cf3a075884dc7bed29a83e7d7d4be38d063038f02cb30",
+    "frameId": "46fdbe43-8fdd-47c9-bac1-4670d931f61f",
+    "frameHash": "4b103e73af57c3613de8fa62616d1d47b931829711fa94fe02cba22ba7ba9063"
+  },
+  "vendor": {
+    "status": "target_reload_recorded",
+    "candidateSha256": "4bed052c1d8177ee2f7b17b93b587136a04bef16543035467258f483d5b2e006",
+    "freshSessionObserved": true,
+    "exportSessionId": "42bf8ca54f2149949517a15c09d9bee2",
+    "reloadSessionId": "d811c8766a5143d49da7d855488b672b",
+    "sessionBoundary": "native_sdk_pipeline_open",
+    "qualityVerification": "unverified"
+  },
+  "bpu": {
+    "frames": 110,
+    "seconds": 30.100613722999697,
+    "processingFps": 3.6544105383455907,
+    "forwardMedianMs": 13.658187497640029,
+    "sourceSize": [
+      3840,
+      2160
+    ],
+    "previewSize": [
+      960,
+      540
+    ],
+    "sdkTimestampsIncreasing": true,
+    "tuningHashMatchesReload": true,
+    "browserFpsVerified": false,
+    "studioContinuousVideoUiVerified": false
+  },
+  "zip": {
+    "crcValid": true,
+    "bytes": 32466635,
+    "containsHandbook": true,
+    "sha256": "236a455c692cd9b87697277e025dc520d8c05fbd35c5bba3ede6e6e971c5c4cf"
+  },
+  "recovery": {
+    "originalBeforeAndAfterPassed": true,
+    "ownersAfter": [
+      [],
+      []
+    ],
+    "systemSensorOriginalRetained": true
+  },
+  "unresolved": [
+    "qualified_Bayer_RAW_capture",
+    "native_Studio_camera_workspace",
+    "Studio_continuous_BPU_display",
+    "AI_adjust_and_cancel_fault_branches_current_profile",
+    "ten_group_and_full_duration_rehearsal"
+  ],
+  "training": "user_deferred_no_training_submitted",
+  "actualToolNames": [
+    "mcp__rdk-camera-workshop__vision_workshop_capabilities",
+    "mcp__rdk-camera-workshop__vision_workshop_runtime_status",
+    "mcp__rdk-camera-workshop__vision_experiment_create",
+    "todo_write",
+    "mcp__rdk-camera-workshop__vision_camera_probe",
+    "mcp__rdk-camera-workshop__vision_pipeline_validate",
+    "mcp__rdk-camera-workshop__vision_camera_capture_frame",
+    "mcp__rdk-camera-workshop__vision_ai_debug_start",
+    "todo_write"
+  ],
+  "softwareTests": {
+    "proxy": {
+      "passed": 5,
+      "failed": 0
+    },
+    "localWorkbenchAuth": {
+      "passed": 1,
+      "failed": 0
+    },
+    "typecheck": "passed",
+    "workshopBatch": {
+      "tests": 341,
+      "passed": 340,
+      "failed": 1,
+      "isolatedFailureRerun": "passed",
+      "failure": "device_runner_child_startup_timeout_504"
+    }
+  },
+  "reusableSourceHashes": {
+    "tools/vision-studio-device-proxy.py": "f703f1e9afa2df079113bb428f636635509cfb1889a3ec742b03bb16b6049ba0",
+    "tools/vision-studio-device-relay.py": "8352784f22d175f5a3c721e897931b69198cbe59938697adaba21ab46ae99f59",
+    "tools/vision-x5-bpu-preview.py": "be7fc98beab9e21b27d4bf9e6445d5d8ffe06f3fc6cb9f3aa645f216a70d9f9c",
+    "tools/vision-workshop-local.mts": "2474bfcd64d6984164a44ad759d7b8e4adb9c90eaccabd1844f2ae998c5388e8"
+  }
+}

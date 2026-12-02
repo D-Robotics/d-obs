@@ -163,3 +163,36 @@ test('actual archive store preserves exact JSON bytes across reload and rejects 
     await assert.rejects(restarted.archiveVendorArtifact('alice', experiment.id, input, bytes), /制品校验失败/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+function retainedLinearScope(e: VisionExperiment) {
+  // Shape retained from the IMX415 SDK receipt; this remains a software fixture.
+  const configurationModules=['ae_zone_weight','af_zone_weight','afm','afmv1','awb','awb_calibration','awb_preference','ccm','cproc','demosaic','dpcc','edge_enhancement','exposure','exposure_roi','exposure_table','gamma','histogram','lsc','lsc_calibration','module_control','nr2d','nr3d','wdr'];
+  const configurationScope={configurationModules,explicitConfigurationScope:false,dependentObservations:{color_process:'dependent_cproc_observation'}};
+  const excludedModules=Object.fromEntries(['hdr_exposure','autofocus','rgbir'].map(name=>[name,{sdkVersion:e.sdkVersion,cameraMode:e.cameraMode,sensorConfig:'reviewed-imx415-linear-fixture',observedSdkCode:-35,evidenceRef:'retained-qualification#sha256='+h(5)}]));
+  Object.assign(obj(e.deviceRuns[2].evidence.result),{configurationScope:structuredClone(configurationScope),excludedModules:structuredClone(excludedModules)});
+  Object.assign(obj(obj(e.deviceRuns[3].evidence.result).evidence),{configurationScope:structuredClone(configurationScope),excludedModules:structuredClone(excludedModules)});
+  receipt(e).validationScope='configured_public_modules_partial_normalized_selected_mode_configuration';
+}
+test('complete linear SDK scope with qualified exclusions records its actual scope without certifying unreadable fields',()=>{
+ const e=fixture();retainedLinearScope(e);const d=buildVisionWorkshopDelivery(e);
+ assert.equal(d.tuning.independentDeployment,'fresh_session_reload_recorded');assert.equal(d.workshopReady,true);
+ assert.equal(d.tuning.readbackScope,'configured_public_modules_partial_normalized_selected_mode_configuration');
+ assert.equal(d.tuning.configurationModules?.length,23);assert.ok(!d.tuning.configurationModules?.includes('hdr_exposure'));
+ assert.equal(d.qualityVerification,'unverified');assert.equal(d.hardwareVerification,'unverified');
+});
+test('partial-scope labels cannot admit narrowed, drifting or unqualified configurations',()=>{
+ const edits=[
+  (e:VisionExperiment)=>{delete obj(e.deviceRuns[2].evidence.result).configurationScope;},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).configurationScope.explicitConfigurationScope=true;},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).configurationScope.configurationModules=['exposure','awb','cproc'];},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).configurationScope.configurationModules.pop();},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).configurationScope.configurationModules.push('cproc');},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).configurationScope.dependentObservations.color_process='arbitrary_exclusion';},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).excludedModules.rgbir.evidenceRef='not-qualified';},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).excludedModules.rgbir.sdkVersion='other-sdk';},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).excludedModules.rgbir.sensorConfig='other-sensor';},
+  (e:VisionExperiment)=>{obj(obj(e.deviceRuns[3].evidence.result).evidence).excludedModules.rgbir.observedSdkCode=0;},
+  (e:VisionExperiment)=>{receipt(e).validationScope+='unreviewed';},
+ ];
+ for(const edit of edits){const e=fixture();retainedLinearScope(e);edit(e);const d=buildVisionWorkshopDelivery(e);assert.notEqual(d.tuning.independentDeployment,'fresh_session_reload_recorded');assert.equal(d.workshopReady,false);}
+});

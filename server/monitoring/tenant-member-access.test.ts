@@ -37,6 +37,7 @@ const ENV_KEYS = [
   'RDK_CREDITS_ADMIN_TOKEN',
   'RDK_SSO_RELAY_BASE_URL',
   'RDK_FLYWHEEL_ADMIN_USER_IDS',
+  'RDK_OBSERVABILITY_OPERATOR_TENANT',
   'RDK_CHAT_CREDITS_DB_URL',
 ] as const;
 
@@ -373,6 +374,92 @@ test('组员作用域：member 只读本租户 overview；切到未加入租户 
   });
   assert.equal(other.status, 403);
   assert.equal(other.body.error, 'not_a_member');
+});
+
+test('Studio 组员使用平台运营入口，跨租户编辑按真实 SSO 账号留审计', async () => {
+  const probeToken = 'c'.repeat(64);
+  const adminSid = 'd'.repeat(64);
+  const db = fakeCentralDb([{ tenantId: 'studio' }, { tenantId: 'other' }], [
+    { tenantId: 'studio', ssoUserId: 'studio-editor', role: 'member' },
+    { tenantId: 'other', ssoUserId: 'other-member', role: 'owner' },
+  ], { [probeToken]: 'studio' });
+  const auditRows: unknown[][] = [];
+  let auditUnavailable = false;
+  const query = db.query;
+  db.query = (sql, params) => {
+    if (sql.includes('insert into public.studio_alert_configuration_audit')) {
+      if (auditUnavailable) return Promise.reject(new Error('audit unavailable'));
+      auditRows.push(params ?? []);
+    }
+    return query(sql, params);
+  };
+  const router = await buildRouter({
+    relayFetch: fakeRelayFetch({ sessions: {
+      [SID]: { id: 'studio-editor', name: 'Studio name' },
+      [SID_MEMBER]: { id: 'other-member' },
+      [adminSid]: { id: 'existing-admin' },
+    } }),
+    db,
+    env: {
+      RDK_SSO_RELAY_BASE_URL: 'http://127.0.0.1:18090',
+      RDK_OBSERVABILITY_OPERATOR_TENANT: 'studio',
+      RDK_FLYWHEEL_ADMIN_USER_IDS: 'existing-admin',
+    },
+  });
+  const headers = { 'x-rdk-sso-session': SID, 'x-rdk-ops-action': 'observability' };
+  const me = await router.dispatch('GET', '/api/ops/auth/me', { headers });
+  assert.equal(me.body.tenantOperator, true);
+  assert.equal(me.body.admin, true);
+  const overview = await router.dispatch('GET', '/api/ops/observability/overview', { headers });
+  assert.equal(overview.status, 200);
+  assert.equal(overview.body.overview.tenantScope, null);
+  const other = await router.dispatch('GET', '/api/ops/observability/overview', {
+    headers: { 'x-rdk-sso-session': SID_MEMBER },
+  });
+  assert.equal(other.status, 403);
+  const probe = await router.dispatch('GET', '/api/ops/observability/overview', {
+    headers: { 'x-tenant-token': probeToken },
+  });
+  assert.equal(probe.body.overview.tenantScope, 'studio');
+
+  const membersPath = '/api/ops/observability/tenants/other/members';
+  const edit = await router.dispatch('POST', membersPath + '?omitted=private-query', {
+    headers, body: { ssoUserId: 'new-member', displayName: 'private-body' },
+  });
+  assert.equal(edit.status, 201);
+  assert.equal(edit.body.member.ssoUserId, 'new-member');
+  const auditId = edit.headers.get('x-rdk-ops-audit-id');
+  assert.ok(auditId);
+  const editAudit = auditRows.filter((row) => String(row[1]).startsWith('operator_edit_'));
+  assert.deepEqual(editAudit.map(([actor, action]) => [actor, action]), [
+    ['studio-editor', 'operator_edit_requested'],
+    ['studio-editor', 'operator_edit_result'],
+  ]);
+  const result = JSON.parse(String(editAudit[1][3]));
+  assert.equal(result.auditId, auditId);
+  assert.equal(result.status, 201);
+  assert.equal(result.target, 'POST ' + membersPath);
+  assert.equal(result.resource, 'member=new-member');
+  assert.doesNotMatch(JSON.stringify(editAudit), /private-query|private-body/);
+
+  const existingAdmin = await router.dispatch('POST', membersPath, {
+    headers: { ...headers, 'x-rdk-sso-session': adminSid },
+    body: { ssoUserId: 'another-member' },
+  });
+  assert.equal(existingAdmin.status, 201);
+  assert.ok(auditRows.some(([actor, action]) => actor === 'existing-admin' && action === 'operator_edit_requested'));
+
+  auditUnavailable = true;
+  const blocked = await router.dispatch('POST', membersPath, {
+    headers, body: { ssoUserId: 'never-written' },
+  });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.body.error, 'observability_edit_audit_unavailable');
+  assert.equal((await db.query('select m.tenant_id from public.studio_obs_tenant_members m where m.tenant_id = $1 and m.sso_user_id = $2', ['other', 'never-written'])).rows.length, 0);
+
+  await db.query('delete from public.studio_obs_tenant_members where tenant_id = $1 and sso_user_id = $2', ['studio', 'studio-editor']);
+  const revoked = await router.dispatch('GET', '/api/ops/observability/overview', { headers });
+  assert.equal(revoked.status, 403);
 });
 
 test('owner 权限：可加组员/轮换本租户 token；member/探针 token 403；最后 owner 防锁死', async () => {

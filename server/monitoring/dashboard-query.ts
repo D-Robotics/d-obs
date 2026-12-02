@@ -1,7 +1,7 @@
 import { normalizeBoardPanel, type BoardPanel } from './dashboard-boards-store.js';
-import type { MetricRangeQuery, MetricRangeSeries } from '../observability/ai-ecosystem-metrics-store.js';
+import type { MetricRangeQuery, MetricRangeSeries, MetricRangeStatistics } from '../observability/ai-ecosystem-metrics-store.js';
 
-export type DashboardSeries = { name: string; labels: Record<string, unknown>; points: Array<{ ts: number; value: number }> };
+export type DashboardSeries = { name: string; labels: Record<string, unknown>; points: Array<{ ts: number; value: number }>; statistics?: MetricRangeStatistics };
 export type DashboardQueryResult = { series: DashboardSeries[]; warnings?: string[] };
 export type DashboardQueryDependencies = {
   queryMetric: (input: MetricRangeQuery) => Promise<MetricRangeSeries[]>;
@@ -106,8 +106,8 @@ export async function queryDashboardPanel(value: unknown, dependencies: Dashboar
   if (panel.source !== 'prometheus') {
     if (panel.queries?.length) throw new DashboardQueryError('otlp_queries_not_supported');
     const resolvedFilters = Object.fromEntries(Object.entries(filters).map(([name, text]) => [name, interpolateText(text, variables)]));
-    const raw = await dependencies.queryMetric({ metric: panel.metric, fromMs, toMs, maxPoints: 240, ...(resolvedFilters.sso_user_id ? { ssoUserId: resolvedFilters.sso_user_id } : {}) });
-    return { series: raw.filter((row) => Object.entries(resolvedFilters).every(([key, text]) => !text || String(row.labels[key] ?? '') === text)).map((row) => ({ name: row.metric + ' ' + JSON.stringify(row.labels), labels: row.labels, points: row.points })) };
+    const raw = await dependencies.queryMetric({ metric: panel.metric, fromMs, toMs, maxPoints: 240, ...(['stat', 'table'].includes(panel.chart) ? { includeStatistics: true } : {}), ...(resolvedFilters.sso_user_id ? { ssoUserId: resolvedFilters.sso_user_id } : {}) });
+    return { series: raw.filter((row) => Object.entries(resolvedFilters).every(([key, text]) => !text || String(row.labels[key] ?? '') === text)).map((row) => ({ name: row.metric + ' ' + JSON.stringify(row.labels), labels: row.labels, points: row.points, ...(row.statistics ? { statistics: row.statistics } : {}) })) };
   }
   if (Object.values(filters).some(Boolean)) throw new DashboardQueryError('prometheus_filters_require_query_matchers');
   const base = String(dependencies.prometheusUrl ?? process.env.RDK_PROMETHEUS_QUERY_URL ?? '').trim().replace(/\/$/, '');

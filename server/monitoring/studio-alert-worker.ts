@@ -13,6 +13,7 @@ import {
   type AlertRuleKey,
 } from './alert-config.js';
 import { ensureOpsEventSchema, sanitizeOpsSummary } from './ops-event-store.js';
+import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
 import { remediationPlaybooksForRule, requestRemediation } from './alert-remediation.js';
 import {
   ensureObservabilityActionSchema,
@@ -26,6 +27,8 @@ import {
 } from './synthetic-probes.js';
 import { collectServiceLevelBurnObservation } from './studio-alert-slo.js';
 import { scanRecentMetricAnomalies } from '../observability/metric-anomalies.js';
+import { queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
+import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
 import { evaluateStrategies } from './alert-strategy-engine.js';
 import { flushSelfLogs, installSelfProcessGuards, recordSelfLog } from '../observability/self-log-reporter.js';
 import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry.js';
@@ -42,9 +45,9 @@ import {
   probeManagedAgentGatewayTtft,
   type GatewayTtftProbeResult,
 } from './gateway-health-probe.js';
+import { collectGatewayAuditObservations, collectOtlpCollectorObservation } from './gateway-signal-observations.js';
 import { AI_RUN_OBSERVATION_QUERY } from './ai-run-observation-query.js';
 import { collectAlertEvidence } from './studio-alert-evidence.js';
-import { recordAlertEvidenceSnapshot } from './studio-alert-evidence-store.js';
 import {
   buildLlmTokenBurstObservation,
   collectHostNetworkEgressObservation,
@@ -52,6 +55,7 @@ import {
   collectNginxSecurityObservations,
   collectSshSecurityObservations,
 } from './security-alert-collectors.js';
+import { recordAlertEvidenceSnapshot } from './studio-alert-evidence-store.js';
 import { tenantScopeFromAlertKey } from './observability-store.js';
 import {
   summarizeGatewayTargetHealth,
@@ -67,7 +71,10 @@ import {
   resolveInactiveIncidentSnapshots,
 } from './studio-alert-delivery.js';
 import {
+  createWarningReminderGroups,
   deliverAndRecordTransition,
+  deliverWithinAlertNotificationBudget,
+  isPriorityAlertNotification,
 } from './studio-alert-notification-policy.js';
 import {
   collectActiveMaintenanceKeys,
@@ -132,8 +139,7 @@ const NORTH_STAR_RULE_KEYS = [
 ] as const;
 
 /**
- * 小时级通知预算有限时，critical 的新开/升级必须排在提醒和恢复之前，
- * 否则一串 warning 提醒会把预算耗尽、真正的 critical 事故反而发不出去。
+ * 先投递高级首报，再投递高级升级，最后处理其余通知。
  * 同级内保持 reconcile 的产出顺序（稳定排序）。
  */
 export function prioritizeAlertTransitions(
@@ -146,10 +152,15 @@ export function prioritizeAlertTransitions(
     resolved: 3,
   };
   const severityRank: Record<AlertTransition['severity'], number> = { critical: 0, warning: 1 };
+  const priorityRank = (transition: AlertTransition): number => {
+    if (!isPriorityAlertNotification(transition)) return 2;
+    return transition.kind === 'opened' ? 0 : 1;
+  };
   return transitions
     .map((transition, index) => ({ transition, index }))
     .sort(
       (left, right) =>
+        priorityRank(left.transition) - priorityRank(right.transition) ||
         kindRank[left.transition.kind] - kindRank[right.transition.kind] ||
         severityRank[left.transition.severity] - severityRank[right.transition.severity] ||
         left.index - right.index,
@@ -330,21 +341,24 @@ async function collectGatewayTargetObservation(config: AlertConfig): Promise<Ale
         summary: '未找到 gateway target-health 状态文件，暂无法评估模型 target',
       });
     }
+    const primaryPort = Number(process.env.RDK_ALERT_GATEWAY_PRIMARY_PORT) || 3100;
     const summary = summarizeGatewayTargetHealth(snapshots, {
       windowMinutes: config.rules[key].windowMinutes,
+      targetPattern: /./,
+      primaryPort,
     });
-    const routeNote =
-      summary.primaryDegraded && !summary.standbyDegraded
-        ? '，standby 当前未见同类退化'
-        : summary.primaryDegraded && summary.standbyDegraded
-          ? '，主备均退化'
-          : '';
-    const staleNote = summary.staleSources > 0 ? `，${summary.staleSources} 个状态源过期` : '';
+    const routeNote = summary.primaryDegraded && summary.standbyDegraded ? '，主备均退化' : '';
+    const missing = files.length - snapshots.length;
+    const staleNote = missing || summary.staleSources
+      ? `，${missing} 个状态源缺失、${summary.staleSources} 个过期`
+      : '';
+    const unhealthy = summary.degradedTargets >= config.rules[key].threshold;
     return ruleObservation(config, {
       key,
       title: '受管 Agent 模型 Target 退化',
       severity: ruleSeverity(config, key, summary.degradedTargets),
-      unhealthy: summary.degradedTargets >= config.rules[key].threshold,
+      unhealthy,
+      unknown: !unhealthy && (Boolean(missing || summary.staleSources) || summary.matchedTargets === 0),
       summary: `${config.rules[key].windowMinutes} 分钟内匹配 target ${summary.matchedTargets} 个，退化 ${summary.degradedTargets} 个（并发耗尽 ${summary.concurrencyTargets} 个）${routeNote}${staleNote}${summary.details.length ? `；${summary.details.join('；')}` : ''}`,
     });
   } catch (error) {
@@ -498,6 +512,7 @@ async function collectDatabaseObservations(
   const budgetRule = config.rules['llm-token-budget'];
   const tokenBurstRule = config.rules['llm-token-burst'];
   const traceRule = config.rules['otlp-trace-freshness'];
+  const traceHeartbeat = process.env.RDK_ALERT_OTLP_HEARTBEAT === '1';
 
   const [
     runResult,
@@ -541,7 +556,7 @@ async function collectDatabaseObservations(
         `select
            count(*) filter (
              where occurred_at >= now() - make_interval(mins => $1::int)
-               and event_code = 'sso_login_attempt' and outcome = 'error'
+               and ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error'
            )::int login_errors,
            count(*) filter (
              where occurred_at >= now() - make_interval(mins => $2::int)
@@ -734,8 +749,14 @@ async function collectDatabaseObservations(
       : Promise.resolve({ rows: [{} as Record<string, unknown>] }),
     p
       .query(
-        `select coalesce(max(end_time_ms), 0)::bigint as latest_ms
-         from public.studio_trace_spans`,
+        traceHeartbeat
+          ? `select coalesce(extract(epoch from max(received_at)) * 1000, 0)::bigint as latest_ms
+             from public.studio_trace_spans
+             where received_at >= now() - interval '3 hours'
+               and (attributes->>'gen_ai.request.model' = 'trace-heartbeat'
+                 or attributes->>'model' = 'trace-heartbeat')`
+          : `select coalesce(max(end_time_ms), 0)::bigint as latest_ms
+             from public.studio_trace_spans`,
       )
       .catch((error) => {
         // 42P01：studio_trace_spans 表不存在（未接中心库）→ 无观测，跳过该信号。
@@ -765,21 +786,40 @@ async function collectDatabaseObservations(
   const authOrQuota = number(authResult.rows[0]?.auth_or_quota);
   const tokenTotal = Number(budgetResult.rows[0]?.token_total ?? 0);
   const budgetRunCount = number(budgetResult.rows[0]?.run_count);
-  // OTLP 链路断报：只对"有过历史数据"的库告警，全新部署（0 条 span）不触发。
   const traceLatestMs = Number(traceFreshnessResult.rows[0]?.latest_ms ?? 0);
   const staleMinutes =
     traceLatestMs > 0 ? Math.max(0, Math.trunc((Date.now() - traceLatestMs) / 60_000)) : 0;
-  const traceEverReceived = traceLatestMs > 0;
-  if (traceEverReceived && traceRule) {
+  const missingHeartbeat = traceHeartbeat && traceLatestMs <= 0;
+  if ((traceLatestMs > 0 || missingHeartbeat) && traceRule) {
+    const source = traceHeartbeat ? 'Collector 合成 Trace' : 'Trace span';
+    const summary = missingHeartbeat
+      ? '最近 3 小时未收到 Collector 合成 Trace 落库回执'
+      : `最近一次${source}落库距今 ${staleMinutes.toLocaleString()} 分钟（${new Date(traceLatestMs).toISOString()}）；预警 ≥${traceRule.threshold.toLocaleString()} 分钟，严重 ≥${traceRule.criticalThreshold.toLocaleString()} 分钟`;
     observations.push(
       ruleObservation(config, {
         key: 'otlp-trace-freshness',
         title: 'OTLP 链路断报',
-        severity: ruleSeverity(config, 'otlp-trace-freshness', staleMinutes),
-        unhealthy: staleMinutes >= traceRule.threshold,
-        summary: `最近一次 trace span 落库距今 ${staleMinutes.toLocaleString()} 分钟（${new Date(traceLatestMs).toISOString()}）；预警 ≥${traceRule.threshold.toLocaleString()} 分钟，严重 ≥${traceRule.criticalThreshold.toLocaleString()} 分钟`,
+        severity: missingHeartbeat ? 'critical' : ruleSeverity(config, 'otlp-trace-freshness', staleMinutes),
+        unhealthy: missingHeartbeat || staleMinutes >= traceRule.threshold,
+        summary,
       }),
     );
+  }
+  if (process.env.RDK_CLOUD_METRIC_AUTOCHECK === '1') {
+    const freshnessKey = 'otlp-metrics-freshness';
+    const rule = config.rules[freshnessKey];
+    const markers = await queryMetricSeries({ metric: 'dobs.gateway.audit_up', limit: 10 }).catch(() => null);
+    const latest = Math.max(0, ...(markers ?? []).map(row => row.lastTsMs ?? 0));
+    const age = latest > 0 && latest <= Date.now() + 30_000
+      ? Math.max(0, (Date.now() - latest) / 60_000) : null;
+    observations.push(ruleObservation(config, {
+      key: freshnessKey,
+      title: '云业务指标断报',
+      severity: age === null ? 'critical' : ruleSeverity(config, freshnessKey, age),
+      unhealthy: age === null || age >= rule.threshold,
+      summary: !markers ? '业务指标库当前无法读取' : age === null ? '未找到有效的云业务指标落库时间'
+        : `云业务指标最近落库距今 ${Math.floor(age)} 分钟（${new Date(latest).toISOString()}）`,
+    }));
   }
   // 指标统计异常：z-score 粗筛升级为主动告警信号；指标库不可用时不阻断其它评估。
   // 无论是否触发异常都必须产出观测记录，否则已打开的事故永远无法自动恢复且 checkedAt 永久过期。
@@ -856,7 +896,7 @@ async function collectDatabaseObservations(
       title: '登录基础设施异常',
       severity: ruleSeverity(config, 'sso-infrastructure-failure', loginInfraFailures),
       unhealthy: loginInfraFailures >= loginRule.threshold,
-      summary: `${loginRule.windowMinutes} 分钟内 SSO 上游/服务端失败 ${loginInfraFailures} 次（不含密码或验证码输错）`,
+      summary: `${loginRule.windowMinutes} 分钟内 SSO 认证（登录/注册/发码/客户端中继）失败 ${loginInfraFailures} 次（不含密码或验证码输错）`,
     }),
   );
   observations.push(
@@ -1213,6 +1253,7 @@ const SYNTHETIC_RULE_KEYS = [
   'synthetic-ai-chat',
   'synthetic-tool-call',
 ] as const;
+const SYNTHETIC_PROBE_VERSION = 2;
 
 function syntheticObservation(
   config: AlertConfig,
@@ -1258,11 +1299,13 @@ async function collectSyntheticObservations(
 
   const lastAt = state.lastSyntheticAt ? Date.parse(state.lastSyntheticAt) : 0;
   const intervalMs = config.synthetic.intervalMinutes * 60_000;
-  const hasAllCached = enabledKeys.every((key) => state.syntheticResults?.[key]);
+  const hasAllCached = state.syntheticProbeVersion === SYNTHETIC_PROBE_VERSION &&
+    enabledKeys.every((key) => state.syntheticResults?.[key]);
   const due = !Number.isFinite(lastAt) || now.getTime() - lastAt >= intervalMs || !hasAllCached;
   if (due) {
     const results = await runSyntheticProbeCycle(config);
-    state.syntheticResults = { ...(state.syntheticResults ?? {}) };
+    state.syntheticProbeVersion = SYNTHETIC_PROBE_VERSION;
+    state.syntheticResults = {};
     for (const result of results) state.syntheticResults[result.key] = result;
     // Schedule from the completed attempt, not only from a successful attempt.
     // Failure results are valid cached observations; retrying them on the
@@ -1443,6 +1486,12 @@ async function runWorkerCycle(): Promise<void> {
           sanitizeOpsSummary(error, 240),
         );
       });
+    const [gatewayAudit, collectorHealth] = await Promise.all([
+      collectGatewayAuditObservations(config, gatewayTargetHealthFiles().map(({ port }) => port)),
+      collectOtlpCollectorObservation(config),
+    ]);
+    observations.push(...gatewayAudit, collectorHealth);
+
     await recordGatewayProbeSample(p, gatewayHealth, gatewayTtft).catch((error) => {
       // A telemetry migration/permission problem must not hide the rest of
       // the database-backed alert checks or turn a healthy worker into a crash.
@@ -1520,7 +1569,7 @@ async function runWorkerCycle(): Promise<void> {
   observations.push(...(await collectSyntheticObservations(config, state, checkedAt)));
   if (p) {
     const evidencePool = p;
-    await Promise.all(observations.filter((observation) => observation.unhealthy && !observation.unknown && observation.enabled !== false).map(async (observation) => {
+    await Promise.all(observations.filter((observation) => !observation.evidence && observation.unhealthy && !observation.unknown && observation.enabled !== false).map(async (observation) => {
       try {
         observation.evidence = await collectAlertEvidence(evidencePool, observation.key,
           config.rules[observation.key]?.windowMinutes ?? 10, checkedAt,
@@ -1554,33 +1603,57 @@ async function runWorkerCycle(): Promise<void> {
     );
   }
   const hourAgo = checkedAt.getTime() - 60 * 60_000;
-  state.notificationHistory = (state.notificationHistory ?? []).filter((timestamp) => {
+  const inBudgetWindow = (timestamp: string): boolean => {
     const parsed = Date.parse(timestamp);
     return Number.isFinite(parsed) && parsed >= hourAgo;
-  });
-  const orderedTransitions = prioritizeAlertTransitions(reconciled.transitions);
-  // 升级链派生 transition 与 reconcile 输出合并投递：升级是「没人响应」信号，
-  // 优先级等同 escalated（排序函数已把 escalated 放最前）。
-  const escalationTransitions: AlertTransition[] = pendingEscalations.map((candidate) => ({
-    kind: 'escalated',
-    key: candidate.alertKey as AlertRuleKey,
-    title: candidate.title,
-    severity: candidate.severity,
-    summary: candidate.summary,
-    at: checkedAt.toISOString(),
-    firstSeenAt: candidate.firstSeenAt,
-    evidence: state.keys[candidate.alertKey]?.evidence,
-  }));
+  };
+  state.notificationHistory = (state.notificationHistory ?? []).filter(inBudgetWindow);
+  state.priorityNotificationHistory = (state.priorityNotificationHistory ?? []).filter(inBudgetWindow);
+  // 同一轮达到严重阈值且无人确认时，合并为一条高级升级通知。
+  const severityEscalations = new Set<string>(reconciled.transitions
+    .filter((transition) => transition.kind === 'escalated')
+    .map((transition) => transition.key));
+  const escalationTransitions: AlertTransition[] = pendingEscalations
+    .filter((candidate) => !severityEscalations.has(candidate.alertKey))
+    .map((candidate) => ({
+      kind: 'escalated',
+      key: candidate.alertKey as AlertRuleKey,
+      title: candidate.title,
+      severity: candidate.severity,
+      summary: candidate.summary,
+      at: checkedAt.toISOString(),
+      firstSeenAt: candidate.firstSeenAt,
+      evidence: state.keys[candidate.alertKey]?.evidence,
+    }));
   const allTransitions = prioritizeAlertTransitions([
     ...escalationTransitions,
-    ...orderedTransitions,
+    ...reconciled.transitions,
   ]);
+  const warningReminderGroups = process.env.RDK_ALERT_GROUP_WARNING_REMINDERS === '1'
+    ? createWarningReminderGroups(allTransitions, config, key => Boolean(maintenanceSuppression(key, maintenanceKeys)))
+    : undefined;
   for (const transition of allTransitions) {
     // 维护窗口抑制：评估与落库照旧，渠道投递抑制（窗口结束后由状态机补发）。
     const suppression = maintenanceSuppression(transition.key, maintenanceKeys);
+    if (!suppression && !transition.metricSnapshot) {
+      const metricSnapshot = await collectAlertMetricSnapshot({
+        alertKey: transition.key,
+        at: transition.at,
+        config,
+        pool: p,
+        summary: transition.summary,
+        tenantId: tenantScopeFromAlertKey(transition.key),
+      }).catch(() => null);
+      if (metricSnapshot) {
+        transition.metricSnapshot = metricSnapshot;
+        if (transition.evidence) {
+          transition.evidence = { ...transition.evidence, metricSnapshot };
+        }
+      }
+    }
     const delivery = await deliverWithAlertEvidenceSnapshot(p, transition, () => suppression
       ? Promise.resolve({ delivered: false, channel: 'suppressed', attempts: 0, error: suppression.reason })
-      : deliverAndRecordTransition(state, transition, allTransitions, config));
+      : deliverAndRecordTransition(state, transition, allTransitions, config, warningReminderGroups));
     if (p) {
       await recordIncident(p, transition, delivery.delivered).catch(() => {});
       await p
@@ -1614,20 +1687,34 @@ async function runWorkerCycle(): Promise<void> {
       return [];
     });
     for (const entry of strategyEntries) {
+      const channel = entry.channel;
       const suppression = maintenanceSuppression(entry.transition.key, maintenanceKeys);
+      if (!suppression && channel !== 'none' && entry.promql && !entry.transition.metricSnapshot) {
+        const metricSnapshot = await collectAlertMetricSnapshot({
+          alertKey: entry.transition.key,
+          at: entry.transition.at,
+          config,
+          pool: p,
+          customPromql: { ...entry.promql, title: entry.transition.title },
+        }).catch(() => null);
+        if (metricSnapshot) {
+          entry.transition.metricSnapshot = metricSnapshot;
+        }
+      }
       const delivery = suppression
         ? { delivered: false, channel: 'suppressed', attempts: 0, error: suppression.reason }
-        : entry.channel === 'none'
+        : channel === 'none'
           ? {
               delivered: false,
               channel: 'suppressed',
               attempts: 0,
               error: 'strategy_notification_disabled',
             }
-          : await deliverTransition(
-              entry.transition,
-              config,
-              entry.channel ? { channel: entry.channel } : undefined,
+          : await deliverWithinAlertNotificationBudget(
+              state, entry.transition, config,
+              (transition, config) => deliverTransition(
+                transition, config, channel ? { channel } : undefined,
+              ),
             );
       if (p) {
         await recordIncident(p, entry.transition, delivery.delivered).catch(() => {});

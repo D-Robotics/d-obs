@@ -1,8 +1,10 @@
+import type { VisionAiArchiveCapacity } from './vision-workshop-capacity.js';
 /** Read-only projections of saved evidence. No SDK execution or hardware certification. */
 import type { VisionExperiment, VisionDeviceRun } from './vision-workshop-service.js';
 import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
 import type { VisionCalibrationTask } from './vision-workshop-calibration.js';
 import { VISION_AI_DEBUG_REQUIRED_OPERATIONS } from './vision-workshop-experience.js';
+import { VISION_CALIBRATION_KINDS, visionCalibrationMapping } from './vision-workshop-calibration-mapping.js';
 
 export type VisionRecoveryStatus = { status: 'not_recorded' | 'confirmed' | 'unconfirmed'; streamVerification: 'verified' | 'unverified' | 'failed'; runId?: string; reason?: string; source?: 'saved-device-probe'; probeRunId?: string;
   probeState?: { cleanupRequired: boolean; writeOutcome: 'unconfirmed' | 'idle' | 'unknown'; recoveryOriginalHash?: string };
@@ -54,12 +56,13 @@ function savedFailureReason(run?: VisionDeviceRun): string | undefined {
   const facts = result?.facts && typeof result.facts === 'object' && !Array.isArray(result.facts) ? result.facts as Record<string, unknown> : undefined;
   const probeFence = savedProbeFenceReason(run);
   if (probeFence) return probeFence;
+  if (run.status === 'failed' && run.evidence.code === 'vision_device_transport_failed') return 'vision_device_transport_failed';
   if (run.operation === 'probe' && facts?.nativeSdkAvailable === false) return 'native_sdk_runtime_unavailable';
   if (['bringup', 'pipeline_validate'].includes(run.operation) && result?.passed === false) return 'camera_stream_validation_failed';
   return run.status === 'failed' ? ['capture_frame', 'preview_start', 'preview_frame'].includes(run.operation) ? 'camera_stream_capture_failed' : 'saved_operation_failed' : undefined;
 }
 
-export function buildVisionWorkshopReadiness(experiment: VisionExperiment, profiles: readonly VisionDeviceProfile[], modelConfigured: boolean, calibrationTasks: readonly VisionCalibrationTask[] = []) {
+export function buildVisionWorkshopReadiness(experiment: VisionExperiment, profiles: readonly VisionDeviceProfile[], modelConfigured: boolean, calibrationTasks: readonly VisionCalibrationTask[] = [], archiveCapacity?: VisionAiArchiveCapacity) {
   const profile = profiles.find(entry => entry.id === experiment.targetId);
   const identityMatches = Boolean(profile && ['board', 'sensorModel', 'sdkVersion', 'sensorVendor', 'cameraInterface', 'cameraMode'].every(key => experiment[key as keyof VisionExperiment] === profile[key as keyof VisionDeviceProfile]));
   const recovery = visionRecoveryStatus(experiment);
@@ -67,8 +70,11 @@ export function buildVisionWorkshopReadiness(experiment: VisionExperiment, profi
   const missing = VISION_AI_DEBUG_REQUIRED_OPERATIONS.filter(operation => operation === 'controls_set'
     ? !profile?.operations.includes('controls_set') && !profile?.operations.includes('apply_tuning')
     : !profile?.operations.includes(operation));
+  const deviceHistory = { records: experiment.deviceRuns.length, limit: 'archive-bytes' as const, evidenceSource: 'persisted-device-history' as const };
+  const maxRoundsAvailable = archiveCapacity?.maxRoundsAvailable ?? 6;
+  const archiveReason = archiveCapacity?.maxRoundsAvailable === 0 ? archiveCapacity.rounds[0]?.reason : undefined;
   const probeFailure = savedFailureReason(experiment.deviceRuns.filter(run => run.operation === 'probe').at(-1));
-  const reason = !profile ? 'vision_device_adapter_required' : !identityMatches ? 'vision_device_profile_mismatch' : recovery.status === 'unconfirmed' ? recovery.reason : active ? 'vision_device_busy' : probeFailure ? probeFailure : missing.length ? 'vision_ai_debug_atomic_unavailable' : !modelConfigured ? 'vision_model_disabled' : undefined;
+  const reason = !profile ? 'vision_device_adapter_required' : !identityMatches ? 'vision_device_profile_mismatch' : recovery.status === 'unconfirmed' ? recovery.reason : active ? 'vision_device_busy' : archiveReason ? archiveReason : probeFailure ? probeFailure : missing.length ? 'vision_ai_debug_atomic_unavailable' : !modelConfigured ? 'vision_model_disabled' : undefined;
   const stages: VisionReadinessStage[] = [];
   const stage = (id: VisionReadinessStage['id'], required: VisionDeviceOperation[], records: VisionDeviceRun[], observedReason: string, pendingReason: string) => {
     const absent = required.filter(operation => !profile?.operations.includes(operation)); const latest = records.at(-1);
@@ -89,10 +95,12 @@ export function buildVisionWorkshopReadiness(experiment: VisionExperiment, profi
   const result = latestIsp?.evidence.result;
   const receipt = result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : undefined;
   const matched = profile?.operations.includes('tuning_get') && latestIsp?.status === 'completed' && typeof receipt?.readbackHash === 'string' && /^[a-f0-9]{64}$/.test(receipt.readbackHash) && (receipt.appliedHash === undefined || receipt.appliedHash === receipt.readbackHash);
-  stages.push({ id: 'isp', status: latestIsp?.status === 'failed' ? 'failed' : matched ? 'observed' : profile?.operations.includes('tuning_get') ? 'configured' : 'unavailable', reason: latestIsp?.status === 'failed' ? 'saved_operation_failed' : matched ? 'sdk_readback_saved_scope_and_quality_unverified' : 'native_isp_runtime_qualification_required', missingOperations: ['capture_raw', 'process_raw', 'tuning_get'].filter(operation => !profile?.operations.includes(operation as VisionDeviceOperation)), evidenceIds: latestIsp ? [latestIsp.id] : [] });
+  stages.push({ id: 'isp', status: latestIsp?.status === 'failed' ? 'failed' : matched ? 'observed' : profile?.operations.includes('tuning_get') ? 'configured' : 'unavailable', reason: latestIsp?.status === 'failed' ? savedFailureReason(latestIsp)! : matched ? 'sdk_readback_saved_scope_and_quality_unverified' : 'native_isp_runtime_qualification_required', missingOperations: ['capture_raw', 'process_raw', 'tuning_get'].filter(operation => !profile?.operations.includes(operation as VisionDeviceOperation)), evidenceIds: latestIsp ? [latestIsp.id] : [] });
   const calibration = [...calibrationTasks].sort((a,b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
   stages.push({ id: 'calibration', status: calibration?.status === 'completed' ? 'observed' : calibration?.status === 'failed' || calibration?.status === 'interrupted' ? 'failed' : 'pending', reason: calibration?.status === 'completed' ? 'cpu_calibration_computed_sdk_application_unverified' : calibration?.status === 'failed' || calibration?.status === 'interrupted' ? 'saved_calibration_failed' : 'recorded_calibration_inputs_required', missingOperations: [], evidenceIds: calibration ? [calibration.id] : [] });
   stages.push({ id: 'evaluation', status: experiment.evaluations.length || experiment.comparisons.length ? 'observed' : 'pending', reason: experiment.evaluations.length || experiment.comparisons.length ? 'evaluation_saved_full_quality_acceptance_unverified' : 'actual_image_evaluation_required', missingOperations: [], evidenceIds: [...experiment.evaluations, ...experiment.comparisons].slice(-16).map(entry => entry.id) });
   stages.push({ id: 'delivery', status: 'available', reason: 'experiment_export_available_assets_verified_on_download', missingOperations: [], evidenceIds: [] });
-  return { contract: 'rdk.vision-workshop-readiness.v1', experimentId: experiment.id, evidenceSource: 'persisted-experiment', target: { configured: Boolean(profile), ...(experiment.targetId ? { id: experiment.targetId } : {}), identityMatches }, model: { configured: modelConfigured }, aiDebug: { canStart: !reason, missingOperations: missing, ...(reason ? { reason } : {}) }, recovery, stages, hardwareVerification: 'unverified', qualityVerification: 'unverified' };
+  return { contract: 'rdk.vision-workshop-readiness.v1', experimentId: experiment.id, evidenceSource: 'persisted-experiment', target: { configured: Boolean(profile), ...(experiment.targetId ? { id: experiment.targetId } : {}), identityMatches }, model: { configured: modelConfigured }, deviceHistory, aiDebug: { maxRoundsAvailable, ...(archiveCapacity ? { archiveCapacity } : {}), canStart: !reason, missingOperations: missing, ...(reason ? { reason } : {}) }, recovery, stages,
+    calibrationMapping: Object.fromEntries(VISION_CALIBRATION_KINDS.map(operation => [operation, visionCalibrationMapping(experiment, profile, operation)])),
+    hardwareVerification: 'unverified', qualityVerification: 'unverified' };
 }

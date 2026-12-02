@@ -70,16 +70,25 @@ function fixture() {
     for (const action of state.actionLoop.actions) { const card = add(list, 'article', 'action-loop-card', action.id); card.dataset.status = action.status; const button = add(card, 'button', '', '原行动控件'); button.addEventListener('click', () => { refreshCalls++; }); }
     if (state.actionLoop.mutationError) { const error = add(body, 'div', 'action-loop-state error', state.actionLoop.mutationError); error.id = 'actionLoopMutationError'; }
     add(body, 'div', 'action-loop-note', '原安全说明'); mount.replaceChildren(panel); originals.push(...panel.querySelectorAll('button'));
+    if (state.fixtureGroupedActionError && state.actionLoop.error) { const group = add(body, 'details', ''); group.id = 'actionLoopDetails'; add(group, 'summary', '', '流程说明'); }
+    if (state.fixtureExistingActionDisclosure) {
+      const group = add(mount, 'details', ''); group.id = 'actionLoopEmptyDetails';
+      add(group, 'summary', '', '当前无待处理行动');
+      group.appendChild(panel);
+    }
   };
   const baseOverview = () => {
     originals = []; root.replaceChildren(); add(root, 'section', 'hero', '原健康摘要');
-    const action = add(root, 'section', 'panel section'); add(action, 'h2', '', '运营行动中心'); const link = add(action, 'a', '', '进入事故工作台 →'); link.setAttribute('href', '#overview');
+    const parent = state.fixtureNestedOverview ? add(root, 'div', 'overview-primary') : root;
+    const action = add(parent, 'section', 'panel section overview-action-center'); add(action, 'h2', '', '运营行动中心'); const link = add(action, 'a', '', '进入事故工作台 →'); link.setAttribute('href', '#overview');
+    for (const title of state.fixtureReminderTitles || []) { const body = add(action, 'div', 'remediate-body'); add(body, 'strong', '', title); add(body, 'small', '', '完整说明与原操作仍在'); }
     const metrics = add(root, 'div', 'metrics');
     for (const label of ['AI 完成率', '工具失败', '系统错误', '进行中告警']) { const card = add(metrics, 'div', 'panel metric'); add(card, 'div', 'label', label); add(card, 'div', 'value good', label === 'AI 完成率' ? '100.0%' : '0'); }
     const impact = add(root, 'div', 'impact-grid'); add(impact, 'section', 'impact-panel', '原服务健康'); const health = add(impact, 'section', 'impact-panel'); add(health, 'div', state.fixtureObservationGood ? 'value good' : 'value warn', state.fixtureObservationGood ? '3' : '—');
     const product = add(root, 'section', 'north-star-panel'); add(product, 'article', state.fixtureProductGood ? 'north-star-card healthy' : 'north-star-card unknown', '原产品指标');
     const details = add(root, 'details', 'detail-sections'); add(details, 'summary', '', '详细监控'); add(details, 'section', 'incident-section', '原事故控件');
     const mount = add(root, 'div', ''); mount.id = 'actionLoopMount';
+    if (parent !== root) parent.appendChild(mount);
     context.renderActionLoopMount();
   };
   const context = vm.createContext({ document, state, obsAuthState: auth, obsActiveTenant: () => tenant, opsTenantMode: false, opsMemberMode: false, make, add, $: (id: string) => document.getElementById(id), when: (value: unknown) => String(value), renderOverview: baseOverview, renderActionLoopMount: baseAction });
@@ -96,6 +105,48 @@ test('confirmed zero actions become one disclosure, retaining genuine refresh an
   assert.match(h.detail('action-guide').textContent, /真实流程说明.*原流程.*原安全说明/);
   assert.equal(h.root.querySelector('a')!.getAttribute('href'), '#alerts/center');
   assert.ok(h.root.querySelector('.incident-section')!.parentNode!.classList.contains('detail-sections'));
+});
+
+test('an empty action queue already grouped by the overview stays in its original disclosure', () => {
+  const h = fixture();
+  h.state.fixtureExistingActionDisclosure = true;
+  h.render();
+  const group = h.document.getElementById('actionLoopEmptyDetails')!;
+  assert.equal(h.detail('action-empty'), undefined);
+  assert.equal(h.document.getElementById('actionLoopPanel')!.parentNode, group);
+  group.querySelector('.action-loop-refresh')!.fire('click');
+  assert.equal(h.refreshCalls(), 1);
+});
+
+test('运营提醒在真实分组布局内保持一份摘要，展开保留原入口并恢复焦点', () => {
+  const h = fixture(); h.state.fixtureNestedOverview = true; h.state.fixtureReminderTitles = ['14 条检查已停用', '每日自我进化需要复盘']; h.render();
+  const detail = h.detail('operations-reminders');
+  assert.equal(detail.parentNode!.className, 'overview-primary'); assert.equal(detail.open, false);
+  assert.match(detail.querySelector('summary')!.textContent, /14 条检查已停用.*每日自我进化需要复盘/);
+  assert.equal(detail.querySelectorAll('.overview-action-center').length, 1);
+  assert.equal(detail.querySelector('a')!.getAttribute('href'), '#alerts/center');
+  detail.open = true; detail.fire('toggle'); detail.querySelector('summary')!.focus(); h.render();
+  assert.equal(h.detail('operations-reminders').open, true); assert.equal(h.document.activeElement, h.detail('operations-reminders').querySelector('summary'));
+});
+
+test('行动访问受限在摘要明确可见，不显示零记录或无待办，保留刷新与展开位置', () => {
+  const h = fixture(); h.state.fixtureGroupedActionError = true; Object.assign(h.state.actionLoop, { loaded: false, accessDenied: true, error: '行动队列需要 SSO 运营账号身份；管理 token 可继续查看指标和告警，请通过账号登录后重试' }); h.render();
+  const detail = h.detail('action-access'); assert.ok(detail); assert.equal(detail.open, false); assert.equal(h.detail('action-empty'), undefined);
+  assert.match(detail.querySelector('summary')!.textContent, /行动访问受限.*SSO.*登录/);
+  assert.match(detail.querySelector('.action-loop-state')!.textContent, /行动队列需要 SSO.*查看指标和告警/);
+  assert.equal(detail.querySelector('.action-loop-count')!.textContent, '记录数量未确认');
+  detail.querySelector('.action-loop-refresh')!.fire('click'); assert.equal(h.refreshCalls(), 1);
+  detail.open = true; detail.fire('toggle'); detail.querySelector('summary')!.focus(); h.context.renderActionLoopMount();
+  assert.equal(h.detail('action-access').open, true); assert.equal(h.document.activeElement, h.detail('action-access').querySelector('summary'));
+  Object.assign(h.state.actionLoop, { loaded: true, accessDenied: false, error: '' }); h.context.renderActionLoopMount();
+  assert.equal(h.detail('action-access'), undefined); assert.ok(h.detail('action-empty'));
+});
+
+test('访问受限但保留过待审批行动时不收起真实记录与控件', () => {
+  const h = fixture(); Object.assign(h.state.actionLoop, { loaded: false, accessDenied: true, error: '读取受限', actions: [{ id: 'pending', status: 'pending_approval' }] }); h.render();
+  assert.equal(h.detail('action-access'), undefined); assert.equal(h.root.querySelector('.action-loop-panel')!.parentNode!.id, 'actionLoopMount');
+  assert.match(h.root.querySelector('.action-loop-count')!.textContent, /保留 1 条.*当前未确认/);
+  h.root.querySelector('.action-loop-card')!.querySelector('button')!.fire('click'); assert.equal(h.refreshCalls(), 1);
 });
 
 for (const state of [{ loading: true }, { error: '真实读取失败' }, { mutationError: '真实写入失败' }, { loaded: false }, { busyId: 'busy' }]) {

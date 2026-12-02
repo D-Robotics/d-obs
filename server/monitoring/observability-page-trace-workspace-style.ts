@@ -48,16 +48,31 @@ export const OPS_OBSERVABILITY_TRACE_WORKSPACE_STYLE = `
   body.ops-observability #view-traces .trace-empty span{font-size:13px;line-height:1.8}
 
   /* Conversation owns the reading column; low-frequency diagnostics are disclosures. */
-  body.ops-observability #nativeTraceDetail.trace-detail{display:block;isolation:isolate;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain;background:var(--ui-surface,var(--c2))}
+  body.ops-observability #nativeTraceDetail.trace-detail{display:block;isolation:isolate;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain;overflow-anchor:none;background:var(--ui-surface,var(--c2))}
   body.ops-observability #nativeTraceDetail.trace-detail:has(>.trace-coverage-notice){display:block}
   body.ops-observability #nativeTraceDetail>.trace-detail-head{align-items:center;padding:16px 20px;background:var(--ui-surface,var(--c2));backdrop-filter:none}
   body.ops-observability #nativeTraceDetail>.trace-detail-head>.trace-detail-actions{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;gap:8px}
   body.ops-observability #nativeTraceDetail>.trace-detail-head p{font-size:12px;line-height:1.6;color:var(--muted)}
+  body.ops-observability #nativeTraceDetail .trace-alert-scope{overflow-wrap:anywhere}
   body.ops-observability #nativeTraceDetail .trace-detail-title{font-size:16px;font-weight:650;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
   body.ops-observability #nativeTraceDetail .trace-detail-close{height:44px;min-width:64px}
   body.ops-observability #nativeTraceDetail>.trace-detail-head .btn{height:44px;min-height:44px}
   body.ops-observability #nativeTraceDetail .trace-detail-body{min-width:0}
-  body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-coverage-notice{margin:16px 20px 0;padding:12px 16px}
+  body.ops-observability #nativeTraceDetail .trace-run-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:12px 20px 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+  body.ops-observability #nativeTraceDetail .trace-run-summary .trace-outcome{padding:4px 8px}
+  body.ops-observability #nativeTraceDetail .trace-run-error{font-family:ui-monospace,monospace;font-size:12px}
+  body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-coverage-notice{margin:9px 20px 0;padding:9px 12px}
+  body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-coverage-notice p{margin:4px 0 0}
+  body.ops-observability #nativeTraceDetail :is(.trace-issue-summary,.trace-no-issues){margin:12px 20px 16px}
+  body.ops-observability #nativeTraceDetail .trace-no-issues{color:var(--muted);font-size:13px}
+  body.ops-observability #nativeTraceDetail .trace-issue-summary h4{font-size:14px;margin:0 0 6px}
+  body.ops-observability #nativeTraceDetail .trace-issue-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:6px;margin:0;padding:0;list-style:none}
+  body.ops-observability #nativeTraceDetail .trace-issue-jump{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;width:100%;min-height:44px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--ui-surface,var(--c2));color:var(--text);text-align:start;font:inherit;font-size:13px;cursor:pointer}
+  body.ops-observability #nativeTraceDetail .trace-issue-jump:hover{background:var(--ui-subtle,var(--c10));border-color:var(--muted)}
+  body.ops-observability #nativeTraceDetail .trace-issue-jump strong{overflow-wrap:anywhere}
+  body.ops-observability #nativeTraceDetail .trace-issue-jump .trace-span-outcome{align-self:start}
+  body.ops-observability #nativeTraceDetail .trace-issue-jump small{grid-column:1/-1;color:var(--muted);overflow-wrap:anywhere}
+  body.ops-observability #nativeTraceDetail .trace-issues-all{margin-top:7px;min-height:44px}
   body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-detail-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 0;padding:18px 20px}
   body.ops-observability #nativeTraceDetail .trace-detail-fact{padding:2px 12px}
   body.ops-observability #nativeTraceDetail .trace-detail-fact :is(span,strong){font-size:12px;line-height:1.65}
@@ -78,6 +93,11 @@ export const OPS_OBSERVABILITY_TRACE_WORKSPACE_STYLE = `
   body.ops-observability #nativeTraceDetail :is(.trace-section-head span,.trace-fragment-head span,.trace-span-label small,.trace-evidence-item small,.trace-context-note){font-size:12px;line-height:1.7}
   body.ops-observability #nativeTraceDetail :is(.trace-context-grid,.trace-evidence-sources){grid-template-columns:repeat(4,minmax(0,1fr))}
   body.ops-observability #nativeTraceDetail .trace-span-row{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:12px;padding:12px}
+  body.ops-observability #nativeTraceDetail .trace-waterfall-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+  body.ops-observability #nativeTraceDetail .trace-waterfall-toolbar .btn[aria-pressed=true]{border-color:var(--green);background:var(--green-soft);color:var(--text)}
+  body.ops-observability #nativeTraceDetail .trace-waterfall-count{font-size:12px;color:var(--muted)}
+  body.ops-observability #nativeTraceDetail .trace-span-row[aria-current=true]{outline:2px solid var(--green);outline-offset:-2px;border-radius:6px;background:var(--ui-subtle,var(--c10))}
+  body.ops-observability #nativeTraceDetail :is(.trace-span-row,.trace-fragment,.trace-candidates)[hidden]{display:none}
   body.ops-observability #nativeTraceDetail .trace-span-label strong{font-size:12px;white-space:normal;overflow-wrap:anywhere}
   body.ops-observability #nativeTraceDetail .trace-span-track>small{font-size:11px}
   body.ops-observability #nativeTraceDetail .trace-advanced{padding:16px 20px;font-size:12px}
@@ -86,8 +106,9 @@ export const OPS_OBSERVABILITY_TRACE_WORKSPACE_STYLE = `
   body.ops-observability #nativeTraceDetail .trace-detail-state strong{font-size:16px}
   body.ops-observability #nativeTraceDetail .trace-detail-state p{font-size:13px;line-height:1.8}
   body.ops-observability #nativeTraceDetail>.trace-detail-state.loading:before{content:"";width:18px;height:18px;flex:0 0 18px;border:2px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:trace-detail-pending .85s linear infinite}
-  body.ops-observability #nativeTraceDetail>.trace-detail-state.ready,body.ops-observability #nativeTraceDetail:has(.trace-detail-body:not(:empty))>.trace-detail-state{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;min-height:0;padding:10px 20px;gap:6px 12px;background:var(--ui-subtle,var(--c10));border-bottom:1px solid var(--line);text-align:left}
-  body.ops-observability #nativeTraceDetail>.trace-detail-state.ready strong,body.ops-observability #nativeTraceDetail:has(.trace-detail-body:not(:empty))>.trace-detail-state strong{font-size:12px;font-weight:500;line-height:1.7}
+  body.ops-observability #nativeTraceDetail>.trace-detail-state.ready{min-height:0;padding:0;border:0}
+  body.ops-observability #nativeTraceDetail:has(.trace-detail-body:not(:empty))>.trace-detail-state:not(.ready){display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;min-height:0;padding:10px 20px;gap:6px 12px;background:var(--ui-subtle,var(--c10));border-bottom:1px solid var(--line);text-align:left}
+  body.ops-observability #nativeTraceDetail:has(.trace-detail-body:not(:empty))>.trace-detail-state:not(.ready) strong{font-size:12px;font-weight:500;line-height:1.7}
   body.ops-observability #nativeTraceDetail>.trace-detail-state small{font-size:11px;line-height:1.7}
   body.ops-observability #nativeTraceDetail :is(.trace-detail-state,.trace-detail-disclosure) .btn{height:auto;min-height:44px}
   body.ops-observability #nativeTraceDetail :is(button,a,summary,input,select):focus-visible{outline:2px solid var(--green);outline-offset:3px}
@@ -101,7 +122,6 @@ export const OPS_OBSERVABILITY_TRACE_WORKSPACE_STYLE = `
   }
   @media(max-width:720px){
     body.ops-observability #view-traces .trace-native-hero{flex-wrap:wrap;gap:12px}
-    body.ops-observability #view-traces .trace-native-hero>div:first-child{flex:1 1 100%}
     body.ops-observability #view-traces .trace-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
     body.ops-observability #view-traces .trace-stat{padding:14px}
     body.ops-observability #view-traces .trace-stat:nth-child(3){border-right:1px solid var(--line)}
@@ -113,7 +133,10 @@ export const OPS_OBSERVABILITY_TRACE_WORKSPACE_STYLE = `
     body.ops-observability #view-traces .trace-timing div{padding:0 8px}
     body.ops-observability #nativeTraceDetail.trace-detail{border-radius:12px}
     body.ops-observability #nativeTraceDetail>.trace-detail-head{padding:12px}
-    body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-coverage-notice{margin:12px 12px 0}
+    body.ops-observability #nativeTraceDetail>.trace-detail-head:has(.trace-alert-scope){flex-wrap:wrap}
+    body.ops-observability #nativeTraceDetail>.trace-detail-head:has(.trace-alert-scope)>div:first-child{flex-basis:100%}
+    body.ops-observability #nativeTraceDetail :is(.trace-run-summary,.trace-issue-summary,.trace-no-issues){margin-left:12px;margin-right:12px}
+    body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-coverage-notice{margin:8px 12px 0}
     body.ops-observability #nativeTraceDetail .trace-detail-body>.trace-detail-facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 0;padding:16px 12px}
     body.ops-observability #nativeTraceDetail .trace-detail-fact:nth-child(2n+1){border-left:0}
     body.ops-observability #nativeTraceDetail .trace-detail-body>:is(.trace-conversation,.trace-context,.trace-detail-disclosure){margin-left:12px;margin-right:12px}

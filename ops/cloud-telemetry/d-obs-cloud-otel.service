@@ -1,0 +1,18 @@
+[Unit]
+Description=d-obs private cloud OTLP metrics collector
+After=network-online.target d-obs.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/d-obs/cloud-otel.env
+StateDirectory=d-obs-cloud-otel
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/rdstudio-otelcol --config=/etc/d-obs/cloud-otel.yaml
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

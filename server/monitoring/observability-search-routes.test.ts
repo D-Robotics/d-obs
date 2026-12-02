@@ -25,15 +25,15 @@ test('实体搜索结果只暴露稳定身份和工作台深链', () => {
     title: '实验室 X5',
     status: 'registered',
     view: 'alerts',
-    deepLink: '#alerts/objects',
+    deepLink: '#alerts/objects?object=device%2Frdk-s100-0003',
   });
-  assert.deepEqual(incidentToSearchResult({ key: 'disk-space', title: '磁盘空间不足', status: 'open' }), {
+  assert.deepEqual(incidentToSearchResult({ key: 'disk-space', title: '磁盘空间不足', status: 'open', firstSeenAt: '2026-10-01T03:04:05.000Z' }), {
     type: 'incident',
     id: 'disk-space',
     title: '磁盘空间不足',
     status: 'open',
     view: 'alerts',
-    deepLink: '#alerts/center',
+    deepLink: '#alerts/center?incident=disk-space&opened=2026-10-01T03%3A04%3A05.000Z',
   });
 });
 

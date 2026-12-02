@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
+import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
+import { integrateCollectionScriptA } from './observability-page-collection-integration.js';
 import { OPS_OBSERVABILITY_SCRIPT_A } from './observability-page-script-a.js';
 import { OPS_OBSERVABILITY_SCRIPT_UX } from './observability-page-ux.js';
 
@@ -70,6 +72,15 @@ function harness(mode: 'admin' | 'member' | 'tenant' = 'admin') {
   const header = add(body, 'header');
   const trigger = add(header, 'button'); trigger.id = 'globalSearchTrigger';
   const main = add(body, 'main');
+  for (const tag of OPS_OBSERVABILITY_HTML.matchAll(/<button\b[^>]*data-(?:search-primary|workspace-search)="[^"]*"[^>]*>/g)) {
+    const node = add(main, 'button');
+    for (const attribute of tag[0].matchAll(/([\w-]+)="([^"]*)"/g)) {
+      const [, name, value] = attribute;
+      node.setAttribute(name, value);
+      if (name === 'class') node.className = value;
+      if (name.startsWith('data-')) node.dataset[name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())] = value;
+    }
+  }
   const backdrop = add(body, 'div'); backdrop.id = 'commandPaletteBackdrop';
   const input = add(backdrop, 'input'); input.id = 'commandPaletteSearch';
   const close = add(backdrop, 'button'); close.id = 'closeCommandPalette';
@@ -84,7 +95,7 @@ function harness(mode: 'admin' | 'member' | 'tenant' = 'admin') {
   const obsAuthState = { me: { user: { id: 'account-a' }, admin: mode === 'admin' }, version: 1 };
   const context = vm.createContext({
     document: { body, get activeElement() { return focused; }, querySelectorAll: (selector: string) => body.querySelectorAll(selector), addEventListener(name: string, callback: (event: UiEvent) => void) { docListeners.set(name, [...docListeners.get(name) ?? [], callback]); } },
-    $: (id: string) => body.querySelector('#' + id), make, add,
+    $: (id: string) => body.querySelector('#' + id), make, add, URLSearchParams,
     opsTenantMode: mode === 'tenant', opsMemberMode: mode === 'member', obsAuthState,
     obsActiveTenant: () => activeTenant,
     state: { view: 'traces', viewSource: 'traces/runs', overview: null },
@@ -95,7 +106,8 @@ function harness(mode: 'admin' | 'member' | 'tenant' = 'admin') {
   });
   // Reuse the actual canonical routing and legacy aliases; the test does not
   // maintain a second route or permission list for commandAllowed to resolve.
-  const routes = OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('const viewNames ='), OPS_OBSERVABILITY_SCRIPT_A.indexOf('const state ='));
+  const integrated = integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A);
+  const routes = integrated.slice(integrated.indexOf('const viewNames ='), integrated.indexOf('const state ='));
   vm.runInContext(routes + '\n' + OPS_OBSERVABILITY_SCRIPT_UX, context);
   const run = (code: string) => vm.runInContext(code, context);
   const json = (code: string) => JSON.parse(run('JSON.stringify(' + code + ')') as string) as unknown;
@@ -108,15 +120,22 @@ function harness(mode: 'admin' | 'member' | 'tenant' = 'admin') {
   return { run, json, body, header, main, trigger, backdrop, input, results, buttons, labels, routesShown, search, fire, key, requests, navigations, obsAuthState, setResponse: (handler: () => Promise<unknown>) => { response = handler; }, setTenant: (value: string) => { activeTenant = value; } };
 }
 
-test('打开搜索只显示五个主入口，并按可见候选设置当前链路选中项', async () => {
+test('打开搜索显示七个常用入口，并按可见候选设置当前链路选中项', async () => {
   const h = harness(); h.trigger.click(); await h.fire(0);
-  assert.deepEqual(h.routesShown(), ['overview', 'alerts/center', 'traces', 'signals', 'devices']);
-  assert.deepEqual(h.labels(), ['总览', '告警中心', '链路追踪', '观测查询', '边缘设备']);
+  assert.deepEqual(h.routesShown(), ['overview', 'alerts/center', 'traces', 'gateway', 'signals', 'devices', 'collection/tasks']);
+  assert.deepEqual(h.labels(), ['总览', '告警中心', '链路追踪', '网关', '观测查询', '边缘设备', '数据工作区']);
   assert.equal(h.buttons()[2].getAttribute('aria-selected'), 'true');
   assert.equal(h.header.inert, true); assert.equal(h.main.inert, true);
   h.key('Enter');
   assert.deepEqual(h.navigations, ['traces']);
   assert.equal(h.header.inert, false); assert.equal(h.main.inert, false);
+});
+
+test('数据工作区子页可搜索，成员不获得其入口', () => {
+  const admin = harness(); admin.search('文件接收');
+  assert.ok(admin.routesShown().includes('data/tasks'));
+  const member = harness('member'); member.search('文件接收');
+  assert.deepEqual(member.routesShown(), []);
 });
 
 test('输入可找到低频子模块，点击仍使用原路由，包括已有 RDK 日志入口', () => {
@@ -204,4 +223,23 @@ test('关闭或更新查询后，迟到的实体请求不替换当前结果', as
   assert.deepEqual(h.labels(), before); assert.ok(!h.labels().includes('旧实体'));
   h.run('setCommandPalette(false)'); assert.equal(h.backdrop.classList.contains('open'), false);
   assert.equal(h.run('commandState.entityItems.length'), 0);
+});
+
+test('事故搜索保留发生时间，且路由只接受该子页的上下文', async () => {
+  const h = harness('member');
+  const deepLink = '#alerts/center?incident=gateway-request-quality&opened=2026-10-01T03%3A04%3A05.000Z';
+  h.setResponse(async () => ({
+    results: [{ type: 'incident', id: 'gateway-request-quality', title: '网关请求异常', deepLink }],
+  }));
+  h.search('网关请求异常');
+  await h.fire(180);
+  h.key('Enter');
+  assert.deepEqual(h.navigations, [deepLink.slice(1)]);
+  const parsed = h.json(
+    'resolveViewRequest(' + JSON.stringify(deepLink.slice(1) + '&object=ignored') + ')',
+  );
+  assert.deepEqual(parsed, {
+    name: 'alerts', child: 'center', source: 'alerts/center',
+    context: '?incident=gateway-request-quality&opened=2026-10-01T03%3A04%3A05.000Z',
+  });
 });

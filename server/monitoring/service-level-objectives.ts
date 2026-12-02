@@ -5,6 +5,8 @@
  * 所有计算只使用低敏感聚合计数，不读取或返回用户身份、会话正文、工具参数或结果。
  */
 
+import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
+
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 export type ServiceLevelPool = {
   query: (text: string, params?: unknown[]) => Promise<PgQueryResult>;
@@ -96,9 +98,9 @@ export const SERVICE_LEVEL_OBJECTIVES = [
   {
     key: 'login-reliability',
     title: '登录基础设施可靠性',
-    userJourney: '有效账号可以完成主站登录',
-    sliDescription: '成功登录数 /（成功登录数 + 基础设施失败数）',
-    source: 'studio_ops_events / sso_login_attempt',
+    userJourney: '有效账号可以完成主站登录、注册与验证码收发',
+    sliDescription: '成功认证数 /（成功认证数 + 基础设施与中继失败数）',
+    source: 'studio_ops_events / sso_login_attempt + sso_auth_attempt + sso_infrastructure_request + sso_client_failure',
     goodEvent: '登录请求返回 2xx/3xx',
     totalEvent: '成功和服务端/上游失败；排除密码、验证码等用户拒绝',
     targetPercent: 99.5,
@@ -537,7 +539,7 @@ async function queryLoginWindows(p: ServiceLevelPool): Promise<ServiceLevelWindo
          where occurred_at >= now() - make_interval(mins => $3::int)
        )::bigint slow_total
      from public.studio_ops_events
-     where event_code = 'sso_login_attempt'
+     where ${SSO_AUTH_EVENT_CODE_SQL}
        and outcome in ('ok', 'error')
        and occurred_at >= now() - make_interval(days => $1::int)`,
     [

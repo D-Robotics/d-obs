@@ -85,6 +85,12 @@ node tools/platform-assistant-read-smoke.mjs --origin https://rdkstudio.d-roboti
 
 看板、租户与组员、策略、设备命令和模型价格的写流程由独立空的 loopback PostgreSQL 测试库验证真实 handler、审计、持久化、授权和一次性确认。设备并发轮询使用数据库行锁认领待发命令；超时重投机制仍保留，因此这不代表设备上的物理执行恰好一次。价格与策略必须使用真实 JSON 数字和布尔值，不能将 null、字符串或数组隐式转换为 0 或启用状态。
 
+## 外部 Agent 插件
+
+[可观测查询插件](../plugins/d-obs-agent/README.md) 将本助手与统一查询目录封装为独立的 stdio MCP 插件，源码在 `plugins/d-obs-agent/`。其他 Agent 可通过 `dobs_ask` 发起自然语言查询，用返回的 `taskId` 接续平台持久化任务；也可通过 `dobs_capabilities` / `dobs_query` 直接查询当前身份可见的只读业务能力，无需平台模型。
+
+连接器使用用户自己配置的服务地址和仓库外私有凭据，始终发送服务端只读限制，且执行前核对实时只读目录。对话会保存助手任务，业务数据不可变更。发布包通过 `node --import tsx tools/package-dobs-agent.mts` 构建到 `output/`。本地协议和真实路由联调已验证；生产连接及各宿主安装需分别验收。
+
 ## MCP 接入
 
 继续使用 `POST /api/ops/mcp`。管理员仍能使用原八个指标、日志、设备、事故关联与迭代周期查询工具；统一工具补充如下：

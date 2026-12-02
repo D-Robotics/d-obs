@@ -1,5 +1,35 @@
 /** Presentation-only final pass over the live overview and action renderers. */
 export const OPS_OBSERVABILITY_SIMPLE_OVERVIEW_STYLE = `
+    body.ops-simple .overview-active-incidents .overview-incident-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+    body.ops-simple .overview-active-incidents .overview-token-budget{padding:12px 0 0;margin:0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
+    body.ops-simple .overview-active-incidents .overview-incident-queue{min-width:0}
+    body.ops-simple .overview-active-incidents .overview-incident-row{gap:8px 12px;padding:10px 0}
+    body.ops-simple .overview-active-incidents .overview-incident-row:first-child{padding-top:0}
+    body.ops-simple .overview-active-incidents .overview-incident-row:last-child{padding-bottom:0}
+    body.ops-simple .overview-active-incidents .overview-incident-copy p{margin:3px 0;color:var(--muted);line-height:1.45}
+    body.ops-simple .overview-active-incidents .overview-incident-title{flex-wrap:wrap}
+    body.ops-simple .overview-active-incidents .overview-incident-more{margin:12px 0 0;padding:0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
+    body.ops-simple .overview-active-incidents .overview-incident-more>.detail-summary{min-height:34px;padding:7px 0;border:0;background:none;font-size:12px}
+    body.ops-simple .overview-active-incidents .overview-incident-more>.overview-incident-list{margin:0 0 8px}
+    body.ops-simple[data-restraint-view="overview"] .page-head-copy .simple-page-help{display:none}
+    body.ops-simple .overview-primary>.overview-metrics>.metric{padding:12px 16px}
+    body.ops-simple .overview-primary>.overview-metrics>.metric .value{font-size:22px}
+    @media(min-width:721px){
+      body.ops-simple .overview-primary>.overview-metrics{display:flex}
+      body.ops-simple .overview-primary>.overview-metrics>.metric{flex:1 1 0;min-width:0}
+    }
+    #incidentList .ic-warning-group>.detail-sections{margin:7px 0}
+    #incidentList .ic-warning-group>.detail-sections>.ic-queue-list{min-width:0;padding:0;margin:0 10px;overflow-wrap:anywhere}
+    .ic-noise-preview select,.ic-action-fields select{max-width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text)}
+    .ic-noise-preview .ic-previews{min-width:0;overflow-wrap:anywhere}
+    @media(min-width:360px) and (max-width:720px){
+      body.ops-simple .overview-active-incidents .overview-incident-row{grid-template-columns:minmax(0,1fr) auto}
+      body.ops-simple .overview-active-incidents .overview-incident-actions .btn{max-width:92px;white-space:normal}
+    }
+    @media(min-width:1120px){
+      body.ops-simple .overview-active-incidents .overview-incident-layout.with-trend{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px}
+      body.ops-simple .overview-active-incidents .overview-token-budget{padding:0 0 0 20px;border:0;border-left:1px solid var(--line)}
+    }
     .simple-overview-detail{border:1px solid var(--line);border-radius:12px;background:var(--c2);min-width:0}
     .simple-overview-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;cursor:pointer;color:var(--text);list-style:none}
     .simple-overview-summary:before{content:'›';font-size:18px;transition:transform .15s}.simple-overview-detail[open]>.simple-overview-summary:before{transform:rotate(90deg)}
@@ -7,6 +37,13 @@ export const OPS_OBSERVABILITY_SIMPLE_OVERVIEW_STYLE = `
     .simple-overview-summary:focus-visible{outline:2px solid var(--green);outline-offset:-3px;border-radius:12px}.simple-overview-content{padding:0 16px 16px;min-width:0}
     .simple-overview-content>.impact-grid,.simple-overview-content>.metrics{margin:0}.simple-overview-content>.north-star-panel{margin:0;box-shadow:none;border:0}
     .simple-overview-content>.action-loop-panel{margin:0;box-shadow:none;border:0;padding:4px 0 0}.simple-overview-summary>.action-loop-refresh{margin-left:auto}
+    .simple-overview-reminders .overview-action-center{margin:0;padding:4px 0 0;border:0;box-shadow:none}
+    .simple-overview-reminders .overview-action-center>.section-head{display:none}
+    .simple-overview-action-access>.simple-overview-summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px}
+    .simple-overview-action-access>.simple-overview-summary:before{grid-column:1;grid-row:1}
+    .simple-overview-action-access>.simple-overview-summary strong{grid-column:2;grid-row:1}
+    .simple-overview-action-access>.simple-overview-summary span{grid-column:2;grid-row:2;padding-left:0;line-height:1.5}
+    .simple-overview-action-access>.simple-overview-summary>.action-loop-refresh{grid-column:3;grid-row:1/3;margin-left:0;align-self:center}
     .simple-overview-detail+.simple-overview-detail{margin-top:12px}.simple-overview-guide{margin-top:12px}.simple-overview-guide>.simple-overview-content{font-size:11px;color:var(--muted)}
     .simple-overview-action-archive{margin-top:12px}.simple-overview-action-archive .action-loop-card+.action-loop-card{margin-top:10px}
     .simple-overview-metric-group:empty{display:none}.simple-overview-confirmation{padding:12px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
@@ -89,8 +126,20 @@ export const OPS_OBSERVABILITY_SIMPLE_OVERVIEW_SCRIPT = `
         const mount=$('actionLoopMount');const panel=mount&&mount.querySelector('.action-loop-panel');
         if(!mount||!panel||panel.dataset.simpleOverviewPrepared==='true')return;
         panel.dataset.simpleOverviewPrepared='true';
-        const loop=state.actionLoop||{};const actions=Array.isArray(loop.actions)?loop.actions:[];
         const body=panel.querySelector('.action-loop-body');
+        const loop=state.actionLoop||{};const actions=Array.isArray(loop.actions)?loop.actions:[];
+        const count=panel.querySelector('.action-loop-count');
+        if(count&&loop.loaded!==true)count.textContent=actions.length?'保留 '+actions.length+' 条 · 当前未确认':'记录数量未确认';
+        if(loop.accessDenied===true&&!loop.loading&&!loop.mutationError&&!loop.busyId&&actions.length===0){
+          const message=String(loop.error||'当前身份无权读取行动队列');
+          const detail=simpleOverviewDetail('action-access','行动访问受限',message.startsWith('行动队列需要 SSO 运营账号身份')?'需使用 SSO 运营账号登录':message,[panel],'simple-overview-action-access');
+          detail.querySelector('summary').querySelector('span').classList.add('simple-overview-concern');
+          const refresh=panel.querySelector('.action-loop-refresh');if(refresh)detail.querySelector('summary').appendChild(refresh);
+          mount.appendChild(detail);return;
+        }
+        // The action renderer may already have grouped the empty queue or its
+        // history. Decorating it again leaves an empty disclosure beside it.
+        if(panel.parentNode?.id==='actionLoopEmptyDetails'||$('actionLoopDetails')?.parentNode===body)return;
         const flow=panel.querySelector('.action-loop-flow');const note=panel.querySelector('.action-loop-note');
         const identity=panel.querySelector('.action-loop-identity');const guideCopy=identity&&identity.querySelector('p');const kicker=panel.querySelector('.action-loop-kicker');
         if(body&&(flow||note||guideCopy||kicker))body.appendChild(simpleOverviewDetail('action-guide','行动流程与安全说明','证据 → 审批 → 执行 → 验证 → 回归',[guideCopy,kicker,flow,note],'simple-overview-guide'));
@@ -112,9 +161,17 @@ export const OPS_OBSERVABILITY_SIMPLE_OVERVIEW_SCRIPT = `
       }
       function simpleOverviewPresentation(){
         const root=$('overviewContent');const o=state.overview;if(!root||!o)return;
-        const actionCenter=Array.from(root.children).find(node=>node.querySelector&&Array.from(node.querySelectorAll('h2')).some(heading=>heading.textContent==='运营行动中心'));
+        const actionCenter=root.querySelector('.overview-action-center')||Array.from(root.children).find(node=>node.querySelector&&Array.from(node.querySelectorAll('h2')).some(heading=>heading.textContent==='运营行动中心'));
         if(actionCenter)actionCenter.querySelectorAll('a').forEach(link=>{if(String(link.textContent||'').includes('进入事故工作台')&&link.getAttribute('href')==='#overview')link.setAttribute('href','#alerts/center')});
         const mount=$('actionLoopMount');if(mount&&mount.parentNode===root&&actionCenter&&actionCenter.nextSibling!==mount)root.insertBefore(mount,actionCenter.nextSibling);
+        if(actionCenter&&!actionCenter.dataset.simpleOverviewPrepared){
+          actionCenter.dataset.simpleOverviewPrepared='true';
+          const parent=actionCenter.parentNode,next=actionCenter.nextSibling;
+          const titles=Array.from(actionCenter.querySelectorAll('.remediate-body')).map(row=>row.querySelector('strong')?.textContent).filter(Boolean);
+          const detail=simpleOverviewDetail('operations-reminders','运营提醒',titles.join(' · ')||'运营事项与处置入口',[actionCenter],'simple-overview-reminders');
+          if(titles.length)detail.querySelector('summary').querySelector('span').classList.add('simple-overview-concern');
+          parent.insertBefore(detail,next);
+        }
         const metrics=Array.from(root.children).find(node=>node.classList&&node.classList.contains('metrics'));
         if(metrics&&!metrics.dataset.simpleOverviewPrepared){
           metrics.dataset.simpleOverviewPrepared='true';metrics.classList.add('simple-overview-metric-group');

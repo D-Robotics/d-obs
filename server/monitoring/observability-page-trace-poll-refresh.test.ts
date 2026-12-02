@@ -30,7 +30,7 @@ function harness() {
   const document: any = { activeElement: null, listeners: new Map<string, Function[]>() };
   const restoreTimers: Array<() => void> = [];
   const scheduleRestore = (callback: () => void, delay: number) => {
-    assert.equal(delay, 0, 'this harness controls only queued interaction restore callbacks');
+    assert.ok(delay === 0 || delay === 350, 'this harness controls queued interaction restores and the alert return fallback');
     restoreTimers.push(callback);
     return restoreTimers.length;
   };
@@ -91,7 +91,16 @@ function harness() {
   let readSessions = async (): Promise<any> => ({ ok: true, sessions: [{ sessionRef: 'session-a', runs: [run()] }], page: { environment: 'production', limit: 40, nextCursor: null } });
   let readOverview = async (path: string): Promise<any> => overview(new URL(path, 'http://fixture').searchParams.get('traceRunId') === RAW_RUN_B ? 'run-b' : 'run-a');
   const detailRequests: string[] = []; const sessionRequests: string[] = []; const applied: any[] = []; const warnings: unknown[] = [];
-  const context = vm.createContext({ state, history: { replaceState() {} }, document, $: byId, make, add: (parent: any, tag: string, cls: string, text: string) => parent.appendChild(make(tag, cls, text)),
+  const location = { hash: '#overview' };
+  const hashes = [location.hash];
+  let restoreHash = (_hash: string) => false;
+  let alertClosed = 0;
+  const history = {
+    pushState(_value: unknown, _title: string, hash: string) { hashes.push(hash); location.hash = hash; },
+    replaceState(_value: unknown, _title: string, hash: string) { hashes[hashes.length - 1] = hash; location.hash = hash; },
+    back() { if (hashes.length > 1) { hashes.pop(); location.hash = hashes.at(-1)!; restoreHash(location.hash.slice(1)); } },
+  };
+  const context = vm.createContext({ state, history, location, closeAlertDetail() { alertClosed += 1; }, document, $: byId, make, add: (parent: any, tag: string, cls: string, text: string) => parent.appendChild(make(tag, cls, text)),
     fmt: (value: unknown) => String(Number(value) || 0), pct: (value: number) => String(value * 100) + '%', when: (value: unknown) => String(value || '—'), outcomeName: (value: unknown) => String(value),
     fetch: (path: string) => { detailRequests.push(path); return readDetail(path); }, request: (path: string) => { sessionRequests.push(path); return path.includes('/overview?') ? readOverview(path) : path.includes('/sessions?') ? readSessions() : Promise.resolve({ ok: true, config: { updatedAt: '2026-10-12T10:00:00Z' }, objects: [] }); }, contextRequestHeaders: () => ({ 'X-RDK-Ops-Action': 'observability-context' }),
     apiHeaders: () => ({}), adminTenantQuery: () => '', obsAuthState: { me: { admin: true } }, readOverviewPayload: (data: any) => data.overview, applyOverviewSnapshot: (value: any) => applied.push(value), toast() {}, friendlyError: (value: unknown) => String(value), console: { warn: (...values: unknown[]) => warnings.push(values) }, applyAuthMode: () => false, obsActiveTenant: () => tenant, obsLogout: async () => {}, setTimeout: scheduleRestore, AbortController, URL, base: '/dobs',
@@ -100,14 +109,102 @@ function harness() {
   const routing = OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('function applyViewModules('), OPS_OBSERVABILITY_SCRIPT_A.indexOf('function loadErrorHint('));
   const loadAll = OPS_OBSERVABILITY_SCRIPT_B.slice(OPS_OBSERVABILITY_SCRIPT_B.indexOf('async function loadAll('));
   assert.ok(routing.includes('function setView(')); assert.ok(loadAll.startsWith('async function loadAll('));
-  vm.runInContext(routingDeclarations + '\nlet opsTenantMode=false,opsMemberMode=false;function updateViewHeader(){} function syncScopeVisibility(){} function openNavGroupForView(){} \n' + routing + '\n' + OPS_OBSERVABILITY_SCRIPT_TRACES + '\n' + loadAll + '\nglobalThis.hooks={render:renderNativeTraces,open:openRunObservability,close:closeRunObservability,retry:retryRunObservability,load:loadRunObservability,sessions:loadNativeSessionTraces,auth:applyAuthMode,ui:nativeSessionTrace,setView,loadAll,cancel:cancelTracePageLoad};', context);
+  vm.runInContext(routingDeclarations + '\nlet opsTenantMode=false,opsMemberMode=false;function updateViewHeader(){} function syncScopeVisibility(){} function openNavGroupForView(){} \n' + routing + '\n' + OPS_OBSERVABILITY_SCRIPT_TRACES + '\n' + loadAll + '\nglobalThis.hooks={render:renderNativeTraces,open:openRunObservability,close:closeRunObservability,retry:retryRunObservability,load:loadRunObservability,sessions:loadNativeSessionTraces,auth:applyAuthMode,ui:nativeSessionTrace,setView,loadAll,cancel:cancelTracePageLoad,openAlert:typeof openAlertRunDrilldown==="function"?openAlertRunDrilldown:null,restoreAlert:typeof restoreAlertRunDrilldownFromHash==="function"?restoreAlertRunDrilldownFromHash:null};', context);
+  const hooks = (context as any).hooks;
+  restoreHash = (hash) => hooks.restoreAlert?.(hash) || hooks.setView(hash, false);
   const nodes = (selector: string): any[] => document.querySelectorAll(selector);
   const dispatch = (node: any, type: string, extra: Record<string, unknown> = {}) => { const event = { target: node, currentTarget: node, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra }; for (const callback of node.listeners.get(type) || []) callback(event); return event; };
   const escape = () => { const event = { key: 'Escape', target: document.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }; for (const callback of document.listeners.get('keydown') || []) callback(event); };
-  return { hooks: (context as any).hooks, settle, flushRestoreTimers, pendingRestoreTimers: () => restoreTimers.length, state, byId, document, body, make, nodes, dispatch, escape, detailRequests, sessionRequests, applied, warnings,
+  return { hooks, settle, flushRestoreTimers, pendingRestoreTimers: () => restoreTimers.length, state, byId, document, body, make, nodes, dispatch, escape, detailRequests, sessionRequests, applied, warnings, history, location, alertClosed: () => alertClosed,
     text: () => walk(body).map((node) => node.textContent).join(' '),
     setOverview: (reader: typeof readOverview) => { readOverview = reader; }, setDetail: (reader: typeof readDetail) => { readDetail = reader; }, setSessions: (reader: typeof readSessions) => { readSessions = reader; }, setTenant: (value: string) => { tenant = value; } };
 }
+
+const alertRun = {
+  runRef: 'run-1234567890abcdef',
+  environment: 'production',
+  locator: 'v1.iv.cipher.tag',
+  startedAt: '2026-10-12T10:00:00.000Z',
+};
+const alertScope = {
+  objectId: 'service/rdkstudio-web',
+  windowStart: '2026-10-12T09:00:00.000Z',
+  windowEnd: '2026-10-12T11:00:00.000Z',
+};
+
+function alertHarness() {
+  const h = harness();
+  h.setTenant('');
+  h.hooks.setView('overview', false);
+  return h;
+}
+
+test('alert contributor opens an exact protected Run and returns to the same evidence', { skip: Boolean(moduleRoot) }, async () => {
+  const h = alertHarness();
+  const result = detail(alertRun.runRef);
+  h.setDetail(async () => api({ ok: true, detail: { ...result, run: { ...result.run, ...alertRun } } }));
+  let returns = 0;
+  assert.equal(h.hooks.openAlert(alertScope, alertRun, () => { returns++; }), true);
+  await h.settle();
+  assert.equal(h.alertClosed(), 1);
+  assert.equal(h.state.view, 'traces');
+  assert.equal(h.location.hash, '#traces/runs');
+  assert.deepEqual(h.detailRequests, ['/dobs/api/ops/observability/runs/' + alertRun.locator]);
+  assert.equal(h.state.traceDetailStatus, 'ready');
+  assert.match(h.text(), /service\/rdkstudio-web · 生产 · 2026-10-12T09:00:00.000Z → 2026-10-12T11:00:00.000Z/);
+  assert.match(h.text(), /返回告警证据/);
+  await h.hooks.loadAll(true);
+  await h.settle();
+  assert.equal(h.state.traceDetailStatus, 'ready', 'same-view refresh preserves the selected alert Run');
+  h.escape();
+  assert.equal(returns, 1);
+  assert.equal(h.state.view, 'overview');
+  assert.equal(h.location.hash, '#overview');
+  assert.equal(h.state.traceDetailLocator, null);
+  assert.doesNotMatch(h.text(), /fixture reply/);
+});
+
+test('alert Run drilldown rejects invalid and tenant-scoped clicks, and mismatched or late results', { skip: Boolean(moduleRoot) }, async () => {
+  const h = alertHarness();
+  assert.equal(h.hooks.openAlert(alertScope, { ...alertRun, startedAt: '2026-10-13T10:00:00.000Z' }), false);
+  assert.equal(h.hooks.openAlert(alertScope, { ...alertRun, locator: 'v1xivxcipherxtag' }), false);
+  h.setTenant('tenant-a');
+  assert.equal(h.hooks.openAlert(alertScope, alertRun), false);
+  assert.equal(h.alertClosed(), 0);
+  assert.equal(h.detailRequests.length, 0);
+
+  h.setTenant('');
+  h.setDetail(async () => api({ ok: true, detail: detail('another-run', 'wrong Run content') }));
+  assert.equal(h.hooks.openAlert(alertScope, alertRun), true);
+  await h.settle();
+  assert.equal(h.state.traceDetailStatus, 'error');
+  assert.match(h.text(), /读到的运行与所选告警证据不匹配/);
+  assert.doesNotMatch(h.text(), /wrong Run content/);
+  h.history.back();
+
+  const late = deferred<ReturnType<typeof api>>();
+  h.setDetail(async () => late.promise);
+  let returned = false;
+  assert.equal(h.hooks.openAlert(alertScope, alertRun, () => { returned = true; }), true);
+  h.hooks.setView('overview');
+  late.resolve(api({ ok: true, detail: { ...detail(alertRun.runRef, 'late Run content'), run: alertRun } }));
+  await h.settle();
+  assert.equal(returned, false);
+  assert.equal(h.state.traceDetailLocator, null);
+  assert.doesNotMatch(h.text(), /late Run content/);
+});
+
+test('alert Run close restores the evidence when browser history does not traverse', { skip: Boolean(moduleRoot) }, async () => {
+  const h = alertHarness();
+  let returned = false;
+  assert.equal(h.hooks.openAlert(alertScope, alertRun, () => { returned = true; }), true);
+  h.history.back = () => {};
+  h.hooks.close();
+  h.flushRestoreTimers();
+  assert.equal(returned, true);
+  assert.equal(h.state.view, 'overview');
+  assert.equal(h.location.hash, '#overview');
+});
 
 
 async function searchAndOpen(h: ReturnType<typeof harness>, rawRunId = RAW_RUN_A, ref = 'run-a') {

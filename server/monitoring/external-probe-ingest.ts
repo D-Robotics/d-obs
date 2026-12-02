@@ -16,7 +16,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import { ensureIncidentOperationsSchema } from './observability-store.js';
-import { findTenantByToken } from './tenant-store.js';
+import { findTenantByToken, listTenants, validTenantId } from './tenant-store.js';
 
 const TOKEN_PATH =
   String(process.env.RDK_EXTERNAL_PROBE_TOKEN_PATH ?? '').trim() ||
@@ -53,13 +53,27 @@ async function fileToken(): Promise<string> {
 
 async function platformTokenMatches(provided: string): Promise<boolean> {
   try {
-    const expected = await fileToken();
-    const a = Buffer.from(provided);
-    const b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b);
+    return sameToken(provided, await fileToken());
   } catch {
     return false;
   }
+}
+
+function sameToken(actual: string, expected: string): boolean {
+  return TOKEN_PATTERN.test(actual) && TOKEN_PATTERN.test(expected) &&
+    timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+async function dedicatedProbeIdentity(provided: string): Promise<ProbeReportIdentity | null> {
+  const scopeId = process.env.RDK_TENANT_PROBE_REPORT_ONLY_SCOPE?.trim();
+  const path = process.env.RDK_TENANT_PROBE_REPORT_ONLY_TOKEN_FILE?.trim();
+  if (!path?.startsWith('/') || !validTenantId(scopeId) || !TOKEN_PATTERN.test(provided)) return null;
+  const expected = (await readFile(path, 'utf8')).trim();
+  if (!sameToken(provided, expected)) return null;
+  // Deployment-owned monitor identity. This credential is accepted only at
+  // probe ingestion, including when interactive tenant access is disabled.
+  return (await listTenants()).some(tenant => tenant.tenantId === scopeId)
+    ? { scopeId, source: `tenant:${scopeId}` } : null;
 }
 
 /** 兼容旧签名：平台自带探针 token 校验。 */
@@ -78,13 +92,19 @@ export async function externalProbeTokenMatches(provided: unknown): Promise<bool
 export async function resolveProbeReportIdentity(
   platformHeader: unknown,
   tenantHeader: unknown,
+  options: { allowReportOnlyCredential?: boolean } = {},
 ): Promise<ProbeReportIdentity | null> {
   const platform = String(platformHeader ?? '').trim();
   if (platform && TOKEN_PATTERN.test(platform) && (await platformTokenMatches(platform))) {
     return { scopeId: 'platform', source: '106.53' };
   }
+  const provided = String(tenantHeader ?? '').trim();
+  if (options.allowReportOnlyCredential) {
+    const dedicated = await dedicatedProbeIdentity(provided).catch(() => null);
+    if (dedicated) return dedicated;
+  }
   try {
-    const tenant = await findTenantByToken(String(tenantHeader ?? '').trim());
+    const tenant = await findTenantByToken(provided);
     if (tenant) return { scopeId: tenant.tenantId, source: `tenant:${tenant.tenantId}` };
   } catch {
     // 租户 token 校验依赖数据库；数据库不可用时无法区分"错 token"和

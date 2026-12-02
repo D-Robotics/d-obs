@@ -27,6 +27,7 @@ export type MetricSeriesQuery = {
   metric?: string;
   /** 按账号标签过滤（labels->>'sso_user_id'；摄入白名单已放行该标签）。 */
   ssoUserId?: string;
+  sampleSinceMs?: number;
   limit?: number;
 };
 
@@ -35,6 +36,13 @@ export type MetricRangeQuery = MetricSeriesQuery & {
   toMs: number;
   /** 期望返回的最大点数/系列；服务端换算成时间桶宽做均值降采样。 */
   maxPoints?: number;
+  /** Exact raw-sample range summaries, alongside the unchanged averaged chart buckets. */
+  includeStatistics?: boolean;
+};
+
+export type MetricRangeStatistics = {
+  kind: 'raw-range-samples-v1'; sampleCount: number; lastTs: number;
+  last: number; sum: number; avg: number; min: number; max: number;
 };
 
 export type MetricRangeSeries = {
@@ -43,6 +51,7 @@ export type MetricRangeSeries = {
   labels: Record<string, unknown>;
   bucketMs: number;
   points: Array<{ ts: number; value: number }>;
+  statistics?: MetricRangeStatistics;
 };
 
 type MetricDb = { query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> };
@@ -255,6 +264,12 @@ export async function queryMetricSeries(options: MetricSeriesQuery = {}): Promis
     params.push(options.ssoUserId);
     conditions.push(`s.labels->>'sso_user_id' = $${params.length}`);
   }
+  if (Number.isSafeInteger(options.sampleSinceMs)) {
+    params.push(options.sampleSinceMs);
+    conditions.push(`m.ts_ms >= $${params.length}`);
+    params.push(Date.now() + 30_000);
+    conditions.push(`m.ts_ms <= $${params.length}`);
+  }
   params.push(Math.max(1, Math.min(500, Math.floor(options.limit ?? 200))));
   const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
   const result = await p.query(
@@ -302,16 +317,28 @@ export async function queryMetricRanges(options: MetricRangeQuery): Promise<Metr
     params.push(options.ssoUserId);
     conditions.push(`s.labels->>'sso_user_id' = $${params.length}`);
   }
-  const result = await p.query(
-    `select s.series_id, s.metric, s.labels,
+  const exact = options.includeStatistics === true;
+  const buckets = `select s.series_id, s.metric, s.labels,
             (floor(m.ts_ms / $3::bigint) * $3::bigint)::bigint as bucket_ts,
-            avg(m.value) as bucket_value
+            avg(m.value) as bucket_value${exact ? ', count(*) as sample_count, sum(m.value) as sample_sum, min(m.value) as sample_min, max(m.value) as sample_max, max(m.ts_ms) as last_ts' : ''}
        from public.studio_observability_metric_series s
        join public.studio_observability_metric_samples m on m.series_id = s.series_id
        where ${conditions.join(' and ')}
-       group by s.series_id, s.metric, s.labels, bucket_ts
-       order by s.series_id, bucket_ts
-       limit 20000`,
+       group by s.series_id, s.metric, s.labels, bucket_ts`;
+  // Summaries precede the response point limit. No raw sample array leaves SQL.
+  // The (series_id, ts_ms) primary key identifies the actual latest value.
+  const sql = exact ? `with buckets as (${buckets}), summaries as (
+      select buckets.*,
+        sum(sample_count) over w as range_count, sum(sample_sum) over w as range_sum,
+        min(sample_min) over w as range_min, max(sample_max) over w as range_max,
+        max(last_ts) over w as range_last_ts
+      from buckets window w as (partition by series_id)
+    ) select summaries.*, latest.value as range_last
+      from summaries join public.studio_observability_metric_samples latest
+        on latest.series_id=summaries.series_id and latest.ts_ms=summaries.range_last_ts
+      order by summaries.series_id, bucket_ts limit 20000`
+    : buckets + ' order by s.series_id, bucket_ts limit 20000';
+  const result = await p.query(sql,
     params,
   );
   const grouped = new Map<number, MetricRangeSeries>();
@@ -320,6 +347,11 @@ export async function queryMetricRanges(options: MetricRangeQuery): Promise<Metr
     let entry = grouped.get(seriesId);
     if (!entry) {
       entry = { seriesId, metric: String(row.metric ?? ''), labels: parseLabels(row.labels), bucketMs, points: [] };
+      if (exact) {
+        const sampleCount = Number(row.range_count), lastTs = Number(row.range_last_ts), last = Number(row.range_last), sum = Number(row.range_sum), min = Number(row.range_min), max = Number(row.range_max);
+        if (!Number.isSafeInteger(sampleCount) || sampleCount < 1 || !Number.isSafeInteger(lastTs) || ![last, sum, min, max].every(Number.isFinite)) throw new Error('metric_range_statistics_invalid');
+        entry.statistics = { kind: 'raw-range-samples-v1', sampleCount, lastTs, last, sum, avg: sum / sampleCount, min, max };
+      }
       grouped.set(seriesId, entry);
     }
     const ts = Number(row.bucket_ts);

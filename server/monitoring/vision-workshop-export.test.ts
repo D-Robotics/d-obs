@@ -158,7 +158,7 @@ test('native handbook remains truthful without manual selection and separates un
     restored.iterations = restored.iterations.map(iteration => ({ ...iteration, assessment: { ...iteration.assessment, improved: false, regressions: ['noise', 'detail'] } }));
     await service.saveAiDebugRun('owner', experiment.id, restored);
     const recoveryText = renderVisionHandbook(await service.exportHandbook('owner', experiment.id), await service.exportManifest('owner', experiment.id));
-    assert.match(recoveryText, /AI 曾推荐的历史参数（当前设备已恢复原始参数）/);
+    assert.match(recoveryText, /AI 曾推荐的历史参数（本次运行终态已恢复原始参数）/);
     assert.match(recoveryText, /AI 观察到的画质回退/); assert.match(recoveryText, /噪点\/颗粒、文字\/边缘细节/);
     const regressionReport = JSON.parse(buildVisionAiDebugExport({ aiDebugRuns: [restored] }).at(-1)!.data.toString());
     assert.deepEqual(regressionReport.iterations[0].assessment.regressions, ['noise', 'detail']);
@@ -286,5 +286,45 @@ test('vendor handoff guide renders a completed saved evidence chain and downgrad
     receipt.reloadSessionId = receipt.exportSessionId;
     delivery = JSON.parse(buildVisionWorkshopDeliveryExport(saved)[0].data.toString()); assert.equal(delivery.workshopReady, false);
     text = renderVisionHandbook(handbook, manifest); assert.match(text, /新会话证据未齐（target_reload_recorded）/); assert.match(text, /standalone_tuning_reload_unverified/); assert.match(text, /尚未满足当前交付规则/);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('ISP report retains patch requests, configuration readback and model image provenance without private extras', () => {
+  const run = nativeExportFixture();
+  const patch = { path: '/modules/cproc/manual_attr.contrast', value: 1.03125, reason: '仅修改已取得资格的对比度' };
+  delete run.iterations[0].requestedValues;
+  run.iterations[0].requestedPatches = [{ ...patch, privateToken: 'PRIVATE_PATCH_SECRET' } as any];
+  run.iterations[0].readbackHash = run.best!.hash;
+  const provenance = { width: 640, height: 360, sourceWidth: 3840, sourceHeight: 2160,
+    sourceSha256: run.iterations[0].before.frameHash, sha256: 'c'.repeat(64), method: 'area-average-png-preview' as const };
+  run.iterations[0].before.modelPreview = { ...provenance, contentBase64: 'PRIVATE_IMAGE_PAYLOAD' } as any;
+  run.final!.streamVerification = 'failed'; run.failurePhase = 'restore';
+  const text = buildVisionAiDebugExport({ aiDebugRuns: [run] }).at(-1)!.data.toString(); const report = JSON.parse(text);
+  assert.deepEqual(report.iterations[0].requestedPatches, [patch]);
+  assert.equal(report.iterations[0].readbackHash, run.best!.hash);
+  assert.deepEqual(report.iterations[0].before.modelPreview, provenance);
+  assert.equal(report.final.streamVerification, 'failed'); assert.equal(report.failurePhase, 'restore');
+  assert.equal(report.visualVerification, 'unverified'); assert.doesNotMatch(text, /PRIVATE_|privateToken|contentBase64/);
+  delete run.final!.streamVerification;
+  assert.equal(JSON.parse(buildVisionAiDebugExport({ aiDebugRuns: [run] }).at(-1)!.data.toString()).final.streamVerification, 'unverified');
+});
+
+test('ISP handbook describes requested numeric patches and separates saved stream failure from restored parameters', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'vision-export-isp-history-'));
+  try {
+    const service = new VisionWorkshopService({ dataDir }); const experiment = await service.createExperiment('owner', { title: '原生ISP导出', goal: '核对历史写入，不能声称当前在线' });
+    const run = nativeExportFixture(); delete run.iterations[0].requestedValues;
+    run.iterations[0].requestedPatches = [{ path: '/modules/cproc/manual_attr.contrast', value: 1.03125, reason: '单独核对对比度' }];
+    run.iterations[0].readbackHash = run.best!.hash;
+    run.final = { ...run.final!, restored: true, hash: run.original!.hash, streamVerification: 'failed' };
+    run.restorationError = 'vision_ai_debug_stream_recovery_required';
+    await service.saveAiDebugRun('owner', experiment.id, run);
+    const handbook = renderVisionHandbook(await service.exportHandbook('owner', experiment.id), await service.exportManifest('owner', experiment.id));
+    const row = handbook.split('\n').find(line => line.startsWith('| 1 | adjust |'))!;
+    assert.ok(row); assert.match(row, /\/modules\/cproc\/manual_attr.contrast=1.03125/); assert.ok(row.includes(run.best!.hash));
+    assert.doesNotMatch(row, /没有新参数写入/);
+    assert.match(handbook, /本次采流验证：失败/);
+    assert.match(handbook, /本次运行终态已恢复原始参数/);
+    assert.doesNotMatch(handbook, /当前设备已恢复原始参数/);
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });

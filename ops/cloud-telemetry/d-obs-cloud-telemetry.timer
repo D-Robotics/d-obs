@@ -1,0 +1,9 @@
+[Unit]
+Description=Sample d-obs cloud sources once per minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

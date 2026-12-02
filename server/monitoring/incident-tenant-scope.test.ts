@@ -103,6 +103,7 @@ function fakeIncidentDb(input: {
   probeTokens?: Record<string, string>;
 }): FakePool & {
   updates: Array<{ key: string; tenantFilter: string; status: string }>;
+  notes: Array<{ key: string; tenantFilter: string }>;
   readonly lastListParams: unknown[];
 } {
   const incidents = input.incidents.map((row) => ({
@@ -126,6 +127,7 @@ function fakeIncidentDb(input: {
     last_notified_at: null,
   }));
   const updates: Array<{ key: string; tenantFilter: string; status: string }> = [];
+  const notes: Array<{ key: string; tenantFilter: string }> = [];
   let lastListParams: unknown[] = [];
   const tokenHashToTenant = new Map(
     Object.entries(input.probeTokens ?? {}).map(([token, tenantId]) => [
@@ -135,9 +137,11 @@ function fakeIncidentDb(input: {
   );
   const tenantParam = (params?: unknown[]): string | null =>
     (params ?? []).find((value): value is string => TENANT_IDS.includes(String(value))) ?? null;
-  const visible = (params?: unknown[]): typeof incidents => {
+  const visible = (params?: unknown[], sql = ''): typeof incidents => {
     const tenant = tenantParam(params);
-    return incidents.filter((row) => !tenant || (row.tenant_id || 'platform') === tenant);
+    const stage = sql.includes("and status = 'open'") ? 'pending' : sql.includes("and status in ('acknowledged','silenced')") ? 'processing' : null;
+    return incidents.filter(row => (!tenant || (row.tenant_id || 'platform') === tenant) &&
+      (stage === 'pending' ? row.status === 'open' : stage === 'processing' ? ['acknowledged', 'silenced'].includes(row.status) : true));
   };
   const db = Object.assign(
     {
@@ -198,10 +202,10 @@ function fakeIncidentDb(input: {
         if (sql.startsWith('select alert_key, title, severity')) {
           lastListParams.length = 0;
           lastListParams.push(...(params ?? []));
-          return { rows: visible(params) };
+          return { rows: visible(params, sql) };
         }
         if (sql.startsWith('select count(*)::int total from public.studio_alert_incidents')) {
-          return { rows: [{ total: visible(params).length }] };
+          return { rows: [{ total: visible(params, sql).length }] };
         }
         if (sql.includes('pending_count')) {
           const rows = visible(params);
@@ -238,15 +242,22 @@ function fakeIncidentDb(input: {
           return { rows: [{ alert_key: key }], rowCount: 1 };
         }
         if (sql.startsWith('insert into public.studio_alert_incident_activity')) {
+          if (sql.includes("select alert_key, 'note'")) {
+            const [key, , , tenantFilter] = (params ?? []).map(String);
+            const exists = incidents.some(row => row.alert_key === key && (row.tenant_id || 'platform') === tenantFilter);
+            if (exists) notes.push({ key, tenantFilter });
+            return { rows: [], rowCount: exists ? 1 : 0 };
+          }
           return { rows: [], rowCount: 1 };
         }
         return { rows: [] };
       },
     },
-    { updates, get lastListParams() { return lastListParams; } },
+    { updates, notes, get lastListParams() { return lastListParams; } },
   );
   return db as FakePool & {
     updates: Array<{ key: string; tenantFilter: string; status: string }>;
+    notes: Array<{ key: string; tenantFilter: string }>;
     readonly lastListParams: unknown[];
   };
 }
@@ -337,6 +348,11 @@ test('组员：事故列表与统计自动限定本租户', async () => {
   assert.equal(summary.body.summary.pending, 1);
   assert.equal(summary.body.summary.closed, 1);
 
+  const pending = await router.dispatch('GET', '/api/ops/observability/incidents?state=active&stage=pending&limit=1', { headers: memberHeaders });
+  assert.equal(pending.status, 200);
+  assert.equal(pending.body.total, 1);
+  assert.ok(pending.body.incidents.every((row: any) => row.stage === 'pending' && row.key.startsWith('t.sim2real.')));
+
   // scope=mine：actor 与写侧同样脱敏后再比较（SSO 邮箱落库即 '[REDACTED]'）。
   await router.dispatch(
     'POST',
@@ -385,6 +401,16 @@ test('组员：可处置本租户事故；跨租户键按 not_found 拒绝', asy
   );
   assert.equal(platformRow.status, 400);
   assert.equal(platformRow.body.error, 'incident_not_found');
+
+  for (const key of ['t.microduck.latency', 't.sim2real.missing', 't.sim2real.disk-full']) {
+    const note = await router.dispatch('POST', '/api/ops/observability/incidents/' + key + '/actions', {
+      headers: { ...memberHeaders, 'x-rdk-ops-action': 'observability' }, body: { action: 'note', reason: '检查后继续观察' },
+    });
+    const inScope = key === 't.sim2real.disk-full';
+    assert.equal(note.status, inScope ? 200 : 400);
+    if (!inScope) assert.equal(note.body.error, 'incident_not_found');
+  }
+  assert.deepEqual(db.notes, [{ key: 't.sim2real.disk-full', tenantFilter: 'sim2real' }]);
 });
 
 test('组员：结案动作同样限定本租户，且强制解决方案', async () => {

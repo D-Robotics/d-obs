@@ -261,7 +261,7 @@ function setup(): Harness {
 
   // Parse the real newly mounted workspace fragments. Their factories must see
   // native attributes and descendants instead of fabricated placeholder IDs.
-  for (const html of [COLLECTION_WORKSPACE_HTML, DATA_CENTER_WORKSPACE_HTML]) {
+  for (const html of [COLLECTION_WORKSPACE_HTML, DATA_CENTER_WORKSPACE_HTML, OPS_OBSERVABILITY_HTML.match(/<div id="objectsContent"><\/div>/)![0]]) {
     const stack = [body];
     for (const token of html.matchAll(/<([^>]+)>|([^<]+)/g)) {
       if (token[2]) { stack[stack.length - 1].textContent += token[2]; continue; }
@@ -277,6 +277,7 @@ function setup(): Harness {
 
   const storage = new Map<string, string>();
   const context = vm.createContext({
+    URLSearchParams,
     document: documentStub,
     window: {
       confirm: (msg?: string) => {
@@ -302,7 +303,7 @@ function setup(): Harness {
       fetchCalls.push({ url: String(url), method: String(init?.method ?? 'GET'), body: String(init?.body ?? '') });
       const boardFixture = fetchJson && typeof fetchJson === 'object' ? (fetchJson as { board?: unknown }).board : null;
       const capturedJson = init?.method === 'PUT' && String(url).includes('/boards/') && boardFixture && init.body
-        ? { ok: true, board: { ...(boardFixture as Record<string, unknown>), ...JSON.parse(init.body) } }
+        ? { ok: true, board: { ...(boardFixture as Record<string, unknown>), ...JSON.parse(init.body), revision: String(BigInt(JSON.parse(init.body).expectedRevision) + 1n) } }
         : fetchJson;
       return Promise.resolve({
         ok: true,
@@ -355,6 +356,7 @@ function setup(): Harness {
       "renderModelPool:typeof renderModelPool!=='undefined'?renderModelPool:null," +
       "renderBoardPanels:typeof renderBoardPanels!=='undefined'?renderBoardPanels:null," +
       "renderObjects:typeof renderObjects!=='undefined'?renderObjects:null," +
+      "validateRuleDraft,conditionText,criticalText," +
       "setObsState:(patch)=>Object.assign(state,patch)," +
       "getObsState:()=>state" +
       "};})();";
@@ -432,6 +434,17 @@ test('页面脚本在 DOM 桩中完整求值：render 函数成为可调用全�
   assert.equal(h.innerHTMLWrites.length, 0, '求值阶段不得写 innerHTML');
 });
 
+
+test('回落率策略允许较低严重阈值，方向与服务端校验一致', () => {
+  const h = setup();
+  const validate = h.obs.validateRuleDraft as (def: { key: string }, values: { threshold: number; criticalThreshold: number }) => { message: string } | null;
+  for (const key of ['north-star-skill-hit-rate', 'north-star-ai-human-consistency', 'north-star-retention-d1', 'north-star-first-success-rate']) {
+    assert.equal(validate({ key }, { threshold: 65, criticalThreshold: 55 }), null);
+    assert.equal(validate({ key }, { threshold: 65, criticalThreshold: 65 }), null);
+    assert.match(validate({ key }, { threshold: 65, criticalThreshold: 75 })!.message, /不能高于/);
+  }
+  assert.match(validate({ key: 'llm-token-budget' }, { threshold: 65, criticalThreshold: 55 })!.message, /不能低于/);
+});
 
 test('总览响应缺失时返回可处理的错误，而不是读取 null.alerting', () => {
   const h = setup();
@@ -899,6 +912,7 @@ test('看板：复合路由、工具条渲染、面板卡片、服务变量与�
 
   const fixture = {
     id: 'b1',
+    revision: '1',
     name: '回归看板',
     position: 0,
     spec: {
@@ -932,6 +946,7 @@ test('看板：复合路由、工具条渲染、面板卡片、服务变量与�
   const putWithFilters = [...h.fetchCalls].reverse().find((c) => c.method === 'PUT' && c.url.includes('/boards/b1'));
   assert.ok(putWithFilters, '服务变量变更应触发看板 PUT');
   assert.match(putWithFilters!.body!, /"filters":\{"service":"svc-a"\}/);
+  assert.equal(JSON.parse(putWithFilters!.body!).expectedRevision, '1');
 
   const del = h.all(h.byClass(cards[0], 'panel-actions')[0]).find((c) => c.textContent === '删除');
   await del!.dispatch('click');
@@ -945,6 +960,7 @@ test('看板：复合路由、工具条渲染、面板卡片、服务变量与�
   const body = JSON.parse(putAfterDelete!.body!);
   assert.equal(body.spec.panels.length, 1, '删除面板后 spec 应只剩一张');
   assert.equal(body.spec.panels[0].title, 'P2');
+  assert.equal(body.expectedRevision, '2');
 });
 
 test('告警对象：本机数据源聚合为服务器身份，扩展层渲染不得中断数据装载', async () => {

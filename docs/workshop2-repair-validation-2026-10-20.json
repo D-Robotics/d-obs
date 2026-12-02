@@ -1,0 +1,1014 @@
+{
+  "schema": "workshop2-scoped-repair-validation-v1",
+  "date": "2026-10-20 to 2026-10-21",
+  "overall": "partial_not_classroom_release",
+  "physicalKits": 1,
+  "tenGroupConcurrency": "not_in_current_single_kit_course_scope_not_tested",
+  "training": "deferred_by_user",
+  "sourceSha256": {
+    "platform": {
+      "server/monitoring/vision-workshop-ai-debug.ts": "22f3f55af0374923b8d4f6fbe8b288c8cdfc01a76f29f030988ee26e40437a57",
+      "server/monitoring/vision-workshop-service.ts": "54c17a553bc949cbd57d803ae45afc8a30c110634b310b0bd90656b0cd0a2422",
+      "server/monitoring/vision-workshop-routes.ts": "18f5f55f9fd9a128ce50726cb24e06cb7a671e1ccd61c8218bf195b83720aaa6",
+      "server/monitoring/vision-workshop-device.ts": "a417faf65db7b7acb4c992654242c651cdc53a2f78ba5605cb4e8a2015701f12",
+      "server/monitoring/vision-workshop-classroom.ts": "adf13a46e15592949fa81b1a81c2b55c3fa2bf73d7a6175f2e9174c59d6aa989",
+      "tools/vision-x5-camera.py": "294d5a6d364b8d111cdd04b36f26cc84b24543422652f73a2b35206a0104392d",
+      "tools/vision-x5-frame.py": "a598d0e1e9aabeea186db4fe63983b21cac26b85b73fb3c14ab02d373ef84caf",
+      "tools/vision-x5-bpu-preview.py": "063110f7a0e980053c3124479fce376a9e2f12c02e11b6d86d6a9d912665d2f9",
+      "tools/vision-studio-device-proxy.py": "a4f3b1ecea93779745e7b00ce1ff2b1103e99717061f5d5dc061aed057b4ac54",
+      "tools/vision-studio-device-relay.py": "98794e4ea6964f1487a5d2512f0416c804a56b5761d2c6433416d47bc8e7c0ba",
+      "tools/vision-x5-native/x5_camera_backend.c": "fd1f2953a90a1cb515d1318bf3080f92e88855861974334ac9e62bb3e6881e70",
+      "plugins/rdk-camera-workshop/mcp/bridge.mjs": "f6192ec65cb73a5d18bafc64e474a980bd4cef9337189e6694eb8c870e2b6276"
+    },
+    "studio": {
+      "server/moss/knowledge/task-routing.ts": "aadc29cee4db6c5f8661f8dc6c0c8c37b5c2178f31a068d95ac4613bd4493f82",
+      "server/moss/run/run-camera-workshop-mcp.ts": "39e9d25fa2e9142b964013681976c05ae74b3726918f3f8121a19b2e5fbbf3c1",
+      "src/components/vision-workshop/CameraLivePreview.tsx": "965295b9cc54169e1e2cdfa9e32ec075b4b539704531a21983f7ed2673ba5d7e",
+      "src/components/vision-workshop/useVisionWorkspace.ts": "c0776ce272b538fb474922a82748118626cb9d75d8beb453a2bd5ec86ee3edbd",
+      "plugins/rdk-camera-workshop/knowledge/x5-yahboom-imx415.json": "0b3657fc1387fc4d6897864a74315b8c95e2deefff514e64024192b14595c216",
+      "server/moss/tools/tool-surface-planner.ts": "a5627aa67ed29b0f3da89a26945700f53d5605c41093f87b5c2b85ffa4b36589"
+    }
+  },
+  "realExperimentId": "21c57dd1-7b7c-49ee-b5a2-f282c1322a18",
+  "vendorReload": {
+    "candidateSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+    "bindingHash": "38c49622375ceb3c041aff28c6ba180180b0d3a681490adefff911ea8809f69d",
+    "sourceReadbackHash": "08fed5140f70b268dfbc7a3364400ed7c2fbfe96e14788138b14c706da71e66d",
+    "actualReloadReadbackHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4",
+    "actualReloadModulesSha256": "d3cccc5cb32ab627aada1d47d88d96dd4afbbc15b205c7e09d073514f5051a6d",
+    "validationScope": "configured_public_modules_partial_normalized_selected_mode_configuration",
+    "exportSessionId": "ad7791a85f244878a70e1b7ab104b8cc",
+    "reloadSessionId": "92aa129d1ac547a4adab37f546228f45",
+    "sessionBoundary": "native_sdk_pipeline_open",
+    "freshSessionObserved": true,
+    "sdkCall": "hbn_camera_switch_scence",
+    "moduleReadback": "independent_hbn_isp_get_after_library_load",
+    "modeQualifications": {
+      "exposure": "qualification_required",
+      "awb": "qualification_required"
+    },
+    "source": "x5-hbn-sdk",
+    "hardwareVerification": "unverified",
+    "qualityVerification": "unverified",
+    "status": "target_reload_recorded",
+    "streamVerification": {
+      "status": "verified",
+      "source": "x5-hbn-sdk",
+      "frameId": "3970",
+      "sdkTimestampNs": "123353307504000",
+      "timestampSource": "hbn_frame_info.tv_timeval",
+      "frameIdentityPolicy": "sdk_timestamp_with_optional_nonzero_id",
+      "frameIdQualification": "not_qualified",
+      "initialStreamSettle": {
+        "status": "observed_stable",
+        "elapsedSeconds": 4.97979658600525,
+        "framesDrained": 58,
+        "relativeTolerance": 0.02,
+        "maximumRelativeSpread": 0.0005205622071837585,
+        "samples": [
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.8759765625,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5634765625
+            },
+            "hostElapsedSeconds": 3.7107417100050952
+          },
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.875,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5625
+            },
+            "hostElapsedSeconds": 3.9651529190014116
+          },
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.875,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5625
+            },
+            "hostElapsedSeconds": 4.218532960003358
+          },
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.875,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5625
+            },
+            "hostElapsedSeconds": 4.472073961005663
+          },
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.875,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5625
+            },
+            "hostElapsedSeconds": 4.726442044004216
+          },
+          {
+            "modes": {
+              "exposure": 0,
+              "awb": 0
+            },
+            "values": {
+              "exposure.manual_attr.exp_time": 0.030000001192092896,
+              "exposure.manual_attr.again": 5.907304763793945,
+              "exposure.manual_attr.dgain": 1,
+              "exposure.manual_attr.ispgain": 1.86328125,
+              "awb.manual_attr.gain.rgain": 1.875,
+              "awb.manual_attr.gain.grgain": 1.0498046875,
+              "awb.manual_attr.gain.gbgain": 1.0498046875,
+              "awb.manual_attr.gain.bgain": 2.5625
+            },
+            "hostElapsedSeconds": 4.97979658600525
+          }
+        ],
+        "scope": "Bounded relative stability of SDK getter outputs while draining NV12; not physical 3A calibration or a scene/quality guarantee."
+      },
+      "hardwareAcceptance": "unverified",
+      "sensorConfig": "imx415-30fps-4lane",
+      "gammaCurrentCurve": {
+        "status": "verified",
+        "activeIsoRows": 10,
+        "actualCurrentCurveSha256": "1b2114e5e8841d8ea8cf2a50c251125a908d887d1960b1e724d85334054b7e62",
+        "scope": "Independent current getter after a fresh frame; common active AUTO curve only, no ISO interpolation or quality certification."
+      }
+    },
+    "unexposedLibraryFieldsReadback": false
+  },
+  "nativeBpuFrames": [
+    {
+      "hostReceived": 1792509128079,
+      "sha256": "ed21c6c938a5363b2fc35760dd884346ea76e5c8d39f3c5e52212fadac892153",
+      "sdkTimestampNs": "123368040841000",
+      "mimeType": "image/jpeg",
+      "width": 960,
+      "height": 540,
+      "inference": {
+        "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+        "detections": 0,
+        "forwardMs": 14.32662499428261,
+        "frameWorkMs": 732.2669580025831,
+        "previewSize": [
+          960,
+          540
+        ],
+        "sourceSize": [
+          3840,
+          2160
+        ],
+        "discardedPreviewFrames": 5,
+        "mode": "bpu-detection",
+        "model": "official-yolo11n-x5",
+        "device": "BPU core 0"
+      },
+      "tuningHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4"
+    },
+    {
+      "hostReceived": 1792509130937,
+      "sha256": "8e2ee085764b9343d8a85861590a90a9127f8f6d74f40e45e42ac3b9b7297814",
+      "sdkTimestampNs": "123370907509000",
+      "mimeType": "image/jpeg",
+      "width": 960,
+      "height": 540,
+      "inference": {
+        "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+        "detections": 0,
+        "forwardMs": 13.107249993481673,
+        "frameWorkMs": 758.3195839979453,
+        "previewSize": [
+          960,
+          540
+        ],
+        "sourceSize": [
+          3840,
+          2160
+        ],
+        "discardedPreviewFrames": 5,
+        "mode": "bpu-detection",
+        "model": "official-yolo11n-x5",
+        "device": "BPU core 0"
+      },
+      "tuningHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4"
+    },
+    {
+      "hostReceived": 1792509133876,
+      "sha256": "c432249c53ae2bdee02caee8d9e783b9b50e24dbbcb15f3858d509247fe14d23",
+      "sdkTimestampNs": "123373774177000",
+      "mimeType": "image/jpeg",
+      "width": 960,
+      "height": 540,
+      "inference": {
+        "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+        "detections": 0,
+        "forwardMs": 13.306875000125729,
+        "frameWorkMs": 759.09400000819,
+        "previewSize": [
+          960,
+          540
+        ],
+        "sourceSize": [
+          3840,
+          2160
+        ],
+        "discardedPreviewFrames": 5,
+        "mode": "bpu-detection",
+        "model": "official-yolo11n-x5",
+        "device": "BPU core 0"
+      },
+      "tuningHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4"
+    },
+    {
+      "hostReceived": 1792509136727,
+      "sha256": "f3c53a791762b3103fe24bbdef157e0adcc62783b518f90e096d519b95ed8318",
+      "sdkTimestampNs": "123376707511000",
+      "mimeType": "image/jpeg",
+      "width": 960,
+      "height": 540,
+      "inference": {
+        "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+        "detections": 0,
+        "forwardMs": 13.468667006236501,
+        "frameWorkMs": 746.6099580051377,
+        "previewSize": [
+          960,
+          540
+        ],
+        "sourceSize": [
+          3840,
+          2160
+        ],
+        "discardedPreviewFrames": 5,
+        "mode": "bpu-detection",
+        "model": "official-yolo11n-x5",
+        "device": "BPU core 0"
+      },
+      "tuningHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4"
+    },
+    {
+      "hostReceived": 1792509139625,
+      "sha256": "79376e10349b8c3e3d89a67de9f33cfc7b7b89448520d757ced1a2ce3b269bb5",
+      "sdkTimestampNs": "123379607512000",
+      "mimeType": "image/jpeg",
+      "width": 960,
+      "height": 540,
+      "inference": {
+        "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+        "detections": 0,
+        "forwardMs": 12.660292006330565,
+        "frameWorkMs": 741.1743339907844,
+        "previewSize": [
+          960,
+          540
+        ],
+        "sourceSize": [
+          3840,
+          2160
+        ],
+        "discardedPreviewFrames": 5,
+        "mode": "bpu-detection",
+        "model": "official-yolo11n-x5",
+        "device": "BPU core 0"
+      },
+      "tuningHash": "64bbf097bf96280b4ce0b8b28811e6a778933eabc3330381d3293e2bdad2b9b4"
+    }
+  ],
+  "cancel": {
+    "experimentId": "f2e09394-b980-48b9-a031-7b100b6a002b",
+    "runId": "65bc7f9a-3b82-491b-be89-01e0c74bda72",
+    "status": "canceled",
+    "final": {
+      "restored": true,
+      "streamVerification": "verified",
+      "hash": "b8b8a06249527e6a549f9eb553f948c5c649e7f1b7a647930074ca8cbd19176e",
+      "frameId": "21b1792c-eff1-438c-8267-89cb703729be",
+      "frameHash": "33660c16ec8b96806d4705137dd6edf1f8ff298557f81b4c26eb80dc337369af"
+    },
+    "startBoundary": "authenticated_native_studio_api_not_natural_language"
+  },
+  "handbookDownload": {
+    "status": 200,
+    "mimeType": "text/markdown; charset=utf-8",
+    "bytes": 61946,
+    "sha256": "a3f0c4d6ff4847a2cd3bea8c6c25f848a10a35e597ddb436dd7aa4eaf060aa8b"
+  },
+  "testSummary": {
+    "platformRegression": "346/346 serial passed after paginated MCP index change",
+    "platformTypecheck": "passed after paginated MCP index change",
+    "studioRoutingFocused": "131/131 passed",
+    "studioAgentHarness": "38/38 passed",
+    "studioFullNode25": {
+      "pass": 393,
+      "fail": 3,
+      "skip": 0
+    },
+    "studioSupportedNode24Retest": [
+      {
+        "id": "block-programming",
+        "status": "pass"
+      },
+      {
+        "id": "unit-tests",
+        "status": "pass"
+      }
+    ],
+    "releaseAudit": "failed_current_tree_differs_from_assessed_checkpoint",
+    "packageChecks": "8/8 passed",
+    "studioFinalFullNode24": {
+      "pass": 394,
+      "fail": 2,
+      "skip": 0
+    },
+    "studioFinalFullFailed": [
+      "unit-tests",
+      "agent-friendly-reference-audit-schema"
+    ],
+    "studioCameraSurfaceFocused": "20/20 passed",
+    "studioFinalAgentHarness": "38/38 passed, serial after full build",
+    "studioTaskEngineTimeoutRetest": "16/16 passed, maxWorkers=1, unchanged timeout",
+    "experimentIndexSelectedRegression": "49/49 passed"
+  },
+  "companionPackage": {
+    "version": "1.2.2",
+    "knowledgeVersion": "2.0.3",
+    "sourceFiles": 7,
+    "archive": {
+      "filename": "rdk-camera-workshop-studio-1.2.2.zip",
+      "bytes": 92513,
+      "sha256": "4bc736128c84368018e1a287ac4abf2c2e59b7c551b20da652a677bb2b9ee6a0",
+      "crcVerification": "passed"
+    },
+    "deployment": "not_deployed",
+    "hardwareVerification": "unverified"
+  },
+  "raw": "diagnostic_bytes_observed_formal_qualification_blocked_sdk_getter",
+  "quality": "unverified",
+  "installedStudio": "unchanged_1.4.4",
+  "failurePreservation": [
+    "RAW profile qualification failures retained",
+    "expired SDK validation services retained as failed trials",
+    "old experiment image quota failure retained",
+    "A later natural-language creation failed before the tool-domain fix; after restricting explicit plugin tasks to registered camera tools, creation and same-conversation readback passed.",
+    "Private packaging snapshot initially omitted workspace dependencies and retained external symlinks/incomplete runtime stage; retained failures, copied actual private dependencies and regenerated stage without policy changes.",
+    "First packaged UI used Chinese selectors against English locale; retained failure, configured private Chinese course preference.",
+    "A collector received a truncated complete experiment list; paginated MCP index fixed and actual three-tool packaged request rerun.",
+    "An early test reload aborted the initial native load; retained failure, worker now awaits native initial load before configuring its private renderer."
+  ],
+  "finalBoardState": {
+    "originalModulesRestored": true,
+    "originalDriverBeforePassed": true,
+    "originalDriverAfterPassed": true,
+    "nativeClosed": true,
+    "stableIdleObservations": 3,
+    "ownerPids": [],
+    "boundedTrialDeadline": "expired_restoration_and_original_driver_checks_independently_confirmed"
+  },
+  "naturalLanguageMetadataRehearsal": {
+    "toolCount": 50,
+    "newExperimentId": "4731dc2b-9d01-4f7a-ad9e-7122417a3bcc",
+    "createAndReadiness": "passed_actual_tools",
+    "sameConversationFollowup": "passed_actual_experiment_get_and_readiness",
+    "hardwareOperations": "none"
+  },
+  "sensorAdapterWorkflowReview": {
+    "archivePresent": true,
+    "sdkImplementationIncluded": false,
+    "sourceFiles": 26,
+    "scope": "read-only reference review"
+  },
+  "experimentIndex": {
+    "projection": "paginated_metadata_only",
+    "defaultLimit": 10,
+    "maximumLimit": 20,
+    "completeDetailTool": "vision_experiment_get",
+    "actualMossResultCharacters": 1428,
+    "oldListTruncated": true,
+    "restFullRecords": "unchanged",
+    "tests": "49/49 selected regressions passed",
+    "typecheck": "passed"
+  },
+  "packagedStudioDiagnostic": {
+    "version": "1.4.4",
+    "kind": "private_internal_diagnostic_not_classroom_release",
+    "asarSha256": "081f1254615b9345b302a04c7d702fef33e43c79b1aca967275d7272bf352dda",
+    "zip": {
+      "bytes": 247816578,
+      "sha256": "7c77655fd2703ad2862feff8c12b647b3c2bdea116f42706664f16725d5bac8c",
+      "entries": 1869,
+      "badCrcEntry": null,
+      "privateSessionEntries": [],
+      "releaseQualified": false,
+      "qualificationReason": "unverified-source-override"
+    },
+    "runtimeManifest": {
+      "files": 656,
+      "bytes": 4899638,
+      "sha256": "917fa9d5907e1fe5450546dc0a4c02dbc880ad31204c01f951461070039ca6b4"
+    },
+    "actualPackagedUi": {
+      "status": "passed_selected_packaged_ui",
+      "persistedExperimentSelected": true,
+      "toolReceipts": [
+        {
+          "name": "mcp__rdk-camera-workshop__vision_workshop_runtime_status",
+          "resultStatus": 200
+        },
+        {
+          "name": "mcp__rdk-camera-workshop__vision_experiment_list",
+          "resultStatus": 200
+        },
+        {
+          "name": "mcp__rdk-camera-workshop__vision_camera_readiness",
+          "resultStatus": 200
+        }
+      ],
+      "agentRunId": "b55aba25-80c4-4e23-aa40-fae5f06ee86c",
+      "agentVerdict": "partial",
+      "appExit": {
+        "code": 0,
+        "signal": null,
+        "at": "2026-10-20T16:45:22.245Z"
+      },
+      "embeddedPortReleased": true,
+      "bundleUnchanged": true,
+      "pageErrors": []
+    },
+    "hardwareOperations": "none_in_this_packaged_run",
+    "scope": "native workspace plus actual Agent read-only tools; source hardware tests remain separate",
+    "sourceReleaseAudit": "not_qualified",
+    "autoUpdate": "disabled_for_owned_diagnostic"
+  },
+  "rawIndependentReadbackReview": {
+    "target": "vs_sif_nat.ko",
+    "sha256": "cf966d62e8040ad3bad04f7a7d57afa794a7697682956ae7ce5bdb8920250e39",
+    "result": "cached frame IDs/timestamps and status fields cannot qualify required RAW enable flags",
+    "guard": "unchanged_disabled"
+  },
+  "followup20261021": {
+    "softwareTests": {
+      "command": "node --import tsx --test --test-concurrency=1 server/monitoring/vision-workshop*.test.ts tools/vision-workshop-device-runner.test.mjs plugins/rdk-camera-workshop/mcp/bridge.test.mjs",
+      "pass": 379,
+      "fail": 0,
+      "skip": 0,
+      "typecheck": "passed",
+      "nativePythonSuites": {
+        "camera": 46,
+        "isp": 56,
+        "gamma": 16
+      },
+      "sourceSha256": {
+        "server/monitoring/vision-workshop-routes.ts": "ee14fcd636ea3cb9be199ffba82996bb379e64758c938cff44cf6300789f4714",
+        "server/monitoring/vision-workshop-mcp-projection.ts": "21284f8ab1fa7a613e300cef48cc5f0df37047187c8ef2cc6780ae3a76aa022a",
+        "server/monitoring/vision-workshop-ai-debug.ts": "e080c8792ef3ebcd5237d05fcfc14e7e05a80a48ea179431ac37164b123c2679",
+        "server/monitoring/vision-workshop-knowledge.ts": "6af80583a69a29da7a29c1dc969012a11295bc49263cf9747c9c013b17ddefe2",
+        "server/monitoring/vision-workshop-operations.ts": "515d9ffcc01e9fbe8b5ddb7b0c2b5066a34da36899b5da8d685ad235f05b6c41",
+        "plugins/rdk-camera-workshop/mcp/bridge.mjs": "06c20ede0c0760694a73f25b4325f73189c992477e76d1fec678405899593091",
+        "tools/vision-x5-camera.py": "2c2801fd0a2ea22d218af4b8ec96c408852cbb7d485444a4db18c69737b15901"
+      },
+      "previousFailuresRetained": true,
+      "scope": "latest full serial camera workshop regression; counts not combined with Studio or Python suites"
+    },
+    "courseDocument": {
+      "version": "1.6",
+      "pages": 19,
+      "images": 10,
+      "tables": 13,
+      "activeExternalLinks": 2,
+      "bytes": 1946766,
+      "sha256": "6997581a4071028dcbfdc2208cf4f3f895095d4ce2de9f16ac0b3576f8e1894c",
+      "visualReview": {
+        "source": "assistant inspection of rendered full pages",
+        "newlyViewedPages": [
+          1,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "byteIdenticalToPreviouslyReviewedPages": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "comparison": {
+          "same": [
+            "page-2.png",
+            "page-3.png",
+            "page-4.png",
+            "page-5.png",
+            "page-6.png",
+            "page-7.png",
+            "page-8.png",
+            "page-9.png",
+            "page-10.png",
+            "page-11.png",
+            "page-12.png"
+          ],
+          "changed": [
+            "page-1.png",
+            "page-13.png",
+            "page-14.png",
+            "page-15.png",
+            "page-16.png",
+            "page-17.png",
+            "page-18.png",
+            "page-19.png"
+          ],
+          "pages": 19
+        },
+        "result": "no clipped text, overlapping elements or misplaced headings observed; continued tables repeat headers"
+      },
+      "scope": "single physical kit, ten observing groups rotating; 180-minute core, 240-minute maximum extension; training resources deferred"
+    },
+    "actualPartialRehearsal": {
+      "r2ExperimentId": "f14866cd-c312-43b1-adcc-da1673305bb8",
+      "r2AiRunId": "c803a7fc-a22f-435a-bcfb-9e07f343bdbc",
+      "r2ModelAdjustments": 1,
+      "r2QualityImprovement": "not_verified_original_restored",
+      "r3ExperimentId": "9ce87bb7-ae35-44e1-be9a-5348c5ed9374",
+      "r3SavedArtifactId": "075ac80a-e668-4508-8603-2fb4a582c6a0",
+      "r3SavedArtifactSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+      "r3SavedArtifactReloadDeviceRunId": "a99b6419-9cec-438e-a134-7ad407286dec",
+      "r3Outcome": "failed_continuous_BPU_preview_second_frame_old_board_adapter_rejected_cursor",
+      "latestBoardVersionAcceptance": false,
+      "nativeBundleDownloadAcceptance": false,
+      "quality": "unverified"
+    },
+    "latestBoardScripts": {
+      "manifest": {
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-camera.py": "294d5a6d364b8d111cdd04b36f26cc84b24543422652f73a2b35206a0104392d",
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-isp.py": "5611ed4491a8370fbeefe439c625f6d4f2be856838029f1dc8d6a17333959952",
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-frame.py": "a598d0e1e9aabeea186db4fe63983b21cac26b85b73fb3c14ab02d373ef84caf",
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-preflight.py": "9bf47e1465cc7fd5569492234f0592fe15d6cb8254729a27c8a3f0dae5bfc84a",
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-calibration.py": "0115a36071dfbab67ce5e17f4b661071d12f0f1516354834e4aa9c96a91648c8",
+        "packaged-1021-94b50ed7-r4-adapter/vision-x5-bpu-preview.py": "063110f7a0e980053c3124479fce376a9e2f12c02e11b6d86d6a9d912665d2f9"
+      },
+      "stageStatus": "prepared_not_staged_not_run"
+    },
+    "closedBoardState": {
+      "scope": "R9 independent SDK child and original-driver parent receipts",
+      "originalModulesRestored": true,
+      "nativeClosed": true,
+      "originalBeforePassed": true,
+      "originalAfterPassed": true,
+      "ownerPids": [],
+      "stableIdleObservations": 3,
+      "actualModuleSetterCalls": 3,
+      "allModuleSetterReturnCodesZero": true,
+      "rawCalls": 0
+    },
+    "rawBlockerDocument": "workshop2-raw-sdk-qualification-blocker.md",
+    "additionalRehearsals": {
+      "r4": {
+        "client": "failed",
+        "sdkFrameCode": -43,
+        "moduleSetterCalls": 0,
+        "originalDriverReopenPassed": true
+      },
+      "r5": {
+        "clientOriginalStatus": "passed_supported_stages_raw_blocked",
+        "reconciledStatus": "failed_final_restore_despite_client_report",
+        "stopThenLibraryRestoreSdkCode": -37,
+        "actualNativeDownload": {
+          "filename": "camera-workshop.zip",
+          "bytes": 18620206,
+          "sha256": "e51c36d13ec1a583206e1d28b8adaf916726f578b1720a746956bb126f6b462f"
+        },
+        "downloadInspection": {
+          "entries": 16,
+          "crc": "passed",
+          "handbookBytes": 42117,
+          "vendorBytes": 285343,
+          "vendorSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+          "experimentId": "7ec0ec4d-a310-4061-8e3f-c6306b97fa19",
+          "rawSamples": 0,
+          "scope": "actual downloaded bytes; not human quality approval"
+        },
+        "wholeRehearsalPassed": false
+      },
+      "r6": {
+        "client": "failed",
+        "reason": "model supplied candidateId baseline; actual configuration hashes matched; candidate did not exist",
+        "cleanupAndOriginalReopenPassed": true
+      },
+      "r7": {
+        "client": "failed",
+        "failureStage": "native_download",
+        "experimentId": "beadc7a1-70bf-46d4-95f1-801295dca9ca",
+        "runId": "835acca0-1bc9-42d7-9966-5f54f74c72c2",
+        "actualGammaAdjustments": 2,
+        "goalSatisfied": false,
+        "humanQualityApproval": false,
+        "savedArtifactId": "b052a147-a703-43f6-ab42-dd684d0ace7a",
+        "savedArtifactSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+        "savedArtifactReloadRunId": "94755183-9259-4fae-a4e7-520a581a1799",
+        "nativePreviewFrames": [
+          {
+            "receivedAt": 1792519924906,
+            "sha256": "f10f39aeb6fbef1748d8e5cdbfb304d7547d435cc5e060a52cb9efd61539e1e7",
+            "sdkTimestampNs": "134164373800000",
+            "inference": {
+              "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+              "detections": 1,
+              "forwardMs": 13.062417012406513,
+              "frameWorkMs": 732.6739169948269,
+              "previewSize": [
+                960,
+                540
+              ],
+              "sourceSize": [
+                3840,
+                2160
+              ],
+              "discardedPreviewFrames": 5,
+              "mode": "bpu-detection",
+              "model": "official-yolo11n-x5",
+              "device": "BPU core 0"
+            },
+            "width": 960,
+            "height": 540
+          },
+          {
+            "receivedAt": 1792519928837,
+            "sha256": "7f999f038bb50c57376c302a015a3a8892f7c5668428e925889f5df2f1a83060",
+            "sdkTimestampNs": "134168240469000",
+            "inference": {
+              "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+              "detections": 1,
+              "forwardMs": 12.654791993554682,
+              "frameWorkMs": 738.0812919873279,
+              "previewSize": [
+                960,
+                540
+              ],
+              "sourceSize": [
+                3840,
+                2160
+              ],
+              "discardedPreviewFrames": 5,
+              "mode": "bpu-detection",
+              "model": "official-yolo11n-x5",
+              "device": "BPU core 0"
+            },
+            "width": 960,
+            "height": 540
+          },
+          {
+            "receivedAt": 1792519932693,
+            "sha256": "0af044afc723e7e0dde81702cf665da19f15708dea150a6198720862a28bfa83",
+            "sdkTimestampNs": "134172140472000",
+            "inference": {
+              "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+              "detections": 1,
+              "forwardMs": 13.159292022464797,
+              "frameWorkMs": 735.5345000105444,
+              "previewSize": [
+                960,
+                540
+              ],
+              "sourceSize": [
+                3840,
+                2160
+              ],
+              "discardedPreviewFrames": 5,
+              "mode": "bpu-detection",
+              "model": "official-yolo11n-x5",
+              "device": "BPU core 0"
+            },
+            "width": 960,
+            "height": 540
+          }
+        ],
+        "actualRawSamples": 0,
+        "nativeDownload": "failed_despite_http_200",
+        "independentCleanupPassed": true,
+        "actualBoardScriptSha256": {
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-camera.py": "2c2801fd0a2ea22d218af4b8ec96c408852cbb7d485444a4db18c69737b15901",
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-isp.py": "5611ed4491a8370fbeefe439c625f6d4f2be856838029f1dc8d6a17333959952",
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-frame.py": "a598d0e1e9aabeea186db4fe63983b21cac26b85b73fb3c14ab02d373ef84caf",
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-preflight.py": "9bf47e1465cc7fd5569492234f0592fe15d6cb8254729a27c8a3f0dae5bfc84a",
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-calibration.py": "0115a36071dfbab67ce5e17f4b661071d12f0f1516354834e4aa9c96a91648c8",
+          "packaged-1021-94b50ed7-r7-adapter/vision-x5-bpu-preview.py": "063110f7a0e980053c3124479fce376a9e2f12c02e11b6d86d6a9d912665d2f9"
+        },
+        "projectionRuntimeScope": "R7 ran preceding receipt projection; final compact projection separately replayed against exact SDK receipt and software tested"
+      },
+      "r8": {
+        "round": "R8",
+        "status": "failed_before_ai_run",
+        "failure": "model treated generic knowledge controls_set/reference admission as current native ISP eligibility; no AI Run or adjustment created",
+        "independentFinalRestore": "passed",
+        "failurePreserved": true
+      },
+      "r9": {
+        "round": "R9",
+        "status": "passed_supported_stages_raw_blocked",
+        "experimentId": "4a3acca0-1792-4a87-a5ac-1b0eb0214f3f",
+        "runId": "af568b99-a356-468a-bce2-1010b7ea59b6",
+        "modelAdjustments": 2,
+        "quality": "unverified",
+        "goalSatisfied": false,
+        "rawSamples": 0,
+        "originalRetained": true,
+        "baselineFrames": 3,
+        "vendorArtifact": {
+          "id": "68728615-3c34-45c0-9ff3-fb00b4106a86",
+          "sha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+          "role": "vendor_effect_library_candidate"
+        },
+        "vendorReloadDeviceRunId": "44bce4c2-136a-41b8-98ed-e0dc8ce0591b",
+        "bpuNativeUiFrames": 3,
+        "bpuMcpFrames": 2,
+        "bpuModel": "official-yolo11n-x5 precompiled",
+        "newTrainingOrQuantization": false,
+        "download": {
+          "filename": "camera-workshop.zip",
+          "bytes": 20148897,
+          "sha256": "52af9372d81f42342b2fe106b4a049f07652f86d5af1afe216da70d18d8268fa"
+        },
+        "deliveryFiles": {
+          "entries": 17,
+          "crc": "passed",
+          "handbookBytes": 46233,
+          "vendorBytes": 285343,
+          "vendorSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+          "experimentId": "4a3acca0-1792-4a87-a5ac-1b0eb0214f3f",
+          "rawSamples": 0,
+          "scope": "actual downloaded bytes; not human quality approval"
+        },
+        "agentCardSeconds": 308.276,
+        "timingScope": "Agent request latency sum only; not full three/four hour classroom rehearsal",
+        "finalLedger": [
+          {
+            "id": "3dda1958-02d2-4289-89b1-3a7cd2d167e4",
+            "operation": "preview_stop",
+            "status": "completed"
+          },
+          {
+            "id": "4b210aa1-3340-479c-ba37-33b384565d88",
+            "operation": "restore_tuning",
+            "status": "completed"
+          },
+          {
+            "id": "de6a9495-4054-4da0-a8d7-3f7c2544a8da",
+            "operation": "tuning_get",
+            "status": "completed"
+          },
+          {
+            "id": "8ba2be10-1d3f-497f-8399-bd812585439b",
+            "operation": "capture_frame",
+            "status": "completed"
+          },
+          {
+            "id": "9933783c-de31-49e4-a418-920adf7fffe6",
+            "operation": "preview_stop",
+            "status": "completed"
+          }
+        ],
+        "appExitedZero": true,
+        "embeddedPortReleased": true,
+        "asarUnchanged": true,
+        "invalidExtraCaptureRequest": "rejected then corrected; not all individual tool requests passed"
+      }
+    },
+    "compactSdkReceipt": {
+      "actualSdkReceiptCharacters": 1284238,
+      "modelReceiptCharacters": 7990,
+      "exactActualReceiptReplay": "passed",
+      "preserves": [
+        "actual SDK load status",
+        "readbackHash",
+        "SDK timestamp",
+        "session boundary",
+        "quality unverified",
+        "complete receipt hash"
+      ],
+      "actualModelCallWithFinalCompactVersion": "not_repeated",
+      "latestActualModelLoad": "R9 archived artifact reload returned complete parseable receipt, 9115 chars; delivery target receipt 11552 chars"
+    },
+    "nativeDownloadFollowup": {
+      "directServerArchive": {
+        "scope": "direct read-only server archive, not native browser download",
+        "bytes": 17131090,
+        "sha256": "d5d2ea7ca1a439c7954b0cbaacbf5a1fae8c1992ab292d25c8e4324e83eecdac",
+        "entries": 17,
+        "crc": "passed"
+      },
+      "freshPackagedReadOnlyAttempts": 2,
+      "result": "resolved_in_new_internal_package_r9",
+      "observed": "HTTP 200 application/zip followed by Fetch net::ERR_FAILED; no completed native download",
+      "securityPolicyChanged": false,
+      "installedStudioReplaced": false,
+      "historicalResult": "failed",
+      "resolvedBy": {
+        "method": "authenticated same-origin fetch arrayBuffer then memory Blob; declared and actual size limited to 193 MiB",
+        "nativeProductButton": true,
+        "scope": "new packaged Studio native product button, actual hardware experiment archive",
+        "archive": {
+          "filename": "camera-workshop.zip",
+          "bytes": 20148897,
+          "sha256": "52af9372d81f42342b2fe106b4a049f07652f86d5af1afe216da70d18d8268fa"
+        },
+        "files": {
+          "entries": 17,
+          "crc": "passed",
+          "handbookBytes": 46233,
+          "vendorBytes": 285343,
+          "vendorSha256": "b1d7cbd568f2677e51ee8eb1a961da3f7c6686dfbe106cbe1ce56a8bc8d0dc9d",
+          "experimentId": "4a3acca0-1792-4a87-a5ac-1b0eb0214f3f",
+          "rawSamples": 0,
+          "scope": "actual downloaded bytes; not human quality approval"
+        },
+        "previousFailurePreserved": true,
+        "securityPolicyChanged": false,
+        "installedStudioReplaced": false,
+        "diagnosis": "old Chromium response.blob stopped after 12 MiB; memory-buffer path passed; constrained Blob temporary disk storage is an inference, not a measured quota verdict"
+      }
+    },
+    "scene": {
+      "source": "actual archived image and independent assistant visual review",
+      "condition": "mostly dark; no readable test-card text",
+      "quality": "unverified",
+      "physicalAdjustmentQuestion": "pending_no_reply",
+      "latestExperimentId": "4a3acca0-1792-4a87-a5ac-1b0eb0214f3f",
+      "independentVisualAudit": "R9 original and second-adjustment source PNG reviewed; no readable test-card or reliable quality improvement",
+      "humanApproval": false
+    },
+    "updatedAt": "2026-10-20T19:11:36.615292+00:00",
+    "previousSoftwareTestsBeforeKnowledgeFix": {
+      "command": "node --import tsx --test --test-concurrency=1 server/monitoring/vision-workshop*.test.ts tools/vision-workshop-device-runner.test.mjs plugins/rdk-camera-workshop/mcp/bridge.test.mjs",
+      "pass": 376,
+      "fail": 0,
+      "skip": 0,
+      "typecheck": "passed",
+      "nativePythonSuites": {
+        "camera": 46,
+        "isp": 56,
+        "gamma": 16
+      },
+      "sourceSha256": {
+        "server/monitoring/vision-workshop-routes.ts": "27375457b39b8252ac20071deb46665dfbb97be5f25656b5b8f55413cb3bf39b",
+        "server/monitoring/vision-workshop-mcp-projection.ts": "725b17931de4637d92cd6463b559b401876bf6bcc687082b7fe4aaacf592deba",
+        "server/monitoring/vision-workshop-ai-debug.ts": "e080c8792ef3ebcd5237d05fcfc14e7e05a80a48ea179431ac37164b123c2679",
+        "tools/vision-x5-camera.py": "2c2801fd0a2ea22d218af4b8ec96c408852cbb7d485444a4db18c69737b15901"
+      },
+      "previousFailuresRetained": true
+    },
+    "previousCourseDocument": {
+      "version": "1.5",
+      "pages": 19,
+      "images": 10,
+      "bytes": 1946450,
+      "sha256": "8d69f4b84d7a7bda1df7a046f57c25e095e918e7d5474609916b6653304d1ae7",
+      "visualReview": "all pages reviewed; final reference heading repair verified"
+    },
+    "previousClosedBoardState": {
+      "scope": "independent R7 final SDK and original-driver receipts; client download still failed",
+      "originalModulesRestored": true,
+      "nativeClosed": true,
+      "originalBeforePassed": true,
+      "originalAfterPassed": true,
+      "ownerPids": [],
+      "stableIdleObservations": 3,
+      "actualModuleSetterCalls": 3
+    },
+    "knowledgeAndCatalogFix": {
+      "changes": [
+        "separate reference admission from current experiment readiness",
+        "distinguish controls_set and same-profile native tuning_get/apply_tuning/restore_tuning",
+        "explicit knowledge section index; exact sections remain retrievable",
+        "paged bounded operation catalog; full metadata retained per operation"
+      ],
+      "actualPackagedReadOnlyProbe": {
+        "status": "passed_saved_knowledge_sections_and_catalog_readonly",
+        "deviceOperations": 0,
+        "allReceiptsJsonParsed": true,
+        "factsSectionUnchanged": true,
+        "appExitCode": 0,
+        "embeddedPortReleased": true,
+        "asarUnchanged": true
+      },
+      "doesNotGrantHardwareQualification": true
+    },
+    "studioDownloadFixPackage": {
+      "verifiedAt": "2026-10-20T18:35:29.003760+00:00",
+      "bytes": 247816976,
+      "zipSha256": "63c44e921f02f7795e756013e2e2752ebdaef8493921c53e060e872a8eae6824",
+      "entries": 1869,
+      "crc": "passed",
+      "asarSha256": "f5340a7bfe60efae7e02cdaa9184945ca9c42b866e397fa09d0dda718b34c77b",
+      "releaseQualified": false,
+      "scope": "internal diagnostic package; source override; build smoke separately confirms macOS ad-hoc signature",
+      "privateSessionEntries": [],
+      "workspaceRegression": {
+        "pass": 67,
+        "fail": 0,
+        "testFiles": 11
+      },
+      "focusedApiAndWorkspace": {
+        "pass": 16,
+        "fail": 0
+      },
+      "fullVerification": {
+        "pass": 395,
+        "fail": 1,
+        "total": 396,
+        "terminalExitCode": 1,
+        "durationMs": 579182,
+        "failedCheck": "agent-friendly-reference-audit-schema",
+        "reason": "assessed Studio source checkpoint/tree differs from current executable source",
+        "referenceBaselineModified": false,
+        "privateLayoutRepairs": [
+          "private Git core.worktree and Moss submodule path corrected",
+          "missing tracked SDK files restored exactly from private pinned HEAD",
+          "official clean SDK build regenerated only build-stamp.json; runtime code unchanged",
+          "internal duplicate build wrapper moved outside product source; no file-size policy waiver"
+        ],
+        "formalReleaseQualified": false
+      }
+    }
+  },
+  "classroomDeviceArrangement": {
+    "physicalKits": 1,
+    "observationGroups": 10,
+    "arrangement": "one_shared_experiment_with_sequential_representatives",
+    "source": "user_confirmed_only_one_kit",
+    "tenKitConcurrencyRequired": false
+  },
+  "remaining": [
+    "qualified Bayer RAW getter evidence with matching SDK/driver",
+    "illuminated readable fixed test scene and human quality acceptance",
+    "formal Studio source assessment and release qualification",
+    "full 180/240-minute single-kit classroom and operator handover rehearsal"
+  ],
+  "localOwnedCleanup": {
+    "ports": {
+      "54337": "free",
+      "54338": "free",
+      "54894": "free",
+      "54895": "free"
+    },
+    "installedStudioReplaced": false,
+    "otherLocalServicesStopped": false
+  },
+  "latestStudioSourceIdentity": {
+    "src/components/vision-workshop/api.ts": "81290a9d6709b01e997b4d84915d8b8692f6c4a0343738e89bbc700bc42f84a2",
+    "src/components/vision-workshop/api.test.ts": "a36960207f37e75ea05a6642f3611c4c53a7f32793b711a2138797c569f9fd6c"
+  }
+}

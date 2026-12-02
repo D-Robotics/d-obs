@@ -54,7 +54,7 @@ export class RsiFailureObserver {
   capture(req: Request, operation: PlatformOperation, result: PlatformOperationResult): void {
     try {
       if (result.ok || req.opsTenantAccess || req.header('x-rdk-ops-read-only') === '1' ||
-        operation.path.startsWith('/api/ops/observability/evolution/learning') ||
+        operation.path.startsWith('/api/ops/observability/evolution/') ||
         !(this.options.allowed ? this.options.allowed(req) : isOpsAdminRequest(req)) || this.pending.size >= this.maximumPending) return;
       const user = getSessionSsoUser(req);
       const owner = this.options.owner ? this.options.owner(req) : user ? 'sso:' + user.id : resolveOpsActorId(req);

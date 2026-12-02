@@ -1,6 +1,7 @@
 import { VISION_CALIBRATION_OPERATIONS } from './vision-workshop-calibration-operations.js';
 import { PLUGIN_OPERATIONS } from './plugin-operations.js';
 import { RSI_LEARNING_OPERATIONS, RSI_FAILURE_OPERATIONS, RSI_LEARNING_EXCLUSIONS } from './rsi-learning-operations.js';
+import { ASSISTANT_EVOLUTION_OPERATIONS, ASSISTANT_EVOLUTION_EXCLUSIONS } from './assistant-evolution-operations.js';
 import { COLLECTION_WORKSPACE_OPERATIONS } from './collection-workspace-operations.js';
 /**
  * Reviewed REST capability declarations and guidance for the operations assistant.
@@ -47,6 +48,7 @@ const capturePlanBody: Record<string, string> = {
 export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetadata> = {
   ...RSI_LEARNING_OPERATIONS,
   ...RSI_FAILURE_OPERATIONS,
+  ...ASSISTANT_EVOLUTION_OPERATIONS,
   ...GRAFANA_ASSISTANT_OPERATIONS,
   ...VISION_WORKSHOP_OPERATIONS,
   ...VISION_CALIBRATION_OPERATIONS,
@@ -150,7 +152,26 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   'GET /api/ops/observability/alerts/:alertKey/evidence': {
     tenantAccessible: true,
     group: '事故调查', description: '读取指定告警发生时的账号、版本、客户端、模块和失败样本快照；保留原路由的租户鉴权。',
-    query: { at: '可选告警发生时间，带时区的 ISO 时间；精确匹配历史快照，省略时读取该规则最近快照。', tenant: tenantView },
+    query: { at: '可选告警发生时间，带时区的 ISO 时间；精确匹配历史快照。普通视图省略时读取最近快照，token-budget 视图省略时从最近评估回溯。',
+      view: '平台管理员对 llm-token-budget 可选 token-budget，对模型请求质量可选 gateway-traffic。',
+      opened: '可选模型网关告警的开始 UTC 时间，限定当次事故的证据范围。',
+      hours: 'token-budget 趋势回看范围，可选 2、24、168 小时，默认 24。',
+      point: 'token-budget 中选中的趋势时间点（带时区的 ISO 时间），省略时展示锚点评估窗口。',
+      summary: 'token-budget 中传 1 仅读取趋势和总量。', tenant: tenantView },
+  },
+  'GET /api/ops/observability/gateway/traffic': {
+    tenantAccessible: false,
+    group: '模型池', description: '只读检查真实网关路由失败率、首段文本延迟与审计采集新鲜度；限平台管理员。',
+  },
+  'GET /api/ops/observability/incidents/:incidentKey/occurrences': {
+    tenantAccessible: true,
+    group: '事故处置', description: '按事故规则和精确开始时间读取当前或已归档的一次事故及其处置时间线。',
+    query: { opened: '必填事故开始 UTC 时间，精确到毫秒。', before: '可选活动分页游标。', tenant: tenantView },
+  },
+  'GET /api/ops/observability/incidents/noise-preview': {
+    tenantAccessible: true,
+    group: '事故处置', description: '用历史成功投递回执估算提醒去重数量，不触发发送。',
+    query: { bucketMinutes: '可选 5、15 或 30，默认 15。', tenant: tenantView },
   },
   'GET /api/ops/observability/incidents/summary': {
     tenantAccessible: true,
@@ -325,11 +346,12 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   'PUT /api/ops/observability/boards/:boardId': {
     tenantAccessible: false,
     group: '自定义看板', description: '更新当前身份拥有的指定 boardId 看板名称或完整面板定义。',
-    body: { name: '可选新看板名，1–120 字符。', spec: `可选${boardSpec}`, visibility: '可选private或team；仅原作者可修改或撤销共享。' },
+    body: { expectedRevision: '必填：最近读取的看板 revision 原样字符串；缺失返回428，过期返回409，须保留草稿并重新读取，不能盲目重试覆盖。', name: '可选新看板名，1–120 字符。', spec: `可选${boardSpec}`, visibility: '可选private或team；仅原作者可修改或撤销共享。' },
   },
   'DELETE /api/ops/observability/boards/:boardId': {
     tenantAccessible: false,
     group: '自定义看板', description: '删除当前身份拥有的指定 boardId 看板。',
+    body: { expectedRevision: '必填：最近读取的看板 revision 原样字符串；缺失返回428，过期返回409。' },
   },
   'GET /api/ops/observability/boards/:boardId/export/grafana': {
     tenantAccessible: false,
@@ -612,6 +634,15 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
     group: 'RDK 日志调查', description: '基于后端脱敏证据做模型调查或证据整理，结果必须引用真实 ref，不执行处置。',
     body: { question: '可选本次调查问题，最多 2000 字符；省略沿用采集问题。', mode: '可选 model/evidence，默认 model；evidence 使用确定性证据整理。' },
   },
+  'GET /api/ops/observability/semantic-investigation/ontology': {
+    tenantAccessible: false,
+    group: '运营洞察', description: '读取语义本体引擎已验证目录回执与就绪状态；仅平台管理员可读。',
+  },
+  'POST /api/ops/observability/semantic-investigation/ontology/query': {
+    tenantAccessible: false,
+    group: '运营洞察', description: '向语义本体引擎提交只读自然语言调查问题（受并发与超时约束，仅平台管理员可用）。',
+    body: { question: '必填自然语言调查问题，最多 1500 字符。' },
+  },
   'GET /api/ops/observability/rdk-logs/captures/:id/bundle': {
     tenantAccessible: false,
     group: 'RDK 日志调查', description: '导出当前身份采集组清单、完整原文和脱敏证据问题包，返回认证下载地址。',
@@ -621,6 +652,7 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
 /** Routes with no finite business result, or a retired/recursive transport. */
 export const PLATFORM_OPERATION_EXCLUSIONS: Record<string, string> = {
   ...RSI_LEARNING_EXCLUSIONS,
+  ...ASSISTANT_EVOLUTION_EXCLUSIONS,
   'GET /api/ops/observability/vision-workshop/experiments/:id/samples/:sampleId/preview.png': 'Raw 二进制预览；样本分析接口返回受身份保护的图片地址，不能当文本填入模型上下文。',
   'GET /api/ops/observability/vision-workshop/experiments/:id/samples/:sampleId/download': '原始 Raw 二进制下载；样本分析及 ZIP 导出返回受身份保护的制品地址。',
   'GET /api/ops/observability/vision-workshop/experiments/:id/results/:imageId': '实际 ISP 图像二进制读取；实验清单和客观比较接口引用真实图片 ID。',

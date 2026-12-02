@@ -75,6 +75,7 @@ async function ensureRegistrySchema(p: RegistryPool): Promise<void> {
 
 function resetRegistrySchemaForTest(): void {
   schemaReady = null;
+  bindingsCache = null;
 }
 
 function text(value: unknown, max = 160): string {
@@ -221,7 +222,7 @@ export async function listRegisteredObjects(ownerFilter?: string): Promise<Regis
      order by last_seen_at desc
      limit 200`,
     ownerFilter ? [ownerFilter] : [],
-  ).catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+  );
   return result.rows.map((row) => ({
     owner: String(row.owner ?? ''),
     objectId: String(row.object_id ?? ''),
@@ -273,8 +274,7 @@ async function loadCustomBindingRows(p: RegistryPool): Promise<Array<{ rule_key:
   }
   await ensureRegistrySchema(p);
   const result = await p
-    .query(`select rule_key, object_id from public.studio_obs_object_bindings`)
-    .catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+    .query(`select rule_key, object_id from public.studio_obs_object_bindings`);
   const rows = result.rows
     .map((row) => ({ rule_key: text(row.rule_key, 160), object_id: text(row.object_id, 160) }))
     .filter((row) => row.rule_key && row.object_id);

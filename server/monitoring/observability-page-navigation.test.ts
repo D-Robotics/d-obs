@@ -94,20 +94,22 @@ function parseShell() {
   return root;
 }
 
-function setup(options: { tenantToken?: string; session?: string; tenant?: string } = {}) {
+function setup(options: { tenantToken?: string; session?: string; tenant?: string; logoutResponse?: () => Promise<Pick<Response, 'ok' | 'status' | 'json'>> } = {}) {
   const shell = parseShell(); const body = shell.querySelector('body')!; const html = shell.querySelector('html')!;
   const storage = new Map<string, string>();
   if (options.tenantToken) storage.set('d_obs_tenant_token', options.tenantToken);
   if (options.session) storage.set('d_obs_sso_session', options.session);
   if (options.tenant) storage.set('d_obs_active_tenant', options.tenant);
   const calls: string[] = []; const renders: string[] = []; let reloads = 0;
+  const toasts: Array<{ message: string; ok: boolean }> = [];
   const documentListeners = new Map<string, Array<(event: DomEvent) => unknown>>();
   const document = { body, documentElement: html, title: '', addEventListener: (type: string, listener: (event: DomEvent) => unknown) => documentListeners.set(type, [...documentListeners.get(type) ?? [], listener]), createElement: (tag: string) => new ShellNode(tag.toUpperCase()), createTextNode: (value: string) => { const node = new ShellNode('TEXT'); node.textContent = value; return node; }, getElementById: (id: string) => shell.querySelector('#' + id), querySelector: (selector: string) => shell.querySelector(selector), querySelectorAll: (selector: string) => shell.querySelectorAll(selector) };
   const context = vm.createContext({
     document, window: {}, location: { pathname: '/ops-observability', href: 'http://localhost/ops-observability#overview', reload() { reloads += 1; } }, history: { replaceState() {} },
     sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, String(value)), removeItem: (key: string) => storage.delete(key) },
     localStorage: { getItem: () => null, setItem() {} }, URL, console: { warn() {} },
-    fetch: async (url: string) => { calls.push(url); return { ok: true, status: 200, json: async () => ({ ok: true }) }; },
+    fetch: async (url: string) => { calls.push(url); if (url.endsWith('/auth/logout') && options.logoutResponse) return options.logoutResponse(); return { ok: true, status: 200, json: async () => ({ ok: true }) }; },
+    captureToast: (message: string, ok: boolean) => toasts.push({ message, ok }),
     setTimeout: () => 0, clearTimeout() {}, markRender: (name: string) => renders.push(name),
   });
   const accountStart = OPS_OBSERVABILITY_SCRIPT_C.indexOf('function renderObsAccountBar(');
@@ -116,7 +118,8 @@ function setup(options: { tenantToken?: string; session?: string; tenant?: strin
   assert.ok(accountStart >= 0 && pruneStart > accountStart && pruneEnd > pruneStart);
   const dataStubs = ['renderRules', 'renderChannels', 'renderSettings', 'renderEvolution', 'renderServiceLevels', 'bindTenantPanel', 'loadTenants', 'loadIncidentCenter', 'renderObjects', 'renderMetrics'];
   vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A) + '\n' + OPS_OBSERVABILITY_SCRIPT_C.slice(accountStart, pruneEnd) + '\n' + dataStubs.map(name => 'function ' + name + '(){markRender(' + JSON.stringify(name) + ')}').join('\n') + '\nfunction renderOverview(){}\nfunction renderActionLoopMount(){}\nasync function loadAll(){}\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + `
-    globalThis.hooks={setView,setDomain,setNavGroupAlerts,resolveViewRequest,renderObsAccountBar,pruneMemberNav,state,
+    OpsUI.toast=(message,ok)=>captureToast(message,ok);
+    globalThis.hooks={setView,setDomain,setNavGroupAlerts,resolveViewRequest,renderObsAccountBar,pruneMemberNav,state,logout:obsLogout,
       member:enabled=>{opsMemberMode=enabled}, identity:me=>{obsAuthState.me=me}};
   })();`, context);
   const hooks = context.hooks as {
@@ -124,14 +127,15 @@ function setup(options: { tenantToken?: string; session?: string; tenant?: strin
     setNavGroupAlerts(overview: { incidents: Array<{ status: string }> }): void;
     resolveViewRequest(view: string): { name: string; source: string }; renderObsAccountBar(): void; pruneMemberNav(): void;
     member(enabled: boolean): void; identity(me: unknown): void; state: { view: string; viewSource: string; domain: string };
+    logout(): Promise<void>;
   };
   const dispatchDocument = async (type: string, target: ShellNode, key?: string) => { for (const listener of documentListeners.get(type) ?? []) await listener({ target, key, preventDefault() {}, stopPropagation() {} }); };
-  return { shell, body, hooks, calls, renders, storage, dispatchDocument, byId: document.getElementById, reloads: () => reloads };
+  return { shell, body, hooks, calls, renders, storage, toasts, dispatchDocument, byId: document.getElementById, reloads: () => reloads };
 }
 
-test('真实壳保留八个日常入口和三个分类菜单，每个强绑定 ID 唯一存在', () => {
+test('真实壳保留七个日常入口和三个分类菜单，每个强绑定 ID 唯一存在', () => {
   const shell = parseShell(); const primary = shell.querySelector('.nav-main')!;
-  assert.deepEqual(primary.querySelectorAll('.module-tab[data-view]').map(node => node.dataset.view), ['overview', 'collection/tasks', 'data/assets', 'alerts/center', 'traces', 'gateway', 'signals', 'devices']);
+  assert.deepEqual(primary.querySelectorAll('.module-tab[data-view]').map(node => node.dataset.view), ['overview', 'alerts/center', 'traces', 'gateway', 'signals', 'devices', 'collection/tasks']);
   const groups = shell.querySelectorAll('.nav-group');
   assert.deepEqual(groups.map(node => node.dataset.navGroup), ['data', 'infra', 'advanced']);
   for (const group of groups) { assert.equal(group.tagName, 'DETAILS'); assert.equal(group.id, 'nav-group-' + group.dataset.navGroup); }
@@ -233,4 +237,28 @@ test('精简后的账号栏仍提供当前身份、租户切换与退出，操�
   const logout = bar.querySelector('.obs-logout-btn')!; await logout.dispatch('click');
   assert.ok(h.calls.some(path => path.endsWith('/api/ops/auth/logout')));
   assert.equal(h.storage.has('d_obs_sso_session'), false); assert.equal(h.storage.has('d_obs_active_tenant'), false); assert.equal(h.reloads(), 2);
+});
+
+for (const [label, logoutResponse] of [
+  ['unconfirmed revocation', async () => new Response(JSON.stringify({ ok: false, error: 'sso_logout_unconfirmed' }), { status: 503 })],
+  ['HTTP success with failed body', async () => new Response(JSON.stringify({ ok: false }), { status: 200 })],
+  ['unreadable response', async () => new Response('not JSON', { status: 200 })],
+  ['network failure', async () => { throw new Error('synthetic network failure'); }],
+] as const) test('logout retains retry credentials and reports failure without reloading: ' + label, async () => {
+  const h = setup({ session: 'synthetic-sso-session', tenant: 'team-a', logoutResponse });
+  h.storage.set('d_obs_admin_token', 'synthetic-admin'); h.storage.set('d_obs_tenant_token', 'synthetic-tenant');
+  const before = [...h.storage]; await h.hooks.logout();
+  assert.deepEqual([...h.storage], before); assert.equal(h.reloads(), 0);
+  assert.equal(h.toasts.at(-1)?.ok, false); assert.match(h.toasts.at(-1)?.message || '', /退出未完成.*重试退出/);
+});
+
+test('logout submits once while pending and clears all four credentials only after confirmation', async () => {
+  let resolve!: (response: Response) => void;
+  const h = setup({ session: 'synthetic-sso-session', tenant: 'team-a', logoutResponse: () => new Promise<Response>(r => { resolve = r; }) });
+  h.storage.set('d_obs_admin_token', 'synthetic-admin'); h.storage.set('d_obs_tenant_token', 'synthetic-tenant');
+  const first = h.hooks.logout(); const second = h.hooks.logout();
+  assert.equal(h.calls.filter(path => path.endsWith('/auth/logout')).length, 1);
+  assert.equal(h.storage.size, 4); assert.equal(h.reloads(), 0);
+  resolve(new Response(JSON.stringify({ ok: true, upstreamRevocation: 'confirmed' }), { status: 200 }));
+  await Promise.all([first, second]); assert.equal(h.storage.size, 0); assert.equal(h.reloads(), 1);
 });

@@ -37,6 +37,7 @@ audit_path = Path(sys.argv[3])
 mode_path = Path(sys.argv[4])
 
 class Backend(fixture.StatefulSdkFixture):
+    abi = 2
     def __init__(self):
         super().__init__()
         self.values = {"brightness":64,"contrast":1,"saturation":1}
@@ -92,7 +93,13 @@ async function fixture(t: TestContext, planner?: VisionAiDebugPlanner) {
   process.env.RDK_CREDITS_ADMIN_TOKEN = 'x5-e2e-fixture-admin'; process.env.RDK_FLYWHEEL_ADMIN_USER_IDS = 'x5-e2e-reviewer';
   configureObservabilityAccess({ getSessionSsoUser: req => req.header('x-fixture-user') ? { id: req.header('x-fixture-user')!, email: 'fixture@example.invalid' } : null, isMultiUserWebDeployment: () => true, allowsAnonymousLocalOperator: () => false, resolveChatPrincipalAccountId: () => '' });
   await writeFile(helperPath, helperSource, { mode: 0o600 }); await writeFile(modePath, 'none', { mode: 0o600 });
-  await writeFile(configPath, JSON.stringify({ token: TOKEN, ...identity, nativeLibrary: join(directory, 'unused-fixture-sdk.so'), sensorConfig: 'imx415-30fps-2lane', csiPort: 0, port: 3217, stateDir: join(directory, 'camera-state'), colorMatrix: 'bt601', colorRange: 'limited', blackLevel: 0, whiteLevel: 1023, discardFrames: 1 }), { mode: 0o600 });
+  const sensorConfig = 'imx415-30fps-4lane'; const csiPort = 2;
+  const rawProfileIdentity = { sdkVersion: identity.sdkVersion, cameraMode: identity.cameraMode, sensorConfig, csiPort };
+  const driverSha256 = 'a'.repeat(64);
+  const frameIdentityEvidence = { sdkVersion: identity.sdkVersion, cameraMode: identity.cameraMode, sensorConfig, evidenceRef: 'fixture/no-hardware-frame-identity' };
+  const receiverCompatibility = { kind: 'imx415-host2-stop-check-v1', ...rawProfileIdentity, driverSha256, evidenceRef: 'fixture/no-hardware-receiver' };
+  const rawCaptureProfile = { kind: 'imx415-host2-raw10-timestamp-gbrg-v1', ...rawProfileIdentity, driverSha256, nativeSha256: 'b'.repeat(64), bayer: 'GBRG', bayerEvidenceRef: 'fixture/no-physical-CFA', identityEvidenceRef: 'fixture/no-hardware-SDK-timestamp' };
+  await writeFile(configPath, JSON.stringify({ token: TOKEN, ...identity, nativeLibrary: join(directory, 'unused-fixture-sdk.so'), sensorConfig, csiPort, port: 3217, stateDir: join(directory, 'camera-state'), colorMatrix: 'bt601', colorRange: 'limited', blackLevel: 0, whiteLevel: 1023, discardFrames: 1, nv12FrameIdentityEvidence: frameIdentityEvidence, receiverCompatibility, rawCaptureProfile }), { mode: 0o600 });
   const child = spawn('python3', [helperPath, resolve('tools/vision-x5-camera.test.py'), configPath, auditPath, modePath], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = ''; child.stderr.on('data', bytes => { stderr += bytes; });
   const closed = new Promise<{ code: number | null; signal: string | null }>(done => child.once('close', (code, signal) => done({ code, signal })));
@@ -187,7 +194,9 @@ test('Python native camera HTTP fixture completes typed MCP bringup, assets, ind
   const restored = await f.call('vision_isp_restore', { experimentId }); assert.equal(restored.result.readbackHash, baseline.hash);
   assert.deepEqual((await f.audit()).values, { brightness: 64, contrast: 1, saturation: 1 });
   assert.equal((await f.journal()).outcome, 'restored');
-  const ledger = (await f.call('vision_experiment_get', { experimentId })).experiment;
+  const ledgerView = await f.call('vision_experiment_get', { experimentId });
+  assert.equal(ledgerView.experiment.id, experimentId);
+  const ledger = ((await (await f.get('/experiments/' + experimentId)).json()) as Json).experiment;
   assert.ok(ledger.deviceRuns.some((run: Json) => run.operation === 'apply_tuning' && run.status === 'completed' && run.evidence.result.readbackHash === candidate.hash));
   assert.ok(ledger.deviceRuns.some((run: Json) => run.operation === 'restore_tuning' && run.status === 'completed' && run.evidence.result.readbackHash === baseline.hash));
   const exported = await f.call('vision_workshop_export', { experimentId, includeRaw: true });
@@ -267,6 +276,11 @@ for (const ending of ['stop', 'planner-failure']) test('X5 HBN AI orchestration 
     await new Promise(done => setTimeout(done, 50));
   }
   assert.ok(final, 'AI fixture must finish within 20 seconds');
+  const receipt = final;
+  final = ((await (await f.get('/experiments/' + experimentId + '/ai-debug/runs/' + runId)).json()) as Json).run;
+  assert.equal(receipt.status, final!.status); assert.equal(receipt.final.restored, final!.final.restored);
+  assert.equal(receipt.final.hash, final!.final.hash); assert.equal(receipt.final.frameId, final!.final.frameId);
+  assert.ok(final);
   assert.equal(final.status, ending === 'stop' ? 'completed' : 'failed');
   if (ending === 'planner-failure') assert.equal(final.error, 'vision_ai_debug_fixture_planner_failed');
   assert.equal(plannerInputs.length, 2); assert.equal(final.goal, naturalGoal);

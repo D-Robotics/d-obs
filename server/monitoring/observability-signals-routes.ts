@@ -11,7 +11,7 @@ import {
 } from './observability-route-kit.js';
 import { recordOpsConfigurationAudit, getOpsIncident } from './observability-store.js';
 import { buildIncidentCorrelation } from './incident-correlate.js';
-import { queryLogs, logFacets } from '../observability/ai-ecosystem-logs-store.js';
+import { queryLogs, logFacets, queryLogErrorBuckets } from '../observability/ai-ecosystem-logs-store.js';
 import { queryMetricRanges, queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import {
   invalidateDeviceTokenCache,
@@ -32,11 +32,13 @@ import {
   deleteBoard,
   listBoards,
   normalizeBoardName,
+  normalizeBoardRevision,
   normalizeBoardPanel,
   normalizeBoardSpec,
   normalizeBoardWriteSpec,
   parseBoardTemplate,
   updateBoard,
+  syncLibraryPanel,
   type BoardPanel,
   type BoardSpec,
 } from './dashboard-boards-store.js';
@@ -220,17 +222,36 @@ export function registerSignalsRoutes(router: Router): void {
     async (req: Request, res: Response) => {
       try {
         const query = req.query as Record<string, unknown>;
-        const windowMinutes = queryInteger(query, 'minutes', 240, 5, 60 * 24 * 14);
-        const to = Date.now();
-        const rows = await queryLogs({
+        const maxMinutes = 60 * 24 * 14;
+        const now = Date.now();
+        const hasRange = query.fromMs !== undefined || query.toMs !== undefined;
+        const time = (value: unknown) => typeof value === 'string' && /^\d{1,16}$/.test(value) ? Number(value) : NaN;
+        const to = hasRange ? time(query.toMs) : now;
+        const from = hasRange ? time(query.fromMs) : to - queryInteger(query, 'minutes', 240, 5, maxMinutes) * 60_000;
+        const errorBuckets = query.errorBuckets === '1';
+        const http5xx = query.http5xx === '1';
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= 0 ||
+            to > now + 60_000 || from >= to || to - from > maxMinutes * 60_000 ||
+            (http5xx && queryText(query, 'service', 160) !== 'rdstudio-access')) {
+          res.status(400).json({ ok: false, error: 'invalid_log_scope' });
+          return;
+        }
+        const filters = {
           service: queryText(query, 'service', 160),
           owner: queryText(query, 'owner', 160),
           severityMin: queryInteger(query, 'severityMin', 1, 1, 24),
-          fromMs: to - windowMinutes * 60_000,
+          fromMs: from,
           toMs: to,
+          endExclusive: hasRange || errorBuckets,
+          http5xx,
           limit: queryInteger(query, 'limit', 100, 1, 500),
-        });
-        res.json({ ok: true, logs: rows });
+        };
+        const [logs, buckets] = await Promise.all([
+          queryLogs(filters),
+          errorBuckets ? queryLogErrorBuckets(filters) : undefined,
+        ]);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, logs, window: { fromMs: from, toMs: to }, ...(buckets ? { errorBuckets: buckets } : {}) });
       } catch (error) {
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'logs_query_unavailable') });
       }
@@ -438,13 +459,13 @@ export function registerSignalsRoutes(router: Router): void {
       }
       const query = rawQuery.trim();
       const minutes = queryInteger(req.query as Record<string, unknown>, 'minutes', 240, 5, 20_160);
-      const end = Date.now() / 1000;
+      const end = Math.round(Date.now() / 1000);
       const start = end - minutes * 60;
       const step = Math.max(15, Math.ceil((minutes * 60) / 240));
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8_000);
       try {
-        const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${start.toFixed(0)}&end=${end.toFixed(0)}&step=${step}`;
+        const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${start}&end=${end}&step=${step}`;
         const response = await fetch(url, { signal: controller.signal, headers: { accept: 'application/json' } });
         const payload = await response.json().catch(() => null) as {
           status?: string;
@@ -467,7 +488,7 @@ export function registerSignalsRoutes(router: Router): void {
             points: (row.values ?? []).map(([ts, value]) => ({ ts: Math.trunc(ts * 1000), value: Number(value) })).filter((p) => Number.isFinite(p.value)),
           };
         }).filter((row) => row.points.length);
-        res.json({ ok: true, promql: query, series });
+        res.json({ ok: true, promql: query, series, window: { fromMs: start * 1000, toMs: end * 1000 } });
       } catch {
         res.status(502).json({ ok: false, error: 'prometheus_unreachable' });
       } finally {
@@ -791,14 +812,18 @@ export function registerSignalsRoutes(router: Router): void {
         }
         patch.spec = spec;
       }
+      if (body.expectedRevision === undefined) { res.status(428).json({ ok: false, error: 'board_revision_required' }); return; }
+      const expectedRevision = normalizeBoardRevision(body.expectedRevision);
+      if (!expectedRevision) { res.status(400).json({ ok: false, error: 'invalid_board_revision' }); return; }
       try {
-        const board = await updateBoard(await resolveDashboardOwner(req), String(req.params.boardId ?? ''), patch);
+        const board = await updateBoard(await resolveDashboardOwner(req), String(req.params.boardId ?? ''), { ...patch, expectedRevision });
         if (!board) {
           res.status(404).json({ ok: false, error: 'board_not_found' });
           return;
         }
         res.json({ ok: true, board });
       } catch (error) {
+        if ((error as Error)?.message === 'board_revision_conflict') { res.status(409).json({ ok: false, error: 'board_revision_conflict' }); return; }
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'boards_unavailable') });
       }
     },
@@ -809,14 +834,19 @@ export function registerSignalsRoutes(router: Router): void {
     requireObservabilityAccess,
     requireOpsMutationGuard,
     async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (body.expectedRevision === undefined) { res.status(428).json({ ok: false, error: 'board_revision_required' }); return; }
+      const expectedRevision = normalizeBoardRevision(body.expectedRevision);
+      if (!expectedRevision) { res.status(400).json({ ok: false, error: 'invalid_board_revision' }); return; }
       try {
-        const removed = await deleteBoard(await resolveDashboardOwner(req), String(req.params.boardId ?? ''));
+        const removed = await deleteBoard(await resolveDashboardOwner(req), String(req.params.boardId ?? ''), expectedRevision);
         if (!removed) {
           res.status(404).json({ ok: false, error: 'board_not_found' });
           return;
         }
         res.json({ ok: true });
       } catch (error) {
+        if ((error as Error)?.message === 'board_revision_conflict') { res.status(409).json({ ok: false, error: 'board_revision_conflict' }); return; }
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'boards_unavailable') });
       }
     },
@@ -966,17 +996,7 @@ export function registerSignalsRoutes(router: Router): void {
         let syncedBoards = 0;
         if (body.id && record) {
           const owner = await resolveDashboardOwner(req);
-          for (const board of await listBoards(owner)) {
-            if (!board.editable) continue;
-            if (!board.spec.panels.some((p) => p.libraryId === record.id)) continue;
-            const panels = board.spec.panels.map((p) =>
-              p.libraryId === record.id
-                ? { ...panel, libraryId: record.id }
-                : p,
-            );
-            await updateBoard(owner, board.id, { spec: { ...board.spec, panels } });
-            syncedBoards += 1;
-          }
+          syncedBoards = await syncLibraryPanel(owner, record.id);
         }
         res.status(201).json({ ok: true, record, syncedBoards });
       } catch (error) {

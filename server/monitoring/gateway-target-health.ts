@@ -75,11 +75,12 @@ function isMatchedTarget(key: string, pattern: RegExp): boolean {
 
 export function summarizeGatewayTargetHealth(
   snapshots: GatewayTargetHealthSnapshot[],
-  options?: { now?: number; windowMinutes?: number; targetPattern?: RegExp },
+  options?: { now?: number; windowMinutes?: number; targetPattern?: RegExp; primaryPort?: number },
 ): GatewayTargetHealthSummary {
   const now = options?.now ?? Date.now();
   const cutoff = now - Math.max(1, options?.windowMinutes ?? 10) * 60_000;
   const pattern = options?.targetPattern ?? /ai-api\.d-robotics\.cc|deepseek/i;
+  const primaryPort = options?.primaryPort ?? 3100;
   const details: string[] = [];
   let matchedTargets = 0;
   let degradedTargets = 0;
@@ -89,7 +90,8 @@ export function summarizeGatewayTargetHealth(
   let staleSources = 0;
 
   for (const snapshot of snapshots) {
-    const stale = Boolean(snapshot.savedAt && timestamp(snapshot.savedAt) < cutoff);
+    const savedAt = timestamp(snapshot.savedAt);
+    const stale = savedAt < cutoff || savedAt > now + 30_000;
     if (stale) staleSources += 1;
     // A stale snapshot may retain an old cooldown from the last request that
     // lane handled. Report the stale source, but do not project old records as
@@ -119,15 +121,18 @@ export function summarizeGatewayTargetHealth(
       if (!degraded) continue;
       degradedTargets += 1;
       if (concurrency) concurrencyTargets += 1;
-      if (snapshot.port === 3101) standbyDegraded = true;
-      else primaryDegraded = true;
+      const primary = snapshot.port === primaryPort;
+      if (primary) primaryDegraded = true;
+      else standbyDegraded = true;
       const reasons = [
         cooling ? 'cooldown' : '',
         concurrency ? 'concurrency' : '',
         status >= 400 ? `HTTP ${status}` : '',
         lastError && !concurrency ? lastError : '',
       ].filter(Boolean);
-      details.push(`${snapshot.port === 3101 ? 'standby' : 'primary'} ${targetLabel(key)}: ${reasons.join(', ') || 'degraded'}`);
+      if (details.length < 6) {
+        details.push(`${primary ? 'primary' : 'standby'} ${snapshot.port} ${targetLabel(key)}: ${reasons.join(', ') || 'degraded'}`);
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { analyzeVisionProcessedPng, compareVisionProcessedPng, VisionQualityError, type VisionQualityErrorCode } from './vision-workshop-quality.js';
+import { analyzeVisionDebugPng, analyzeVisionProcessedPng, compareVisionProcessedPng, VisionQualityError, type VisionQualityErrorCode } from './vision-workshop-quality.js';
 
 function chunk(type: string, data: Buffer): Buffer {
   const payload = Buffer.concat([Buffer.from(type), data]); let crc = 0xffffffff;
@@ -34,6 +34,38 @@ test('actual grayscale output uses normalized code values and fixed endpoint thr
   assert.equal(result.method, 'png-output-statistics');
   assert.match(result.limitations.join(' '), /stdLuma.*不能当作噪声或 SNR/);
   assert.match(result.limitations.join(' '), /不代表 Sensor 饱和/);
+});
+
+test('AI debug identifies local shadows and highlights in stable frame locations', () => {
+  const image = gray(6, 3, [
+    0, 1, 128, 128, 254, 255,
+    20, 20, 30, 30, 40, 40,
+    70, 70, 80, 80, 90, 90,
+  ]);
+  const result = analyzeVisionDebugPng(image);
+  assert.deepEqual(result.statistics, analyzeVisionProcessedPng(image));
+  assert.equal(result.regions.length, 9);
+  const [shadow, middle, highlight] = result.regions;
+  assert.ok(shadow && middle && highlight);
+  assert.deepEqual(shadow.roi, { x: 0, y: 0, width: 2, height: 1 });
+  assert.deepEqual(highlight.roi, { x: 4, y: 0, width: 2, height: 1 });
+  assert.deepEqual([shadow.row, shadow.column, highlight.row, highlight.column], [0, 0, 0, 2]);
+  assert.deepEqual([shadow.nearBlackRatio, middle.nearBlackRatio, highlight.nearBlackRatio], [1, 0, 0]);
+  assert.deepEqual([shadow.nearWhiteRatio, middle.nearWhiteRatio, highlight.nearWhiteRatio], [0, 0, 1]);
+  assert.deepEqual([shadow.sampledPixels, middle.sampledPixels, highlight.sampledPixels], [2, 2, 2]);
+  approx(shadow.meanLuma, 0.5 / 255);
+  approx(highlight.meanLuma, 254.5 / 255);
+});
+
+test('AI debug keeps nonempty frame regions and bounds their combined sample count', () => {
+  const tiny = analyzeVisionDebugPng(gray(2, 1, [0, 255]));
+  assert.deepEqual(tiny.regions.map(({ row, column }) => [row, column]), [[1, 0], [1, 2]]);
+  const size = 512;
+  const large = analyzeVisionDebugPng(gray(size, size, new Array<number>(size * size).fill(128)));
+  assert.equal(large.regions.length, 9);
+  assert.ok(large.regions.reduce((sum, region) => sum + region.sampledPixels, 0) <= large.statistics.sampledPixels);
+  assert.equal(large.regions.reduce((sum, region) => sum + region.roi.width * region.roi.height, 0), size * size);
+  for (const region of large.regions) approx(region.meanLuma, 128 / 255);
 });
 
 test('histograms distribute sampled code values across 32 bounded bins', () => {

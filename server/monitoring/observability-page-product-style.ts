@@ -123,12 +123,9 @@ export const OPS_OBSERVABILITY_PRODUCT_STYLE = `
     .page-head{margin-bottom:20px}.page-head h1{font-size:26px}.page-head .page-intro{max-width:820px}
     .side-nav{padding-top:18px}.nav-primary .module-tab{min-height:42px}.nav-group{margin-top:10px}.nav-section-toggle{min-height:40px}
     .panel{box-shadow:var(--shadow-soft)}
-    /* The incident center renders seven KPI cards followed by one visual block. Keep
-       the visual block on its own row so its height cannot stretch the KPI row. */
-    #incidentSummary{grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
-    #incidentSummary .ic-viz{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(180px,1fr)) minmax(260px,1.4fr);align-items:center;gap:20px;margin-top:2px;padding:16px 4px 4px}
+    #incidentSummary .ic-viz{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr)) minmax(260px,1.4fr);align-items:center;gap:20px;margin-top:2px;padding:16px 4px 4px}
     #incidentSummary .ic-trend{min-width:0}
-    @media(max-width:900px){#incidentSummary{grid-template-columns:repeat(2,minmax(0,1fr))}#incidentSummary .ic-viz{grid-template-columns:1fr 1fr}}
+    @media(max-width:900px){#incidentSummary .ic-viz{grid-template-columns:1fr 1fr}}
     @media(max-width:520px){.page-head{margin-bottom:14px}.page-head h1{font-size:24px}.workspace-fact{min-height:26px;padding:3px 8px}#incidentSummary .ic-viz{grid-template-columns:1fr;gap:12px}}
 
       /* Hierarchy pass: 页头收敛为单层平静横带（标题 + 右侧事实/控件），不再做

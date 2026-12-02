@@ -8,8 +8,7 @@ import vm from 'node:vm';
 
 import { OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR } from './observability-page-mobile-tour.js';
 import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
-import { integrateCollectionNavScript } from './observability-page-collection-integration.js';
-import { OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT, simplifyMobileTourScript } from './observability-page-simple-nav.js';
+import { OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT } from './observability-page-simple-nav.js';
 
 type DomEvent = { target: DomNode; key?: string; preventDefault(): void };
 type Listener = (event: DomEvent) => void;
@@ -24,6 +23,9 @@ class DomNode {
   private classes = new Set<string>();
   private attributes = new Map<string, string>();
   private listeners = new Map<string, Set<Listener>>();
+  open = false;
+  close() { this.open = false; }
+  showModal() { this.open = true; }
   readonly classList = {
     add: (...names: string[]) => names.forEach(name => this.classes.add(name)),
     remove: (...names: string[]) => names.forEach(name => this.classes.delete(name)),
@@ -131,7 +133,7 @@ function parseFragment(markup: string, create: (tag: string) => DomNode) {
   return root;
 }
 
-function harness(mobile = true, authGate = false) {
+function harness(mobile = true, authGate = false, member = false) {
   let active: DomNode | null = null;
   const create: (tag: string) => DomNode = tag => new DomNode(tag.toUpperCase(), node => { active = node; }, node => {
     // Removing a focused node or its ancestor resets browser focus to the body.
@@ -146,11 +148,33 @@ function harness(mobile = true, authGate = false) {
   assert.ok(navMarkup, 'the harness uses the actual page navigation');
   for (const child of [...parseFragment(navMarkup, create).children]) body.appendChild(child);
   const main = body.appendChild(create('main')); main.id = 'mainContent'; main.setAttribute('tabindex', '-1');
+  const pageCopy = main.appendChild(create('div')); pageCopy.className = 'page-head-copy';
+  const routeCalls: string[] = [];
   const mediaListeners = new Set<() => void>();
   const resizeListeners = new Set<() => void>();
   const mql = { matches: mobile, addEventListener(name: string, listener: () => void) { assert.equal(name, 'change'); mediaListeners.add(listener); } };
   let scheduled = 0;
   const context = vm.createContext({
+    state: { overview: authGate ? null : {} },
+    obsAuthState: { me: null },
+    obsScopeBlocked: false,
+    opsTenantMode: false,
+    opsMemberMode: member,
+    make: create,
+    add(parent: DomNode, tag: string, className: string, label?: string) {
+      const node = create(tag);
+      node.className = className || '';
+      if (label) node.textContent = label;
+      return parent.appendChild(node);
+    },
+    when: (value: string) => value,
+    setView: (route: string) => routeCalls.push(route),
+    renderOverview() {},
+    renderTokenBudgetChart(parent: DomNode, _budget: unknown, onPeak: () => void) {
+      const peak = parent.appendChild(create('button'));
+      peak.textContent = '图上的峰值';
+      peak.addEventListener('click', onPeak);
+    },
     document: {
       body, createElement: create,
       createTextNode(text: string) { const node = create('#text'); node.textContent = text; return node; },
@@ -171,11 +195,10 @@ function harness(mobile = true, authGate = false) {
   const navMain = tabs.querySelector('.nav-main')!;
   const primary = tabs.querySelector('.nav-primary')!;
   const buttons = tabs.querySelectorAll('.module-tab');
-  vm.runInContext(integrateCollectionNavScript(OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT), context);
+  vm.runInContext(OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT, context);
   const originalOrder = [...navMain.children];
-  const routeCalls: string[] = [];
   for (const button of buttons) if (button.dataset.view) button.addEventListener('click', () => routeCalls.push(button.dataset.view));
-  vm.runInContext(simplifyMobileTourScript(OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR), context);
+  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR, context);
   const more = tabs.querySelector('.mobile-more-toggle')!;
   assert.ok(more, 'navigation enhancement must complete, including any DOM operations');
   const resize = (matches: boolean, mediaEvent = true) => {
@@ -183,10 +206,10 @@ function harness(mobile = true, authGate = false) {
     if (mediaEvent) mediaListeners.forEach(listener => listener());
     resizeListeners.forEach(listener => listener());
   };
-  return { body, document, tabs, navMain, primary, buttons, originalOrder, main, more, byId, resize, routeCalls, active: () => active, scheduled: () => scheduled };
+  return { body, document, tabs, navMain, primary, buttons, originalOrder, main, more, byId, resize, routeCalls, active: () => active, scheduled: () => scheduled, renderOverview: () => context.renderOverview() };
 }
 
-const PRIMARY_VIEWS = ['overview', 'collection/tasks', 'data/assets', 'alerts/center', 'traces', 'gateway', 'signals', 'devices'];
+const PRIMARY_VIEWS = ['overview', 'alerts/center', 'traces', 'gateway', 'signals', 'devices', 'collection/tasks'];
 const MOBILE_PRIMARY_VIEWS = ['overview', 'alerts/center', 'traces', 'signals', 'devices'];
 
 function assertClosed(h: ReturnType<typeof harness>) {
@@ -195,7 +218,7 @@ function assertClosed(h: ReturnType<typeof harness>) {
   assert.equal(h.more.getAttribute('aria-expanded'), 'false');
 }
 
-test('实际页面提供八个直接工作区，其余路由与看板高级操作按需展开', () => {
+test('实际页面提供七个直接工作区，其余路由与看板高级操作按需展开', () => {
   const h = harness(false);
   // Application links have href; only workspace route buttons have data-view.
   assert.deepEqual(h.navMain.querySelectorAll('.module-tab').filter(button => button.dataset.view).map(button => button.dataset.view), PRIMARY_VIEWS);
@@ -212,8 +235,8 @@ test('实际页面提供八个直接工作区，其余路由与看板高级操�
   assert.match(tools.querySelector('summary')!.textContent, /更多操作/);
   for (const id of ['boardAutoRefresh', 'boardNewBtn', 'boardAiBtn', 'boardImportBtn', 'boardExportBtn', 'boardDeleteBtn']) assert.ok(tools.querySelector('#' + id), 'advanced action stays reachable: ' + id);
   assert.equal(tools.querySelector('#boardAddPanelBtn'), null, 'adding a panel remains a direct action');
-  assert.ok(OPS_OBSERVABILITY_HTML.includes(integrateCollectionNavScript(OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT)));
-  assert.ok(OPS_OBSERVABILITY_HTML.includes(simplifyMobileTourScript(OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR)));
+  assert.ok(OPS_OBSERVABILITY_HTML.includes(OPS_OBSERVABILITY_SIMPLE_NAV_SCRIPT));
+  assert.ok(OPS_OBSERVABILITY_HTML.includes(OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR));
 });
 
 test('移动、桌面、移动切换复用原按钮且恢复原位置与完整顺序，resize 兜底也有效', () => {
@@ -256,47 +279,64 @@ test('更多的展开状态、键盘关闭与选择辅助工作区一致，焦�
   assertClosed(h);
 });
 
-test('进入页面不自动导览，主动打开仅创建一个对话框，Escape 关闭并恢复指南焦点', () => {
+test('首次进入保留安静入口，指南由用户开启，关闭后可以再次打开', () => {
   const h = harness();
+  h.renderOverview();
+  const intro = h.byId('workbenchGuideIntro')!;
+  assert.match(intro.textContent, /新手入门/);
   assert.equal(h.byId('tourCard'), null);
-  assert.equal(h.scheduled(), 0, 'initial page entry must not schedule an unsolicited guide');
-  const trigger = h.byId('startWorkbenchTour')!;
+  assert.equal(h.scheduled(), 0);
+  const trigger = intro.querySelector('button')!;
   trigger.click();
   const card = h.byId('tourCard')!;
-  assert.equal(card.getAttribute('role'), 'dialog');
-  assert.equal(card.getAttribute('aria-modal'), 'false');
-  assert.equal(h.active(), card.querySelector('button'));
-  assert.match(card.textContent, /1 \/ 5/);
-  trigger.click(); assert.equal(h.body.querySelectorAll('#tourCard').length, 1);
-  assert.equal(h.document.listenerCount('keydown'), 1);
-  assert.equal(h.active()!.dispatch('keydown', 'Escape'), true);
+  assert.equal(card.tagName, 'DIALOG');
+  assert.equal(card.open, true);
+  assert.equal(h.active(), card.querySelector('h2'));
+  h.byId('startWorkbenchTour')!.click();
+  assert.equal(h.body.querySelectorAll('#tourCard').length, 1);
+  assert.equal(card.dispatch('cancel'), true);
   assert.equal(h.byId('tourCard'), null);
-  assert.equal(h.document.listenerCount('keydown'), 0, 'closing removes the guide keyboard listener');
-  assert.equal(h.active(), trigger);
-  trigger.click(); assert.match(h.byId('tourCard')!.textContent, /1 \/ 5/);
+  trigger.click();
+  assert.equal(h.byId('tourCard')!.open, true);
 });
 
-test('指南跳过与走完都清理对话框及监听，登录门禁阻止导览', () => {
+function pressGuide(h: ReturnType<typeof harness>, label: string) {
+  const button = h.byId('tourCard')?.querySelectorAll('button').find(node => node.textContent === label);
+  assert.ok(button, label);
+  button.click();
+}
+
+test('只读练习用峰值打开证据和 Run，返回保持原窗口及峰值', () => {
   const h = harness(false);
-  const trigger = h.byId('startWorkbenchTour')!;
-  trigger.click(); h.byId('tourCard')!.querySelector('.tour-skip')!.click();
-  assert.equal(h.byId('tourCard'), null); assert.equal(h.active(), trigger);
-  trigger.click();
-  for (let step = 1; step <= 5; step += 1) {
-    const card = h.byId('tourCard')!;
-    assert.match(card.textContent, new RegExp(step + ' / 5'));
-    const next = card.querySelector('button')!;
-    assert.equal(h.active(), next, 'each step retains a focused action for continuous keyboard activation');
-    h.active()!.click();
-    assert.equal(h.document.contains(next), false, 'the focused button was actually removed by the renderer');
-    if (step < 5) {
-      const replacement = h.byId('tourCard')!.querySelector('button')!;
-      assert.notEqual(replacement, next);
-      assert.equal(h.active(), replacement, 'focus follows the newly rendered next/complete button');
-    }
-  }
+  h.byId('startWorkbenchTour')!.click();
+  pressGuide(h, '开始只读练习');
+  assert.match(h.byId('tourCard')!.textContent, /演示数据/);
+  pressGuide(h, '图上的峰值');
+  const originalWindow = h.byId('workbenchPracticeWindow')!.textContent;
+  assert.match(originalWindow, /service\/demo-assistant/);
+  assert.match(h.byId('tourCard')!.textContent, /已选峰值 · 126,000 tokens/);
+  pressGuide(h, '查看 Run');
+  assert.equal(h.byId('workbenchPracticeWindow')!.textContent, originalWindow);
+  assert.match(h.byId('tourCard')!.textContent, /模型请求超时/);
+  pressGuide(h, '返回告警证据');
+  assert.equal(h.byId('workbenchPracticeWindow')!.textContent, originalWindow);
+  assert.match(h.byId('tourCard')!.textContent, /已选峰值 · 126,000 tokens/);
+  assert.match(h.byId('tourCard')!.textContent, /已恢复原峰值和时间窗口/);
+  assert.deepEqual(h.routeCalls, [], 'the practice must not route to live data');
+  pressGuide(h, '完成练习');
+  pressGuide(h, '打开日志查询');
+  assert.deepEqual(h.routeCalls, ['signals/logs']);
   assert.equal(h.byId('tourCard'), null);
-  assert.equal(h.document.listenerCount('keydown'), 0); assert.equal(h.active(), trigger);
-  const gated = harness(false, true); gated.byId('startWorkbenchTour')!.click();
-  assert.equal(gated.byId('tourCard'), null); assert.equal(gated.document.listenerCount('keydown'), 0);
+  assert.equal(h.active(), h.main);
+});
+
+test('组员仍能演练且只显示可访问入口，登录门禁阻止导览', () => {
+  const member = harness(false, false, true);
+  member.byId('startWorkbenchTour')!.click();
+  assert.doesNotMatch(member.byId('tourCard')!.textContent, /打开日志查询|打开链路追踪/);
+  pressGuide(member, '开始只读练习');
+  assert.match(member.byId('tourCard')!.textContent, /演示数据/);
+  const gated = harness(false, true);
+  gated.byId('startWorkbenchTour')!.click();
+  assert.equal(gated.byId('tourCard'), null);
 });

@@ -174,6 +174,10 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT = String.raw`
         card.open=typeof options.initialOpen==='boolean'?options.initialOpen:(entry.kind==='tool_input'||entry.kind==='tool_output'||role==='模型调用工具'?options.toolOpen===true:true);
         const summary=make('summary','trace-content-entry-head');
         if(options.showSequence!==false&&Number(options.sequence)>0)add(summary,'span','trace-content-sequence','#'+String(options.sequence));
+        if(options.modelRequest){
+          card.setAttribute('data-trace-model-request',String(options.modelRequest));
+          add(summary,'span','trace-content-badge','第 '+options.modelRequest+' 次模型请求');
+        }
         add(summary,'strong','trace-content-role',role);renderTraceContentFlags(summary,content);
         card.appendChild(summary);
         const body=make('div','trace-content-entry-body');
@@ -309,7 +313,14 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT = String.raw`
         const options=traceContentOptions(renderOptions);
         const primary=traceConversationPrimaryEntries(detail),hasPrimary=primary.length>0;
         const signatures=new Set(primary.map(traceConversationEntrySignature)),rawSignatures=new Set(primary.map(entry=>entry.kind+'\u0000'+entry.text));
-        const entries=traceConversationEvidenceItems(detail).filter(item=>{
+        const items=traceConversationEvidenceItems(detail);
+        const modelRequests=new Map();
+        items.forEach(item=>{
+          if(item.entry.kind==='model_input'&&item.span.name==='moss.llm.request'&&!modelRequests.has(item.span)&&
+            item.content.entries.some(entry=>entry.kind==='model_output'))modelRequests.set(item.span,modelRequests.size+1);
+        });
+        const entries=items.filter(item=>{
+          if(item.entry.kind==='model_output'&&modelRequests.has(item.span))return true;
           if(!hasPrimary||!traceConversationPrimaryEntry(item.entry))return true;
           const messages=traceContentMessages(item.entry),structured=messages&&messages.some(message=>message.structured);
           return !rawSignatures.has(item.entry.kind+'\u0000'+item.entry.text)&&(structured||!signatures.has(traceConversationEntrySignature(item.entry)));
@@ -331,7 +342,7 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT = String.raw`
         else if(options.error){const error=add(body,'p','trace-content-empty warning','正文读取失败：'+String(options.error));error.setAttribute('role','alert')}
         else if(entries.length){
           add(body,'p','trace-content-note',inputs.length?'已采集模型实际输入快照'+(inputs.some(item=>item.content.truncated)?'；快照已截断，不能代表完整输入。':'。'):'模型实际上下文未采集；当前正文不能还原本次完整模型输入。');
-          entries.forEach((item,index)=>renderTraceContentItem(body,{entry:item.entry,content:item.content,source:item.source||{spanName:item.span.name,spanRef:item.span.spanRef,traceRef:item.group.traceRef},entryKey:item.entryKey||'content:conversation:entry:'+String(item.group.traceRef||item.groupIndex)+':'+String(item.span.spanRef||item.spanIndex)+':'+item.entryIndex+':'+item.entry.kind,sequence:index+1,options}));
+          entries.forEach((item,index)=>renderTraceContentItem(body,{entry:item.entry,content:item.content,source:item.source||{spanName:item.span.name,spanRef:item.span.spanRef,traceRef:item.group.traceRef},entryKey:item.entryKey||'content:conversation:entry:'+String(item.group.traceRef||item.groupIndex)+':'+String(item.span.spanRef||item.spanIndex)+':'+item.entryIndex+':'+item.entry.kind,sequence:index+1,options:{...options,modelRequest:modelRequests.get(item.span)}}));
         }else if(hasPrimary){
           add(body,'p','trace-content-empty','本轮用户与助手正文已在上方展示；当前没有额外模型输入或工具正文。');
           if(states.unavailable)add(body,'p','trace-content-empty',traceContentAvailabilityHint('unavailable'));

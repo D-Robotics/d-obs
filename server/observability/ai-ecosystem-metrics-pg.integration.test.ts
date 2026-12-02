@@ -8,11 +8,32 @@ const databaseUrl=process.env.DOBS_TEST_DATABASE_URL;
 const exec=promisify(execFile);
 const literal=(value:unknown)=>JSON.stringify(value);
 async function child(code:string):Promise<any> {
-  const script=`import { enqueueMetricPoints,queryMetricSeries,closeAiEcosystemMetricStoreForTest } from './server/observability/ai-ecosystem-metrics-store.ts';
+  const script=`import { enqueueMetricPoints,queryMetricSeries,queryMetricRanges,closeAiEcosystemMetricStoreForTest } from './server/observability/ai-ecosystem-metrics-store.ts';
     try { ${code} } finally { await closeAiEcosystemMetricStoreForTest(); }`;
   const result=await exec(process.execPath,['--import','tsx','--input-type=module','-e',script],{cwd:process.cwd(),timeout:30_000,env:{...process.env,RDK_CHAT_CREDITS_DB_URL:databaseUrl!,RDK_OBSERVABILITY_ENVIRONMENT:'test'},maxBuffer:1024*1024});
   return JSON.parse(result.stdout.trim());
 }
+
+test('range summaries use all raw samples while chart buckets stay averaged and owner/account filters remain exact', {skip:!databaseUrl}, async()=>{
+  const owner='summary-'+randomUUID(),name='summary_'+randomUUID().replaceAll('-','');
+  const base=Math.floor((Date.now()-60000)/60000)*60000;
+  const result=await child(`
+    const owner=${literal(owner)},name=${literal(name)},base=${base};
+    await enqueueMetricPoints(owner,[...([11,23,27,25].map((value,index)=>({name,value,timestampMs:base+1000+index*1000,labels:{sso_user_id:'alice',service:'summary'}}))),{name,value:999,timestampMs:base-240*60000,labels:{sso_user_id:'alice',service:'summary'}},{name,value:888,timestampMs:base+1000,labels:{sso_user_id:'bob',service:'summary'}}]);
+    await enqueueMetricPoints(owner+'-other',[{name,value:777,timestampMs:base+1000,labels:{sso_user_id:'alice',service:'summary'}}]);
+    const query={owner,metric:name,ssoUserId:'alice',fromMs:base-239*60000,toMs:base+60000,maxPoints:240};
+    const plain=await queryMetricRanges(query),exact=await queryMetricRanges({...query,includeStatistics:true});
+    await enqueueMetricPoints(owner,[11,23,27,25].map((value,index)=>({name:name+'_weighted',value,timestampMs:index?base+index*1000:base-1000,labels:{sso_user_id:'alice'}})));
+    const weighted=await queryMetricRanges({...query,metric:name+'_weighted',includeStatistics:true});
+    console.log(JSON.stringify({plain,exact,weighted}));
+  `);
+  assert.equal(result.plain.length,1);assert.equal(result.exact.length,1);
+  assert.equal(result.plain[0].statistics,undefined);assert.deepEqual(result.exact[0].points,result.plain[0].points);
+  assert.equal(result.exact[0].points.length,1);assert.equal(result.exact[0].points[0].value,21.5);
+  assert.deepEqual(result.exact[0].statistics,{kind:'raw-range-samples-v1',sampleCount:4,lastTs:base+4000,last:25,sum:86,avg:21.5,min:11,max:27});
+  assert.deepEqual(result.weighted[0].points.map((point:any)=>point.value),[11,25]);
+  assert.deepEqual(result.weighted[0].statistics,{kind:'raw-range-samples-v1',sampleCount:4,lastTs:base+3000,last:25,sum:86,avg:21.5,min:11,max:27});
+});
 
 test('acknowledged metrics survive process exit and retries do not duplicate samples', {skip:!databaseUrl}, async()=>{
   const owner=`metric-restart-${randomUUID()}`,name=`restart_${randomUUID().replaceAll('-','')}`,timestampMs=Date.now();

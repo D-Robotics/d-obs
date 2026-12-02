@@ -254,18 +254,26 @@ test('缺失、过期或零检查快照不能呈现健康；只有新鲜有效�
   assert.match(fresh.text(hero), /全部已启用检查正常/);
 });
 
-test('所有进行中事故在首层可见，严重优先，展开处置定位实际事故而非丢进折叠区', () => {
+test('严重事故优先，剩余告警可展开，处置仍定位同一个事故', () => {
   const incidents = Array.from({ length: 7 }, (_, i) => ({ key: 'alert-' + i, title: '待处置 ' + i, status: i === 6 ? 'resolved' : i === 5 ? 'silenced' : i % 2 ? 'acknowledged' : 'open', severity: i === 4 ? 'critical' : 'warning', summary: '证据摘要 ' + i, lastSeenAt: new Date(NOW - i * 60000).toISOString() }));
   const h = harness(snapshot({ incidents, summary: { totalChecks: 2, healthyChecks: 1, disabledChecks: 0, openIncidents: 6, criticalIncidents: 1 } })); h.render();
   const primary = h.byId('overviewPrimary')!;
-  const visible = primary.querySelectorAll('.overview-incident-row');
-  assert.equal(visible.length, 6, 'active incidents must not be truncated to the first three');
+  const more = h.byId('overviewAdditionalIncidents')!;
+  const rows = primary.querySelectorAll('.overview-incident-row');
+  const deferred = more.querySelectorAll('.overview-incident-row');
+  const visible = rows.filter(row => !deferred.includes(row));
+  assert.equal(rows.length, 6);
+  assert.equal(visible.length, 3);
+  assert.equal(deferred.length, 3);
+  assert.equal(more.open, false);
   assert.match(h.text(visible[0]), /待处置 4/);
   assert.doesNotMatch(h.text(primary), /待处置 6/);
   visible[0].querySelector('button')!.click();
   assert.equal(h.byId('overviewDiagnostics')!.open, true);
   assert.equal(h.active()?.dataset.incidentKey, 'alert-4');
+  more.open = true;
   h.render(); assert.equal(h.byId('overviewDiagnostics')!.open, true);
+  assert.equal(h.byId('overviewAdditionalIncidents')!.open, true);
 });
 
 test('产品指标零值保留为零，stale 与样本不足不涂成正常状态', () => {

@@ -75,7 +75,16 @@ test('RDK API/MCP are admin guarded without a database; mutations require same-o
     assert.equal((await fetch(origin + API + suffix, { headers: { 'x-fixture-user': 'outsider' } })).status, 403);
     assert.equal((await fetch(origin + API + suffix, { headers: { 'x-tenant-token': 'tenant-only' } })).status, 403);
   }
-  assert.equal((await fetch(origin + '/prefix' + API + '/capabilities', { headers: headers() })).status, 200);
+  const capabilities = await fetch(origin + '/prefix' + API + '/capabilities', { headers: headers() });
+  assert.equal(capabilities.status, 200);
+  assert.equal((await capabilities.json() as { targetConfiguration: string }).targetConfiguration, 'configured');
+  collector.listTargets = () => [];
+  const empty = await fetch(origin + API + '/capabilities', { headers: headers() });
+  assert.equal(empty.status, 200);
+  const emptyBody = await empty.json() as { targetCount: number; targetConfiguration: string; transport: string };
+  assert.equal(emptyBody.targetCount, 0);
+  assert.equal(emptyBody.targetConfiguration, 'unconfigured');
+  assert.equal(emptyBody.transport, 'server-side-ssh');
   const input = { targetId: 'x5', profileId: 'x5-isp' };
   assert.equal((await fetch(origin + API + '/captures', { method: 'POST', headers: { 'content-type': 'application/json', 'x-fixture-user': 'alice' }, body: JSON.stringify(input) })).status, 400);
   assert.equal((await fetch(origin + API + '/captures', { method: 'POST', headers: { ...headers(), origin: 'https://foreign.invalid' }, body: JSON.stringify(input) })).status, 403);

@@ -91,7 +91,7 @@ function harness(options: { initialHash?: string; fetch?: (call: { url: string; 
   const context = vm.createContext({ document, window: { addEventListener() {}, removeEventListener() {}, scrollTo() {} }, location: { pathname: '/ops-observability', hash: options.initialHash ?? '', href: 'http://localhost/ops-observability', reload() {} }, history: { replaceState() {}, pushState() {}, scrollRestoration: 'auto' }, navigator: { clipboard: { writeText: async () => {} } }, localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) }, sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) }, fetch: (url: string, init?: { method?: string; body?: string }) => { const call = { url: String(url), method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) as Record<string, any> : null }; calls.push(call); return handle(call); }, setTimeout: (fn: () => unknown, ms = 0) => { timers.set(++timer, { fn, ms }); return timer; }, clearTimeout: (id: number) => timers.delete(id), setInterval: () => 0, clearInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {}, getComputedStyle: () => ({ display: 'block', getPropertyValue: () => '' }), matchMedia: () => ({ matches: false, addEventListener() {} }), console, URL, AbortController, crypto: { randomUUID: () => 'fixture-id' }, Event: class {}, CustomEvent: class {} });
   const assembled = [...OPS_OBSERVABILITY_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]).join('\n').trim();
   assert.ok(assembled.endsWith('})();'));
-  const hook = ';globalThis.boardTest={state,obsAuthState,loadBoards,renderBoard,renderBoardPanels,openPanelModal,boardTemplatesFlow,persistBoardSpec,applyAuthMode,retryBoardSave,boardVariables,createBoardFromSpec,boardDialogControlVisible};})();';
+  const hook = ';globalThis.boardTest={state,obsAuthState,loadBoards,renderBoard,renderBoardPanels,openPanelModal,boardTemplatesFlow,persistBoardSpec,applyAuthMode,retryBoardSave,boardVariables,createBoardFromSpec,boardDialogControlVisible,importBoardFile,exportGrafanaFlow,aiBoardFlow};})();';
   vm.runInContext(assembled.slice(0, -'})();'.length) + hook, context, { timeout: 10000 });
   const api = vm.runInContext('boardTest', context) as Record<string, any>;
   const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -102,8 +102,8 @@ function harness(options: { initialHash?: string; fetch?: (call: { url: string; 
   return { api, body, calls, id, buttons, field, fire, flush, focused: () => focused, setResponse: (fn: typeof handle) => { handle = fn; } };
 }
 
-function fixture(editable = true) { return { id: 'board-a', name: 'AI 业务', visibility: editable ? 'private' : 'team', editable, spec: { windowMinutes: 240, variables: [{ name: 'service', label: '业务', type: 'custom', value: 'chat', options: ['chat', 'search'] }], panels: [{ title: '请求量', metric: '', source: 'prometheus', queries: [{ refId: 'A', expr: 'sum(rate(requests_total{service="$service"}[5m]))', legendFormat: '{{service}}' }, { refId: 'B', expr: 'up{service="$service"}', instant: true }], chart: 'stat', reducer: 'sum', unit: 'ms', width: 1, warnValue: null, critValue: null }] } }; }
-function savedResponse(call: { url: string; body: Record<string, any> | null }) { return response({ ok: true, board: { id: call.url.split('/').at(-1), visibility: call.body?.visibility || 'private', spec: JSON.parse(JSON.stringify(call.body?.spec)) } }); }
+function fixture(editable = true) { return { id: 'board-a', revision: '1', name: 'AI 业务', visibility: editable ? 'private' : 'team', editable, spec: { windowMinutes: 240, variables: [{ name: 'service', label: '业务', type: 'custom', value: 'chat', options: ['chat', 'search'] }], panels: [{ title: '请求量', metric: '', source: 'prometheus', queries: [{ refId: 'A', expr: 'sum(rate(requests_total{service="$service"}[5m]))', legendFormat: '{{service}}' }, { refId: 'B', expr: 'up{service="$service"}', instant: true }], chart: 'stat', reducer: 'sum', unit: 'ms', width: 1, warnValue: null, critValue: null }] } }; }
+function savedResponse(call: { url: string; body: Record<string, any> | null }) { return response({ ok: true, board: { id: call.url.split('/').at(-1), name: call.body?.name, revision: String(BigInt(call.body?.expectedRevision)+1n), visibility: call.body?.visibility || 'private', spec: JSON.parse(JSON.stringify(call.body?.spec)) } }); }
 async function load(h: ReturnType<typeof harness>, board = fixture()) { h.setResponse(async call => call.method === 'PUT' ? savedResponse(call) : call.url.endsWith('/boards') ? response({ ok: true, boards: [board] }) : response({ ok: true, series: [{ name: '<script>alert(1)</script>', points: [{ ts: 1710000000000, value: 2 }, { ts: 1710000060000, value: 3 }] }], panels: [] })); await h.api.loadBoards(); await h.flush(); }
 
 test('actual assembled page opens in view mode, renders multiquery results and variable changes query every panel', async () => {
@@ -325,7 +325,7 @@ test('a successful but truncated save response remains a failure and never remov
 
 test('save confirmation accepts omitted defaults without replacing local editor state', async () => {
   const h = harness(); const board = fixture(); board.spec.panels[0] = { ...board.spec.panels[0], source: 'otlp', metric: 'requests.count', queries: [], reducer: 'last', unit: '' };
-  await load(h, board); await h.id('boardEditBtn').click(); h.setResponse(async call => { const spec = JSON.parse(JSON.stringify(call.body?.spec)); delete spec.panels[0].queries; delete spec.panels[0].unit; delete spec.panels[0].reducer; return response({ ok: true, board: { id: 'board-a', visibility: 'private', spec } }); });
+  await load(h, board); await h.id('boardEditBtn').click(); h.setResponse(async call => { const spec = JSON.parse(JSON.stringify(call.body?.spec)); delete spec.panels[0].queries; delete spec.panels[0].unit; delete spec.panels[0].reducer; return response({ ok: true, board: { id: 'board-a', name: call.body?.name, revision: '2', visibility: 'private', spec } }); });
   await h.api.persistBoardSpec(); assert.equal(h.id('boardSaveStatus').textContent, '已保存'); assert.equal(h.api.state.boards[0], board);
 });
 
@@ -364,11 +364,117 @@ test('ordered saves coalesce latest snapshot and preserve local edits on failure
   h.api.state.boards[0].spec.panels[0].title = 'second'; h.api.persistBoardSpec();
   h.api.state.boards[0].spec.panels[0].title = 'latest'; h.api.persistBoardSpec(); assert.equal(pending.length, 1);
   pending[0](savedResponse(h.calls.filter(call => call.method === 'PUT')[0])); await h.flush(); assert.equal(pending.length, 2);
+  assert.deepEqual(h.calls.filter(call => call.method === 'PUT').map(call => call.body?.expectedRevision), ['1', '2']);
   assert.equal(h.api.state.boards[0].spec.panels[0].title, 'latest', 'older save confirmation cannot replace a newer draft');
   assert.equal(h.calls.findLast(call => call.method === 'PUT')?.body?.spec.panels[0].title, 'latest');
   pending[1](response({ ok: false, error: 'store_unavailable' }, 503)); await first; await h.flush();
   assert.match(h.id('boardSaveStatus').textContent, /保存失败/); assert.equal(h.api.state.boards[0].spec.panels[0].title, 'latest');
   h.api.retryBoardSave(); assert.equal(pending.length, 3); pending[2](savedResponse(h.calls.findLast(call => call.method === 'PUT')!)); await h.flush(); assert.equal(h.id('boardSaveStatus').textContent, '已保存');
+  assert.equal(h.api.state.boards[0].revision, '3');
+});
+
+test('a remote version conflict retains the newest queued draft and never retries with a GET version', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();let finish!: (value:Response)=>void;
+  h.setResponse(call=>call.method==='PUT'?new Promise(resolve=>{finish=resolve}):Promise.resolve(response({ok:true,series:[]})));
+  h.api.state.boards[0].spec.panels[0].title='first draft';const saving=h.api.persistBoardSpec();
+  h.api.state.boards[0].spec.panels[0].title='newest draft';void h.api.persistBoardSpec();
+  finish(response({ok:false,error:'board_revision_conflict'},409));assert.equal(await saving,false);
+  assert.match(h.id('boardSaveStatus').textContent,/保存冲突.*草稿仍保留/);assert.equal(h.id('boardSaveRetryBtn').hidden,true);
+  assert.equal(h.id('boardSaveCopyBtn').hidden,false);assert.equal(h.id('boardSaveReloadBtn').hidden,false);
+  const remote=fixture();remote.revision='8';remote.spec.panels[0].title='remote winner';
+  h.setResponse(async call=>response(call.url.endsWith('/boards')?{ok:true,boards:[remote]}:{ok:true,series:[]}));
+  await h.api.loadBoards();h.api.retryBoardSave();await h.api.persistBoardSpec();
+  assert.equal(h.api.state.boards[0].revision,'1');assert.equal(h.api.state.boards[0].spec.panels[0].title,'newest draft');
+  assert.equal(h.calls.filter(call=>call.method==='PUT').length,1);
+  // A remotely deleted row must not make a failed local draft disappear either.
+  h.setResponse(async()=>response({ok:true,boards:[],series:[]}));await h.api.loadBoards();
+  assert.equal(h.api.state.boards[0].spec.panels[0].title,'newest draft');
+});
+
+test('conflict recovery can copy the complete draft privately and explicitly discard only after a successful read', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();h.api.state.boards[0].spec.panels[0].title='keep this draft';
+  h.setResponse(async()=>response({ok:false,error:'board_revision_conflict'},409));await h.api.persistBoardSpec();
+  await h.id('boardSaveReloadBtn').click();let modal=h.body.querySelector('.board-modal')!;assert.ok(modal);
+  h.setResponse(async()=>response({ok:false,error:'temporarily_unavailable'},503));
+  await h.buttons(modal,'放弃草稿、读取最新')[0].click();assert.equal(modal.isConnected,true);assert.match(modal.textContent,/读取失败，草稿仍保留/);
+  assert.equal(h.api.state.boards[0].spec.panels[0].title,'keep this draft');await h.buttons(modal,'取消')[0].click();
+  await h.id('boardSaveCopyBtn').click();modal=h.body.querySelector('.board-modal')!;
+  h.setResponse(async call=>response({ok:true,board:{...fixture(),id:'private-copy',name:call.body?.name,spec:call.body?.spec}}));
+  await h.buttons(modal,'确定')[0].click();await h.flush();
+  const copy=h.calls.findLast(call=>call.method==='POST'&&call.url.endsWith('/boards'))!;
+  assert.equal(copy.body?.spec.panels[0].title,'keep this draft');assert.notEqual(copy.body?.visibility,'team');
+  assert.equal(h.api.state.currentBoardId,'private-copy');assert.equal(h.id('boardSaveCopyBtn').hidden,true);assert.equal(h.id('boardSaveStatus').textContent,'');
+  h.id('boardSelect').value='board-a';await h.id('boardSelect').dispatch('change');assert.match(h.id('boardSaveStatus').textContent,/保存冲突/);
+  await h.id('boardSaveReloadBtn').click();modal=h.body.querySelector('.board-modal')!;
+  const latest=fixture();latest.revision='9';latest.spec.panels[0].title='confirmed remote';
+  h.setResponse(async call=>response(call.url.endsWith('/boards')?{ok:true,boards:[latest]}:{ok:true,series:[]}));
+  await h.buttons(modal,'放弃草稿、读取最新')[0].click();await h.flush();
+  assert.equal(modal.isConnected,false);assert.equal(h.api.state.boards.find((b:any)=>b.id==='board-a').revision,'9');
+  assert.equal(h.api.state.boards.find((b:any)=>b.id==='board-a').spec.panels[0].title,'confirmed remote');
+  assert.equal(h.api.state.boardEditMode,false);assert.equal(h.id('boardSaveStatus').textContent,'');
+});
+
+test('a refreshed idle save job uses the current confirmed revision, while absent or forged versions fail closed', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();assert.equal(await h.api.persistBoardSpec(),true);
+  const latest=fixture();latest.revision='7';
+  h.setResponse(async call=>call.method==='PUT'?savedResponse(call):response(call.url.endsWith('/boards')?{ok:true,boards:[latest]}:{ok:true,series:[]}));
+  await h.api.loadBoards();latest.spec.panels[0].title='fresh edit';assert.equal(await h.api.persistBoardSpec(),true);
+  assert.equal(h.calls.findLast(call=>call.method==='PUT')!.body?.expectedRevision,'7');assert.equal(latest.revision,'8');
+  h.setResponse(async call=>response({ok:true,board:{id:'board-a',name:call.body?.name,spec:call.body?.spec,revision:'99'}}));
+  latest.spec.panels[0].title='unconfirmed';assert.equal(await h.api.persistBoardSpec(),false);assert.equal(latest.revision,'8');assert.match(h.id('boardSaveStatus').textContent,/结果不一致/);
+  const missing=harness();const old=fixture();old.revision='';await load(missing,old);await missing.id('boardEditBtn').click();assert.equal(await missing.api.persistBoardSpec(),false);
+  assert.equal(missing.calls.some(call=>call.method==='PUT'),false);assert.match(missing.id('boardSaveStatus').textContent,/版本未确认/);
+});
+
+test('an uncertain network failure retries the original revision and converts a committed write into an explicit conflict', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();
+  h.setResponse(async()=>{throw new Error('lost response after server commit')});assert.equal(await h.api.persistBoardSpec(),false);
+  h.setResponse(async()=>response({ok:false,error:'board_revision_conflict'},409));h.api.retryBoardSave();await h.flush();
+  assert.deepEqual(h.calls.filter(call=>call.method==='PUT').map(call=>call.body?.expectedRevision),['1','1']);
+  assert.match(h.id('boardSaveStatus').textContent,/保存冲突/);assert.equal(h.api.state.boards[0].revision,'1');
+});
+
+test('a list response started before a successful save cannot roll back the acknowledged revision or definition', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();let finish!: (value:Response)=>void;
+  h.setResponse(call=>call.url.endsWith('/boards')?new Promise(resolve=>{finish=resolve}):Promise.resolve(call.method==='PUT'?savedResponse(call):response({ok:true,series:[]})));
+  const loading=h.api.loadBoards();h.api.state.boards[0].spec.panels[0].title='committed after GET began';assert.equal(await h.api.persistBoardSpec(),true);
+  finish(response({ok:true,boards:[fixture()]}));await loading;await h.flush();
+  assert.equal(h.api.state.boards[0].revision,'2');assert.equal(h.api.state.boards[0].spec.panels[0].title,'committed after GET began');
+});
+
+test('rename after a same-ID reload writes the current revision and keeps a remotely renamed draft open', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();await h.id('boardRenameBtn').click();
+  let modal=h.body.querySelector('.board-modal')!;h.field(modal,'看板名称').value='My renamed draft';
+  const latest=fixture();latest.revision='5';latest.spec.panels.push({...latest.spec.panels[0],title:'Independent remote panel'});
+  h.setResponse(async call=>call.method==='PUT'?savedResponse(call):response(call.url.endsWith('/boards')?{ok:true,boards:[latest]}:{ok:true,series:[]}));
+  await h.api.loadBoards();await h.buttons(modal,'确定')[0].click();await h.flush();
+  assert.equal(modal.isConnected,false);const write=h.calls.findLast(call=>call.method==='PUT')!;
+  assert.equal(write.body?.expectedRevision,'5');assert.equal(write.body?.name,'My renamed draft');assert.equal(write.body?.spec.panels[1].title,'Independent remote panel');
+  assert.equal(latest.revision,'6');await h.id('boardRenameBtn').click();modal=h.body.querySelector('.board-modal')!;
+  h.field(modal,'看板名称').value='Keep typed name';const remote={...latest,name:'Other client renamed',revision:'7'};
+  h.setResponse(async call=>response(call.url.endsWith('/boards')?{ok:true,boards:[remote]}:{ok:true,series:[]}));await h.api.loadBoards();
+  await h.buttons(modal,'确定')[0].click();assert.equal(modal.isConnected,true);assert.match(modal.textContent,/名称已变更.*草稿仍保留/);assert.equal(h.field(modal,'看板名称').value,'Keep typed name');
+});
+
+test('delete sends the captured version, prevents concurrent local mutations and retains the board on a remote conflict', async () => {
+  const h=harness();await load(h);await h.id('boardEditBtn').click();await h.id('boardDeleteBtn').click();
+  const modal=h.body.querySelector('.board-modal')!;let finish!: (value:Response)=>void;
+  h.setResponse(call=>call.method==='DELETE'?new Promise(resolve=>{finish=resolve}):Promise.resolve(response({ok:true,series:[]})));
+  await h.buttons(modal,'删除')[0].click();await h.flush();assert.equal(h.calls.findLast(call=>call.method==='DELETE')!.body?.expectedRevision,'1');
+  assert.equal(h.id('boardEditBtn').hidden,true);assert.equal(await h.api.persistBoardSpec(),false);assert.equal(h.calls.some(call=>call.method==='PUT'),false);
+  finish(response({ok:false,error:'board_revision_conflict'},409));await h.flush();
+  assert.equal(h.api.state.boards.length,1);assert.match(h.id('boardSaveStatus').textContent,/保存冲突/);assert.equal(h.id('boardSaveCopyBtn').hidden,false);
+});
+
+for(const status of [401,403])for(const operation of ['rename','delete','import','export','nl-create'])test(operation+' denial '+status+' invalidates all private board state',async()=>{
+  const h=harness();await load(h);await h.id('boardEditBtn').click();
+  h.setResponse(async()=>response({ok:false,error:'not_authorized'},status));
+  if(operation==='rename'){await h.id('boardRenameBtn').click();const modal=h.body.querySelector('.board-modal')!;h.field(modal,'看板名称').value='Denied draft';await h.buttons(modal,'确定')[0].click()}
+  if(operation==='delete'){await h.id('boardDeleteBtn').click();await h.buttons(h.body.querySelector('.board-modal')!,'删除')[0].click()}
+  if(operation==='import')await h.api.importBoardFile({text:async()=>JSON.stringify({name:'Import',spec:fixture().spec})});
+  if(operation==='export')await h.api.exportGrafanaFlow();
+  if(operation==='nl-create'){h.api.aiBoardFlow();const modal=h.body.querySelector('.board-modal')!;modal.querySelector('input')!.value='latency';await h.buttons(modal,'确定')[0].click()}
+  await h.flush();assert.equal(h.api.state.boards.length,0);assert.equal(h.id('signalsPanelGrid').querySelectorAll('.board-card').length,0);assert.match(h.id('signalsPanelGrid').textContent,status===401?/登录会话已失效/:/没有访问权限/);
 });
 
 for (const change of ['board', 'identity', 'range'] as const) test('late dashboard responses cannot overwrite a new ' + change, async () => {
@@ -387,4 +493,141 @@ test('data source unavailable is explicit, empty differs from zero, and invalid 
   h.api.renderBoardPanels(); await h.flush(); assert.match(h.id('signalsPanelGrid').textContent, /Prometheus 未配置/); assert.equal(h.id('signalsPanelGrid').querySelectorAll('.board-panel-previous').length, 1);
   await h.id('boardEditBtn').click(); await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click(); const modal = h.body.querySelector('.board-modal')!;
   h.field(modal, '标题').value = ''; await h.buttons(modal, '保存面板')[0].click(); assert.match(modal.textContent, /请填写面板标题/); assert.equal(h.calls.filter(call => call.method === 'PUT').length, 0);
+});
+
+for (const status of [401, 403]) test('save denial ' + status + ' clears private charts and queued edits, blocks retries and ignores late reads', async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.flush();
+  let finishSave!: (value: Response) => void;
+  let finishQuery!: (value: Response) => void;
+  let finishList!: (value: Response) => void;
+  h.setResponse(call => call.method === 'PUT' ? new Promise(resolve => { finishSave = resolve; })
+    : call.url.endsWith('/boards/query') ? new Promise(resolve => { finishQuery = resolve; })
+    : call.url.endsWith('/boards') ? new Promise(resolve => { finishList = resolve; }) : Promise.resolve(response({ ok: true, series: [] })));
+  h.api.renderBoardPanels(); const loading = h.api.loadBoards();
+  const saving = h.api.persistBoardSpec(); h.api.state.boards[0].spec.panels[0].title = 'queued private edit'; h.api.persistBoardSpec();
+  finishSave(response({ ok: false, error: status === 401 ? 'authentication_required' : 'not_authorized' }, status)); await saving; await h.flush();
+  assert.equal(h.api.state.boards.length, 0); assert.equal(h.api.state.boardEditMode, false);
+  assert.doesNotMatch(h.id('boardSaveStatus').textContent, /正在保存|已保存/);
+  assert.equal(h.id('signalsPanelGrid').querySelectorAll('.signals-stat-value').length, 0);
+  assert.match(h.id('signalsPanelGrid').textContent, status === 401 ? /登录会话已失效/ : /没有访问权限/);
+  assert.equal(h.id('boardQueryStatus').getAttribute('role'), 'alert');
+  finishQuery(response({ ok: true, series: [{ name: 'late private', points: [{ ts: 1710000000000, value: 999 }] }] }));
+  finishList(response({ ok: true, boards: [fixture()] })); await loading; await h.flush();
+  assert.equal(h.api.state.boards.length, 0); assert.doesNotMatch(h.id('signalsPanelGrid').textContent, /late private|queued private edit/);
+  h.api.retryBoardSave(); assert.equal(h.calls.filter(call => call.method === 'PUT').length, 1);
+  await load(h); assert.equal(h.api.state.boards.length, 1); assert.equal(h.api.state.boardEditMode, false);
+});
+
+for (const status of [401, 403]) for (const operation of ['library-save', 'library-list', 'library-delete', 'templates', 'create'] as const)
+  test(operation + ' denial ' + status + ' invalidates the current private board scope', async () => {
+    const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.flush();
+    h.setResponse(async call => {
+      const denied = operation === 'library-save' ? call.method === 'POST' && call.url.endsWith('/library/panels')
+        : operation === 'library-list' ? call.url.endsWith('/library/panels')
+        : operation === 'library-delete' ? call.method === 'DELETE' && call.url.endsWith('/library/panels/library-private')
+        : operation === 'templates' ? call.url.endsWith('/boards/templates') : call.method === 'POST' && call.url.endsWith('/boards');
+      return denied ? response({ ok: false, error: status === 401 ? 'authentication_required' : 'not_authorized' }, status) : response({ ok: true, series: [], panels: operation === 'library-delete' ? [{ id: 'library-private', panel: fixture().spec.panels[0] }] : [] });
+    });
+    if (operation === 'library-save') await h.buttons(h.id('signalsPanelGrid'), '存库')[0].click();
+    if (operation === 'library-list') await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click();
+    if (operation === 'library-delete') {
+      await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click(); await h.flush();
+      const editor = h.body.querySelector('.board-modal')!; h.field(editor, '库面板').value = 'library-private';
+      await h.buttons(editor, '删除库面板')[0].click();
+      const confirmation = h.body.querySelectorAll('.board-modal').find(node => node.querySelector('.board-confirm-text'));
+      assert.ok(confirmation); await h.buttons(confirmation, '删除')[0].click(); await h.flush();
+      assert.equal(h.calls.filter(call => call.method === 'DELETE' && call.url.endsWith('/library/panels/library-private')).length, 1);
+    }
+    if (operation === 'templates') await h.api.boardTemplatesFlow();
+    if (operation === 'create') await h.api.createBoardFromSpec('new private', fixture().spec);
+    await h.flush();
+    assert.equal(h.api.state.boards.length, 0); assert.equal(h.api.state.boardEditMode, false);
+    assert.equal(h.body.querySelector('.board-modal'), null);
+    assert.equal(h.id('signalsPanelGrid').querySelectorAll('.signals-stat-value').length, 0);
+    assert.match(h.id('signalsPanelGrid').textContent, status === 401 ? /登录会话已失效/ : /没有访问权限/);
+  });
+
+test('late save denial from an old identity cannot clear a newly authorized board', async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click();
+  let finish!: (value: Response) => void; h.setResponse(() => new Promise(resolve => { finish = resolve; }));
+  const saving = h.api.persistBoardSpec();
+  h.api.obsAuthState.me = { user: { id: 'new-admin' }, admin: true }; h.api.applyAuthMode(h.api.obsAuthState.me);
+  await load(h, { ...fixture(), id: 'board-new', name: 'new authorized board' });
+  finish(response({ ok: false, error: 'not_authorized' }, 403)); await saving; await h.flush();
+  assert.equal(h.api.state.boards[0].id, 'board-new'); assert.doesNotMatch(h.id('signalsPanelGrid').textContent, /没有访问权限/);
+});
+
+test('an open panel editor previews and saves to the latest same-ID record after a background reload', async () => {
+  const h = harness(); const original = fixture(); await load(h, original); await h.id('boardEditBtn').click();
+  await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click(); await h.flush();
+  const editor = h.body.querySelector('.board-modal')!; h.field(editor, '标题').value = 'kept editor draft';
+  const latest = fixture(); latest.spec.windowMinutes = 60; latest.spec.panels.push({ ...latest.spec.panels[0], title: 'remote second panel' });
+  h.setResponse(async call => call.method === 'PUT' ? savedResponse(call) : response(call.url.endsWith('/boards') ? { ok: true, boards: [latest] } : { ok: true, series: [], panels: [] }));
+  await h.api.loadBoards(); await h.flush();
+  const queries = h.calls.filter(call => call.url.endsWith('/boards/query')).length;
+  await h.buttons(editor, '刷新预览')[0].click(); await h.flush();
+  assert.equal(h.calls.filter(call => call.url.endsWith('/boards/query')).length, queries + 1);
+  assert.equal(h.calls.findLast(call => call.url.endsWith('/boards/query'))?.body?.windowMinutes, 60);
+  assert.match(editor.querySelector('.panel-preview')!.textContent, /所选范围内没有数据点/);
+  await h.buttons(editor, '保存面板')[0].click(); await h.flush();
+  const write = h.calls.findLast(call => call.method === 'PUT'); assert.ok(write);
+  assert.equal(write.body!.spec.panels[0].title, 'kept editor draft'); assert.equal(write.body!.spec.panels[1].title, 'remote second panel');
+  assert.equal(write.body!.spec.windowMinutes, 60); assert.equal(original.spec.panels[0].title, '请求量');
+});
+
+test('a new panel draft survives a same-board reload and appends to the current definition', async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.id('boardAddPanelBtn').click();
+  const editor = h.body.querySelector('.board-modal')!; h.field(editor, '标题').value = 'new draft'; h.field(editor, 'OTLP 指标名').value = 'new.metric';
+  const latest = fixture(); latest.spec.panels.push({ ...latest.spec.panels[0], title: 'concurrent panel' });
+  h.setResponse(async call => call.method === 'PUT' ? savedResponse(call) : response(call.url.endsWith('/boards') ? { ok: true, boards: [latest] } : { ok: true, series: [], panels: [] }));
+  await h.api.loadBoards(); await h.flush(); await h.buttons(editor, '保存面板')[0].click(); await h.flush();
+  assert.deepEqual(h.calls.findLast(call => call.method === 'PUT')!.body!.spec.panels.map((p: any) => p.title), ['请求量', 'concurrent panel', 'new draft']);
+});
+
+for (const remote of ['changed', 'removed'] as const) test('an open editor keeps its draft and refuses a remotely ' + remote + ' target panel', async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click();
+  const editor = h.body.querySelector('.board-modal')!; h.field(editor, '标题').value = 'unsaved local draft';
+  const latest = fixture(); if (remote === 'removed') latest.spec.panels = []; else latest.spec.panels[0].title = 'remote edited target';
+  h.setResponse(async call => response(call.url.endsWith('/boards') ? { ok: true, boards: [latest] } : { ok: true, series: [], panels: [] }));
+  await h.api.loadBoards(); await h.flush(); await h.buttons(editor, '保存面板')[0].click();
+  assert.equal(h.calls.some(call => call.method === 'PUT'), false); assert.equal(editor.isConnected, true);
+  assert.equal(h.field(editor, '标题').value, 'unsaved local draft'); assert.match(editor.textContent, /面板.*已变更.*重新打开/);
+});
+
+for (const conflict of [false, true]) test('variable drafts after record reload ' + (conflict ? 'detect conflicts and remain open' : 'save to the newest board without losing panels'), async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.id('boardVariablesEditBtn').click();
+  const editor = h.body.querySelector('.board-modal')!; const value = h.field(editor, '默认值'); value.value = 'search'; await value.dispatch('input');
+  const latest = fixture(); latest.spec.panels.push({ ...latest.spec.panels[0], title: 'latest extra panel' }); if (conflict) latest.spec.variables[0].value = 'remote';
+  h.setResponse(async call => call.method === 'PUT' ? savedResponse(call) : response(call.url.endsWith('/boards') ? { ok: true, boards: [latest] } : { ok: true, series: [], panels: [] }));
+  await h.api.loadBoards(); await h.flush(); await h.buttons(editor, '保存变量')[0].click(); await h.flush();
+  if (conflict) { assert.equal(h.calls.some(call => call.method === 'PUT'), false); assert.equal(editor.isConnected, true); assert.equal(value.value, 'search'); assert.match(editor.textContent, /变量.*已变更.*重新打开/); }
+  else { const write = h.calls.findLast(call => call.method === 'PUT'); assert.ok(write); assert.equal(write.body!.spec.variables[0].value, 'search'); assert.equal(write.body!.spec.panels[1].title, 'latest extra panel'); }
+});
+
+test('an old preview response cannot display results for a replaced board query context', async () => {
+  const h = harness(); await load(h); await h.id('boardEditBtn').click(); await h.buttons(h.id('signalsPanelGrid'), '编辑')[0].click(); await h.flush();
+  const editor = h.body.querySelector('.board-modal')!; h.field(editor, '标题').value = 'draft with newer context';
+  let finish!: (value: Response) => void; const latest = fixture(); latest.spec.windowMinutes = 60;
+  h.setResponse(async call => call.body?.panel?.title === 'draft with newer context' ? new Promise(resolve => { finish = resolve; })
+    : response(call.url.endsWith('/boards') ? { ok: true, boards: [latest] } : { ok: true, series: [], panels: [] }));
+  await h.buttons(editor, '刷新预览')[0].click(); await h.api.loadBoards(); await h.flush();
+  finish(response({ ok: true, series: [{ name: 'outdated preview', points: [{ ts: 1710000000000, value: 999 }] }] })); await h.flush();
+  assert.doesNotMatch(editor.querySelector('.panel-preview')!.textContent, /outdated preview|999/);
+  assert.match(editor.querySelector('.panel-preview')!.textContent, /筛选已更新.*刷新预览/);
+});
+
+for (const [reducer,expected] of [['last','25'],['sum','86'],['avg','22'],['min','11'],['max','27']] as const)
+  test('OTLP ' + reducer + ' uses raw sample statistics rather than a bucket mean', async () => {
+    const h = harness(); const board = fixture(); Object.assign(board.spec.panels[0], { source:'otlp', metric:'raw.metric', queries:[], chart:'stat', unit:'', reducer });
+    await load(h,board);
+    h.setResponse(async () => response({ ok:true,series:[{name:'raw samples',points:reducer==='avg'?[{ts:1710000000000,value:11},{ts:1710000060000,value:25}]:[{ts:1710000000000,value:21.5}],statistics:{kind:'raw-range-samples-v1',sampleCount:4,lastTs:1710000004000,last:25,sum:86,avg:21.5,min:11,max:27}}] }));
+    h.api.renderBoardPanels();await h.flush();
+    assert.equal(h.id('signalsPanelGrid').querySelector('.signals-stat-value')!.textContent,expected);
+  });
+
+test('OTLP tables count original samples and display their true minimum and maximum', async () => {
+  const h=harness();const board=fixture();Object.assign(board.spec.panels[0],{source:'otlp',metric:'raw.metric',queries:[],chart:'table',unit:''});await load(h,board);
+  h.setResponse(async()=>response({ok:true,series:[{name:'raw samples',points:[{ts:1710000000000,value:21.5}],statistics:{kind:'raw-range-samples-v1',sampleCount:4,lastTs:1710000004000,last:25,sum:86,avg:21.5,min:11,max:27}}]}));
+  h.api.renderBoardPanels();await h.flush();
+  assert.deepEqual(h.id('signalsPanelGrid').querySelector('tbody')!.querySelectorAll('td').map(node=>node.textContent),['raw samples','25','22','27','11','4']);
 });

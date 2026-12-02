@@ -48,10 +48,13 @@ test('persistent tasks create and update a real PostgreSQL board, read it back, 
     const confirmedResponse = await post('/confirm', { taskId: proposed.task.id, token: proposed.proposal.token }); assert.equal(confirmedResponse.status, 200);
     const created = await confirmedResponse.json() as any; const board = created.operations[0].data.board;
     assert.deepEqual(created.operations.map((item: any) => item.id), [`POST ${boards}`, `GET ${boards}`]);
-    assert.equal(created.operations[1].data.boards.find((item: any) => item.id === board.id).name, '错误率');
+    assert.equal(created.task.status, 'completed');
+    const readback = created.operations[1].data.boards.find((item: any) => item.id === board.id);
+    assert.equal(readback.name, '错误率');
+    assert.match(readback.revision, /^\d+$/);
     let persisted = await control.query('select owner,name,spec from public.studio_obs_dashboards where id=$1', [board.id]);
     assert.equal(persisted.rows[0].owner, `sso:${actor}`); assert.equal(persisted.rows[0].name, '错误率');
-    outputs = [{ operation: { id: `PUT ${boards}/:boardId`, body: { name: '排障看板' } } }];
+    outputs = [{ operation: { id: `PUT ${boards}/:boardId`, body: { name: '排障看板', expectedRevision: readback.revision } } }];
     const update = await (await post('/chat', { taskId: created.task.id, message: '把这个看板改名为排障看板并检查保存结果', context: { view: 'signals/panels', selection: { boardId: board.id } } })).json() as any;
     outputs = [{ reply: '看板名称已更新，已读回保存配置。' }];
     const updated = await (await post('/confirm', { taskId: update.task.id, token: update.proposal.token })).json() as any;
