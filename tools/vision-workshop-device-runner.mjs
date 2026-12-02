@@ -140,11 +140,13 @@ function cameraControls(input) {
   if (Object.keys(rows).length > 64) fail('invalid_camera_controls', 502);
   for (const [key, descriptor] of Object.entries(rows)) {
     if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key) || ['__proto__', 'constructor', 'prototype'].includes(key)) fail('invalid_camera_controls', 502);
-    const row = record(descriptor, ['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit'], 'invalid_camera_controls');
+    const row = record(descriptor, ['value', 'min', 'max', 'step', 'writable', 'active', 'nativeName', 'unit', 'nativePrecision', 'nativeLinePeriodUs', 'nativeFixedScale', 'nativeLog2GainSteps', 'qualificationRequired', 'boundsSource', 'evidenceRef'], 'invalid_camera_controls');
     if (typeof row.writable !== 'boolean' || row.active !== undefined && typeof row.active !== 'boolean') fail('invalid_camera_controls', 502);
-    if (typeof row.value === 'boolean') { if (['min', 'max', 'step'].some(field => row[field] !== undefined)) fail('invalid_camera_controls', 502); }
+    if (typeof row.value === 'boolean') { if (['min', 'max', 'step', 'nativePrecision', 'nativeLinePeriodUs', 'nativeFixedScale', 'nativeLog2GainSteps'].some(field => row[field] !== undefined)) fail('invalid_camera_controls', 502); }
     else if (![row.value, row.min, row.max].every(number => typeof number === 'number' && Number.isFinite(number)) || row.min > row.max || row.value < row.min || row.value > row.max || row.step !== undefined && (typeof row.step !== 'number' || !Number.isFinite(row.step) || row.step <= 0)) fail('invalid_camera_controls', 502);
-    for (const field of ['nativeName', 'unit']) if (row[field] !== undefined) text(row[field], 120);
+    if (row.nativePrecision !== undefined && !['float32', 'seconds-float32-us'].includes(row.nativePrecision)) fail('invalid_camera_controls', 502);
+    for (const field of ['nativeLinePeriodUs', 'nativeFixedScale', 'nativeLog2GainSteps']) if (row[field] !== undefined && (typeof row[field] !== 'number' || !Number.isFinite(row[field]) || row[field] <= 0)) fail('invalid_camera_controls', 502);
+    for (const field of ['nativeName', 'unit', 'qualificationRequired', 'boundsSource', 'evidenceRef']) if (row[field] !== undefined) text(row[field], 160);
     output[key] = { ...row };
   }
   return output;

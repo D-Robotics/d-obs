@@ -5,9 +5,18 @@ import type { VisionRawStatistics } from './vision-workshop-raw.js';
 import type { VisionOutputStatistics } from './vision-workshop-quality.js';
 
 export type VisionNumericPrecision = 'float32' | 'seconds-float32-us';
-export type VisionNumericRule = { path: string; label: string; min: number; max: number; step?: number; precision?: VisionNumericPrecision };
+export type VisionNumericRule = { path: string; label: string; min: number; max: number; step?: number; precision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number };
 /** SDK precision is evidence supplied by the adapter/operator, never the model. */
-export function quantizeVisionNumericValue(value: number, precision?: VisionNumericPrecision): number {
+export function quantizeVisionNumericValue(
+  value: number,
+  precision?: VisionNumericPrecision,
+  nativeLinePeriodUs?: number,
+  nativeFixedScale?: number,
+  nativeLog2GainSteps?: number,
+): number {
+  if (nativeLinePeriodUs !== undefined) value = Math.max(1, Math.round(value * 1e6 / nativeLinePeriodUs)) * nativeLinePeriodUs / 1e6;
+  else if (nativeFixedScale !== undefined) value = Math.round(value * nativeFixedScale) / nativeFixedScale;
+  else if (nativeLog2GainSteps !== undefined && value > 0) value = 2 ** (Math.round(Math.log2(value) * nativeLog2GainSteps) / nativeLog2GainSteps);
   return precision === 'float32' ? Math.fround(value) : precision === 'seconds-float32-us' ? Math.fround(value / 1e6) * 1e6 : value;
 }
 export type VisionIspPatch = { path: string; value: number; reason: string };
@@ -90,8 +99,22 @@ export function validateVisionBaseline(input: unknown, inputRules: unknown): { t
     if (current < value.min || current > value.max) return invalidBaseline();
     if (value.step !== undefined && (!finite(value.step) || value.step <= 0 || !onStep(current, value.min, value.step))) return invalidBaseline();
     if (value.precision !== undefined && !['float32', 'seconds-float32-us'].includes(value.precision as string)) return invalidBaseline();
+    if (value.nativeLinePeriodUs !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.exp_time' || value.precision !== 'float32' || value.step !== undefined ||
+      !finite(value.nativeLinePeriodUs) || value.nativeLinePeriodUs <= 0 || value.nativeLinePeriodUs > value.max * 1e6 || current <= 0 ||
+      !Number.isSafeInteger(Math.round(current * 1e6 / value.nativeLinePeriodUs)) || quantizeVisionNumericValue(current, 'float32', value.nativeLinePeriodUs) !== current)) return invalidBaseline();
+    if (value.nativeFixedScale !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || !value.path.startsWith('/modules/awb/manual_attr.gain.') || value.precision !== 'float32' || value.step !== undefined ||
+      value.nativeLinePeriodUs !== undefined || value.nativeLog2GainSteps !== undefined ||
+      !Number.isSafeInteger(value.nativeFixedScale) || (value.nativeFixedScale as number) < 1 || (value.nativeFixedScale as number) > 65536 ||
+      quantizeVisionNumericValue(current, 'float32', undefined, value.nativeFixedScale as number) !== current)) return invalidBaseline();
+    if (value.nativeLog2GainSteps !== undefined && (tuning.kind !== 'x5-hbn-isp-v2' || value.path !== '/modules/exposure/manual_attr.again' || value.precision !== 'float32' || value.step !== undefined ||
+      value.nativeLinePeriodUs !== undefined || value.nativeFixedScale !== undefined ||
+      !Number.isSafeInteger(value.nativeLog2GainSteps) || (value.nativeLog2GainSteps as number) < 1 || (value.nativeLog2GainSteps as number) > 1024 || current <= 0 ||
+      quantizeVisionNumericValue(current, 'float32', undefined, undefined, value.nativeLog2GainSteps as number) !== current)) return invalidBaseline();
     return { path: value.path, label: value.label.trim(), min: value.min, max: value.max, ...(value.step !== undefined ? { step: value.step as number } : {}),
-      ...(value.precision !== undefined ? { precision: value.precision as VisionNumericPrecision } : {}) };
+      ...(value.precision !== undefined ? { precision: value.precision as VisionNumericPrecision } : {}),
+      ...(value.nativeLinePeriodUs !== undefined ? { nativeLinePeriodUs: value.nativeLinePeriodUs as number } : {}),
+      ...(value.nativeFixedScale !== undefined ? { nativeFixedScale: value.nativeFixedScale as number } : {}),
+      ...(value.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: value.nativeLog2GainSteps as number } : {}) };
   });
   return { tuning, rules };
 }
@@ -112,7 +135,7 @@ export function validateVisionIspPatches(tuning: unknown, inputRules: unknown, i
     const precision = rule.precision ?? (baseline.tuning.kind === 'x5-hbn-isp-controls-v1'
       && ['/controls/brightness', '/controls/contrast', '/controls/saturation', '/controls/hue'].includes(value.path)
       ? 'float32' : undefined);
-    const nativeValue = quantizeVisionNumericValue(value.value, precision);
+    const nativeValue = quantizeVisionNumericValue(value.value, precision, rule.nativeLinePeriodUs, rule.nativeFixedScale, rule.nativeLog2GainSteps);
     if (!Number.isFinite(nativeValue) || nativeValue < rule.min || nativeValue > rule.max
       || rule.step !== undefined && !onStep(nativeValue, rule.min, rule.step)) return invalidPatch();
     used.add(value.path);
@@ -251,11 +274,11 @@ export async function generateVisionIspCandidate(input: VisionModelInput, callMo
     '只输出 JSON：{"patches":[{"path":"已有 JSON Pointer","value":数值,"reason":"简体中文理由"}]}。',
     '仅修改输入 baseline.values 中的 path，value 必须在给出的 min/max 范围内；最多 32 项，理由最多 240 字。',
     '若提供 step，value 必须等于 min + 整数 * step，不得输出设备无法应用的小数。优先少量温和改动，不同时大幅改变曝光和增益。',
-    'precision 来自已记录的 SDK 规则；服务端按 float32 或 seconds-float32-us 量化数值并重新验证范围，不得在 patches 添加或更改精度规则。',
+    'precision 来自已记录的 SDK 规则；服务端按 float32 或 seconds-float32-us 量化并验证范围。秒单位的曝光叶子若带 nativeLinePeriodUs，先按实际 SDK 行周期量化为整数行，再转 float32；不得按帧率猜行周期，不得在 patches 更改规则。',
     '候选必须基于已给基线及统计，明确其是待验证的建议；Raw 均值和比例不等于 ISP 输出画质，不可声称达标或已应用到板端。',
   ].join('\n') }, { role: 'user', content: JSON.stringify({ modelInput, goal: redactRdkModelText(input.goal.trim()), ...(cameraContext ? { cameraContext } : {}),
     // The allowed numeric projection avoids sending unrelated vendor data or credentials.
-    baseline: { values: rules.map(rule => ({ path: rule.path, label: redactRdkModelText(rule.label), current: existingValue(tuning, rule.path), min: rule.min, max: rule.max, ...(rule.step !== undefined ? { step: rule.step } : {}), ...(rule.precision !== undefined ? { precision: rule.precision } : {}) })) }, ...evidence, ...(targetEvidence ? { targetAnalysis: targetEvidence } : {}) }) }];
+    baseline: { values: rules.map(rule => ({ path: rule.path, label: redactRdkModelText(rule.label), current: existingValue(tuning, rule.path), min: rule.min, max: rule.max, ...(rule.step !== undefined ? { step: rule.step } : {}), ...(rule.precision !== undefined ? { precision: rule.precision } : {}), ...(rule.nativeLinePeriodUs !== undefined ? { nativeLinePeriodUs: rule.nativeLinePeriodUs } : {}), ...(rule.nativeFixedScale !== undefined ? { nativeFixedScale: rule.nativeFixedScale } : {}), ...(rule.nativeLog2GainSteps !== undefined ? { nativeLog2GainSteps: rule.nativeLog2GainSteps } : {}) })) }, ...evidence, ...(targetEvidence ? { targetAnalysis: targetEvidence } : {}) }) }];
   let response: { model: string; text: string };
   try { response = await callModel(messages); }
   catch (error) {

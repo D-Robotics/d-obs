@@ -243,3 +243,39 @@ test('server-computed target chart evidence reaches prompt and payload; client m
     /vision_target_analysis_invalid/,
   );
 });
+
+test('X5 native quantization rules align exposure lines, Q2.10 AWB gains, and Q3.5 analog gain', () => {
+  const linePeriodUs = 14.8148;
+  const expInit = Math.fround((Math.round(10_000 / linePeriodUs) * linePeriodUs) / 1e6);
+  const awbInit = Math.fround(Math.round(1.5 * 1024) / 1024);
+  const againInit = Math.fround(2 ** (Math.round(Math.log2(2) * 32) / 32));
+  const x5Baseline = {
+    kind: 'x5-hbn-isp-v2',
+    modules: {
+      exposure: { 'manual_attr.exp_time': expInit, 'manual_attr.again': againInit },
+      awb: { 'manual_attr.gain.r': awbInit },
+    },
+  };
+  const x5Rules = [
+    { path: '/modules/exposure/manual_attr.exp_time', label: '手动曝光', min: 0.0001, max: 0.033, precision: 'float32' as const, nativeLinePeriodUs: linePeriodUs },
+    { path: '/modules/exposure/manual_attr.again', label: '模拟增益', min: 1, max: 16, precision: 'float32' as const, nativeLog2GainSteps: 32 },
+    { path: '/modules/awb/manual_attr.gain.r', label: 'AWB R', min: 0.5, max: 4, precision: 'float32' as const, nativeFixedScale: 1024 },
+  ];
+  const validated = validateVisionBaseline(x5Baseline, x5Rules);
+  assert.equal(validated.rules[0]!.nativeLinePeriodUs, linePeriodUs);
+  assert.equal(validated.rules[1]!.nativeLog2GainSteps, 32);
+  assert.equal(validated.rules[2]!.nativeFixedScale, 1024);
+
+  const patches = validateVisionIspPatches(x5Baseline, x5Rules, [
+    { path: '/modules/exposure/manual_attr.exp_time', value: 0.012345, reason: '对齐曝光行周期' },
+    { path: '/modules/exposure/manual_attr.again', value: 2.345, reason: '对齐 Q3.5 对数增益' },
+    { path: '/modules/awb/manual_attr.gain.r', value: 1.7777, reason: '对齐 Q2.10 AWB 增益' },
+  ]);
+  assert.equal(patches[0]!.value, Math.fround((Math.round(0.012345 * 1e6 / linePeriodUs) * linePeriodUs) / 1e6));
+  assert.equal(patches[1]!.value, Math.fround(2 ** (Math.round(Math.log2(2.345) * 32) / 32)));
+  assert.equal(patches[2]!.value, Math.fround(Math.round(1.7777 * 1024) / 1024));
+
+  assert.throws(() => validateVisionBaseline(x5Baseline, [
+    { path: '/modules/exposure/manual_attr.again', label: '冲突规则', min: 1, max: 16, precision: 'float32' as const, nativeFixedScale: 1024, nativeLog2GainSteps: 32 },
+  ]), /vision_baseline_invalid/);
+});

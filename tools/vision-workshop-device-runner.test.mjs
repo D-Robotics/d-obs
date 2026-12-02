@@ -60,7 +60,13 @@ if (mode === 'ignore-sigterm-child') {
     await save({ running: false });
   } else if (request.operation === 'controls_get' || request.operation === 'controls_set') {
     const requested = request.inputs.values ?? {};
-    await save({ controls: { exposureUs: { value: mode === 'wrong-control-readback' ? 4900 : requested.exposureUs ?? 1000, min: 100, max: 5000, step: 100, writable: true, active: mode !== 'inactive-control-readback' }, autoExposure: { value: requested.autoExposure ?? false, writable: true } } });
+    if (mode === 'x5-quantized-controls') {
+      await save({ controls: { exposureUs: { value: 1000, min: 100, max: 5000, writable: true, active: true, nativePrecision: 'seconds-float32-us', nativeLinePeriodUs: 14.8148, qualificationRequired: 'x5-manual', boundsSource: 'operator-policy', evidenceRef: 'x5-hbn' }, analogGain: { value: 2, min: 1, max: 16, writable: true, nativePrecision: 'float32', nativeLog2GainSteps: 32 }, awbGainR: { value: 1.5, min: 0.5, max: 4, writable: true, nativePrecision: 'float32', nativeFixedScale: 1024 }, autoExposure: { value: false, writable: true } } });
+    } else if (mode === 'invalid-bool-quant') {
+      await save({ controls: { autoExposure: { value: false, writable: true, nativeLinePeriodUs: 14.8148 } } });
+    } else {
+      await save({ controls: { exposureUs: { value: mode === 'wrong-control-readback' ? 4900 : requested.exposureUs ?? 1000, min: 100, max: 5000, step: 100, writable: true, active: mode !== 'inactive-control-readback' }, autoExposure: { value: requested.autoExposure ?? false, writable: true } } });
+    }
   } else if (request.operation === 'preview_frame' || request.operation === 'capture_frame') {
     await writeFile(join(jobDir, 'camera.png'), Buffer.from('${PNG.toString('base64')}', 'base64'));
     await save({ filename: 'camera.png', mimeType: 'image/png', artifactFile: 'camera.png', capturedAt: '2026-10-13T00:00:00.000Z', tuningHash: hash(JSON.stringify(${JSON.stringify(TUNING)})) });
@@ -343,4 +349,15 @@ test('explicit fixture SDK validates preview frame bytes, controls readback and 
   const inactive = await start({ operations: ['controls_set'], modes: { controls_set: 'inactive-control-readback' } });
   try { assert.equal((await inactive.request('controls_set', { values: { exposureUs: 1200 } })).body.error, 'vision_runner_control_readback_mismatch'); }
   finally { await inactive.close(); }
+  const quantized = await start({ operations: ['controls_get'], modes: { controls_get: 'x5-quantized-controls' } });
+  try {
+    const res = await quantized.request('controls_get');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.result.controls.exposureUs.nativeLinePeriodUs, 14.8148);
+    assert.equal(res.body.result.controls.analogGain.nativeLog2GainSteps, 32);
+    assert.equal(res.body.result.controls.awbGainR.nativeFixedScale, 1024);
+  } finally { await quantized.close(); }
+  const badBool = await start({ operations: ['controls_get'], modes: { controls_get: 'invalid-bool-quant' } });
+  try { assert.equal((await badBool.request('controls_get')).status, 502); }
+  finally { await badBool.close(); }
 });
