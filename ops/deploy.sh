@@ -75,7 +75,7 @@ BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 
 if [ -n "$(git status --porcelain)" ]; then
   if [ "$ALLOW_DIRTY" = "1" ]; then
-    echo "警告：工作区有未提交改动，本次发布的产物无法用 commit 复现（HEAD=$HEAD_SHORT）" >&2
+    echo "警告：工作区有未提交改动，本次发布的产物无法用 commit 复现（HEAD=${HEAD_SHORT}）" >&2
   else
     echo "工作区有未提交改动，拒绝发布。先提交，或显式加 --allow-dirty（并自行承担线上无法溯源）。" >&2
     git status --short >&2
@@ -84,7 +84,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 RELEASE="${TAG}-$(date +%Y%m%d-%H%M%S)"
-say "发布 $RELEASE（$BRANCH @ $HEAD_SHORT）"
+say "发布 ${RELEASE}（${BRANCH} @ ${HEAD_SHORT}）"
 
 # ---------------------------------------------------------------- 构建 + 打包
 say "构建"
@@ -121,7 +121,7 @@ tar -tzf "$TGZ" | grep -qx './server/main.js' || { echo "包内缺少 ./server/m
 tar -tzf "$TGZ" | grep -qx './package.json' || { echo "包内缺少 ./package.json，拒绝上传" >&2; exit 1; }
 JS_COUNT="$(tar -tzf "$TGZ" | grep -c '\.js$' || true)"
 HASH="$(LC_ALL=C shasum -a 256 "$TGZ" | awk '{print $1}')"
-say "包就绪：$TGZ（$JS_COUNT 个 js，$(du -h "$TGZ" | cut -f1)，sha256 ${HASH:0:12}…）"
+say "包就绪：${TGZ}（${JS_COUNT} 个 js，$(du -h "$TGZ" | cut -f1)，sha256 ${HASH:0:12}…）"
 
 REMOTE_TGZ="/tmp/d-obs-${RELEASE}.tgz"
 if [ "$DRY_RUN" = "1" ]; then
@@ -211,7 +211,7 @@ if [ "$WITH_DEPS" != "1" ]; then
     exit 1
   fi
   cp -al "$PREV/node_modules" "$REL_DIR/node_modules"
-  say "复用依赖（硬链自 $PREV）"
+  say "复用依赖（硬链自 ${PREV}）"
 fi
 
 # 保留线上分发包（studio.zip / classroom.zip / classroom.html / manifests）
@@ -256,10 +256,10 @@ STANDBY_ACTIVE=0
 if [ "$USE_STANDBY" = "1" ] && systemctl list-unit-files --no-pager d-obs-standby.service 2>/dev/null | grep -q '^d-obs-standby\.service'; then
   STANDBY_ACTIVE=1
   PREV_STANDBY="$(readlink -f "$STANDBY_LINK" 2>/dev/null || echo "$PREV")"
-  say "阶段 1/2：预热热备槽 d-obs-standby (:$STANDBY_PORT) 到 $RELEASE（主槽保持在线）"
+  say "阶段 1/2：预热热备槽 d-obs-standby (:${STANDBY_PORT}) 到 ${RELEASE}（主槽保持在线）"
   atomic_switch "releases/$RELEASE" "$STANDBY_LINK"
   if ! systemctl restart d-obs-standby || ! probe_instance d-obs-standby "$STANDBY_PORT"; then
-    echo "热备槽就绪失败，立即回滚 standby-current 到 $PREV_STANDBY（主槽未受影响）" >&2
+    echo "热备槽就绪失败，立即回滚 standby-current 到 ${PREV_STANDBY}（主槽未受影响）" >&2
     journalctl -u d-obs-standby -n 20 --no-pager >&2 || true
     atomic_switch "$PREV_STANDBY" "$STANDBY_LINK"
     systemctl restart d-obs-standby || true
@@ -302,10 +302,10 @@ if [ -d /opt/rdk-observability ] && [ "$(readlink -f "$WORKER_LINK" 2>/dev/null 
   if [ "$TIMER_WAS_ACTIVE" = "1" ]; then
     systemctl start rdk-observability-worker.timer
   fi
-  say "worker 同步：$WORKER_LINK -> $REL_DIR（上一版 $PREV_WORKER）"
+  say "worker 同步：${WORKER_LINK} -> ${REL_DIR}（上一版 ${PREV_WORKER}）"
 fi
 
-say "发布成功（zero_downtime_standby=$STANDBY_ACTIVE）"
+say "发布成功（zero_downtime_standby=${STANDBY_ACTIVE}）"
 echo "current  -> $(readlink -f "$CUR_LINK")"
 if [ "$STANDBY_ACTIVE" = "1" ]; then
   echo "standby  -> $(readlink -f "$STANDBY_LINK")"
