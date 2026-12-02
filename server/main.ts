@@ -47,6 +47,7 @@ import { resolveTrustProxySetting } from './trusted-proxy.js';
 import { flushSelfLogs, installSelfProcessGuards, recordSelfLog } from './observability/self-log-reporter.js';
 import { installNodeConsoleErrorTelemetry } from './monitoring/node-console-error-telemetry.js';
 import { createHealthRouter } from './monitoring/health-routes.js';
+import { getObservabilityPageAssets } from './monitoring/observability-page-assets.js';
 import { createHeavyRouteBackpressureMiddleware } from './monitoring/runtime-resilience.js';
 import { createFeishuOpsEvents } from './monitoring/feishu-ops-events.js';
 import { createOtlpIngestGuard } from './observability/ingest-guard.js';
@@ -235,6 +236,18 @@ const server = app.listen(port, host, () => {
   const boundPort = address && typeof address !== 'string' ? address.port : port;
   const displayHost = host.includes(':') ? `[${host}]` : host;
   console.log(`[d-obs] observability workbench listening on http://${displayHost}:${boundPort}/ops-observability`);
+  // Pre-warm Brotli-9 external CSS/JS/SourceMap bundles at boot so first user pays 0ms compression overhead.
+  setImmediate(() => {
+    try {
+      const assets = getObservabilityPageAssets();
+      console.log(
+        `[d-obs] pre-warmed workbench assets: html=${(assets.stats.htmlShellBrotliBytes / 1024).toFixed(1)}KB br, ` +
+          `css=${(assets.stats.cssBrotliBytes / 1024).toFixed(1)}KB br, js=${(assets.stats.jsBrotliBytes / 1024).toFixed(1)}KB br`,
+      );
+    } catch (error) {
+      console.warn('[d-obs] asset pre-warm failed:', String(error));
+    }
+  });
 });
 // Align keep-alive timeouts above Nginx upstream keepalive (60s) to eliminate premature-close 502 races.
 server.keepAliveTimeout = 65_000;

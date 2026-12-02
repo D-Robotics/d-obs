@@ -49,6 +49,7 @@ import {
 import { DITING_LOGO_FILE, OPS_OBSERVABILITY_HTML } from './observability-page.js';
 import { buildAlertSignalHygiene } from './alert-signal-hygiene.js';
 import {
+  buildObservabilityCsp,
   getObservabilityPageAssets,
   negotiateCompression,
   rewriteTrailingSlashAssetPaths,
@@ -559,6 +560,7 @@ export function createOpsObservabilityRouter(): Router {
     res.setHeader('ETag', asset.etag);
     res.setHeader('Vary', 'Accept-Encoding');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const ifNoneMatch = String(req.header('if-none-match') ?? '').trim();
     if (ifNoneMatch && ifNoneMatch.split(',').some((tag) => tag.trim() === asset.etag || tag.trim() === '*')) {
       res.status(304).end();
@@ -576,6 +578,9 @@ export function createOpsObservabilityRouter(): Router {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader(
       'Cache-Control',
       'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
@@ -594,6 +599,20 @@ export function createOpsObservabilityRouter(): Router {
       return;
     }
     const assets = getObservabilityPageAssets();
+    let frameOrigin = '';
+    if (embed) {
+      try {
+        const rawUrl = String(process.env.STUDIO_LANGFUSE_PUBLIC_DASHBOARD_URL ?? '').trim();
+        if (rawUrl) frameOrigin = new URL(rawUrl).origin;
+      } catch {
+        frameOrigin = '';
+      }
+    }
+    res.setHeader(
+      'Content-Security-Policy',
+      frameOrigin ? buildObservabilityCsp(assets.bootScriptCspHash, frameOrigin) : assets.defaultCsp,
+    );
+    res.setHeader('Link', trailingSlash ? assets.trailingSlashPreloadLinkHeader : assets.preloadLinkHeader);
     res.setHeader('X-Observability-Assets', 'external');
     res.setHeader('Vary', 'Accept-Encoding');
     if (!embed) {

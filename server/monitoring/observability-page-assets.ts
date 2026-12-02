@@ -30,6 +30,10 @@ export interface ObservabilityPageAssets {
   readonly css: PrecompressedAsset;
   readonly js: PrecompressedAsset;
   readonly jsMap: PrecompressedAsset;
+  readonly bootScriptCspHash: string;
+  readonly defaultCsp: string;
+  readonly preloadLinkHeader: string;
+  readonly trailingSlashPreloadLinkHeader: string;
   readonly htmlShellTemplate: string;
   readonly defaultHtml: PrecompressedAsset;
   readonly trailingSlashHtml: PrecompressedAsset;
@@ -71,7 +75,23 @@ const CLIENT_MODULE_ANCHORS: ReadonlyArray<{ marker: string; source: string }> =
   { marker: 'function loadErrorHint(', source: 'server/monitoring/observability-page-script-ui-helpers.ts' },
   { marker: 'function ensureAlertDetailDrawer(', source: 'server/monitoring/observability-page-script-alert-detail.ts' },
   { marker: "let icScope='all'", source: 'server/monitoring/observability-page-script-incident-center.ts' },
+  { marker: 'function loadAlertEvidence(', source: 'server/monitoring/observability-page-alert-evidence.ts' },
+  { marker: 'function loadOverviewTokenBudget(', source: 'server/monitoring/observability-page-token-budget.ts' },
+  { marker: 'function loadStrategyList(', source: 'server/monitoring/observability-page-script-strategies.ts' },
+  { marker: 'function renderInvestigation(', source: 'server/monitoring/observability-page-script-investigation.ts' },
+  { marker: 'function initCopilot(', source: 'server/monitoring/observability-page-script-copilot.ts' },
+  { marker: 'function refreshTraceSearch(', source: 'server/monitoring/observability-page-script-traces.ts' },
+  { marker: 'function loadPostgresDashboard(', source: 'server/monitoring/observability-page-script-database.ts' },
+  { marker: 'function renderOverview(', source: 'server/monitoring/observability-page-script-overview.ts' },
+  { marker: 'function renderModelPool(', source: 'server/monitoring/observability-page-script-model-pool.ts' },
+  { marker: 'function renderGatewayOverview(', source: 'server/monitoring/observability-page-gateway.ts' },
+  { marker: 'function renderServiceLevels(', source: 'server/monitoring/observability-page-script-slo.ts' },
+  { marker: 'function renderObjects(', source: 'server/monitoring/observability-page-script-objects.ts' },
   { marker: 'async function loadAll(', source: 'server/monitoring/observability-page-script-loader.ts' },
+  { marker: 'function loadOperatorMetrics(', source: 'server/monitoring/observability-page-operator-metrics.ts' },
+  { marker: 'function renderLearningModules(', source: 'server/monitoring/observability-page-learning.ts' },
+  { marker: 'function renderSignalsView(', source: 'server/monitoring/observability-page-script-signals.ts' },
+  { marker: 'function bindTenantPanel(', source: 'server/monitoring/observability-page-tenants.ts' },
   { marker: 'function renderSimpleOverview(', source: 'server/monitoring/observability-page-simple-overview.ts' },
   { marker: 'function simplePresentationHeader(', source: 'server/monitoring/observability-page-simple-presentation.ts' },
   { marker: 'function restraintInitTabs(', source: 'server/monitoring/observability-page-restraint.ts' },
@@ -132,11 +152,11 @@ export function buildWorkbenchSourceMap(generatedFile: string, jsText: string): 
 function precompress(filename: string, contentType: string, text: string): PrecompressedAsset {
   const raw = Buffer.from(text, 'utf8');
   const etag = `"${sha12(text)}"`;
-  const gzip = gzipSync(raw, { level: 6 });
+  const gzip = gzipSync(raw, { level: 9 });
   const brotli = brotliCompressSync(raw, {
     params: {
       [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-      [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
     },
   });
   return { filename, contentType, etag, raw, gzip, brotli };
@@ -186,16 +206,28 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
     throw new Error('observability page HTML missing inline <style> blocks');
   }
 
+  // Extract cryptographic SHA-256 hash of the small <head> FOUC boot script for strict CSP
+  const bootScriptMatch = headWithoutStyles.match(/<script>([\s\S]*?)<\/script>/);
+  const bootScriptCspHash = bootScriptMatch
+    ? `'sha256-${createHash('sha256').update(bootScriptMatch[1], 'utf8').digest('base64')}'`
+    : '';
+
   // Extract the main workbench <script> right before </body> (keeping the tiny <head> FOUC script inline)
   const lastScriptOpen = bodyPart.lastIndexOf('<script>');
   const lastScriptClose = bodyPart.lastIndexOf('</script>');
   if (lastScriptOpen < 0 || lastScriptClose < lastScriptOpen) {
     throw new Error('observability page HTML missing main workbench <script> block');
   }
-  const combinedJs = bodyPart.slice(lastScriptOpen + '<script>'.length, lastScriptClose);
-  if (combinedJs.length < 1_000) {
-    throw new Error(`extracted workbench JS unexpectedly small (${combinedJs.length} bytes)`);
+  const rawCombinedJs = bodyPart.slice(lastScriptOpen + '<script>'.length, lastScriptClose);
+  if (rawCombinedJs.length < 1_000) {
+    throw new Error(`extracted workbench JS unexpectedly small (${rawCombinedJs.length} bytes)`);
   }
+
+  // Move the lone inline onclick handler on #edgeLlmWorkspaceLink into JS so the served HTML
+  // contains zero inline event attributes and can run under strict hash-based script-src CSP.
+  const edgeLinkBindJs =
+    `\n;(function(){const el=document.getElementById('edgeLlmWorkspaceLink');if(el&&!el.dataset.edgeHrefBound){el.dataset.edgeHrefBound='1';el.addEventListener('click',function(){var p=location.pathname;this.href=(p.endsWith('/')?p.slice(0,-1):p)+'/edge-llm';});}})();\n`;
+  const combinedJs = rawCombinedJs + edgeLinkBindJs;
 
   const cssHash = sha12(combinedCss);
   const jsHash = sha12(combinedJs);
@@ -210,12 +242,23 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
   const jsAsset = precompress(jsFilename, 'text/javascript; charset=utf-8', jsWithSourceMap);
   const jsMapAsset = precompress(jsMapFilename, 'application/json; charset=utf-8', jsMapJson);
 
-  const linkTag = `  <link rel="stylesheet" href="./ops-observability/assets/${cssFilename}" />\n`;
+  const headLinks =
+    `  <link rel="stylesheet" href="./ops-observability/assets/${cssFilename}" />\n`
+    + `  <link rel="preload" as="script" href="./ops-observability/assets/${jsFilename}" />\n`;
   const scriptTag = `<script src="./ops-observability/assets/${jsFilename}"></script>`;
 
-  const cleanedHead = `${headWithoutStyles.replace(/\n{3,}/g, '\n')}\n${linkTag}`;
-  const cleanedBody = `${bodyPart.slice(0, lastScriptOpen)}${scriptTag}${bodyPart.slice(lastScriptClose + '</script>'.length)}`;
+  const cleanedHead = `${headWithoutStyles.replace(/\n{3,}/g, '\n')}\n${headLinks}`;
+  const bodyWithoutInlineOnclick = bodyPart
+    .slice(0, lastScriptOpen)
+    .replace(/\s+onclick="var p=location\.pathname;this\.href=\(p\.endsWith\('\/'\)\?p\.slice\(0,-1\):p\)\+'\/edge-llm'"/, '');
+  const cleanedBody = `${bodyWithoutInlineOnclick}${scriptTag}${bodyPart.slice(lastScriptClose + '</script>'.length)}`;
   const htmlShellTemplate = cleanedHead + cleanedBody;
+
+  const defaultCsp = buildObservabilityCsp(bootScriptCspHash);
+  const preloadLinkHeader =
+    `<./ops-observability/assets/${cssFilename}>; rel=preload; as=style, <./ops-observability/assets/${jsFilename}>; rel=preload; as=script`;
+  const trailingSlashPreloadLinkHeader =
+    `<./assets/${cssFilename}>; rel=preload; as=style, <./assets/${jsFilename}>; rel=preload; as=script`;
 
   const defaultHtmlText = htmlShellTemplate.replace('__LANGFUSE_DASHBOARD_EMBED__', '');
   const trailingSlashHtmlText = rewriteTrailingSlashAssetPaths(defaultHtmlText);
@@ -237,6 +280,10 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
     css: cssAsset,
     js: jsAsset,
     jsMap: jsMapAsset,
+    bootScriptCspHash,
+    defaultCsp,
+    preloadLinkHeader,
+    trailingSlashPreloadLinkHeader,
     htmlShellTemplate,
     defaultHtml,
     trailingSlashHtml,
@@ -252,6 +299,24 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
       jsBrotliBytes: jsAsset.brotli.length,
     },
   };
+}
+
+export function buildObservabilityCsp(bootScriptCspHash: string, extraFrameOrigin = ''): string {
+  const scriptSrc = bootScriptCspHash ? `'self' ${bootScriptCspHash}` : `'self'`;
+  const frameSrc = extraFrameOrigin ? `'self' ${extraFrameOrigin}` : `'self'`;
+  return [
+    `default-src 'self'`,
+    `script-src ${scriptSrc}`,
+    `style-src 'self' 'unsafe-inline'`,
+    `img-src 'self' data: blob:`,
+    `font-src 'self' data:`,
+    `connect-src 'self'`,
+    `frame-src ${frameSrc}`,
+    `frame-ancestors 'self'`,
+    `object-src 'none'`,
+    `base-uri 'self'`,
+    `form-action 'self'`,
+  ].join('; ');
 }
 
 export function rewriteTrailingSlashAssetPaths(html: string): string {

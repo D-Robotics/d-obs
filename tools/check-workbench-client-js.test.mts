@@ -27,13 +27,16 @@ test('analyzeWorkbenchClientJs catches unguarded event.target.closest, duplicate
   assert.equal(good.ok, true);
 });
 
-test('assembled production workbench bundle passes TypeScript AST & V3 Source Map audit', () => {
+test('assembled production workbench bundle passes TypeScript AST, strict CSP HTML, & V3 Source Map audit', () => {
   const assets = getObservabilityPageAssets();
   const res = analyzeWorkbenchClientJs(
     assets.js.raw.toString('utf8'),
     assets.jsMap.raw.toString('utf8'),
     assets.jsMap.filename,
+    assets.defaultHtml.raw.toString('utf8'),
   );
   assert.equal(res.ok, true, `Client JS audit issues: ${JSON.stringify(res.issues)}`);
-  assert.ok(res.sourceMapSources >= 6);
+  assert.ok(res.sourceMapSources >= 20, `expected >= 20 mapped modules, got ${res.sourceMapSources}`);
+  assert.match(assets.defaultCsp, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+'/);
+  assert.equal(assets.defaultCsp.includes("'unsafe-eval'"), false);
 });

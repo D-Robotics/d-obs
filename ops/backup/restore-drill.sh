@@ -20,16 +20,38 @@ set -euo pipefail
 DB_URL="${RDK_CHAT_CREDITS_DB_URL:-}"
 [ -n "$DB_URL" ] || { echo "[restore-drill] 缺少 RDK_CHAT_CREDITS_DB_URL" >&2; exit 2; }
 
+sanitize_libpq_url() {
+  python3 - "$1" <<'PY'
+import sys
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+u = urlsplit(sys.argv[1])
+qs = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k.lower() != 'uselibpqcompat']
+print(urlunsplit((u.scheme, u.netloc, u.path, urlencode(qs), u.fragment)))
+PY
+}
+DB_URL="$(sanitize_libpq_url "$DB_URL")"
+
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/d-obs}"
 PG_DOCKER="${PG_DOCKER:-}"
 DOCKER_MODE=0
+PSQL="psql"; PGRESTORE="pg_restore"
 
 if [ -n "${PSQL_BIN:-}" ] || [ -n "${PGRESTORE_BIN:-}" ]; then
   PSQL="${PSQL_BIN:-psql}"; PGRESTORE="${PGRESTORE_BIN:-pg_restore}"
-elif [ -n "$PG_DOCKER" ]; then
-  DOCKER_MODE=1; PSQL="psql"; PGRESTORE="pg_restore"
+elif [ -n "$PG_DOCKER" ] && docker inspect -f '{{.State.Running}}' "$PG_DOCKER" 2>/dev/null | grep -qx 'true'; then
+  DOCKER_MODE=1
+elif command -v psql >/dev/null 2>&1 && command -v pg_restore >/dev/null 2>&1; then
+  DOCKER_MODE=0
 else
-  PSQL="psql"; PGRESTORE="pg_restore"
+  FALLBACK_PG="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -i postgres | head -n 1 || true)"
+  if [ -n "$FALLBACK_PG" ] && docker exec "$FALLBACK_PG" which pg_restore >/dev/null 2>&1; then
+    PG_DOCKER="$FALLBACK_PG"
+    DOCKER_MODE=1
+    echo "[restore-drill] 提示：使用运行中容器 ${PG_DOCKER} 内的 psql/pg_restore"
+  else
+    echo "[restore-drill] 未找到可用的 psql/pg_restore" >&2
+    exit 2
+  fi
 fi
 
 # run_pg <tool> [args...]：宿主机二进制，或 docker exec 进 PG 容器。
@@ -45,7 +67,13 @@ fi
 echo "[restore-drill] 演练对象：$DUMP"
 
 DRILL_DB="d_obs_drill_$(date +%s)"
-DRILL_URL="${DB_URL%/*}/$DRILL_DB"
+DRILL_URL="$(python3 - "$DB_URL" "$DRILL_DB" <<'PY'
+import sys
+from urllib.parse import urlsplit, urlunsplit
+u = urlsplit(sys.argv[1])
+print(urlunsplit((u.scheme, u.netloc, '/' + sys.argv[2], u.query, u.fragment)))
+PY
+)"
 
 cleanup() {
   echo "[restore-drill] 清理临时库 $DRILL_DB"

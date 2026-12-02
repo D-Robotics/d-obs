@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { after, before, test } from 'node:test';
 import {
   classifyBackpressureLane,
   createHeavyRouteBackpressureMiddleware,
   getBackpressureStats,
+  getBackupFreshnessSnapshot,
   getEventLoopLagSnapshot,
 } from './runtime-resilience.js';
 
@@ -88,4 +92,28 @@ test('getEventLoopLagSnapshot returns numeric non-negative p99/mean/max timings'
   assert.equal(typeof snap.p99Ms, 'number');
   assert.ok(snap.p99Ms >= 0);
   assert.equal(snap.warnThresholdMs, 500);
+});
+
+test('getBackupFreshnessSnapshot reports disabled, up, and stale accurately', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'd-obs-backup-snap-'));
+  try {
+    assert.equal(getBackupFreshnessSnapshot({ backupDir: path.join(tmp, 'missing') }).status, 'disabled');
+    assert.equal(getBackupFreshnessSnapshot({ backupDir: tmp }).status, 'stale');
+
+    const dumpFile = path.join(tmp, 'd-obs-db-20261203-010000.dump');
+    writeFileSync(dumpFile, Buffer.alloc(4096, 1));
+    assert.equal(getBackupFreshnessSnapshot({ backupDir: tmp }).reason, 'missing_sha256');
+
+    writeFileSync(`${dumpFile}.sha256`, 'abc  d-obs-db-20261203-010000.dump\n');
+    const fresh = getBackupFreshnessSnapshot({ backupDir: tmp, maxAgeMinutes: 120 });
+    assert.equal(fresh.status, 'up');
+    assert.equal(fresh.latestFile, 'd-obs-db-20261203-010000.dump');
+    assert.equal(fresh.hasSha256, true);
+
+    const old = getBackupFreshnessSnapshot({ backupDir: tmp, maxAgeMinutes: 60, nowMs: Date.now() + 90 * 60_000 });
+    assert.equal(old.status, 'stale');
+    assert.equal(old.reason, 'backup_stale');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

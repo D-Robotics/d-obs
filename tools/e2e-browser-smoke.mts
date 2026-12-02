@@ -59,6 +59,8 @@ export interface SmokePerformanceMetrics {
   warmCoreWireBytes: number;
   externalAssetsVerified: number;
   warmDiskCacheHits: number;
+  strictCspVerified: boolean;
+  cspViolations: number;
   domContentLoadedMs: number;
   loadMs: number;
   firstContentfulPaintMs: number;
@@ -557,6 +559,9 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       fromDiskCache: boolean;
       cacheControl: string;
       contentEncoding: string;
+      csp: string;
+      permissionsPolicy: string;
+      linkHeader: string;
       encodedDataLength: number;
     }
     const trackedById = new Map<string, TrackedNetworkRequest>();
@@ -613,6 +618,9 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
             fromDiskCache: Boolean(response.fromDiskCache),
             cacheControl: headers['cache-control'] ?? '',
             contentEncoding: headers['content-encoding'] ?? '',
+            csp: headers['content-security-policy'] ?? '',
+            permissionsPolicy: headers['permissions-policy'] ?? '',
+            linkHeader: headers['link'] ?? '',
             encodedDataLength: 0,
           });
         }
@@ -627,11 +635,18 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       }
     });
 
-    if (authenticated) {
-      await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-        source: `try { sessionStorage.setItem('d_obs_admin_token', ${JSON.stringify(adminToken)}); } catch {}`,
-      });
-    }
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `
+        window.__dobsCspViolations = [];
+        document.addEventListener('securitypolicyviolation', (e) => {
+          window.__dobsCspViolations.push({
+            directive: e.violatedDirective || e.effectiveDirective || 'unknown',
+            blockedURI: e.blockedURI || '',
+          });
+        });
+        ${authenticated ? `try { sessionStorage.setItem('d_obs_admin_token', ${JSON.stringify(adminToken)}); } catch {}` : ''}
+      `,
+    });
 
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
@@ -768,6 +783,10 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       `Math.max(0, Math.round((document.documentElement?.scrollWidth || 0) - window.innerWidth))`,
     );
 
+    const coldCspViolations = await cdp.evaluate<Array<{ directive: string; blockedURI: string }>>(
+      `Array.isArray(window.__dobsCspViolations) ? window.__dobsCspViolations : []`,
+    );
+
     // Warm repeat-visit pass: navigate away & return to prove immutable CSS/JS disk-cache hit
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
@@ -787,10 +806,29 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
     if (!loaded) throw new Error(`Warm reload timed out for ${targetUrl}`);
     await sleep(350);
 
+    const warmCspViolations = await cdp.evaluate<Array<{ directive: string; blockedURI: string }>>(
+      `Array.isArray(window.__dobsCspViolations) ? window.__dobsCspViolations : []`,
+    );
+    const allCspViolations = [...coldCspViolations, ...warmCspViolations];
+    for (const v of allCspViolations) {
+      exceptions.push(`CSP violation: ${v.directive} blocked ${v.blockedURI || 'inline'}`);
+    }
+
     const isCoreAsset = (u: string) => /\/ops-observability\/assets\/workbench\.[a-f0-9]+\.(?:css|js)$/i.test(u);
     const isPageShell = (u: string) => /\/ops-observability\/?(?:\?.*)?(?:#.*)?$/i.test(u);
 
     const allTracked = [...trackedById.values()];
+    const coldPageResp = allTracked.find((r) => r.phase === 'cold' && isPageShell(r.url) && r.status === 200);
+    const strictCspVerified = Boolean(
+      coldPageResp
+      && /script-src\s+[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(coldPageResp.csp)
+      && !/script-src\s+[^;]*'unsafe-inline'/.test(coldPageResp.csp)
+      && /rel=preload;\s*as=script/i.test(coldPageResp.linkHeader)
+      && coldPageResp.permissionsPolicy.length > 0,
+    );
+    if (!strictCspVerified) {
+      exceptions.push('Page response missing strict hash-based CSP, Permissions-Policy, or script preload Link header');
+    }
     const coldAssets = allTracked.filter((r) => r.phase === 'cold' && isCoreAsset(r.url));
     const externalAssetsVerified = coldAssets.filter(
       (r) =>
@@ -828,6 +866,8 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       warmCoreWireBytes,
       externalAssetsVerified,
       warmDiskCacheHits,
+      strictCspVerified,
+      cspViolations: allCspViolations.length,
       domContentLoadedMs: coldTiming.domContentLoadedMs,
       loadMs: coldTiming.loadMs,
       firstContentfulPaintMs: coldTiming.firstContentfulPaintMs,
@@ -886,7 +926,7 @@ async function main(): Promise<void> {
         `  title=${JSON.stringify(report.title)} authGate=${report.authGateActive}`,
         `  views=${report.checkedViews.length ? report.checkedViews.join(',') : '(unauth-landing)'}`,
         `  configSourceBadge=${JSON.stringify(report.settingsConfigSourceText || 'n/a')} hygiene=${report.signalHygieneVerified} palette=${report.commandPaletteVerified}`,
-        `  perf(cold=${(report.performance.coldCoreWireBytes / 1024).toFixed(1)}KB, warm=${(report.performance.warmCoreWireBytes / 1024).toFixed(1)}KB, cacheHits=${report.performance.warmDiskCacheHits}/2, FCP=${report.performance.firstContentfulPaintMs}ms, DCL=${report.performance.domContentLoadedMs}ms)`,
+        `  perf(cold=${(report.performance.coldCoreWireBytes / 1024).toFixed(1)}KB, warm=${(report.performance.warmCoreWireBytes / 1024).toFixed(1)}KB, cacheHits=${report.performance.warmDiskCacheHits}/2, strictCSP=${report.performance.strictCspVerified}, cspViolations=${report.performance.cspViolations}, FCP=${report.performance.firstContentfulPaintMs}ms, DCL=${report.performance.domContentLoadedMs}ms)`,
         `  overflow(desktop=${report.desktopOverflowPx}px, mobile=${report.mobileOverflowPx}px) httpResponses=${report.totalHttpResponses}`,
       ].join('\n'),
     );

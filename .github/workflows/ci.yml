@@ -41,7 +41,7 @@ jobs:
       - name: Dual vision plugin distribution & blackbox MCP verification
         run: npm run vision:verify
       - name: Ops scripts syntax & client JS TypeScript AST audit
-        run: bash -n ops/deploy.sh && bash -n ops/backup/pg-backup.sh && npm run ops:check-client-js
+        run: bash -n ops/deploy.sh && bash -n ops/backup/pg-backup.sh && bash -n ops/backup/restore-drill.sh && npm run ops:check-client-js
       - name: Python camera and release controller regressions
         run: |
           set -eu

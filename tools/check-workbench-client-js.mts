@@ -15,7 +15,13 @@ import ts from 'typescript';
 import { getObservabilityPageAssets } from '../server/monitoring/observability-page-assets.js';
 
 export interface ClientJsIssue {
-  rule: 'syntax' | 'duplicate-top-level' | 'unguarded-target-closest' | 'forbidden-api' | 'source-map';
+  rule:
+    | 'syntax'
+    | 'duplicate-top-level'
+    | 'unguarded-target-closest'
+    | 'forbidden-api'
+    | 'source-map'
+    | 'inline-event-handler';
   line: number;
   message: string;
 }
@@ -57,6 +63,7 @@ export function analyzeWorkbenchClientJs(
   jsSource: string,
   sourceMapJsonText?: string,
   expectedMapFilename?: string,
+  servedHtmlShell?: string,
 ): ClientJsAuditResult {
   const issues: ClientJsIssue[] = [];
   const sourceFile = ts.createSourceFile(
@@ -189,6 +196,22 @@ export function analyzeWorkbenchClientJs(
     }
   }
 
+  // 5. Strict CSP readiness: no inline HTML on* event handler attributes in served HTML shell
+  if (servedHtmlShell) {
+    const htmlWithoutScripts = servedHtmlShell.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    const htmlLines = htmlWithoutScripts.split('\n');
+    for (let i = 0; i < htmlLines.length; i += 1) {
+      const m = htmlLines[i].match(/\s(on(?:click|change|input|submit|keydown|keyup|load|error|focus|blur))\s*=/i);
+      if (m) {
+        issues.push({
+          rule: 'inline-event-handler',
+          line: i + 1,
+          message: `Inline HTML event attribute '${m[1]}=' violates strict hash-based script-src CSP`,
+        });
+      }
+    }
+  }
+
   return {
     ok: issues.length === 0,
     jsBytes: Buffer.byteLength(jsSource, 'utf8'),
@@ -204,6 +227,7 @@ function main(): void {
     assets.js.raw.toString('utf8'),
     assets.jsMap.raw.toString('utf8'),
     assets.jsMap.filename,
+    assets.defaultHtml.raw.toString('utf8'),
   );
   console.log(
     `WORKBENCH_CLIENT_JS_AUDIT ${result.ok ? 'PASS' : 'FAIL'} ` +

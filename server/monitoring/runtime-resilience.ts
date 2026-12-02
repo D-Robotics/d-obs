@@ -5,8 +5,71 @@
  *      and LLM inference endpoints so they can never starve core observability
  *      reads, /healthz, /readyz, or OTLP ingest.
  */
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+
+export interface BackupFreshnessSnapshot {
+  status: 'up' | 'stale' | 'disabled';
+  latestFile?: string;
+  ageMinutes?: number;
+  sizeBytes?: number;
+  hasSha256?: boolean;
+  maxAgeMinutes: number;
+  reason?: string;
+}
+
+export function getBackupFreshnessSnapshot(options?: {
+  backupDir?: string;
+  maxAgeMinutes?: number;
+  nowMs?: number;
+}): BackupFreshnessSnapshot {
+  const dir = String(options?.backupDir ?? process.env.RDK_BACKUP_DIR ?? process.env.BACKUP_DIR ?? '/var/backups/d-obs').trim();
+  const envMax = Number(process.env.RDK_BACKUP_MAX_AGE_MINUTES ?? '');
+  const maxAgeMinutes =
+    Number.isFinite(options?.maxAgeMinutes) && (options?.maxAgeMinutes ?? 0) > 0
+      ? Number(options?.maxAgeMinutes)
+      : Number.isFinite(envMax) && envMax > 0
+        ? envMax
+        : 120;
+  if (!dir || !existsSync(dir)) {
+    return { status: 'disabled', maxAgeMinutes, reason: 'backup_dir_not_present' };
+  }
+  try {
+    const dumps = readdirSync(dir)
+      .filter((name) => /^d-obs-db-.*\.dump$/.test(name))
+      .map((name) => {
+        const full = path.join(dir, name);
+        const st = statSync(full);
+        return { name, full, mtimeMs: st.mtimeMs, sizeBytes: st.size };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const latest = dumps[0];
+    if (!latest) {
+      return { status: 'stale', maxAgeMinutes, reason: 'no_dump_files_found' };
+    }
+    const nowMs = options?.nowMs ?? Date.now();
+    const ageMinutes = Math.max(0, Math.round((nowMs - latest.mtimeMs) / 60_000));
+    const hasSha256 = existsSync(`${latest.full}.sha256`);
+    const fresh = ageMinutes <= maxAgeMinutes && latest.sizeBytes > 1024 && hasSha256;
+    return {
+      status: fresh ? 'up' : 'stale',
+      latestFile: latest.name,
+      ageMinutes,
+      sizeBytes: latest.sizeBytes,
+      hasSha256,
+      maxAgeMinutes,
+      ...(fresh ? {} : { reason: !hasSha256 ? 'missing_sha256' : latest.sizeBytes <= 1024 ? 'dump_too_small' : 'backup_stale' }),
+    };
+  } catch (error) {
+    return {
+      status: 'stale',
+      maxAgeMinutes,
+      reason: error instanceof Error ? error.message.slice(0, 120) : 'backup_read_error',
+    };
+  }
+}
 
 export interface EventLoopLagSnapshot {
   status: 'up' | 'degraded';

@@ -52,7 +52,11 @@ test('GET /ops-observability serves slim shell referencing immutable external as
   const res = await fetch(`${baseUrl}/ops-observability`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('x-observability-assets'), 'external');
+  assert.match(res.headers.get('content-security-policy') || '', /script-src 'self' 'sha256-/);
+  assert.match(res.headers.get('permissions-policy') || '', /camera=\(\)/);
+  assert.match(res.headers.get('link') || '', /rel=preload; as=script/);
   const html = await res.text();
+  assert.equal(html.includes('onclick='), false, 'served HTML shell must not contain inline onclick handlers');
   assert.ok(html.includes(`./ops-observability/assets/${assets.css.filename}`));
   assert.ok(html.includes(`./ops-observability/assets/${assets.js.filename}`));
   assert.ok(html.length < 160_000);
