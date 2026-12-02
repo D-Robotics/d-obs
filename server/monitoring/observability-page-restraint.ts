@@ -104,7 +104,7 @@ export const OPS_OBSERVABILITY_SCRIPT_RESTRAINT = OPS_OBSERVABILITY_SCRIPT_OVERV
           const group={list,tabs,primary,menu,summary,items};restraintTabGroups.push(group);
           menu.addEventListener('toggle',()=>{if(menu.open)restraintTabGroups.forEach(other=>{if(other!==group)other.menu.open=false});restraintSyncTabs()});
           list.addEventListener('keydown',event=>{
-            const tab=event.target.closest('[data-module-tab]');if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+            const tab=event.target&&typeof event.target.closest==='function'?event.target.closest('[data-module-tab]'):null;if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
             const visible=Array.from(list.querySelectorAll('[data-module-tab]')).filter(restraintTabVisible);const index=visible.indexOf(tab);if(index<0||!visible.length)return;
             event.preventDefault();event.stopImmediatePropagation();
             const next=event.key==='Home'?0:event.key==='End'?visible.length-1:(index+(event.key==='ArrowRight'?1:-1)+visible.length)%visible.length;

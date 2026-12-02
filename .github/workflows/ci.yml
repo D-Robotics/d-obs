@@ -37,7 +37,11 @@ jobs:
         run: python3 -m pip install 'numpy>=1.24,<3' Pillow
       - run: npm test
       - name: Tool and plugin regressions
-        run: node --import tsx --test tools/*.test.mjs tools/*.test.mts plugins/rdk-camera-workshop/mcp/*.test.mjs
+        run: node --import tsx --test tools/*.test.mjs tools/*.test.mts plugins/rdk-camera-workshop/mcp/*.test.mjs plugins/rdk-vision-workshop/mcp/*.test.mjs
+      - name: Dual vision plugin distribution & blackbox MCP verification
+        run: npm run vision:verify
+      - name: Ops deploy script syntax check
+        run: bash -n ops/deploy.sh
       - name: Python camera and release controller regressions
         run: |
           set -eu
@@ -84,3 +88,5 @@ jobs:
           curl -fsS http://127.0.0.1:47110/api/v1/ecosystem/capabilities | grep -q 'capabilities'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:47110/api/v1/observability/runs)" = "401"
           curl -sf -o /dev/null http://127.0.0.1:47110/ops-observability
+      - name: Real headless browser E2E smoke (compiled dist)
+        run: npm run ops:e2e-smoke -- --dist
