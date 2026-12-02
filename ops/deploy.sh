@@ -61,6 +61,12 @@ say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 cd "$ROOT"
 command -v git >/dev/null || { echo "缺少 git" >&2; exit 1; }
 export COPYFILE_DISABLE=1
+# macOS 未内置 C.UTF-8，遇到该环境变量时切到 en_US.UTF-8，避免 bsdtar 与 perl shasum panic。
+if [ "$(uname -s)" = "Darwin" ]; then
+  if [ "${LC_ALL:-}" = "C.UTF-8" ] || [ "${LANG:-}" = "C.UTF-8" ] || [ "${LC_CTYPE:-}" = "C.UTF-8" ]; then
+    export LC_ALL="en_US.UTF-8" LANG="en_US.UTF-8" LC_CTYPE="en_US.UTF-8"
+  fi
+fi
 
 HEAD_SHA="$(git rev-parse HEAD)"
 HEAD_SHORT="$(git rev-parse --short HEAD)"
@@ -114,7 +120,7 @@ tar --no-xattrs --exclude='.DS_Store' --exclude='.git' -czf "$TGZ" -C "$STAGE" .
 tar -tzf "$TGZ" | grep -qx './server/main.js' || { echo "包内缺少 ./server/main.js，拒绝上传" >&2; exit 1; }
 tar -tzf "$TGZ" | grep -qx './package.json' || { echo "包内缺少 ./package.json，拒绝上传" >&2; exit 1; }
 JS_COUNT="$(tar -tzf "$TGZ" | grep -c '\.js$' || true)"
-HASH="$(shasum -a 256 "$TGZ" | awk '{print $1}')"
+HASH="$(LC_ALL=C shasum -a 256 "$TGZ" | awk '{print $1}')"
 say "包就绪：$TGZ（$JS_COUNT 个 js，$(du -h "$TGZ" | cut -f1)，sha256 ${HASH:0:12}…）"
 
 REMOTE_TGZ="/tmp/d-obs-${RELEASE}.tgz"
