@@ -395,18 +395,56 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
         return details;
       }
 
+      function renderIncidentSignalHygiene() {
+        const hygiene = state.overview && state.overview.signalHygiene;
+        if (!hygiene || !Array.isArray(hygiene.items)) return null;
+        const details = make('details', 'detail-sections ic-hygiene');
+        details.id = 'incidentSignalHygiene';
+        const summary = make('summary', 'detail-summary');
+        add(summary, 'strong', '', '信号健康度与降噪分诊');
+        const badgeText =
+          '信噪比 ' + hygiene.signalToNoiseScore + '/100 · 优先 ' + hygiene.actionableCount +
+          ' · 慢性漂移 ' + hygiene.chronicDriftCount + ' · 遗留过期 ' + hygiene.retiredStaleCount;
+        add(summary, 'span', '', badgeText);
+        details.appendChild(summary);
+        const body = make('div', 'ic-hygiene-body');
+        add(body, 'p', 'section-note', hygiene.summary || '');
+        const bucketLabel = { actionable: '优先处置', chronicDrift: '慢性漂移', retiredStale: '历史遗留' };
+        if (hygiene.items.length) {
+          body.appendChild(
+            buildTable(
+              '分诊清单',
+              ['分类', '规则键', '状态', '累计触发', '降噪建议'],
+              hygiene.items.slice(0, 30).map(item => [
+                bucketLabel[item.bucket] || item.bucket,
+                item.key,
+                item.status,
+                item.occurrences ? fmt(item.occurrences) : '—',
+                item.recommendation,
+              ]),
+              '当前无异常或噪音项',
+            ),
+          );
+        }
+        details.appendChild(body);
+        return details;
+      }
+
       function renderIncidentCenterSummary() {
         const root = $('incidentSummary');
         if (!root) return;
         const focusInside = root.querySelector('summary') === document.activeElement;
         root.replaceChildren();
+        const hygienePanel = !opsTenantMode ? renderIncidentSignalHygiene() : null;
         if (icSummary && ['pending', 'processing', 'closed', 'criticalActive', 'warningActive'].every(f => incidentSummaryNumber(f) != null)) {
           const analytics = renderIncidentAnalytics();
           root.appendChild(analytics);
+          if (hygienePanel) root.appendChild(hygienePanel);
           if (!opsTenantMode) root.appendChild(renderIncidentNoisePreview());
           if (focusInside) analytics.querySelector('summary')?.focus({ preventScroll: true });
           return;
         }
+        if (hygienePanel) root.appendChild(hygienePanel);
         if (icSummary || icSummaryError) {
           const note = add(root, 'div', 'notice' + (icSummaryError ? ' error' : ''));
           note.setAttribute('role', icSummaryError ? 'alert' : 'status');

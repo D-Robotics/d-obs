@@ -47,6 +47,13 @@ import {
   listMaintenanceWindows,
 } from './alert-maintenance-windows.js';
 import { DITING_LOGO_FILE, OPS_OBSERVABILITY_HTML } from './observability-page.js';
+import { buildAlertSignalHygiene } from './alert-signal-hygiene.js';
+import {
+  getObservabilityPageAssets,
+  negotiateCompression,
+  rewriteTrailingSlashAssetPaths,
+  selectEncodedBuffer,
+} from './observability-page-assets.js';
 import {
   createPostgresTableCsvExport,
   getPostgresDashboard,
@@ -539,6 +546,30 @@ export function createOpsObservabilityRouter(): Router {
     });
   });
 
+  router.get('/ops-observability/assets/:filename', (req: Request, res: Response) => {
+    const assets = getObservabilityPageAssets();
+    const filename = String(req.params.filename ?? '');
+    const asset = assets.assetMap.get(filename);
+    if (!asset) {
+      res.status(404).type('text/plain').send('asset_not_found');
+      return;
+    }
+    res.setHeader('Content-Type', asset.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', asset.etag);
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const ifNoneMatch = String(req.header('if-none-match') ?? '').trim();
+    if (ifNoneMatch && ifNoneMatch.split(',').some((tag) => tag.trim() === asset.etag || tag.trim() === '*')) {
+      res.status(304).end();
+      return;
+    }
+    const { body, contentEncoding } = selectEncodedBuffer(asset, negotiateCompression(req.header('accept-encoding')));
+    if (contentEncoding) res.setHeader('Content-Encoding', contentEncoding);
+    res.setHeader('Content-Length', String(body.length));
+    res.status(200).send(body);
+  });
+
   // HTML 壳本身不含任何运维数据，允许直接打开；真实数据 API 仍由下面的运营权限门控保护。
   // 这样无会话浏览器会看到明确登录引导，而不是裸露的 not_authorized JSON。
   router.get('/ops-observability', (req: Request, res: Response) => {
@@ -551,10 +582,31 @@ export function createOpsObservabilityRouter(): Router {
     );
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    const html = OPS_OBSERVABILITY_HTML.replace('__LANGFUSE_DASHBOARD_EMBED__', langfuseDashboardEmbed());
-    const body = req.path.endsWith('/')
-      ? html.replace(`./ops-observability/brand/${DITING_LOGO_FILE}`, `./brand/${DITING_LOGO_FILE}`)
-      : html;
+    const embed = langfuseDashboardEmbed();
+    const trailingSlash = req.path.endsWith('/');
+    if (String((req.query as Record<string, unknown>)?.inline ?? '') === '1') {
+      res.setHeader('X-Observability-Assets', 'inline');
+      const html = OPS_OBSERVABILITY_HTML.replace('__LANGFUSE_DASHBOARD_EMBED__', embed);
+      const body = trailingSlash
+        ? html.replace(`./ops-observability/brand/${DITING_LOGO_FILE}`, `./brand/${DITING_LOGO_FILE}`)
+        : html;
+      res.type('html').send(body);
+      return;
+    }
+    const assets = getObservabilityPageAssets();
+    res.setHeader('X-Observability-Assets', 'external');
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (!embed) {
+      const pre = trailingSlash ? assets.trailingSlashHtml : assets.defaultHtml;
+      const { body, contentEncoding } = selectEncodedBuffer(pre, negotiateCompression(req.header('accept-encoding')));
+      res.setHeader('Content-Type', pre.contentType);
+      if (contentEncoding) res.setHeader('Content-Encoding', contentEncoding);
+      res.setHeader('Content-Length', String(body.length));
+      res.status(200).send(body);
+      return;
+    }
+    const dynamicHtml = assets.htmlShellTemplate.replace('__LANGFUSE_DASHBOARD_EMBED__', embed);
+    const body = trailingSlash ? rewriteTrailingSlashAssetPaths(dynamicHtml) : dynamicHtml;
     res.type('html').send(body);
   });
 
@@ -628,7 +680,11 @@ export function createOpsObservabilityRouter(): Router {
             );
           }
         }
-        res.json({ ok: true, overview: { ...overview, ...tracePage, serviceLevels } });
+        const signalHygiene = buildAlertSignalHygiene({
+          checks: overview.checks,
+          incidents: overview.incidents,
+        });
+        res.json({ ok: true, overview: { ...overview, ...tracePage, serviceLevels, signalHygiene } });
       } catch (error) {
         res.status(500).json({
           ok: false,
