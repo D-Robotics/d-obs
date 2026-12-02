@@ -3,6 +3,8 @@ import { createServer, type Server } from 'node:http';
 import express from 'express';
 import { after, before, test } from 'node:test';
 import { createHealthRouter } from './health-routes.js';
+import { startConfiguredAiEcosystemGrpcServer } from '../observability/ai-ecosystem-grpc.js';
+import { isGovernancePeriodicWorkerDisabled } from '../observability/governance-runtime-service.js';
 
 let server: Server;
 let baseUrl = '';
@@ -43,8 +45,37 @@ test('healthz is a cheap liveness response and does not require postgres', async
 test('readyz is usable in local degraded mode without postgres', async () => {
   const response = await fetch(`${baseUrl}/readyz`);
   assert.equal(response.status, 200);
-  const body = await response.json() as { ok: boolean; status: string; checks: { database: { status: string } } };
+  const body = await response.json() as { ok: boolean; status: string; role: string; checks: { database: { status: string } } };
   assert.equal(body.ok, true);
   assert.equal(body.status, 'ready');
+  assert.equal(body.role, 'primary');
   assert.equal(body.checks.database.status, 'disabled');
+});
+
+test('RDK_STANDBY_MODE reports standby role, suppresses OTLP/gRPC port bind, and disables periodic governance cleanup', async () => {
+  const prevStandby = process.env.RDK_STANDBY_MODE;
+  const prevGrpcPort = process.env.RDK_OTLP_GRPC_PORT;
+  try {
+    process.env.RDK_STANDBY_MODE = '1';
+    process.env.RDK_OTLP_GRPC_PORT = '18094';
+    const [hRes, rRes, grpc] = await Promise.all([
+      fetch(`${baseUrl}/healthz`),
+      fetch(`${baseUrl}/readyz`),
+      startConfiguredAiEcosystemGrpcServer(),
+    ]);
+    assert.equal(hRes.status, 200);
+    assert.equal(rRes.status, 200);
+    const hBody = await hRes.json() as { role: string };
+    const rBody = await rRes.json() as { role: string; status: string };
+    assert.equal(hBody.role, 'standby');
+    assert.equal(rBody.role, 'standby');
+    assert.equal(rBody.status, 'ready');
+    assert.equal(grpc, null, 'standby mode must not bind primary OTLP/gRPC port');
+    assert.equal(isGovernancePeriodicWorkerDisabled(), true);
+  } finally {
+    if (prevStandby === undefined) delete process.env.RDK_STANDBY_MODE;
+    else process.env.RDK_STANDBY_MODE = prevStandby;
+    if (prevGrpcPort === undefined) delete process.env.RDK_OTLP_GRPC_PORT;
+    else process.env.RDK_OTLP_GRPC_PORT = prevGrpcPort;
+  }
 });

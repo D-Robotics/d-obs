@@ -189,6 +189,9 @@ export async function startAiEcosystemGrpcServer(options: {
 }
 
 export function startConfiguredAiEcosystemGrpcServer(): Promise<AiEcosystemGrpcRuntime | null> {
+  if (flagEnabled(process.env.RDK_STANDBY_MODE) && !flagEnabled(process.env.RDK_OTLP_GRPC_ALLOW_IN_STANDBY)) {
+    return Promise.resolve(null);
+  }
   const rawPort = String(process.env.RDK_OTLP_GRPC_PORT ?? '').trim();
   if (!rawPort) return Promise.resolve(null);
   const port = Number(rawPort);

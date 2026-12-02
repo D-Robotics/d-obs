@@ -1,0 +1,25 @@
+[Unit]
+Description=d-obs observability workbench (zero-downtime standby failover)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/d-obs/standby-current
+EnvironmentFile=/etc/d-obs.env
+Environment=PORT=18193
+Environment=RDK_STANDBY_MODE=1
+Environment=RDK_OTLP_GRPC_PORT=
+Environment=RDK_SSH_LOG_STATE_DIR=/var/lib/d-obs/ssh-logs-standby
+ExecStart=/opt/node-v22.19.0-linux-x64/bin/node /opt/d-obs/standby-current/server/main.js
+Restart=always
+RestartSec=3
+PrivateTmp=true
+UMask=0077
+TimeoutStopSec=15
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

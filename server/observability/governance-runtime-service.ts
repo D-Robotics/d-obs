@@ -48,6 +48,8 @@ export interface TelemetryGovernanceRuntimeOptions {
   intervalMs?: number;
   /** Tests may force the configured branch without mutating process env. */
   configured?: boolean;
+  /** Standby replicas still run restoreGate but skip competing periodic cleanup. */
+  periodicWorkerDisabled?: boolean;
 }
 
 export interface TelemetryGovernanceRuntimeHandle {
@@ -82,6 +84,17 @@ let restoreReadiness: TelemetryGovernanceRestoreReadiness | 'idle' = 'idle';
 
 function configuredFromEnvironment(): boolean {
   return String(process.env.RDK_CHAT_CREDITS_DB_URL ?? '').trim().length > 0;
+}
+
+function flagEnabled(value: unknown): boolean {
+  const text = String(value ?? '').trim().toLowerCase();
+  return text === '1' || text === 'true' || text === 'yes';
+}
+
+export function isGovernancePeriodicWorkerDisabled(options?: { periodicWorkerDisabled?: boolean }): boolean {
+  if (typeof options?.periodicWorkerDisabled === 'boolean') return options.periodicWorkerDisabled;
+  return flagEnabled(process.env.RDK_STANDBY_MODE)
+    || flagEnabled(process.env.RDK_GOVERNANCE_PERIODIC_WORKER_DISABLED);
 }
 
 async function defaultDatabase(): Promise<ClosableGovernanceQueryExecutor> {
@@ -159,10 +172,13 @@ async function buildRuntime(
         retentionFailures: 1,
       };
     });
+  const skipPeriodicWorker = isGovernancePeriodicWorkerDisabled(options);
   void restoreGate.then(() => {
     // Do not overlap the initial restore pass with the periodic worker. This
     // also keeps a stop during startup from resurrecting a timer afterwards.
-    if (!stopped) worker.start(options.intervalMs);
+    // Standby replicas validate restoreGate for truthful /readyz but skip the
+    // periodic retention loop so two processes never race on background cleanup.
+    if (!stopped && !skipPeriodicWorker) worker.start(options.intervalMs);
   });
   return {
     worker,

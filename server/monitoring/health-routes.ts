@@ -24,6 +24,11 @@ function isProduction(): boolean {
   return String(process.env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
 }
 
+export function resolveProcessRole(): 'primary' | 'standby' {
+  const raw = String(process.env.RDK_STANDBY_MODE ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' ? 'standby' : 'primary';
+}
+
 function databaseRequired(): boolean {
   const configured = String(process.env.RDK_HEALTH_REQUIRE_DATABASE ?? '').trim();
   if (configured) return configured === '1' || configured.toLowerCase() === 'true';
@@ -103,6 +108,7 @@ async function readiness(_req: Request, res: Response): Promise<void> {
     ok,
     status: ok ? 'ready' : 'not_ready',
     service: 'd-obs',
+    role: resolveProcessRole(),
     uptimeMs: Math.max(0, Math.trunc(process.uptime() * 1_000)),
     checks: { database, governance },
   });
@@ -113,6 +119,7 @@ function liveness(_req: Request, res: Response): void {
     ok: true,
     status: 'alive',
     service: 'd-obs',
+    role: resolveProcessRole(),
     uptimeMs: Math.max(0, Math.trunc(process.uptime() * 1_000)),
   });
 }
