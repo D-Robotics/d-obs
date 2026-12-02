@@ -92,7 +92,7 @@ export const OPS_OBSERVABILITY_SCRIPT_MOBILE_TOUR = `
             });
             tabs.appendChild(more);
             // 切换主 tab 时收起"更多"面板
-            tabs.addEventListener('click',event=>{const btn=event.target.closest('.module-tab');if(!btn||btn===more)return;const closing=tabs.classList.contains('mobile-expanded');if(btn.classList.contains('mobile-primary')||closing){tabs.classList.remove('mobile-expanded');more.classList.remove('expanded');more.setAttribute('aria-expanded','false');if(closing&&!btn.classList.contains('mobile-primary'))document.getElementById('mainContent')?.focus()}});
+            tabs.addEventListener('click',event=>{const btn=event.target&&typeof event.target.closest==='function'?event.target.closest('.module-tab'):null;if(!btn||btn===more)return;const closing=tabs.classList.contains('mobile-expanded');if(btn.classList.contains('mobile-primary')||closing){tabs.classList.remove('mobile-expanded');more.classList.remove('expanded');more.setAttribute('aria-expanded','false');if(closing&&!btn.classList.contains('mobile-primary'))document.getElementById('mainContent')?.focus()}});
             tabs.addEventListener('keydown',event=>{if(event.key==='Escape'&&tabs.classList.contains('mobile-expanded')){event.preventDefault();tabs.classList.remove('mobile-expanded');more.classList.remove('expanded');more.setAttribute('aria-expanded','false');more.focus()}});
           }
         }catch(_){/* 移动栏增强失败不影响桌面 */}

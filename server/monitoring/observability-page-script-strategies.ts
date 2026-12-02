@@ -373,7 +373,7 @@ export const OPS_OBSERVABILITY_SCRIPT_STRATEGIES = `
         $('strategyCreateBtn')?.addEventListener('click',()=>openStrategyEditor(null));
         $('refresh')?.addEventListener('click',()=>{if(state.view==='alerts'&&state.viewChild==='strategies')loadStrategyList(true)});
         $('strategyList')?.addEventListener('keydown',event=>{
-          const menu=event.target.closest('.strategy-item-more');
+          const menu=event.target&&typeof event.target.closest==='function'?event.target.closest('.strategy-item-more'):null;
           if(event.key==='Escape'&&menu?.open){event.preventDefault();event.stopPropagation();closeStrategyMenus()}
         });
         document.addEventListener('click',event=>{

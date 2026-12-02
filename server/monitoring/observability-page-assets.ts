@@ -29,6 +29,7 @@ export interface PrecompressedAsset {
 export interface ObservabilityPageAssets {
   readonly css: PrecompressedAsset;
   readonly js: PrecompressedAsset;
+  readonly jsMap: PrecompressedAsset;
   readonly htmlShellTemplate: string;
   readonly defaultHtml: PrecompressedAsset;
   readonly trailingSlashHtml: PrecompressedAsset;
@@ -47,6 +48,85 @@ export interface ObservabilityPageAssets {
 
 function sha12(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 12);
+}
+
+const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeVlq(value: number): string {
+  let vlq = value < 0 ? ((-value) << 1) + 1 : value << 1;
+  let out = '';
+  do {
+    let digit = vlq & 31;
+    vlq >>>= 5;
+    if (vlq > 0) digit |= 32;
+    out += VLQ_CHARS[digit];
+  } while (vlq > 0);
+  return out;
+}
+
+const CLIENT_MODULE_ANCHORS: ReadonlyArray<{ marker: string; source: string }> = [
+  { marker: 'const viewNames =', source: 'server/monitoring/observability-page-script-routing.ts' },
+  { marker: 'function studioSessionHeaders()', source: 'server/monitoring/observability-page-script-auth.ts' },
+  { marker: 'const navGroupByView =', source: 'server/monitoring/observability-page-script-navigation.ts' },
+  { marker: 'function loadErrorHint(', source: 'server/monitoring/observability-page-script-ui-helpers.ts' },
+  { marker: 'function ensureAlertDetailDrawer(', source: 'server/monitoring/observability-page-script-alert-detail.ts' },
+  { marker: "let icScope='all'", source: 'server/monitoring/observability-page-script-incident-center.ts' },
+  { marker: 'async function loadAll(', source: 'server/monitoring/observability-page-script-loader.ts' },
+  { marker: 'function renderSimpleOverview(', source: 'server/monitoring/observability-page-simple-overview.ts' },
+  { marker: 'function simplePresentationHeader(', source: 'server/monitoring/observability-page-simple-presentation.ts' },
+  { marker: 'function restraintInitTabs(', source: 'server/monitoring/observability-page-restraint.ts' },
+];
+
+export function buildWorkbenchSourceMap(generatedFile: string, jsText: string): string {
+  const lines = jsText.split('\n');
+  const sources: string[] = ['server/monitoring/observability-page-workbench.js'];
+  const sourceIndexByName = new Map<string, number>([[sources[0], 0]]);
+  const sourceLines = new Map<number, string[]>([[0, []]]);
+
+  let currentSourceIdx = 0;
+  let prevSourceIdx = 0;
+  let prevOrigLine = 0;
+  const mappingSegments: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    for (const anchor of CLIENT_MODULE_ANCHORS) {
+      if (line.includes(anchor.marker)) {
+        let idx = sourceIndexByName.get(anchor.source);
+        if (idx === undefined) {
+          idx = sources.length;
+          sources.push(anchor.source);
+          sourceIndexByName.set(anchor.source, idx);
+          sourceLines.set(idx, []);
+        }
+        currentSourceIdx = idx;
+        break;
+      }
+    }
+    const bucket = sourceLines.get(currentSourceIdx)!;
+    const origLine = bucket.length;
+    bucket.push(line);
+
+    // Generated col 0 -> (sourceIdx, origLine, origCol 0)
+    const seg =
+      encodeVlq(0)
+      + encodeVlq(currentSourceIdx - prevSourceIdx)
+      + encodeVlq(origLine - prevOrigLine)
+      + encodeVlq(0);
+    mappingSegments.push(seg);
+    prevSourceIdx = currentSourceIdx;
+    prevOrigLine = origLine;
+  }
+
+  return JSON.stringify({
+    version: 3,
+    file: generatedFile,
+    sourceRoot: '',
+    sources,
+    sourcesContent: sources.map((_, idx) => (sourceLines.get(idx) ?? []).join('\n')),
+    names: [],
+    mappings: mappingSegments.join(';'),
+  });
 }
 
 function precompress(filename: string, contentType: string, text: string): PrecompressedAsset {
@@ -121,9 +201,14 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
   const jsHash = sha12(combinedJs);
   const cssFilename = `workbench.${cssHash}.css`;
   const jsFilename = `workbench.${jsHash}.js`;
+  const jsMapFilename = `${jsFilename}.map`;
+
+  const jsMapJson = buildWorkbenchSourceMap(jsFilename, combinedJs);
+  const jsWithSourceMap = `${combinedJs}\n//# sourceMappingURL=${jsMapFilename}\n`;
 
   const cssAsset = precompress(cssFilename, 'text/css; charset=utf-8', combinedCss);
-  const jsAsset = precompress(jsFilename, 'text/javascript; charset=utf-8', combinedJs);
+  const jsAsset = precompress(jsFilename, 'text/javascript; charset=utf-8', jsWithSourceMap);
+  const jsMapAsset = precompress(jsMapFilename, 'application/json; charset=utf-8', jsMapJson);
 
   const linkTag = `  <link rel="stylesheet" href="./ops-observability/assets/${cssFilename}" />\n`;
   const scriptTag = `<script src="./ops-observability/assets/${jsFilename}"></script>`;
@@ -145,11 +230,13 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
   const assetMap = new Map<string, PrecompressedAsset>([
     [cssFilename, cssAsset],
     [jsFilename, jsAsset],
+    [jsMapFilename, jsMapAsset],
   ]);
 
   return {
     css: cssAsset,
     js: jsAsset,
+    jsMap: jsMapAsset,
     htmlShellTemplate,
     defaultHtml,
     trailingSlashHtml,

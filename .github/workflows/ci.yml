@@ -40,8 +40,8 @@ jobs:
         run: node --import tsx --test tools/*.test.mjs tools/*.test.mts plugins/rdk-camera-workshop/mcp/*.test.mjs plugins/rdk-vision-workshop/mcp/*.test.mjs
       - name: Dual vision plugin distribution & blackbox MCP verification
         run: npm run vision:verify
-      - name: Ops deploy script syntax check
-        run: bash -n ops/deploy.sh
+      - name: Ops scripts syntax & client JS TypeScript AST audit
+        run: bash -n ops/deploy.sh && bash -n ops/backup/pg-backup.sh && npm run ops:check-client-js
       - name: Python camera and release controller regressions
         run: |
           set -eu

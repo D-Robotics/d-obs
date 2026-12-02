@@ -65,6 +65,16 @@ test('GET /ops-observability serves slim shell referencing immutable external as
   assert.equal(jsRes.headers.get('vary'), 'Accept-Encoding');
   const jsText = await jsRes.text();
   assert.equal(jsText, assets.js.raw.toString('utf8'));
+  assert.ok(jsText.includes(`//# sourceMappingURL=${assets.jsMap.filename}`));
+
+  const mapRes = await fetch(`${baseUrl}/ops-observability/assets/${assets.jsMap.filename}`);
+  assert.equal(mapRes.status, 200);
+  assert.match(mapRes.headers.get('cache-control') || '', /immutable/);
+  const mapJson = (await mapRes.json()) as { version: number; file: string; sources: string[]; mappings: string };
+  assert.equal(mapJson.version, 3);
+  assert.equal(mapJson.file, assets.js.filename);
+  assert.ok(mapJson.sources.length >= 6, 'source map should map logical domain modules');
+  assert.ok(mapJson.mappings.length > 100);
 
   const notModified = await fetch(`${baseUrl}/ops-observability/assets/${assets.js.filename}`, {
     headers: { 'if-none-match': assets.js.etag },

@@ -293,7 +293,7 @@ export const OPS_OBSERVABILITY_SCRIPT_HIERARCHY = `
       }
       document.querySelectorAll('.module-switcher').forEach(list=>{
         list.addEventListener('keydown',event=>{
-          const tab=event.target.closest('[role="tab"]');
+          const tab=event.target&&typeof event.target.closest==='function'?event.target.closest('[role="tab"]'):null;
           if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
           const tabs=Array.from(list.querySelectorAll('[role="tab"]')).filter(node=>!node.hidden&&!node.disabled);
           const index=tabs.indexOf(tab);if(index<0||!tabs.length)return;

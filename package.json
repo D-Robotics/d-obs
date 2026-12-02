@@ -21,6 +21,7 @@
     "worker": "tsx server/monitoring/studio-alert-worker.ts",
     "worker:check-config": "tsx server/monitoring/studio-alert-worker.ts --check-config",
     "ops:alert-config-sync": "tsx tools/sync-alert-config.mts",
+    "ops:check-client-js": "tsx tools/check-workbench-client-js.mts",
     "ops:e2e-smoke": "tsx tools/e2e-browser-smoke.mts",
     "vision:package": "tsx tools/package-vision-distribution.mts package",
     "vision:verify": "tsx tools/package-vision-distribution.mts verify",
