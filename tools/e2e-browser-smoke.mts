@@ -54,6 +54,16 @@ export interface SmokeEvaluationResult {
   ignoredNoDb503s: number;
 }
 
+export interface SmokePerformanceMetrics {
+  coldCoreWireBytes: number;
+  warmCoreWireBytes: number;
+  externalAssetsVerified: number;
+  warmDiskCacheHits: number;
+  domContentLoadedMs: number;
+  loadMs: number;
+  firstContentfulPaintMs: number;
+}
+
 export interface SmokeReport {
   ok: boolean;
   mode: 'local' | 'remote';
@@ -66,9 +76,11 @@ export interface SmokeReport {
   authGateActive: boolean;
   checkedViews: string[];
   settingsConfigSourceText: string;
+  signalHygieneVerified: boolean;
   commandPaletteVerified: boolean;
   desktopOverflowPx: number;
   mobileOverflowPx: number;
+  performance: SmokePerformanceMetrics;
   totalHttpResponses: number;
   ignoredUnauthProbes: number;
   ignoredNoDb503s: number;
@@ -536,6 +548,18 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
     const consoleErrors: string[] = [];
     const logErrors: Array<{ text: string; url?: string }> = [];
     const httpResponses: Array<{ url: string; status: number }> = [];
+    let phase: 'cold' | 'warm' = 'cold';
+
+    interface TrackedNetworkRequest {
+      phase: 'cold' | 'warm';
+      url: string;
+      status: number;
+      fromDiskCache: boolean;
+      cacheControl: string;
+      contentEncoding: string;
+      encodedDataLength: number;
+    }
+    const trackedById = new Map<string, TrackedNetworkRequest>();
 
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
@@ -568,9 +592,38 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
     });
 
     cdp.on('Network.responseReceived', (params) => {
-      const response = (params.response ?? {}) as { url?: string; status?: number };
+      const requestId = String(params.requestId ?? '');
+      const response = (params.response ?? {}) as {
+        url?: string;
+        status?: number;
+        fromDiskCache?: boolean;
+        headers?: Record<string, string>;
+      };
       if (response.url && typeof response.status === 'number') {
         httpResponses.push({ url: response.url, status: response.status });
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(response.headers ?? {})) {
+          headers[k.toLowerCase()] = String(v ?? '');
+        }
+        if (requestId) {
+          trackedById.set(requestId, {
+            phase,
+            url: response.url,
+            status: response.status,
+            fromDiskCache: Boolean(response.fromDiskCache),
+            cacheControl: headers['cache-control'] ?? '',
+            contentEncoding: headers['content-encoding'] ?? '',
+            encodedDataLength: 0,
+          });
+        }
+      }
+    });
+
+    cdp.on('Network.loadingFinished', (params) => {
+      const requestId = String(params.requestId ?? '');
+      const item = trackedById.get(requestId);
+      if (item && typeof params.encodedDataLength === 'number') {
+        item.encodedDataLength = params.encodedDataLength;
       }
     });
 
@@ -623,7 +676,22 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
 
     const checkedViews: string[] = [];
     let settingsConfigSourceText = '';
+    let signalHygieneVerified = false;
     let commandPaletteVerified = false;
+
+    const coldTiming = await cdp.evaluate<{
+      domContentLoadedMs: number;
+      loadMs: number;
+      firstContentfulPaintMs: number;
+    }>(`(() => {
+      const nav = performance.getEntriesByType('navigation')[0];
+      const fcp = performance.getEntriesByName('first-contentful-paint')[0];
+      return {
+        domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : 0,
+        loadMs: nav ? Math.round(nav.loadEventEnd) : 0,
+        firstContentfulPaintMs: fcp ? Math.round(fcp.startTime) : 0,
+      };
+    })()`);
 
     if (authenticated && !initialMetrics.authGateActive) {
       const viewsToVisit = [
@@ -649,7 +717,15 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
         if (!activeInfo.targetVisible || activeInfo.visibleCount < 1) {
           exceptions.push(`View #${viewHash} failed to activate #view-${rootView} (visibleCount=${activeInfo.visibleCount})`);
         }
+        if (viewHash === 'alerts/center') {
+          await sleep(350);
+          signalHygieneVerified = await cdp.evaluate<boolean>(`Boolean(document.getElementById('incidentSignalHygiene'))`);
+        }
         checkedViews.push(viewHash);
+      }
+
+      if (!degradedNoDb && !signalHygieneVerified) {
+        exceptions.push('Alert Center (#alerts/center) missing #incidentSignalHygiene triage panel');
       }
 
       // Verify Settings view exposes explicit configSource truth badge when central DB is active
@@ -692,6 +768,71 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       `Math.max(0, Math.round((document.documentElement?.scrollWidth || 0) - window.innerWidth))`,
     );
 
+    // Warm repeat-visit pass: navigate away & return to prove immutable CSS/JS disk-cache hit
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: 'about:blank' });
+    await sleep(150);
+    phase = 'warm';
+    loaded = false;
+    await cdp.send('Page.navigate', { url: targetUrl });
+    const warmDeadline = Date.now() + options.timeoutMs;
+    while (!loaded && Date.now() < warmDeadline) {
+      await sleep(100);
+    }
+    if (!loaded) throw new Error(`Warm reload timed out for ${targetUrl}`);
+    await sleep(350);
+
+    const isCoreAsset = (u: string) => /\/ops-observability\/assets\/workbench\.[a-f0-9]+\.(?:css|js)$/i.test(u);
+    const isPageShell = (u: string) => /\/ops-observability\/?(?:\?.*)?(?:#.*)?$/i.test(u);
+
+    const allTracked = [...trackedById.values()];
+    const coldAssets = allTracked.filter((r) => r.phase === 'cold' && isCoreAsset(r.url));
+    const externalAssetsVerified = coldAssets.filter(
+      (r) =>
+        r.status === 200
+        && /\bimmutable\b/i.test(r.cacheControl)
+        && /^(?:br|gzip)$/i.test(r.contentEncoding),
+    ).length;
+    const coldCoreWireBytes = allTracked
+      .filter((r) => r.phase === 'cold' && (isCoreAsset(r.url) || isPageShell(r.url)))
+      .reduce((sum, r) => sum + r.encodedDataLength, 0);
+
+    const warmAssets = allTracked.filter((r) => r.phase === 'warm' && isCoreAsset(r.url));
+    const warmDiskCacheHits = warmAssets.filter((r) => r.fromDiskCache || r.encodedDataLength === 0).length;
+    const warmCoreWireBytes = allTracked
+      .filter((r) => r.phase === 'warm' && (isCoreAsset(r.url) || isPageShell(r.url)))
+      .reduce((sum, r) => sum + r.encodedDataLength, 0);
+
+    if (externalAssetsVerified < 2) {
+      exceptions.push(
+        `Expected >=2 compressed immutable external workbench assets (CSS+JS), got ${externalAssetsVerified}`,
+      );
+    }
+    if (coldCoreWireBytes > 550_000) {
+      exceptions.push(`Cold page+assets wire budget exceeded: ${coldCoreWireBytes} bytes > 550000`);
+    }
+    if (warmDiskCacheHits < 2) {
+      exceptions.push(`Expected >=2 immutable disk-cache hits on warm reload, got ${warmDiskCacheHits}`);
+    }
+    if (warmCoreWireBytes > 80_000) {
+      exceptions.push(`Warm reload wire budget exceeded: ${warmCoreWireBytes} bytes > 80000`);
+    }
+
+    const performance: SmokePerformanceMetrics = {
+      coldCoreWireBytes,
+      warmCoreWireBytes,
+      externalAssetsVerified,
+      warmDiskCacheHits,
+      domContentLoadedMs: coldTiming.domContentLoadedMs,
+      loadMs: coldTiming.loadMs,
+      firstContentfulPaintMs: coldTiming.firstContentfulPaintMs,
+    };
+
     const evaluation = evaluateSmokeDiagnostics({
       authenticated,
       degradedNoDb,
@@ -714,9 +855,11 @@ export async function runBrowserSmoke(options: SmokeCliOptions): Promise<SmokeRe
       authGateActive: initialMetrics.authGateActive,
       checkedViews,
       settingsConfigSourceText,
+      signalHygieneVerified,
       commandPaletteVerified,
       desktopOverflowPx: initialMetrics.overflowPx,
       mobileOverflowPx,
+      performance,
       totalHttpResponses: httpResponses.length,
       ignoredUnauthProbes: evaluation.ignoredUnauthProbes,
       ignoredNoDb503s: evaluation.ignoredNoDb503s,
@@ -742,7 +885,8 @@ async function main(): Promise<void> {
         `  mode=${report.mode} authenticated=${report.authenticated} url=${report.url}`,
         `  title=${JSON.stringify(report.title)} authGate=${report.authGateActive}`,
         `  views=${report.checkedViews.length ? report.checkedViews.join(',') : '(unauth-landing)'}`,
-        `  configSourceBadge=${JSON.stringify(report.settingsConfigSourceText || 'n/a')} palette=${report.commandPaletteVerified}`,
+        `  configSourceBadge=${JSON.stringify(report.settingsConfigSourceText || 'n/a')} hygiene=${report.signalHygieneVerified} palette=${report.commandPaletteVerified}`,
+        `  perf(cold=${(report.performance.coldCoreWireBytes / 1024).toFixed(1)}KB, warm=${(report.performance.warmCoreWireBytes / 1024).toFixed(1)}KB, cacheHits=${report.performance.warmDiskCacheHits}/2, FCP=${report.performance.firstContentfulPaintMs}ms, DCL=${report.performance.domContentLoadedMs}ms)`,
         `  overflow(desktop=${report.desktopOverflowPx}px, mobile=${report.mobileOverflowPx}px) httpResponses=${report.totalHttpResponses}`,
       ].join('\n'),
     );
