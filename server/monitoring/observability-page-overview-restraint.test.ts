@@ -126,9 +126,13 @@ function harness(mode: 'platform' | 'tenant' | 'member' = 'platform') {
       return 'base-result';
     },
   });
-  const productionLines = ['const viewAliases =', 'const viewModuleChildren =', 'function resolveViewRequest(', 'function updateViewHeader(', 'function openNavGroupForView('].map(marker => OPS_OBSERVABILITY_SCRIPT_A.split('\n').find(line => line.includes(marker)));
-  assert.ok(productionLines.every(Boolean));
-  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + productionLines.join('\n') + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW_RESTRAINT + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT, context);
+  const productionSnippets = [
+    OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('const viewAliases ='), OPS_OBSERVABILITY_SCRIPT_A.indexOf('const moduleNavKey =')),
+    OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('function resolveViewRequest('), OPS_OBSERVABILITY_SCRIPT_A.indexOf('const state =')),
+    OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('function updateViewHeader('), OPS_OBSERVABILITY_SCRIPT_A.indexOf('function initNavGroups(')),
+  ];
+  assert.ok(productionSnippets.every(Boolean));
+  vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + '\n' + productionSnippets.join('\n') + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' + OPS_OBSERVABILITY_SCRIPT_HIERARCHY + '\n' + OPS_OBSERVABILITY_SCRIPT_FOCUS + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW_RESTRAINT + '\n' + OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT, context);
   const text = (node: DomNode): string => [node.textContent, ...node.children.map(text)].join(' ');
   const render = () => { vm.runInContext('renderOverview()', context); assert.deepEqual(htmlWrites, []); };
   const toggle = (id: string, open: boolean) => { const node = byId(id)!; node.open = open; node.dispatch('toggle'); documentListeners.get('toggle')?.({ target: node }); };

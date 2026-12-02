@@ -6,7 +6,7 @@ import {OPS_OBSERVABILITY_SCRIPT_A} from './observability-page-script-a.js';
 import {renderDataCenterCompatibilityPage} from './data-center-compatibility-page.js';
 test('unified shell preserves legacy routes and correctly resolves modular workspace deep links',()=>{
  const result=integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A);
- const lines=result.split('\n').filter(l=>['const viewNames =','const viewAliases =','const viewModuleChildren =','function resolveViewRequest(','const moduleNavKey ='].some(k=>l.includes(k))).join('\n');
+ const lines=result.slice(result.indexOf('const viewNames'),result.indexOf('const state ='));
  const ctx=vm.createContext({URLSearchParams});vm.runInContext(lines+';globalThis.resolve=resolveViewRequest',ctx);
  for(const route of ['collection/tasks','collection/sources','collection/modules','collection/runs','data/assets','data/datasets','data/loops','data/tasks'])assert.equal(ctx.resolve(route).source,route);
  assert.equal(ctx.resolve('session-traces').source,'traces/session');assert.equal(ctx.resolve('rules').source,'alerts/rules');
@@ -35,7 +35,8 @@ test('the global force refresh also reads the active workspace while ordinary po
 
 test('admin identity readback preserves the linked asset filter',()=>{
  const context=vm.createContext({$:()=>null,state:{view:'data',viewSource:'data/assets',viewChild:'assets'},location:{hash:'#data/assets?asset=asset-1'},URLSearchParams,obsAuthState:{me:null},obsActiveTenant:()=>'',apiHeaders:()=>({}),applyAuthMode:()=>false,obsLogout:async()=>{},collectionWorkspace:{},dataCenterWorkspace:{show(child:string,filter:string){calls.push([child,filter]);}}});
- const routes=integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A).split('\n').filter(l=>['const viewNames =','const viewAliases =','const viewModuleChildren =','function resolveViewRequest('].some(key=>l.includes(key))).join('\n');
+ const integrated=integrateCollectionScriptA(OPS_OBSERVABILITY_SCRIPT_A);
+ const routes=integrated.slice(integrated.indexOf('const viewNames'),integrated.indexOf('const state ='));
  const calls:string[][]=[];
  vm.runInContext(routes+'\n'+COLLECTION_SHELL_IDENTITY_SCRIPT,context);
  vm.runInContext("applyAuthMode({admin:true,user:{id:'viewer'}})",context);

@@ -90,7 +90,14 @@ test('页面脚本模板字面量里没有会被吃掉的单反斜杠正则转�
   // 这类问题只有真实求值或本检查能发现，故做成语义无关的源码级断言。
   const modules = [
     'observability-page-script-a.ts',
+    'observability-page-script-routing.ts',
+    'observability-page-script-auth.ts',
+    'observability-page-script-navigation.ts',
+    'observability-page-script-ui-helpers.ts',
+    'observability-page-script-alert-detail.ts',
+    'observability-page-script-incident-center.ts',
     'observability-page-script-b.ts',
+    'observability-page-script-loader.ts',
     'observability-page-script-c.ts',
     'observability-page.ts',
     'observability-page-tenants.ts',
@@ -173,4 +180,26 @@ test('页面脚本模块都必须真正拼进页面（防止改了不生效的�
     [],
     `以下模块导出了页面脚本但没被页面引用（改了不会生效）：${unreachable.join(', ')}`,
   );
+});
+
+test('已拆解的核心内联前端脚本模块保持可读多行格式（无超长压缩单行）', async () => {
+  const guarded = [
+    'observability-page-script-a.ts',
+    'observability-page-script-routing.ts',
+    'observability-page-script-auth.ts',
+    'observability-page-script-navigation.ts',
+    'observability-page-script-ui-helpers.ts',
+    'observability-page-script-alert-detail.ts',
+    'observability-page-script-incident-center.ts',
+    'observability-page-script-b.ts',
+    'observability-page-script-loader.ts',
+  ];
+  const offenders: string[] = [];
+  for (const name of guarded) {
+    const text = await readFile(path.join(SERVER_ROOT, 'server/monitoring', name), 'utf8');
+    text.split('\n').forEach((line, index) => {
+      if (line.length > 320) offenders.push(`${name}:${index + 1} (${line.length} chars)`);
+    });
+  }
+  assert.deepEqual(offenders, [], `核心页面脚本模块出现超长压缩单行：${offenders.join(', ')}`);
 });

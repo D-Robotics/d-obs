@@ -18,21 +18,38 @@ body.ops-observability #actionLoopMount{scroll-margin-top:84px}
 function once(script:string,before:string,after:string){if(script.split(before).length!==2)throw new Error('collection_shell_baseline_mismatch');return script.replace(before,after);}
 function onceAny(script:string,pairs:Array<[string,string]>){for(const [before,after] of pairs){if(script.split(before).length===2)return script.replace(before,after);}throw new Error('collection_shell_baseline_mismatch');}
 export function integrateCollectionScriptA(script:string):string{
-  let result=once(script,"const viewNames = ['overview'","const viewNames = ['collection','data','overview'");
+  let result=onceAny(script,[
+    ["const viewNames = ['overview'","const viewNames = ['collection','data','overview'"],
+    ["const viewNames = [\n        'overview'","const viewNames = [\n        'collection', 'data', 'overview'"],
+  ]);
   result=once(result,'const viewModuleChildren = {',"const viewModuleChildren = {collection:['tasks','sources','modules','runs'],data:['assets','datasets','loops','tasks','overview'],");
-  result=once(result,'const viewMeta = {overview:',"const viewMeta = {collection:['可观测中心 / 数据','数据工作区',''],data:['可观测中心 / 数据','数据工作区',''],overview:");
+  result=onceAny(result,[
+    ['const viewMeta = {overview:',"const viewMeta = {collection:['可观测中心 / 数据','数据工作区',''],data:['可观测中心 / 数据','数据工作区',''],overview:"],
+    ['const viewMeta = {\n        overview:',"const viewMeta = {\n        collection: ['可观测中心 / 数据', '数据工作区', ''],\n        data: ['可观测中心 / 数据', '数据工作区', ''],\n        overview:"],
+  ]);
   result=onceAny(result,[
     ["(source==='alerts/center'||source==='alerts/objects')","(['alerts/center','alerts/objects','data/assets','data/datasets'].includes(source))"],
+    ["(source === 'alerts/center' || source === 'alerts/objects')","(['alerts/center', 'alerts/objects', 'data/assets', 'data/datasets'].includes(source))"],
     ["(source==='alerts/center'||source==='alerts/objects'||source==='alerts/strategies')","(['alerts/center','alerts/objects','alerts/strategies','data/assets','data/datasets'].includes(source))"]
   ]);
   result=onceAny(result,[
     ["for(const key of source==='alerts/center'?['incident','opened']:['object'])","for(const key of source==='alerts/center'?['incident','opened']:source==='data/assets'?['asset']:source==='data/datasets'?['dataset']:['object'])"],
+    ["for (const key of source === 'alerts/center' ? ['incident', 'opened'] : ['object'])","for (const key of source === 'alerts/center' ? ['incident', 'opened'] : source === 'data/assets' ? ['asset'] : source === 'data/datasets' ? ['dataset'] : ['object'])"],
     ["for(const key of source==='alerts/center'?['incident','opened']:source==='alerts/objects'?['object']:['strategy'])","for(const key of source==='alerts/center'?['incident','opened']:source==='alerts/objects'?['object']:source==='data/assets'?['asset']:source==='data/datasets'?['dataset']:['strategy'])"]
   ]);
-  result=once(result,"const value=input.get(key);if(value&&value.length<=240)safe.set(key,value)","if(key==='asset'||key==='dataset'){const ids=input.getAll(key).slice(0,key==='dataset'?1:300);for(const id of new Set(ids)){if(/^[A-Za-z0-9._:-]{1,128}$/.test(id))safe.append(key,id)}}else{const value=input.get(key);if(value&&value.length<=240)safe.set(key,value)}");
+  result=onceAny(result,[
+    ["const value=input.get(key);if(value&&value.length<=240)safe.set(key,value)","if(key==='asset'||key==='dataset'){const ids=input.getAll(key).slice(0,key==='dataset'?1:300);for(const id of new Set(ids)){if(/^[A-Za-z0-9._:-]{1,128}$/.test(id))safe.append(key,id)}}else{const value=input.get(key);if(value&&value.length<=240)safe.set(key,value)}"],
+    ["const value = input.get(key);\n            if (value && value.length <= 240) safe.set(key, value);","if (key === 'asset' || key === 'dataset') {\n              const ids = input.getAll(key).slice(0, key === 'dataset' ? 1 : 300);\n              for (const id of new Set(ids)) { if (/^[A-Za-z0-9._:-]{1,128}$/.test(id)) safe.append(key, id); }\n            } else {\n              const value = input.get(key);\n              if (value && value.length <= 240) safe.set(key, value);\n            }"],
+  ]);
   result=once(result,'const moduleNavKey = {',"const moduleNavKey = {'collection/tasks':'collection/tasks','collection/sources':'collection/tasks','collection/modules':'collection/tasks','collection/runs':'collection/tasks','data/assets':'collection/tasks','data/datasets':'collection/tasks','data/loops':'collection/tasks','data/tasks':'collection/tasks','data/overview':'collection/tasks',");
-  result=once(result,"else if(name!=='devices'&&state.domain==='edge')","else if(!['devices','collection','data'].includes(name)&&state.domain==='edge')");
-  result=once(result,'applyViewModules(name,source);',"applyViewModules(name,source);const collectionDomainSwitcher=$('domainSwitcher');if(collectionDomainSwitcher)collectionDomainSwitcher.hidden=['collection','data'].includes(name);if(typeof collectionWorkspace!=='undefined'&&name!=='collection')collectionWorkspace.hide();if(typeof dataCenterWorkspace!=='undefined'&&name!=='data')dataCenterWorkspace.hide();if(name==='collection'&&typeof collectionWorkspace!=='undefined')collectionWorkspace.show(resolved.child);if(name==='data'&&typeof dataCenterWorkspace!=='undefined')dataCenterWorkspace.show(resolved.child,resolved.context||(!updateHash?collectionDataContext(source):undefined));");
+  result=onceAny(result,[
+    ["else if(name!=='devices'&&state.domain==='edge')","else if(!['devices','collection','data'].includes(name)&&state.domain==='edge')"],
+    ["else if (name !== 'devices' && state.domain === 'edge')","else if (!['devices','collection','data'].includes(name) && state.domain === 'edge')"],
+  ]);
+  result=onceAny(result,[
+    ['applyViewModules(name,source);',"applyViewModules(name,source);const collectionDomainSwitcher=$('domainSwitcher');if(collectionDomainSwitcher)collectionDomainSwitcher.hidden=['collection','data'].includes(name);if(typeof collectionWorkspace!=='undefined'&&name!=='collection')collectionWorkspace.hide();if(typeof dataCenterWorkspace!=='undefined'&&name!=='data')dataCenterWorkspace.hide();if(name==='collection'&&typeof collectionWorkspace!=='undefined')collectionWorkspace.show(resolved.child);if(name==='data'&&typeof dataCenterWorkspace!=='undefined')dataCenterWorkspace.show(resolved.child,resolved.context||(!updateHash?collectionDataContext(source):undefined));"],
+    ['applyViewModules(name, source);',"applyViewModules(name, source);const collectionDomainSwitcher=$('domainSwitcher');if(collectionDomainSwitcher)collectionDomainSwitcher.hidden=['collection','data'].includes(name);if(typeof collectionWorkspace!=='undefined'&&name!=='collection')collectionWorkspace.hide();if(typeof dataCenterWorkspace!=='undefined'&&name!=='data')dataCenterWorkspace.hide();if(name==='collection'&&typeof collectionWorkspace!=='undefined')collectionWorkspace.show(resolved.child);if(name==='data'&&typeof dataCenterWorkspace!=='undefined')dataCenterWorkspace.show(resolved.child,resolved.context||(!updateHash?collectionDataContext(source):undefined));"],
+  ]);
   return result;
 }
 export const DATA_WORKSPACE_NAV_HTML = `<div id="dataWorkspaceNav" class="data-workspace-nav" hidden>

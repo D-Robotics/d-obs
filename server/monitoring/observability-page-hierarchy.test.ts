@@ -156,7 +156,10 @@ function harness(overview = snapshot(), includeActionLoop = false) {
     setView(requested: string, updateHash = true) { viewCalls.push({ requested, updateHash }); vm.runInContext('applyViewModules("traces",' + JSON.stringify(requested) + ')', context); },
   });
   // Use production panel activation rather than duplicating the routing behavior.
-  const applyModules = OPS_OBSERVABILITY_SCRIPT_A.split('\n').find(line => line.includes('function applyViewModules('));
+  const applyModules = OPS_OBSERVABILITY_SCRIPT_A.slice(
+    OPS_OBSERVABILITY_SCRIPT_A.indexOf('function applyViewModules('),
+    OPS_OBSERVABILITY_SCRIPT_A.indexOf('function setView('),
+  );
   assert.ok(applyModules, 'actual panel activation must be available');
   vm.runInContext(applyModules + '\n' + OPS_OBSERVABILITY_SCRIPT_UI + '\n' + OPS_OBSERVABILITY_SCRIPT_OVERVIEW + '\n' + OPS_OBSERVABILITY_COCKPIT_SCRIPT + '\n' + (includeActionLoop ? OPS_OBSERVABILITY_ACTION_LOOP_SCRIPT + '\n' : '') + OPS_OBSERVABILITY_SCRIPT_HIERARCHY, context);
   const text = (node: TestNode): string => [node.textContent, ...node.children.map(text)].join(' ');

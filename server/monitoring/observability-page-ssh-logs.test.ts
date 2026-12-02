@@ -84,7 +84,7 @@ test('SSH 日志页接入设备子模块，且仅在进入日志页后读取设�
 });
 
 test('SSH 深链的令牌登录验证独立于中心库，其他页面保持原验证路径', () => {
-  const generatedHelper = OPS_OBSERVABILITY_HTML.match(/function accessVerificationPath\(\)\{[^}]+\}/)?.[0];
+  const generatedHelper = OPS_OBSERVABILITY_HTML.match(/function accessVerificationPath\(\)\s*\{[^}]+\}/)?.[0];
   assert.ok(generatedHelper, '最终 HTML 应包含登录验证路径选择函数');
   assert.match(OPS_OBSERVABILITY_HTML, /fetch\(base\+accessVerificationPath\(\),/);
   const resolve = new Function('state', generatedHelper + ';return accessVerificationPath()');

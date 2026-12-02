@@ -71,7 +71,10 @@ function setup(options: { silence?: boolean } = {}) {
     channelLabel: (value: string) => value, when: String, friendlyError: String, toast() {}, setTimeout: () => 0, clearTimeout() {},
     Option: function(text: string, value: string, _defaultSelected = false, selected = false) { const node = make('option', '', text); node.value = value; node.selected = selected; return node; },
   });
-  const fields = OPS_OBSERVABILITY_SCRIPT_A.split('\n').filter(line => ['field(', 'selectField(', 'switchField(', 'setFeedback('].some(name => line.trimStart().startsWith('function ' + name))).join('\n');
+  const fields = [
+    OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('function setFeedback('), OPS_OBSERVABILITY_SCRIPT_A.indexOf('function projectTelemetryState(')),
+    OPS_OBSERVABILITY_SCRIPT_A.slice(OPS_OBSERVABILITY_SCRIPT_A.indexOf('function field('), OPS_OBSERVABILITY_SCRIPT_A.indexOf('function renderLoadPanel(')),
+  ].join('\n');
   vm.runInContext(OPS_OBSERVABILITY_SCRIPT_UI + fields + '\n' + OPS_OBSERVABILITY_SCRIPT_STRATEGIES + '\n globalThis.api={loadStrategyList,open:(id)=>openStrategyEditor(strategyCurrent(id)),saveStrategy,validateStrategyDraft,scope:syncStrategyScope,loadSilenceWindows,silenceCreateAction,silenceDeleteAction,silenceStatus};', context);
   const api = context.api as { loadStrategyList(force?: boolean): Promise<void>; open(id: string): void; saveStrategy(): Promise<void>; validateStrategyDraft(): unknown; scope(): void; loadSilenceWindows(force?: boolean): Promise<void>; silenceCreateAction(): Promise<void>; silenceDeleteAction(id: number): Promise<void>; silenceStatus(item: object, now: number): string };
   return { api, body, calls, byId, context, serve: (fn: typeof serve) => { serve = fn; }, tenant(value: string) { tenant = value; }, get focused() { return focused; } };
