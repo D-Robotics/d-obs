@@ -3,6 +3,7 @@ import {
   telemetryGovernanceRestoreReadiness,
   telemetryGovernanceProtectedReadsReady,
 } from '../observability/governance-runtime-service.js';
+import { getBackpressureStats, getEventLoopLagSnapshot } from './runtime-resilience.js';
 
 type HealthStatus = 'up' | 'down' | 'disabled' | 'degraded';
 
@@ -101,6 +102,8 @@ function sendJson(res: Response, statusCode: number, payload: Record<string, unk
 async function readiness(_req: Request, res: Response): Promise<void> {
   const database = await databaseCheck();
   const governance = governanceCheck();
+  const eventLoop = getEventLoopLagSnapshot();
+  const backpressure = getBackpressureStats();
   const databaseOk = database.status === 'up' || (!databaseRequired() && database.status === 'disabled');
   const governanceOk = governance.status === 'up' || governance.status === 'disabled';
   const ok = databaseOk && governanceOk;
@@ -110,17 +113,20 @@ async function readiness(_req: Request, res: Response): Promise<void> {
     service: 'd-obs',
     role: resolveProcessRole(),
     uptimeMs: Math.max(0, Math.trunc(process.uptime() * 1_000)),
-    checks: { database, governance },
+    checks: { database, governance, eventLoop },
+    backpressure,
   });
 }
 
 function liveness(_req: Request, res: Response): void {
+  const eventLoop = getEventLoopLagSnapshot();
   sendJson(res, 200, {
     ok: true,
     status: 'alive',
     service: 'd-obs',
     role: resolveProcessRole(),
     uptimeMs: Math.max(0, Math.trunc(process.uptime() * 1_000)),
+    eventLoopLagP99Ms: eventLoop.p99Ms,
   });
 }
 

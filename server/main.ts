@@ -47,6 +47,7 @@ import { resolveTrustProxySetting } from './trusted-proxy.js';
 import { flushSelfLogs, installSelfProcessGuards, recordSelfLog } from './observability/self-log-reporter.js';
 import { installNodeConsoleErrorTelemetry } from './monitoring/node-console-error-telemetry.js';
 import { createHealthRouter } from './monitoring/health-routes.js';
+import { createHeavyRouteBackpressureMiddleware } from './monitoring/runtime-resilience.js';
 import { createFeishuOpsEvents } from './monitoring/feishu-ops-events.js';
 import { createOtlpIngestGuard } from './observability/ingest-guard.js';
 
@@ -65,6 +66,7 @@ app.disable('x-powered-by');
 // server/trusted-proxy.ts。
 app.set('trust proxy', resolveTrustProxySetting());
 app.use(createHealthRouter());
+app.use(createHeavyRouteBackpressureMiddleware());
 const feishuOpsEvents = createFeishuOpsEvents();
 app.use(feishuOpsEvents.router);
 app.use(visionWorkshopJsonIngress());
@@ -234,6 +236,9 @@ const server = app.listen(port, host, () => {
   const displayHost = host.includes(':') ? `[${host}]` : host;
   console.log(`[d-obs] observability workbench listening on http://${displayHost}:${boundPort}/ops-observability`);
 });
+// Align keep-alive timeouts above Nginx upstream keepalive (60s) to eliminate premature-close 502 races.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 let grpcRuntime: AiEcosystemGrpcRuntime | null = null;
 void startConfiguredAiEcosystemGrpcServer()
   .then((runtime) => {
