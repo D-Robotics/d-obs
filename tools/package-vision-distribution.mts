@@ -25,27 +25,34 @@ import { visionCrc32 } from '../server/monitoring/vision-workshop-export.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';
 export const COURSE_ID = 'rdk-vision-workshop';
-export const DEFAULT_STUDIO_VERSION = '1.5.10';
-export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.26';
+export const DEFAULT_STUDIO_VERSION = '1.5.11';
+export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.27';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SECRET_PATTERN =
   /\/Users\/d-robotics\/|\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9_-]{24,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|192\.168\.\d+\.\d+/;
 const EXCLUDED_NAME =
   /(?:^tests?$|^fixtures?$|^build$|^__pycache__$|\.test\.|\.spec\.|\.pyc$|\.(?:so|dylib|a|o|exe)$|^\.DS_Store$)/;
+const REDUNDANT_ISP_STATIC = /^web\/isp-example\/(?:[a-z0-9_-]+\/)?(?:gamma-(?!20\.)\d+|compare-\d+)\.(?:png|jpg)$/;
 const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2']);
 
 const CAMERA_MCP_PERMISSIONS = {
   default: 'approval',
   tools: {
+    vision_ai_debug_preview: 'readonly',
     vision_ai_debug_status: 'readonly',
     vision_calibration_apply_plan: 'readonly',
     vision_calibration_asset_list: 'readonly',
+    vision_calibration_engines: 'readonly',
     vision_calibration_task_get: 'readonly',
     vision_calibration_task_list: 'readonly',
     vision_calibration_task_result: 'readonly',
+    vision_camera_controls_get: 'readonly',
+    vision_camera_frame_preview: 'readonly',
     vision_camera_knowledge_get: 'readonly',
     vision_camera_knowledge_search: 'readonly',
+    vision_camera_preview_frame: 'readonly',
+    vision_camera_probe: 'readonly',
     vision_camera_readiness: 'readonly',
     vision_camera_response_analyze: 'readonly',
     vision_camera_stream_analyze: 'readonly',
@@ -53,17 +60,21 @@ const CAMERA_MCP_PERMISSIONS = {
     vision_connection_status: 'readonly',
     vision_experiment_get: 'readonly',
     vision_experiment_list: 'readonly',
+    vision_isp_tuning_download: 'readonly',
+    vision_isp_tuning_export: 'readonly',
+    vision_isp_tuning_get: 'readonly',
+    vision_pipeline_validate: 'readonly',
     vision_plugin_version: 'readonly',
     vision_workshop_capabilities: 'readonly',
     vision_workshop_delivery: 'readonly',
+    vision_workshop_export: 'readonly',
     vision_workshop_runtime_status: 'readonly',
-    vision_calibration_engines: 'readonly',
-    vision_isp_tuning_download: 'readonly',
-    vision_experiment_create: 'approval',
     vision_ai_debug_start: 'approval',
+    vision_calibration_apply: 'approval',
     vision_calibration_task_create: 'approval',
     vision_calibration_task_run: 'approval',
-    vision_calibration_apply: 'approval',
+    vision_camera_bringup_flow: 'approval',
+    vision_experiment_create: 'approval',
   },
 } as const;
 
@@ -269,17 +280,19 @@ async function addTree(
   baseDir: string,
   relFolder: string,
   allowedSuffixes: ReadonlySet<string>,
+  skip?: (rel: string) => boolean,
 ): Promise<void> {
   const absFolder = path.join(baseDir, relFolder);
   const items = (await readdir(absFolder, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
   for (const item of items) {
     if (EXCLUDED_NAME.test(item.name)) continue;
     const childRel = path.posix.join(relFolder, item.name);
+    if (skip?.(childRel)) continue;
     const childAbs = path.join(baseDir, childRel);
     const st = await lstat(childAbs);
     if (st.isSymbolicLink()) throw new Error(`Symlink not allowed in plugin source: ${childRel}`);
     if (st.isDirectory()) {
-      await addTree(entries, baseDir, childRel, allowedSuffixes);
+      await addTree(entries, baseDir, childRel, allowedSuffixes, skip);
     } else if (st.isFile() && allowedSuffixes.has(path.extname(item.name).toLowerCase())) {
       await addFile(entries, baseDir, childRel);
     }
@@ -340,9 +353,11 @@ async function assembleCombinedArchive(
     entries.set(recoveryRel, Buffer.from(cleaned, 'utf8'));
   }
 
-  // 2. rdk-vision-workshop MCP, web assets, board scripts & course skills
+  // 2. rdk-vision-workshop MCP, web assets (slim: non-baseline gamma/compare rendered dynamically by workbench), board scripts & course skills
   await addTree(entries, courseDir, 'mcp', new Set(['.mjs']));
-  await addTree(entries, courseDir, 'web', new Set(['.html', '.css', '.mjs', '.json', '.jpg', '.png']));
+  await addTree(entries, courseDir, 'web', new Set(['.html', '.css', '.mjs', '.json', '.jpg', '.png']), (rel) =>
+    REDUNDANT_ISP_STATIC.test(rel),
+  );
   await addTree(entries, courseDir, 'device', new Set(['.md', '.py']));
   await addTree(entries, courseDir, `skills/${COURSE_ID}`, new Set(['.md', '.json']));
   await addFile(entries, courseDir, 'README.md', 'WORKSHOP.md');
@@ -365,8 +380,8 @@ async function assembleCombinedArchive(
       version,
       description:
         variant === 'classroom'
-          ? 'RDK Camera AI 相机调试与本场 180 分钟视觉 Workshop。支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、开发机原任务、X5 检测与成果留证。'
-          : 'RDK Camera AI 日常相机调试与 180 分钟视觉 Workshop。支持点亮、采流诊断、10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、X5 检测与成果留证。',
+          ? 'RDK Camera AI 相机调试与本场 180 分钟视觉 Workshop。支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、开发机原任务、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。'
+          : 'RDK Camera AI 日常相机调试与 180 分钟视觉 Workshop。支持点亮、采流诊断、10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。',
       author: { name: 'D-Robotics' },
       category: 'device',
       tags: ['camera', 'bringup', 'ai-debug', 'isp', 'raw', 'sensor-adaptation', 'workshop', 'bpu'],
@@ -728,7 +743,7 @@ export async function packageVisionDistribution(
           requirements: [
             'Node.js 22+',
             'RDK Studio 1.4+ 或兼容 MCP 宿主',
-            '已配置 d-obs 相机连接时可接续设备工位；免接相机即可运行 10 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定',
+            '已配置 d-obs 相机连接时支持一键点亮建基线与真机前后对照看图；免接相机即可运行 10 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定',
             '仅训练路径需要 RoboGO 账号与匹配的训练资源',
           ],
         },
@@ -816,7 +831,7 @@ function parseCli(argv: string[]) {
       console.log(
         [
           'Usage:',
-          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.10] [--classroom-version 1.5.9-rc.26] [--lesson-html <path>]',
+          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.11] [--classroom-version 1.5.9-rc.27] [--lesson-html <path>]',
           '  npm run vision:verify  -- [--dir <dir>]',
         ].join('\n'),
       );

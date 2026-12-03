@@ -267,22 +267,24 @@ test('native model can request only separately qualified boolean modes before a 
 });
 
 test('visualTelemetry exposes cross-round deltas, color-balance trends, regional deltas, and hotspots', async () => {
-  const baseStats = analyzeVisionProcessedPng(bytes);
+  const baseStats = { ...analyzeVisionProcessedPng(bytes), edgeGradientMean: 0.03, flatPatchNoiseProxy: 0.005 };
   const brighterStats = {
     ...baseStats,
     meanLuma: baseStats.meanLuma + 0.12,
     stdLuma: baseStats.stdLuma + 0.03,
     nearBlackRatio: Math.max(0, baseStats.nearBlackRatio - 0.05),
     nearWhiteRatio: baseStats.nearWhiteRatio + 0.01,
+    edgeGradientMean: 0.048,
+    flatPatchNoiseProxy: 0.019,
     channelMeans: { r: baseStats.channelMeans.r + 0.18, g: baseStats.channelMeans.g + 0.1, b: baseStats.channelMeans.b + 0.05 },
   };
   const bestRegions = [
-    { row: 0, column: 0, roi: { x: 0, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.4, nearBlackRatio: 0.12, nearWhiteRatio: 0.01 },
-    { row: 0, column: 2, roi: { x: 200, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.7, nearBlackRatio: 0.0, nearWhiteRatio: 0.15 },
+    { row: 0, column: 0, roi: { x: 0, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.4, nearBlackRatio: 0.12, nearWhiteRatio: 0.01, edgeGradientMean: 0.02, flatPatchNoiseProxy: 0.004 },
+    { row: 0, column: 2, roi: { x: 200, y: 0, width: 100, height: 100 }, sampledPixels: 1000, meanLuma: 0.7, nearBlackRatio: 0.0, nearWhiteRatio: 0.15, edgeGradientMean: 0.03, flatPatchNoiseProxy: 0.006 },
   ];
   const currentRegions = [
-    { ...bestRegions[0], meanLuma: 0.46, nearBlackRatio: 0.08, nearWhiteRatio: 0.02 },
-    { ...bestRegions[1], meanLuma: 0.78, nearBlackRatio: 0.0, nearWhiteRatio: 0.28 },
+    { ...bestRegions[0], meanLuma: 0.46, nearBlackRatio: 0.08, nearWhiteRatio: 0.02, edgeGradientMean: 0.035, flatPatchNoiseProxy: 0.022 },
+    { ...bestRegions[1], meanLuma: 0.78, nearBlackRatio: 0.0, nearWhiteRatio: 0.28, edgeGradientMean: 0.042, flatPatchNoiseProxy: 0.009 },
   ];
   await planVisionCameraDebug(
     input({
@@ -296,6 +298,8 @@ test('visualTelemetry exposes cross-round deltas, color-balance trends, regional
       assert.ok(Array.isArray(content));
       const evidence = JSON.parse(content.filter(part => part.type === 'text').at(-1)!.text);
       assert.equal(evidence.visualTelemetry.deltaVsOriginal.meanLuma, 0.12);
+      assert.equal(evidence.visualTelemetry.deltaVsOriginal.edgeGradientMean, 0.018);
+      assert.equal(evidence.visualTelemetry.deltaVsOriginal.flatPatchNoiseProxy, 0.014);
       assert.equal(evidence.visualTelemetry.deltaVsBest.channelMeans.r, 0.18);
       assert.ok(evidence.visualTelemetry.currentColorBalance.rOverG > 0);
       assert.ok(evidence.visualTelemetry.currentColorBalance.bOverG > 0);
@@ -303,10 +307,12 @@ test('visualTelemetry exposes cross-round deltas, color-balance trends, regional
       assert.ok(evidence.visualTelemetry.bestColorBalance.bOverG > 0);
       assert.equal(evidence.visualTelemetry.regionalDeltasVsBest.length, 2);
       assert.equal(evidence.visualTelemetry.regionalDeltasVsBest[1].nearWhiteDelta, 0.13);
+      assert.equal(evidence.visualTelemetry.regionalDeltasVsBest[0].flatNoiseDelta, 0.018);
       assert.deepEqual(evidence.visualTelemetry.hotspots.peakNearWhiteRegion, { row: 0, column: 2, nearWhiteRatio: 0.28 });
       assert.deepEqual(evidence.visualTelemetry.hotspots.peakNearBlackRegion, { row: 0, column: 0, nearBlackRatio: 0.08 });
+      assert.deepEqual(evidence.visualTelemetry.hotspots.peakFlatNoiseRegion, { row: 0, column: 0, flatPatchNoiseProxy: 0.022 });
       assert.match(String(request.messages[0].content), /visualTelemetry/);
-      assert.match(String(request.messages[0].content), /regionalDeltasVsBest/);
+      assert.match(String(request.messages[0].content), /flatPatchNoiseProxy/);
       return caller({ ...valid, action: 'keep', values: undefined, done: true })(request);
     },
   );

@@ -80,3 +80,51 @@ test('plugin package manifest accepts prerelease semver versions such as rc buil
   assert.match(res.headers.get('content-disposition') ?? '', /rdk-camera-workshop-studio-1\.5\.9-rc\.26\.zip/);
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), studioBytes);
 });
+
+test('classroom lesson and plugin endpoints enforce owner guard, exact sha256 integrity, and security headers', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vision-classroom-packages-'));
+  const lessonBytes = Buffer.from('<!doctype html><title>offline lesson</title>\n', 'utf8');
+  const pluginBytes = Buffer.from('classroom slim zip fixture');
+  const classroomManifest = {
+    schema: 'rdk.vision-workshop-classroom.v1',
+    lesson: { bytes: lessonBytes.length, sha256: createHash('sha256').update(lessonBytes).digest('hex') },
+    plugin: { bytes: pluginBytes.length, sha256: createHash('sha256').update(pluginBytes).digest('hex') },
+  };
+  await writeFile(join(dir, 'classroom-manifest.json'), JSON.stringify(classroomManifest));
+  await writeFile(join(dir, 'classroom.html'), lessonBytes);
+  await writeFile(join(dir, 'classroom.zip'), pluginBytes);
+  const app = express(); const router = express.Router();
+  registerVisionPluginPackageRoutes(router, {
+    packageDir: dir,
+    access: (req, res, next) => { if (!req.header('x-fixture-owner')) res.status(401).json({ ok: false }); else next(); },
+    owner: req => req.header('x-fixture-owner') ?? 'ops-admin',
+  });
+  app.use('/dobs', router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port + '/dobs' + VISION_WORKSHOP_API;
+  const headers = { 'x-fixture-owner': 'alice' };
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); await rm(dir, { recursive: true, force: true }); });
+
+  assert.equal((await fetch(base + '/classroom')).status, 401);
+  assert.equal((await fetch(base + '/classroom/plugin', { headers: { 'x-fixture-owner': 'ops-admin' } })).status, 403);
+
+  const lessonRes = await fetch(base + '/classroom', { headers });
+  assert.equal(lessonRes.status, 200);
+  assert.match(lessonRes.headers.get('content-type') ?? '', /text\/html/);
+  assert.match(lessonRes.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+  assert.equal(lessonRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(lessonRes.headers.get('etag'), '"' + classroomManifest.lesson.sha256 + '"');
+  assert.deepEqual(Buffer.from(await lessonRes.arrayBuffer()), lessonBytes);
+
+  const pluginRes = await fetch(base + '/classroom/plugin', { headers });
+  assert.equal(pluginRes.status, 200);
+  assert.equal(pluginRes.headers.get('content-type'), 'application/zip');
+  assert.match(pluginRes.headers.get('content-disposition') ?? '', /RDK-Camera-AI-Workshop\.zip/);
+  assert.equal(pluginRes.headers.get('etag'), '"' + classroomManifest.plugin.sha256 + '"');
+  assert.deepEqual(Buffer.from(await pluginRes.arrayBuffer()), pluginBytes);
+
+  await writeFile(join(dir, 'classroom.zip'), Buffer.from('tampered classroom bytes'));
+  assert.equal((await fetch(base + '/classroom/plugin', { headers })).status, 503);
+});

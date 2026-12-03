@@ -104,6 +104,10 @@ function modelStatisticsDelta(current: VisionOutputStatistics, base: VisionOutpu
     stdLuma: round5(current.stdLuma - base.stdLuma),
     nearBlackRatio: round5(current.nearBlackRatio - base.nearBlackRatio),
     nearWhiteRatio: round5(current.nearWhiteRatio - base.nearWhiteRatio),
+    ...(typeof current.edgeGradientMean === 'number' && typeof base.edgeGradientMean === 'number'
+      ? { edgeGradientMean: round5(current.edgeGradientMean - base.edgeGradientMean) } : {}),
+    ...(typeof current.flatPatchNoiseProxy === 'number' && typeof base.flatPatchNoiseProxy === 'number'
+      ? { flatPatchNoiseProxy: round5(current.flatPatchNoiseProxy - base.flatPatchNoiseProxy) } : {}),
     channelMeans: {
       r: round5(current.channelMeans.r - base.channelMeans.r),
       g: round5(current.channelMeans.g - base.channelMeans.g),
@@ -136,17 +140,25 @@ function modelRegionalDeltasAndHotspots(
       meanLumaDelta: round5(cur.meanLuma - base.meanLuma),
       nearBlackDelta: round5(cur.nearBlackRatio - base.nearBlackRatio),
       nearWhiteDelta: round5(cur.nearWhiteRatio - base.nearWhiteRatio),
+      ...(typeof cur.edgeGradientMean === 'number' && typeof base.edgeGradientMean === 'number'
+        ? { edgeGradientDelta: round5(cur.edgeGradientMean - base.edgeGradientMean) } : {}),
+      ...(typeof cur.flatPatchNoiseProxy === 'number' && typeof base.flatPatchNoiseProxy === 'number'
+        ? { flatNoiseDelta: round5(cur.flatPatchNoiseProxy - base.flatPatchNoiseProxy) } : {}),
     }];
   });
   let peakWhite: VisionDebugRegionStatistics | undefined;
   let peakBlack: VisionDebugRegionStatistics | undefined;
+  let peakNoise: VisionDebugRegionStatistics | undefined;
   for (const cur of currentList) {
     if (!peakWhite || cur.nearWhiteRatio > peakWhite.nearWhiteRatio) peakWhite = cur;
     if (!peakBlack || cur.nearBlackRatio > peakBlack.nearBlackRatio) peakBlack = cur;
+    if (typeof cur.flatPatchNoiseProxy === 'number' && (!peakNoise || cur.flatPatchNoiseProxy > (peakNoise.flatPatchNoiseProxy ?? -1))) peakNoise = cur;
   }
   const hotspots = peakWhite && peakBlack ? {
     peakNearWhiteRegion: { row: peakWhite.row, column: peakWhite.column, nearWhiteRatio: round5(peakWhite.nearWhiteRatio) },
     peakNearBlackRegion: { row: peakBlack.row, column: peakBlack.column, nearBlackRatio: round5(peakBlack.nearBlackRatio) },
+    ...(peakNoise && typeof peakNoise.flatPatchNoiseProxy === 'number'
+      ? { peakFlatNoiseRegion: { row: peakNoise.row, column: peakNoise.column, flatPatchNoiseProxy: round5(peakNoise.flatPatchNoiseProxy) } } : {}),
   } : undefined;
   return {
     ...(regionalDeltasVsBest.length ? { regionalDeltasVsBest } : {}),
@@ -267,7 +279,7 @@ export async function planVisionCameraDebug(input: VisionAiDebugInput, callModel
     '第一轮 ORIGINAL、BEST、CURRENT 通常引用同一张刚采集的原图，哈希相同是正常初始状态，既不能证明已有改善，也不能据此判定没有调试空间。依据图像问题和实际可用能力决定是否值得尝试；仍可在缺少可靠改善空间时停止。若 nativeModeControls 提供可写开关，不得把 AUTO 数值失活描述为该模式无法切换；停止时说明真实的图像或能力限制。',
     '先在原图定位用户关心的主体、文字或边缘，并明确要保住的亮部与暗部。优先每轮只试一个已获资格且能解释其预期作用的变量。若需先切换已获资格的模式，本轮只切模式，下一轮再根据回读和新图判断。画面移动或没有可辨认的参考时，不能把区域变化归因给 ISP。',
     ...(input.regionalEvidence ? ['regionalEvidence 来自各自 sourceSha256 绑定的归档原图。row、column 从左上角起以 0 为起点，分别表示上中下、左中右的三分区。只比较三张图中对应位置且内容相同的分区，核对目标区域变化和保留区域有无变暗或近白扩张。分区均值和近黑／近白占比是编码像素的辅助观测，不能证明细节、锐度、物理亮度或传感器饱和。'] : []),
-    ...(visualTelemetry ? ['visualTelemetry 提供 CURRENT 相对 ORIGINAL 与 BEST 的整帧码值差值（meanLuma/stdLuma/nearBlackRatio/nearWhiteRatio/channelMeans）、RGB 通道比值前后对照（current/original/bestColorBalance）以及九宫格逐区相对 BEST 差值（regionalDeltasVsBest）与最亮/最暗热点分区（hotspots），用于精准量化各轮变化与局部溢出风险，但仍属编码像素辅助信号，必须与三张实拍图像的视觉细节及中性参考物综合判断。'] : []),
+    ...(visualTelemetry ? ['visualTelemetry 提供 CURRENT 相对 ORIGINAL 与 BEST 的原尺寸整帧码值差值（含 meanLuma/stdLuma/nearBlackRatio/nearWhiteRatio/edgeGradientMean 原尺寸边缘梯度/flatPatchNoiseProxy 原尺寸平坦区高频波动/channelMeans）、RGB 通道比值前后对照（current/original/bestColorBalance）以及九宫格逐区相对 BEST 差值（regionalDeltasVsBest）与最亮/最暗/最高平坦区波动热点分区（hotspots）。它们可弥补缩略图看不清 4K 细微颗粒噪点或过度锐化的盲区，但仍属编码像素辅助信号而非标定 SNR/MTF，必须与三张实拍图像的视觉细节及中性参考物综合判断。'] : []),
     ...(unproductiveAdjustments?.length ? ['unproductiveAdjustments 记录已连续试过但未改善的参数方向。不要继续沿该路径所列方向越过 lastValue。仅尝试有实拍依据的反向或其他单项变量。没有可信的下一步且尚无已验证改善时恢复本轮原参数。'] : []),
     'assessment.improved比较CURRENT与BEST，只有场景仍可识别、文字/边缘/颜色整体更符合目标才为true。只变暗、均值下降、单色或空白绝不算改善。sceneUsable要求有可辨识的实际物体或文字，goalSatisfied不能代替工程师的标定验收。',
     '规则含transform时，value是明确声明的带状曲线强度；服务端绑定原始曲线并生成完整活动表。不得输出数组、改变transform元数据或把强度当SDK曲线码值。',

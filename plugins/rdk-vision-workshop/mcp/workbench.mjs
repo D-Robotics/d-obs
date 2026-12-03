@@ -14,6 +14,7 @@ import { boardEvidence, externalTrainingReceipt } from './course-evidence.mjs';
 import { createBoardLauncher } from './board-launcher.mjs';
 import { createRoboGo, trainingProfile } from './robogo.mjs';
 import { readWorkbenchState, writeWorkbenchState } from './workbench-state.mjs';
+import { renderIspExampleAsset } from './isp-example.mjs';
 
 const buildFiles=['../plugin.json','../skills/rdk-vision-workshop/assets/course-plan.json',
   ...['./','../web/'].flatMap(directory=>readdirSync(new URL(directory,import.meta.url),{withFileTypes:true})
@@ -93,10 +94,8 @@ for(const sample of demoManifest.samples) {
 routes.set('/isp-example/scenes.json',['application/json','../web/isp-example/scenes.json']);
 const exampleScenes=JSON.parse(readFileSync(new URL('../web/isp-example/scenes.json',import.meta.url),'utf8')).scenes;
 for(const scene of exampleScenes) {
-  for(let index=11;index<=29;index++) {
-    const asset=scene.prefix+'gamma-'+index+'.'+scene.ext;
-    routes.set(asset,[scene.mimeType,'../web'+asset]);
-  }
+  const asset=scene.prefix+'gamma-20.'+scene.ext;
+  routes.set(asset,[scene.mimeType,'../web'+asset]);
 }
 for(const [name,type] of [['result.json','application/json'],['preview.png','image/png'],
   ['static-calibrations.json','application/json'],['exercise.json','application/json'],
@@ -1587,7 +1586,7 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
       return;
     }
     if(url.pathname==='/favicon.ico') { res.writeHead(204).end(); return; }
-    const file=files.get(url.pathname);
+    const file=files.get(url.pathname) ?? renderIspExampleAsset(url.pathname);
     if (!file) { res.writeHead(404).end(); return; }
     res.setHeader('Content-Type',file[0].startsWith('image/')?file[0]:file[0]+'; charset=utf-8');
     res.end(file[1]);

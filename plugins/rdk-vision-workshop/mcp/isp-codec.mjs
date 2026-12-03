@@ -719,9 +719,17 @@ export function applyGammaRgb(srcRgb, gamma) {
 const FONT_5X7 = {
   ' ': [0, 0, 0, 0, 0, 0, 0],
   '.': [0, 0, 0, 0, 0, 12, 12],
+  ',': [0, 0, 0, 0, 4, 4, 8],
   '-': [0, 0, 0, 31, 0, 0, 0],
+  '+': [0, 4, 4, 31, 4, 4, 0],
+  '=': [0, 0, 31, 0, 31, 0, 0],
+  '_': [0, 0, 0, 0, 0, 0, 31],
   ':': [0, 12, 12, 0, 12, 12, 0],
   '/': [1, 2, 4, 8, 16, 0, 0],
+  '|': [4, 4, 4, 4, 4, 4, 4],
+  '>': [16, 8, 4, 2, 4, 8, 16],
+  '<': [2, 4, 8, 16, 8, 4, 2],
+  '%': [25, 26, 4, 4, 11, 19, 0],
   '(': [4, 8, 16, 16, 16, 8, 4],
   ')': [8, 4, 2, 2, 2, 4, 8],
   '0': [14, 17, 19, 21, 25, 17, 14],
@@ -743,12 +751,14 @@ const FONT_5X7 = {
   G: [14, 17, 16, 23, 17, 17, 15],
   H: [17, 17, 17, 31, 17, 17, 17],
   I: [14, 4, 4, 4, 4, 4, 14],
+  J: [1, 1, 1, 1, 17, 17, 14],
   K: [17, 18, 20, 24, 20, 18, 17],
   L: [16, 16, 16, 16, 16, 16, 31],
   M: [17, 27, 21, 21, 17, 17, 17],
   N: [17, 25, 21, 19, 17, 17, 17],
   O: [14, 17, 17, 17, 17, 17, 14],
   P: [30, 17, 17, 30, 16, 16, 16],
+  Q: [14, 17, 17, 17, 21, 18, 13],
   R: [30, 17, 17, 30, 20, 18, 17],
   S: [15, 16, 16, 14, 1, 1, 30],
   T: [31, 4, 4, 4, 4, 4, 4],
@@ -790,11 +800,20 @@ function drawText(rgb, width, height, text, startX, startY, scale, color) {
   }
 }
 
-export function composeCompareRgb(width, height, beforeRgb, afterRgb, { topLabel, bottomLabel, barHeight }) {
-  const totalHeight = barHeight * 2 + height * 2;
+export function composeCompareRgb(
+  width,
+  height,
+  beforeRgb,
+  afterRgb,
+  { topLabel, bottomLabel, barHeight, footerLine = '', footerHeight = 28 },
+) {
+  const hasFooter = Boolean(footerLine);
+  const footH = hasFooter ? footerHeight : 0;
+  const totalHeight = barHeight * 2 + height * 2 + footH;
   const out = new Uint8Array(width * totalHeight * 3);
   const bg = [20, 26, 36];
   const fg = [238, 242, 248];
+  const muted = [203, 213, 225];
   const accentBefore = [100, 116, 139];
   const accentAfter = [34, 197, 94];
 
@@ -811,29 +830,35 @@ export function composeCompareRgb(width, height, beforeRgb, afterRgb, { topLabel
   drawText(out, width, totalHeight, bottomLabel, 16, midY + Math.floor((barHeight - 14) / 2), 2, fg);
   out.set(afterRgb, (midY + barHeight) * width * 3);
 
+  if (hasFooter) {
+    const footY = midY + barHeight + height;
+    drawRect(out, width, totalHeight, 0, footY, width, footH, [16, 22, 32]);
+    const scale = footerLine.length * 12 + 28 <= width ? 2 : 1;
+    const textH = 7 * scale;
+    drawText(out, width, totalHeight, footerLine, 14, footY + Math.floor((footH - textH) / 2), scale, muted);
+  }
+
   return { width, height: totalHeight, data: out };
 }
 
-/** Clean bilinear RGB downscaler (even output dimensions, pure JS). */
-export function resizeRgb(rgb, srcW, srcH, maxWidth = 840) {
-  if (srcW <= maxWidth) return { width: srcW, height: srcH, data: rgb };
-  const scale = maxWidth / srcW;
-  const dstW = Math.max(2, Math.round(srcW * scale) & ~1);
-  const dstH = Math.max(2, Math.round(srcH * scale) & ~1);
+/** Bilinear RGB resizer returning raw RGB Uint8Array (width, height, srcRgb, dstW, dstH). */
+export function resizeRgbBilinear(width, height, srcRgb, dstW, dstH) {
+  if (dstW <= 0 || dstH <= 0) throw new Error('isp_codec_invalid_resize');
+  if (dstW === width && dstH === height) return new Uint8Array(srcRgb);
   const out = new Uint8Array(dstW * dstH * 3);
-  const xRatio = (srcW - 1) / Math.max(1, dstW - 1);
-  const yRatio = (srcH - 1) / Math.max(1, dstH - 1);
+  const xRatio = (width - 1) / Math.max(1, dstW - 1);
+  const yRatio = (height - 1) / Math.max(1, dstH - 1);
   for (let y = 0; y < dstH; y++) {
     const sy = y * yRatio;
     const y0 = Math.floor(sy);
-    const y1 = Math.min(srcH - 1, y0 + 1);
+    const y1 = Math.min(height - 1, y0 + 1);
     const fy = sy - y0;
-    const row0 = y0 * srcW;
-    const row1 = y1 * srcW;
+    const row0 = y0 * width;
+    const row1 = y1 * width;
     for (let x = 0; x < dstW; x++) {
       const sx = x * xRatio;
       const x0 = Math.floor(sx);
-      const x1 = Math.min(srcW - 1, x0 + 1);
+      const x1 = Math.min(width - 1, x0 + 1);
       const fx = sx - x0;
       const w00 = (1 - fx) * (1 - fy);
       const w10 = fx * (1 - fy);
@@ -844,12 +869,32 @@ export function resizeRgb(rgb, srcW, srcH, maxWidth = 840) {
       const i01 = (row1 + x0) * 3;
       const i11 = (row1 + x1) * 3;
       const o = (y * dstW + x) * 3;
-      out[o] = clampByte(rgb[i00] * w00 + rgb[i10] * w10 + rgb[i01] * w01 + rgb[i11] * w11);
-      out[o + 1] = clampByte(rgb[i00 + 1] * w00 + rgb[i10 + 1] * w10 + rgb[i01 + 1] * w01 + rgb[i11 + 1] * w11);
-      out[o + 2] = clampByte(rgb[i00 + 2] * w00 + rgb[i10 + 2] * w10 + rgb[i01 + 2] * w01 + rgb[i11 + 2] * w11);
+      out[o] = clampByte(srcRgb[i00] * w00 + srcRgb[i10] * w10 + srcRgb[i01] * w01 + srcRgb[i11] * w11);
+      out[o + 1] = clampByte(srcRgb[i00 + 1] * w00 + srcRgb[i10 + 1] * w10 + srcRgb[i01 + 1] * w01 + srcRgb[i11 + 1] * w11);
+      out[o + 2] = clampByte(srcRgb[i00 + 2] * w00 + srcRgb[i10 + 2] * w10 + srcRgb[i01 + 2] * w01 + srcRgb[i11 + 2] * w11);
     }
   }
-  return { width: dstW, height: dstH, data: out };
+  return out;
+}
+
+/** Clean bilinear RGB downscaler (even output dimensions, pure JS). */
+export function resizeRgb(rgb, srcW, srcH, maxWidth = 840) {
+  if (srcW <= maxWidth) return { width: srcW, height: srcH, data: rgb };
+  const scale = maxWidth / srcW;
+  const dstW = Math.max(2, Math.round(srcW * scale) & ~1);
+  const dstH = Math.max(2, Math.round(srcH * scale) & ~1);
+  return { width: dstW, height: dstH, data: resizeRgbBilinear(srcW, srcH, rgb, dstW, dstH) };
+}
+
+/** Decode PNG or Baseline JPEG automatically by magic header bytes or extension hint (pure JS). */
+export function decodeImageBuffer(buf, extHint = '') {
+  const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_SIG)) return decodePng(bytes);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return decodeJpeg(bytes);
+  const ext = String(extHint).toLowerCase();
+  if (ext === '.png' || ext === 'png') return decodePng(bytes);
+  if (ext === '.jpg' || ext === '.jpeg' || ext === 'jpg' || ext === 'jpeg') return decodeJpeg(bytes);
+  throw new Error('isp_codec_unsupported_format');
 }
 
 /** Decode PNG or Baseline JPEG automatically by magic header bytes (pure JS). */

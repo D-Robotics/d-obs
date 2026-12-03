@@ -198,3 +198,34 @@ test('PNG IDAT must remain consecutive and unsupported animation does not silent
   const animation = png(2, 1, 0, Buffer.from([0, 1, 2]), { beforeData: [chunk('acTL', Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]))] });
   assert.throws(() => analyzeVisionProcessedPng(animation), fails('vision_quality_unavailable', 415));
 });
+
+test('full-resolution edgeGradientMean and flatPatchNoiseProxy separate smooth ramps, sharp edges, and high-frequency grain', () => {
+  const w = 16, h = 16;
+  const flatPixels = new Array<number>(w * h).fill(128);
+  const rampPixels = Array.from({ length: w * h }, (_, i) => Math.floor(((i % w) / (w - 1)) * 200));
+  const sharpEdgePixels = Array.from({ length: w * h }, (_, i) => ((((i % w) >> 2) & 1) === 0 ? 30 : 220));
+  const noisyPixels = Array.from({ length: w * h }, (_, i) => {
+    const x = i % w, y = Math.floor(i / w);
+    return ((x + y) & 1) === 0 ? 150 : 106;
+  });
+
+  const flat = analyzeVisionProcessedPng(gray(w, h, flatPixels));
+  const ramp = analyzeVisionProcessedPng(gray(w, h, rampPixels));
+  const sharp = analyzeVisionProcessedPng(gray(w, h, sharpEdgePixels));
+  const noisy = analyzeVisionProcessedPng(gray(w, h, noisyPixels));
+
+  assert.equal(flat.edgeGradientMean, 0);
+  assert.equal(flat.flatPatchNoiseProxy, 0);
+  assert.ok((ramp.edgeGradientMean ?? 0) > 0.01);
+  assert.ok((ramp.flatPatchNoiseProxy ?? 1) < 1e-6, 'linear ramp must not register as 2D high-frequency noise');
+  assert.ok((sharp.edgeGradientMean ?? 0) > (ramp.edgeGradientMean ?? 0));
+  assert.ok((sharp.flatPatchNoiseProxy ?? 1) < 1e-6, 'clean flat halves around a step edge must stay noise-free');
+  assert.ok((noisy.flatPatchNoiseProxy ?? 0) > 0.05, 'checkerboard grain must register clearly on flatPatchNoiseProxy');
+
+  const cmp = compareVisionProcessedPng(gray(w, h, flatPixels), gray(w, h, noisyPixels));
+  assert.ok((cmp.delta.flatPatchNoiseProxy ?? 0) > 0.05);
+  assert.match(flat.limitations.join(' '), /edgeGradientMean.*flatPatchNoiseProxy/);
+
+  const dbg = analyzeVisionDebugPng(gray(w, h, noisyPixels));
+  assert.ok(dbg.regions.every(r => (r.flatPatchNoiseProxy ?? 0) > 0.05));
+});

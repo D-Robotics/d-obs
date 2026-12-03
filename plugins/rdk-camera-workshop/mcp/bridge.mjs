@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Bounded stdio MCP transport for the reviewed d-obs camera tools. Node >= 22. */
-import { constants } from 'node:fs';
+import { constants, readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -19,6 +19,13 @@ const modulePath = fileURLToPath(import.meta.url);
 const protocols = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const onboarding = process.env.RDK_CAMERA_WORKSHOP_ONBOARDING === '1';
 const PLUGIN_VERSION = '1.3.0';
+const RESOLVED_PLUGIN_VERSION = (() => {
+  if (PLUGIN_VERSION !== '1.3.0') return PLUGIN_VERSION;
+  try {
+    const parsed = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'));
+    return typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : PLUGIN_VERSION;
+  } catch { return PLUGIN_VERSION; }
+})();
 const connectionTool = {
   name: 'vision_connection_status', description: '只读。检查本机相机服务连接配置（不代表设备在线）。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -42,6 +49,39 @@ const libraryDownloadTool = {
     sha256: { type: 'string', pattern: sha256Pattern },
     byteLength: { type: 'integer', minimum: 1, maximum: MAX_LIBRARY_BYTES },
   }, required: ['experimentId', 'artifactId', 'sha256'], additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+};
+const safeIdPattern = '^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$';
+const safeId = new RegExp(safeIdPattern);
+const bringupFlowTool = {
+  name: 'vision_camera_bringup_flow',
+  description: '一键确定性点亮与建基线编排：按安全顺序依次执行 probe（含恢复围栏检查）→ bringup → pipeline_validate → capture_frame（可选）→ controls_get，并在捕获首帧后直接返回 Studio 内联预览图与可调参数清单。任一阶段失败立即停止并返回精确阶段与修复建议，绝不跳过恢复门禁。',
+  inputSchema: { type: 'object', properties: {
+    experimentId: { type: 'string', pattern: safeIdPattern },
+    scene: { type: 'string', minLength: 1, maxLength: 120 },
+    captureBaselineFrame: { type: 'boolean' },
+    includePreview: { type: 'boolean' },
+  }, required: ['experimentId'], additionalProperties: false },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+};
+const aiDebugPreviewTool = {
+  name: 'vision_ai_debug_preview',
+  description: '只读。读取指定 AI 调试 Run 的原始帧与最优/终态/最新实拍帧，校验 SHA-256 后合成带亮度/暗部/高光/原尺寸锐度与平坦区噪声差值的竖向前后对照图，直接内联展示在 Studio 聊天界面。',
+  inputSchema: { type: 'object', properties: {
+    experimentId: { type: 'string', pattern: safeIdPattern },
+    runId: { type: 'string', pattern: safeIdPattern },
+    compareTarget: { type: 'string', enum: ['best', 'final', 'latest'] },
+  }, required: ['experimentId', 'runId'], additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+};
+const framePreviewTool = {
+  name: 'vision_camera_frame_preview',
+  description: '只读。读取当前实验已归档的真实相机帧（frameId）并直接内联展示在 Studio 聊天或 MCP 客户端中，不重新采集。',
+  inputSchema: { type: 'object', properties: {
+    experimentId: { type: 'string', pattern: safeIdPattern },
+    frameId: { type: 'string', pattern: safeIdPattern },
+    label: { type: 'string', minLength: 1, maxLength: 120 },
+  }, required: ['experimentId', 'frameId'], additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 };
 // Deliberately omit vision_workshop_execute: this transport has no arbitrary operation executor.
@@ -79,6 +119,7 @@ const READ_ONLY = new Set([
   'vision_workshop_delivery', 'vision_camera_probe', 'vision_pipeline_validate', 'vision_camera_preview_frame', 'vision_camera_controls_get', 'vision_workshop_export',
   'vision_isp_tuning_get', 'vision_isp_tuning_export', 'vision_calibration_asset_list', 'vision_calibration_task_list',
   'vision_calibration_engines', 'vision_calibration_task_get', 'vision_calibration_task_result', 'vision_calibration_apply_plan',
+  'vision_ai_debug_preview', 'vision_camera_frame_preview',
 ]);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const onlyKeys = (value, allowed) => record(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -106,6 +147,8 @@ const remediation = {
   camera_bridge_remote_transport_failed: '无法访问相机服务，请检查服务运行状态、地址和网络。',
   camera_bridge_artifact_integrity_failed: '效果库字节与导出回执不一致。请核对原实验和归档 ID。',
   camera_bridge_artifact_save_failed: '效果库已读取，保存失败。请检查本机下载目录的写权限和可用空间。',
+  camera_bridge_frame_integrity_failed: '归档帧图像内容与回执 SHA-256 或 PNG/JPEG 格式不符，已拒绝展示。',
+  camera_bridge_frame_unavailable: '当前实验尚无可供预览的归档帧，请先完成拍照或等待 AI 调试采帧。',
   camera_setup_runtime_tool_missing: '服务端缺少运行状态工具，尚不能确认连接可用；升级相机服务后重新自检。',
   camera_setup_runtime_invalid: '运行状态回执为空、格式不符或未返回成功；核对相机服务入口与版本后重新自检。',
   camera_setup_runtime_unavailable: '运行状态工具执行失败；先检查相机服务及当前身份权限，再重新自检。',
@@ -236,6 +279,363 @@ async function saveLibrary(args) {
     ...(studio ? { downloadUrl: '/api/local-files/' + filename } : { savedPath }) };
 }
 
+let optionalCodecPromise;
+function loadOptionalCodec() {
+  if (!optionalCodecPromise) {
+    optionalCodecPromise = (async () => {
+      for (const rel of ['./isp-codec.mjs', '../../rdk-vision-workshop/mcp/isp-codec.mjs']) {
+        try { return await import(new URL(rel, import.meta.url).href); } catch {}
+      }
+      return null;
+    })();
+  }
+  return optionalCodecPromise;
+}
+
+function detectImageMime(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71
+      && bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  return null;
+}
+
+async function fetchArchivedFrame(experimentId, frameId, expectedSha256) {
+  const config = await connection();
+  const address = new URL(config.url);
+  const mount = address.pathname.slice(0, -ENDPOINT.length);
+  address.pathname = mount + REST_ENDPOINT + '/experiments/' + encodeURIComponent(experimentId) + '/frames/' + encodeURIComponent(frameId);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  let bytes;
+  try {
+    const response = await fetch(address, { redirect: 'error', signal: controller.signal, headers: { accept: 'image/png, image/jpeg', ...credentialHeaders(config) } });
+    if (!response.ok) {
+      await response.body?.cancel();
+      fail('camera_bridge_remote_http_' + response.status);
+    }
+    bytes = await boundedBytes(response, controller, 32 * 1024 * 1024);
+  } catch (error) {
+    if (error instanceof BridgeError) throw error;
+    fail('camera_bridge_remote_transport_failed');
+  } finally { clearTimeout(timer); }
+  const mimeType = detectImageMime(bytes);
+  if (!mimeType) fail('camera_bridge_frame_integrity_failed');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (expectedSha256 && sha256.test(expectedSha256) && digest !== expectedSha256) fail('camera_bridge_frame_integrity_failed');
+  return { bytes, mimeType, sha256: digest };
+}
+
+function studioPreviewDir() {
+  const dir = process.env.RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR || process.env.RDK_VISION_COURSE_STUDIO_MEDIA_DIR;
+  return dir && path.isAbsolute(dir) ? dir : null;
+}
+
+async function formatVisualResult(statusObj, primaryImage, fallbackImages = [primaryImage]) {
+  const mediaDir = studioPreviewDir();
+  if (mediaDir && primaryImage?.bytes?.length) {
+    try {
+      const ext = primaryImage.mimeType === 'image/png' ? '.png' : '.jpg';
+      const digest = primaryImage.sha256 || createHash('sha256').update(primaryImage.bytes).digest('hex');
+      const filename = 'camera-preview-' + digest.slice(0, 16) + ext;
+      const savedPath = path.join(mediaDir, filename);
+      const tempPath = path.join(mediaDir, '.camera-preview-' + randomUUID() + '.tmp');
+      await mkdir(mediaDir, { recursive: true, mode: 0o700 });
+      try {
+        await writeFile(tempPath, primaryImage.bytes, { mode: 0o600, flag: 'wx' });
+        await rename(tempPath, savedPath);
+      } finally { await rm(tempPath, { force: true }).catch(() => {}); }
+      return {
+        content: [{ type: 'text', text: JSON.stringify({
+          ...statusObj,
+          __type: 'studio_local_preview',
+          ok: statusObj.ok ?? true,
+          imageUrl: '/api/local-files/' + filename,
+          mimeType: primaryImage.mimeType,
+          sha256: digest,
+          ...(primaryImage.label ? { label: primaryImage.label } : {}),
+        }) }],
+        isError: false,
+      };
+    } catch {
+      // Fall through to standard MCP image blocks when Studio media dir is not writable.
+    }
+  }
+  const content = [{ type: 'text', text: JSON.stringify(statusObj) }];
+  for (const img of fallbackImages) {
+    if (img?.bytes?.length) {
+      content.push({ type: 'image', mimeType: img.mimeType, data: img.bytes.toString('base64') });
+    }
+  }
+  return { content, isError: false };
+}
+
+function parseRemoteToolPayload(rpcResponse) {
+  if (!rpcResponse || rpcResponse.error) {
+    return { ok: false, error: rpcResponse?.error?.message ?? 'camera_bridge_remote_rpc_error', raw: rpcResponse };
+  }
+  const textPart = rpcResponse.result?.content?.find(item => item?.type === 'text')?.text ?? '';
+  let parsed = null;
+  try { parsed = JSON.parse(textPart); } catch {}
+  const isErr = rpcResponse.result?.isError === true || parsed?.ok === false;
+  return { ok: !isErr, data: parsed, text: textPart, isError: isErr };
+}
+
+async function callRemoteAtom(name, args) {
+  const res = await remote({ jsonrpc: '2.0', id: 'bridge-' + randomUUID(), method: 'tools/call', params: { name, arguments: args } });
+  return parseRemoteToolPayload(res);
+}
+
+function extractFrameRef(payload) {
+  if (!record(payload)) return null;
+  const f = record(payload.frame) ? payload.frame : record(payload.result?.frame) ? payload.result.frame : payload;
+  const frameId = typeof f.frameId === 'string' ? f.frameId : typeof f.id === 'string' ? f.id : undefined;
+  const frameHash = typeof f.frameHash === 'string' ? f.frameHash : typeof f.hash === 'string' ? f.hash : typeof f.sha256 === 'string' ? f.sha256 : undefined;
+  return frameId ? { frameId, frameHash } : null;
+}
+
+function summarizeWritableControls(controlsPayload) {
+  const controls = record(controlsPayload?.controls) ? controlsPayload.controls
+    : record(controlsPayload?.result?.controls) ? controlsPayload.result.controls
+    : record(controlsPayload) ? controlsPayload : {};
+  const list = [];
+  for (const [name, row] of Object.entries(controls)) {
+    if (record(row) && row.writable === true) {
+      list.push({
+        name,
+        value: row.value,
+        ...(row.min !== undefined ? { min: row.min } : {}),
+        ...(row.max !== undefined ? { max: row.max } : {}),
+        ...(row.step !== undefined ? { step: row.step } : {}),
+        ...(row.active !== undefined ? { active: row.active } : {}),
+      });
+    }
+  }
+  return list;
+}
+
+async function runBringupFlow(args) {
+  const { experimentId, scene = '点亮首帧基线', captureBaselineFrame = true, includePreview = true } = args;
+  const stages = [];
+
+  // Stage 1: Probe & recovery fence safety gate
+  const probed = await callRemoteAtom('vision_camera_probe', { experimentId });
+  if (!probed.ok) {
+    return { content: [{ type: 'text', text: JSON.stringify({
+      ok: false, experimentId, failedStage: 'probe', stages: [{ stage: 'probe', status: 'failed', error: probed.error ?? probed.data?.error ?? probed.text }],
+      hint: '相机探测失败：请先核对 vision_workshop_runtime_status 与实验绑定的 targetId，确认相机服务在线与硬件连接。',
+    }) }], isError: true };
+  }
+  const facts = record(probed.data?.facts) ? probed.data.facts : record(probed.data?.result?.facts) ? probed.data.result.facts : {};
+  if (facts.cleanupRequired === true || facts.writeOutcome === 'unconfirmed') {
+    return { content: [{ type: 'text', text: JSON.stringify({
+      ok: false, experimentId, failedStage: 'probe_recovery_fence',
+      stages: [{ stage: 'probe', status: 'blocked_recovery_required', facts }],
+      hint: '设备存在未确认的恢复围栏（cleanupRequired 或 writeOutcome:unconfirmed）：禁止继续点亮或写入，请先调用 vision_camera_readiness 并执行 vision_isp_restore 完成恢复。',
+    }) }], isError: true };
+  }
+  stages.push({ stage: 'probe', status: 'completed', streaming: facts.streaming ?? null });
+
+  // Stage 2: Bringup (runs before pipeline_validate to support X5 HBN cold-start order as well as UVC)
+  const brought = await callRemoteAtom('vision_camera_bringup', { experimentId });
+  if (!brought.ok) {
+    return { content: [{ type: 'text', text: JSON.stringify({
+      ok: false, experimentId, failedStage: 'bringup',
+      stages: [...stages, { stage: 'bringup', status: 'failed', error: brought.error ?? brought.data?.error ?? brought.text }],
+      hint: '相机点亮/开流失败：请查看 MIPI 排线、I2C 总线、X5 镜像/SDK 版本兼容性（imx415-compatibility-and-recovery.md）或核对是否被其他流占用。',
+    }) }], isError: true };
+  }
+  stages.push({ stage: 'bringup', status: 'completed' });
+
+  // Stage 3: Pipeline validate
+  const validated = await callRemoteAtom('vision_pipeline_validate', { experimentId });
+  if (!validated.ok) {
+    return { content: [{ type: 'text', text: JSON.stringify({
+      ok: false, experimentId, failedStage: 'pipeline_validate',
+      stages: [...stages, { stage: 'pipeline_validate', status: 'failed', error: validated.error ?? validated.data?.error ?? validated.text }],
+      hint: '管线校验未通过：相机已尝试点亮但输出流未满足校验条件，请检查 vision_camera_stream_analyze 与设备日志。',
+    }) }], isError: true };
+  }
+  stages.push({ stage: 'pipeline_validate', status: 'completed' });
+
+  // Stage 4: Optional baseline frame capture
+  let frameRef = null;
+  if (captureBaselineFrame) {
+    const captured = await callRemoteAtom('vision_camera_capture_frame', { experimentId, scene });
+    if (!captured.ok) {
+      return { content: [{ type: 'text', text: JSON.stringify({
+        ok: false, experimentId, failedStage: 'capture_frame',
+        stages: [...stages, { stage: 'capture_frame', status: 'failed', error: captured.error ?? captured.data?.error ?? captured.text }],
+        hint: '点亮与校验通过但首帧抓拍失败：请确认相机未进入休眠或归档额度未满，可调用 vision_camera_readiness 复核。',
+      }) }], isError: true };
+    }
+    frameRef = extractFrameRef(captured.data);
+    stages.push({ stage: 'capture_frame', status: 'completed', ...(frameRef ?? {}) });
+  }
+
+  // Stage 5: Read actual writable controls for immediate ISP tuning handoff
+  const ctrl = await callRemoteAtom('vision_camera_controls_get', { experimentId });
+  const writableControls = ctrl.ok ? summarizeWritableControls(ctrl.data) : [];
+  stages.push({ stage: 'controls_get', status: ctrl.ok ? 'completed' : 'warning', writableCount: writableControls.length });
+
+  const summary = {
+    ok: true,
+    experimentId,
+    stages,
+    ...(frameRef ? { frame: { ...frameRef, scene } } : {}),
+    writableControls,
+    nextStep: '相机点亮、管线校验与基线采集已完成；可直接调用 vision_ai_debug_start 提交自然语言 ISP 调优目标，并在完成后用 vision_ai_debug_preview 查看前后对比图。',
+  };
+
+  if (includePreview && frameRef?.frameId) {
+    try {
+      const img = await fetchArchivedFrame(experimentId, frameRef.frameId, frameRef.frameHash);
+      return formatVisualResult(summary, { ...img, label: '实机点亮首帧 · ' + scene });
+    } catch {
+      // Keep bringup receipt intact even if preview download fails.
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify(summary) }], isError: false };
+}
+
+function formatDebugMetricsFooter(beforeStats, afterStats) {
+  if (!record(beforeStats) || !record(afterStats)) return '';
+  const parts = [];
+  if (typeof beforeStats.meanLuma === 'number' && typeof afterStats.meanLuma === 'number') {
+    parts.push(`Y ${(beforeStats.meanLuma * 255).toFixed(0)}->${(afterStats.meanLuma * 255).toFixed(0)}`);
+  }
+  if (typeof beforeStats.nearBlackRatio === 'number' && typeof afterStats.nearBlackRatio === 'number') {
+    parts.push(`DARK ${(beforeStats.nearBlackRatio * 100).toFixed(1)}%->${(afterStats.nearBlackRatio * 100).toFixed(1)}%`);
+  }
+  if (typeof beforeStats.nearWhiteRatio === 'number' && typeof afterStats.nearWhiteRatio === 'number') {
+    parts.push(`CLIP ${(beforeStats.nearWhiteRatio * 100).toFixed(1)}%->${(afterStats.nearWhiteRatio * 100).toFixed(1)}%`);
+  }
+  if (typeof beforeStats.edgeGradientMean === 'number' && typeof afterStats.edgeGradientMean === 'number') {
+    parts.push(`EDGE ${(beforeStats.edgeGradientMean * 255).toFixed(1)}->${(afterStats.edgeGradientMean * 255).toFixed(1)}`);
+  }
+  if (typeof beforeStats.flatPatchNoiseProxy === 'number' && typeof afterStats.flatPatchNoiseProxy === 'number') {
+    parts.push(`NOISE ${(beforeStats.flatPatchNoiseProxy * 255).toFixed(2)}->${(afterStats.flatPatchNoiseProxy * 255).toFixed(2)}`);
+  }
+  return parts.join(' | ');
+}
+
+async function runAiDebugPreview(args) {
+  const { experimentId, runId, compareTarget = 'best' } = args;
+  const statusRes = await callRemoteAtom('vision_ai_debug_status', { experimentId, runId });
+  if (!statusRes.ok) {
+    return { content: [{ type: 'text', text: JSON.stringify({
+      ok: false, experimentId, runId, error: statusRes.error ?? statusRes.data?.error ?? statusRes.text,
+      hint: '读取 AI 调试状态失败：请确认 experimentId 与 runId 属于当前身份。',
+    }) }], isError: true };
+  }
+  const run = record(statusRes.data?.run) ? statusRes.data.run : record(statusRes.data) ? statusRes.data : {};
+  const originalFrameId = run.original?.frameId;
+  const originalHash = run.original?.frameHash;
+  const iterations = Array.isArray(run.iterations) ? run.iterations : [];
+  const lastIter = iterations.at(-1);
+  const latestObs = lastIter?.after ?? lastIter?.before;
+  const bestIter = typeof run.best?.iteration === 'number' ? iterations.find(it => it?.index === run.best.iteration) : undefined;
+  const bestObs = bestIter?.before?.frameId === run.best?.frameId ? bestIter.before : bestIter?.after?.frameId === run.best?.frameId ? bestIter.after : undefined;
+
+  let targetKind = compareTarget;
+  let targetFrameId = compareTarget === 'final' ? run.final?.frameId
+    : compareTarget === 'latest' ? latestObs?.frameId
+    : run.best?.frameId;
+  let targetHash = compareTarget === 'final' ? run.final?.frameHash
+    : compareTarget === 'latest' ? latestObs?.frameHash
+    : run.best?.frameHash;
+  if (!targetFrameId) {
+    targetKind = run.best?.frameId ? 'best' : run.final?.frameId ? 'final' : 'latest';
+    targetFrameId = run.best?.frameId ?? run.final?.frameId ?? latestObs?.frameId;
+    targetHash = run.best?.frameHash ?? run.final?.frameHash ?? latestObs?.frameHash;
+  }
+  if (!originalFrameId && !targetFrameId) fail('camera_bridge_frame_unavailable');
+
+  const beforeId = originalFrameId ?? targetFrameId;
+  const afterId = targetFrameId ?? originalFrameId;
+  const beforeImg = await fetchArchivedFrame(experimentId, beforeId, beforeId === originalFrameId ? originalHash : targetHash);
+  const afterImg = afterId === beforeId ? beforeImg : await fetchArchivedFrame(experimentId, afterId, targetHash);
+
+  const beforeStats = iterations[0]?.before?.statistics;
+  const afterStats = targetKind === 'best' ? (bestObs?.statistics ?? latestObs?.statistics) : latestObs?.statistics;
+  const footerLine = formatDebugMetricsFooter(beforeStats, afterStats);
+
+  const payload = {
+    ok: true,
+    experimentId,
+    runId,
+    status: run.status ?? 'unknown',
+    adjustmentCount: run.adjustmentCount ?? 0,
+    goalSatisfied: run.goalSatisfied ?? false,
+    stopReason: run.stopReason ?? null,
+    compareTarget: targetKind,
+    sameFrame: beforeId === afterId,
+    originalFrameId: beforeId,
+    targetFrameId: afterId,
+    ...(beforeStats && afterStats ? {
+      metricsSummary: {
+        original: {
+          meanLuma: Number(beforeStats.meanLuma.toFixed(4)),
+          nearBlackRatio: Number(beforeStats.nearBlackRatio.toFixed(4)),
+          nearWhiteRatio: Number(beforeStats.nearWhiteRatio.toFixed(4)),
+          ...(typeof beforeStats.edgeGradientMean === 'number' ? { edgeGradientMean: Number(beforeStats.edgeGradientMean.toFixed(5)) } : {}),
+          ...(typeof beforeStats.flatPatchNoiseProxy === 'number' ? { flatPatchNoiseProxy: Number(beforeStats.flatPatchNoiseProxy.toFixed(5)) } : {}),
+        },
+        target: {
+          meanLuma: Number(afterStats.meanLuma.toFixed(4)),
+          nearBlackRatio: Number(afterStats.nearBlackRatio.toFixed(4)),
+          nearWhiteRatio: Number(afterStats.nearWhiteRatio.toFixed(4)),
+          ...(typeof afterStats.edgeGradientMean === 'number' ? { edgeGradientMean: Number(afterStats.edgeGradientMean.toFixed(5)) } : {}),
+          ...(typeof afterStats.flatPatchNoiseProxy === 'number' ? { flatPatchNoiseProxy: Number(afterStats.flatPatchNoiseProxy.toFixed(5)) } : {}),
+        },
+      },
+    } : {}),
+  };
+
+  const codec = await loadOptionalCodec();
+  if (codec && beforeId !== afterId) {
+    try {
+      const decA = codec.decodeImageBuffer(beforeImg.bytes, beforeImg.mimeType === 'image/png' ? '.png' : '.jpg');
+      const decB = codec.decodeImageBuffer(afterImg.bytes, afterImg.mimeType === 'image/png' ? '.png' : '.jpg');
+      const maxW = 840;
+      const scale = decA.width > maxW ? maxW / decA.width : 1;
+      const w = Math.max(2, Math.round(decA.width * scale) & ~1);
+      const h = Math.max(2, Math.round(decA.height * scale) & ~1);
+      const rgbA = (decA.width === w && decA.height === h) ? decA.data : codec.resizeRgbBilinear(decA.width, decA.height, decA.data, w, h);
+      const rgbB = (decB.width === w && decB.height === h) ? decB.data : codec.resizeRgbBilinear(decB.width, decB.height, decB.data, w, h);
+      const cmp = codec.composeCompareRgb(w, h, rgbA, rgbB, {
+        topLabel: 'ORIGINAL CAMERA FRAME',
+        bottomLabel: 'AI DEBUG ' + String(targetKind).toUpperCase() + ' (R' + String(run.adjustmentCount ?? 0) + ')',
+        barHeight: 34,
+        footerLine,
+        footerHeight: 28,
+      });
+      const cmpBytes = codec.encodeJpeg(cmp.width, cmp.height, cmp.data, 90);
+      const cmpSha = createHash('sha256').update(cmpBytes).digest('hex');
+      return formatVisualResult(
+        { ...payload, composedCompare: true },
+        { bytes: cmpBytes, mimeType: 'image/jpeg', sha256: cmpSha, label: '真机 AI 调试前后对照（原始 vs ' + targetKind + '）' },
+        [{ bytes: cmpBytes, mimeType: 'image/jpeg', sha256: cmpSha }],
+      );
+    } catch {
+      // Fallback gracefully if frame cannot be decoded by pure-JS codec.
+    }
+  }
+
+  return formatVisualResult(
+    { ...payload, composedCompare: false },
+    { ...afterImg, label: '真机 AI 调试实拍（' + targetKind + '）' },
+    beforeId === afterId ? [afterImg] : [beforeImg, afterImg],
+  );
+}
+
+async function runFramePreview(args) {
+  const img = await fetchArchivedFrame(args.experimentId, args.frameId);
+  return formatVisualResult(
+    { ok: true, experimentId: args.experimentId, frameId: args.frameId },
+    { ...img, label: args.label ?? ('真机归档帧 · ' + args.frameId.slice(0, 8)) },
+  );
+}
+
 function decodeResponse(bytes) {
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { fail('camera_bridge_remote_response_invalid'); }
@@ -263,6 +663,11 @@ async function remote(message) {
         destructiveHint: !READ_ONLY.has(tool.name), idempotentHint: READ_ONLY.has(tool.name),
       } }));
       if (names.has('vision_isp_tuning_export')) data.result.tools.push(libraryDownloadTool);
+      if (names.has('vision_camera_probe') && names.has('vision_camera_bringup') && names.has('vision_pipeline_validate') && names.has('vision_camera_capture_frame')) {
+        data.result.tools.push(bringupFlowTool);
+      }
+      if (names.has('vision_ai_debug_status')) data.result.tools.push(aiDebugPreviewTool);
+      if (names.has('vision_camera_capture_frame')) data.result.tools.push(framePreviewTool);
     }
     const result = redact(data, config.credential);
     if (Buffer.byteLength(JSON.stringify(result)) + 1 > MAX_BYTES) fail('camera_bridge_remote_response_too_large');
@@ -283,7 +688,7 @@ async function dispatch(message) {
   if (message.id === undefined || message.id === null) return null;
   const id = message.id; const params = message.params ?? {};
   if (!record(params)) return rpcError(id, -32602, 'invalid params');
-  if (message.method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: protocols.has(params.protocolVersion) ? params.protocolVersion : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'rdk-camera-workshop-http-bridge', version: PLUGIN_VERSION }, ...(process.platform === 'win32' ? { instructions: 'Windows file ACLs are not verified by this bridge. Protect the private configuration and credential files with owner-only ACLs.' } : {}) } };
+  if (message.method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: protocols.has(params.protocolVersion) ? params.protocolVersion : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'rdk-camera-workshop-http-bridge', version: RESOLVED_PLUGIN_VERSION }, ...(process.platform === 'win32' ? { instructions: 'Windows file ACLs are not verified by this bridge. Protect the private configuration and credential files with owner-only ACLs.' } : {}) } };
   if (message.method === 'ping') return { jsonrpc: '2.0', id, result: {} };
   if (message.method === 'tools/list') {
     if (!onlyKeys(params, ['cursor', '_meta'])) return rpcError(id, -32602, 'invalid params');
@@ -308,7 +713,7 @@ async function dispatch(message) {
     }
     if (params.name === versionTool.name) {
       if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(params.arguments ?? {}, [])) return rpcError(id, -32602, 'invalid params');
-      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ version: PLUGIN_VERSION }) }], isError: false } };
+      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ version: RESOLVED_PLUGIN_VERSION }) }], isError: false } };
     }
     if (params.name === libraryDownloadTool.name) {
       const args = params.arguments;
@@ -320,6 +725,40 @@ async function dispatch(message) {
       }
       const file = await saveLibrary(args);
       return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(file) }], isError: false } };
+    }
+    if (params.name === bringupFlowTool.name) {
+      const args = params.arguments;
+      if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(args, ['experimentId', 'scene', 'captureBaselineFrame', 'includePreview']) ||
+          typeof args.experimentId !== 'string' || !safeId.test(args.experimentId) ||
+          (args.scene !== undefined && (typeof args.scene !== 'string' || !args.scene.trim() || args.scene.length > 120)) ||
+          (args.captureBaselineFrame !== undefined && typeof args.captureBaselineFrame !== 'boolean') ||
+          (args.includePreview !== undefined && typeof args.includePreview !== 'boolean')) {
+        return rpcError(id, -32602, 'invalid camera bringup flow arguments');
+      }
+      const run = () => runBringupFlow(args).then(result => ({ jsonrpc: '2.0', id, result }));
+      const operation = toolChain.then(run, run); toolChain = operation.then(() => {}, () => {}); return operation;
+    }
+    if (params.name === aiDebugPreviewTool.name) {
+      const args = params.arguments;
+      if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(args, ['experimentId', 'runId', 'compareTarget']) ||
+          typeof args.experimentId !== 'string' || !safeId.test(args.experimentId) ||
+          typeof args.runId !== 'string' || !safeId.test(args.runId) ||
+          (args.compareTarget !== undefined && !['best', 'final', 'latest'].includes(args.compareTarget))) {
+        return rpcError(id, -32602, 'invalid ai debug preview arguments');
+      }
+      const run = () => runAiDebugPreview(args).then(result => ({ jsonrpc: '2.0', id, result }));
+      const operation = toolChain.then(run, run); toolChain = operation.then(() => {}, () => {}); return operation;
+    }
+    if (params.name === framePreviewTool.name) {
+      const args = params.arguments;
+      if (!onlyKeys(params, ['name', 'arguments', '_meta']) || !onlyKeys(args, ['experimentId', 'frameId', 'label']) ||
+          typeof args.experimentId !== 'string' || !safeId.test(args.experimentId) ||
+          typeof args.frameId !== 'string' || !safeId.test(args.frameId) ||
+          (args.label !== undefined && (typeof args.label !== 'string' || !args.label.trim() || args.label.length > 120))) {
+        return rpcError(id, -32602, 'invalid frame preview arguments');
+      }
+      const run = () => runFramePreview(args).then(result => ({ jsonrpc: '2.0', id, result }));
+      const operation = toolChain.then(run, run); toolChain = operation.then(() => {}, () => {}); return operation;
     }
     const allowed = TOOL_ARGUMENTS.get(params.name);
     const args = params.arguments ?? {};

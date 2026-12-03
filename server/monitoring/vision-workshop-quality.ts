@@ -10,6 +10,8 @@ export interface VisionOutputStatistics {
   stdLuma: number;
   nearBlackRatio: number;
   nearWhiteRatio: number;
+  edgeGradientMean?: number;
+  flatPatchNoiseProxy?: number;
   channelMeans: { r: number; g: number; b: number };
   lumaHistogram: number[];
   channelHistograms: { r: number[]; g: number[]; b: number[] };
@@ -18,13 +20,14 @@ export interface VisionOutputStatistics {
   limitations: string[];
 }
 export interface VisionDebugRegionStatistics extends Pick<VisionOutputStatistics,
-  'roi' | 'sampledPixels' | 'meanLuma' | 'nearBlackRatio' | 'nearWhiteRatio'> {
+  'roi' | 'sampledPixels' | 'meanLuma' | 'nearBlackRatio' | 'nearWhiteRatio' | 'edgeGradientMean' | 'flatPatchNoiseProxy'> {
   /** Zero-based row and column from the top-left of the encoded image. */
   row: number;
   column: number;
 }
 export interface VisionOutputDelta {
   meanLuma: number; stdLuma: number; nearBlackRatio: number; nearWhiteRatio: number;
+  edgeGradientMean?: number; flatPatchNoiseProxy?: number;
   channelMeans: { r: number; g: number; b: number };
 }
 export interface VisionOutputComparison {
@@ -171,13 +174,26 @@ const OBSERVATION_LIMITS = [
   '亮度由 8-bit 输出颜色码值按固定权重计算，未做线性化、ICC 或 Gamma 校正。',
   'stdLuma 表示 ROI 内亮度变化，不能当作噪声或 SNR；这些统计不是画质总分。',
   'nearBlackRatio 与 nearWhiteRatio 分别使用输出亮度 ≤1/255、≥254/255，不代表 Sensor 饱和或黑电平状态。',
+  'edgeGradientMean 与 flatPatchNoiseProxy 为原尺寸 8-bit 编码输出的相邻梯度与低梯度 2×2 对角高频残差辅助观测，可能混杂场景纹理，不构成校准 MTF 或 SNR。',
   '未进行标定，不能给出校准 SNR、MTF 或色差；仍需结合人工评价和真实场景验证。',
   '直方图为采样像素的码值占比分布，未做线性化或校准，不构成色度测量或画质总分。',
 ];
 function statistics(png: ParsedPng, roi: VisionOutputRoi, pixels: Buffer, sampleLimit = MAX_SAMPLES): VisionOutputStatistics {
   const pixelCount = roi.width * roi.height; const sampledPixels = Math.min(pixelCount, sampleLimit);
   const stride = 1 + png.width * png.channels;
+  const roiRight = roi.x + roi.width;
+  const roiBottom = roi.y + roi.height;
+  const lumaAt = (px: number, py: number) => {
+    const pos = py * stride + 1 + px * png.channels;
+    const rr = pixels[pos]!;
+    const gg = png.channels < 3 ? rr : pixels[pos + 1]!;
+    const bb = png.channels < 3 ? rr : pixels[pos + 2]!;
+    return (2126 * rr + 7152 * gg + 722 * bb) / (10000 * 255);
+  };
   let rSum = 0; let gSum = 0; let bSum = 0; let mean = 0; let sumSquares = 0; let nearBlack = 0; let nearWhite = 0;
+  let gradSum = 0; let gradCount = 0;
+  const patchStep = Math.max(1, Math.floor(sampledPixels / 4096));
+  const flatSamples: Array<{ grad: number; hf: number }> = [];
   const lumaBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   const rBins = new Array<number>(HISTOGRAM_BINS).fill(0); const gBins = new Array<number>(HISTOGRAM_BINS).fill(0); const bBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   for (let index = 0; index < sampledPixels; index++) {
@@ -194,10 +210,39 @@ function statistics(png: ParsedPng, roi: VisionOutputRoi, pixels: Buffer, sample
     rSum += r; gSum += g; bSum += b;
     if (luma <= 1 / 255) nearBlack++;
     if (luma >= 254 / 255) nearWhite++;
+    const hasRight = x + 1 < roiRight;
+    const hasDown = y + 1 < roiBottom;
+    if (hasRight && hasDown) {
+      const y10 = lumaAt(x + 1, y);
+      const y01 = lumaAt(x, y + 1);
+      const y11 = lumaAt(x + 1, y + 1);
+      const grad = (Math.abs(y10 - luma) + Math.abs(y01 - luma)) * 0.5;
+      gradSum += grad;
+      gradCount++;
+      if (index % patchStep === 0) {
+        const hf = Math.abs(luma - y10 - y01 + y11) * 0.25;
+        flatSamples.push({ grad, hf });
+      }
+    } else if (hasRight) {
+      gradSum += Math.abs(lumaAt(x + 1, y) - luma);
+      gradCount++;
+    } else if (hasDown) {
+      gradSum += Math.abs(lumaAt(x, y + 1) - luma);
+      gradCount++;
+    }
     lumaBins[Math.min(HISTOGRAM_BINS - 1, Math.floor(luma * HISTOGRAM_BINS))]!++;
     rBins[Math.min(HISTOGRAM_BINS - 1, (r * HISTOGRAM_BINS) >> 8)]!++;
     gBins[Math.min(HISTOGRAM_BINS - 1, (g * HISTOGRAM_BINS) >> 8)]!++;
     bBins[Math.min(HISTOGRAM_BINS - 1, (b * HISTOGRAM_BINS) >> 8)]!++;
+  }
+  const edgeGradientMean = gradCount > 0 ? gradSum / gradCount : 0;
+  let flatPatchNoiseProxy = 0;
+  if (flatSamples.length > 0) {
+    flatSamples.sort((a, b) => a.grad - b.grad);
+    const flatCount = Math.max(1, Math.floor(flatSamples.length * 0.25));
+    let hfSum = 0;
+    for (let i = 0; i < flatCount; i++) hfSum += flatSamples[i]!.hf;
+    flatPatchNoiseProxy = hfSum / flatCount;
   }
   const limitations = [...OBSERVATION_LIMITS];
   if (png.alpha) limitations.push('输出含 Alpha 通道；仅在全图 Alpha 均为 255 时统计，不进行背景合成。');
@@ -206,6 +251,7 @@ function statistics(png: ParsedPng, roi: VisionOutputRoi, pixels: Buffer, sample
   return {
     pixelCount, sampledPixels, meanLuma: mean, stdLuma: Math.sqrt(Math.max(0, sumSquares / sampledPixels)),
     nearBlackRatio: nearBlack / sampledPixels, nearWhiteRatio: nearWhite / sampledPixels,
+    edgeGradientMean, flatPatchNoiseProxy,
     channelMeans: { r: rSum / sampledPixels / 255, g: gSum / sampledPixels / 255, b: bSum / sampledPixels / 255 },
     lumaHistogram: share(lumaBins), channelHistograms: { r: share(rBins), g: share(gBins), b: share(bBins) },
     roi: { ...roi }, method: 'png-output-statistics', limitations,
@@ -237,9 +283,9 @@ export function analyzeVisionDebugPng(data: Buffer): { statistics: VisionOutputS
       const x = xCuts[column]!;
       const width = xCuts[column + 1]! - x;
       if (!width) continue;
-      const { roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio } =
+      const { roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio, edgeGradientMean, flatPatchNoiseProxy } =
         statistics(png, { x, y, width, height }, pixels, DEBUG_REGION_SAMPLES);
-      regions.push({ row, column, roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio });
+      regions.push({ row, column, roi, sampledPixels, meanLuma, nearBlackRatio, nearWhiteRatio, edgeGradientMean, flatPatchNoiseProxy });
     }
   }
   return { statistics: full, regions };
@@ -290,6 +336,10 @@ export function compareVisionProcessedPng(before: Buffer, after: Buffer, roi?: V
   const delta: VisionOutputDelta = {
     meanLuma: candidate.meanLuma - baseline.meanLuma, stdLuma: candidate.stdLuma - baseline.stdLuma,
     nearBlackRatio: candidate.nearBlackRatio - baseline.nearBlackRatio, nearWhiteRatio: candidate.nearWhiteRatio - baseline.nearWhiteRatio,
+    ...(typeof candidate.edgeGradientMean === 'number' && typeof baseline.edgeGradientMean === 'number'
+      ? { edgeGradientMean: candidate.edgeGradientMean - baseline.edgeGradientMean } : {}),
+    ...(typeof candidate.flatPatchNoiseProxy === 'number' && typeof baseline.flatPatchNoiseProxy === 'number'
+      ? { flatPatchNoiseProxy: candidate.flatPatchNoiseProxy - baseline.flatPatchNoiseProxy } : {}),
     channelMeans: { r: candidate.channelMeans.r - baseline.channelMeans.r, g: candidate.channelMeans.g - baseline.channelMeans.g, b: candidate.channelMeans.b - baseline.channelMeans.b },
   };
   return { baseline, candidate, delta, method: 'png-output-comparison', limitations: [

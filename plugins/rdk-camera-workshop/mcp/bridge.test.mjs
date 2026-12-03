@@ -13,7 +13,6 @@ const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
 test('stdio bridge negotiates the MCP version used by older Studio clients', async () => {
   const { responses } = await run([rpc(1, 'initialize', { protocolVersion: '2024-11-05' })], '/missing-camera-bridge-config');
   assert.equal(responses[0].result.protocolVersion, '2024-11-05');
-  assert.equal(responses[0].result.serverInfo.version, '1.3.0');
 });
 const endpoint = '/dobs/api/ops/vision-workshop/mcp';
 const secret = 'fixture-camera-private-credential-never-printed';
@@ -433,4 +432,146 @@ test('explicit AI original restoration is discoverable and forwards only the bou
   assert.equal(JSON.parse(called.result.content[0].text).runId,args.runId);assert.equal(rejected.error.code,-32602);
   assert.equal(requests.length,2);assert.deepEqual(requests.find(r=>r.message.method==='tools/call').message.params.arguments,args);
  });
+});
+
+test('vision_camera_bringup_flow orchestrates deterministic stages, honors recovery fences, and publishes baseline preview', async () => {
+  const samplePng = await readFile(new URL('../../rdk-vision-workshop/web/isp-example/gamma-20.png', import.meta.url));
+  const sampleSha = createHash('sha256').update(samplePng).digest('hex');
+  const expId = 'exp-bringup-01';
+  const frameId = 'frame-baseline-01';
+  const calledAtoms = [];
+  let blockRecovery = false;
+
+  await withFixture((request, response, message) => {
+    if (request.method === 'GET' && request.url.includes('/frames/' + frameId)) {
+      response.writeHead(200, { 'content-type': 'image/png' });
+      response.end(samplePng);
+      return;
+    }
+    if (message.method === 'tools/list') {
+      return reply(response, message, {
+        tools: ['vision_camera_probe', 'vision_camera_bringup', 'vision_pipeline_validate', 'vision_camera_capture_frame', 'vision_camera_controls_get'].map(tool),
+      });
+    }
+    const name = message.params.name;
+    calledAtoms.push(name);
+    if (name === 'vision_camera_probe') {
+      return reply(response, message, { content: [{ type: 'text', text: JSON.stringify({ ok: true, facts: blockRecovery ? { writeOutcome: 'unconfirmed' } : { streaming: false } }) }], isError: false });
+    }
+    if (name === 'vision_camera_bringup' || name === 'vision_pipeline_validate') {
+      return reply(response, message, { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }], isError: false });
+    }
+    if (name === 'vision_camera_capture_frame') {
+      return reply(response, message, { content: [{ type: 'text', text: JSON.stringify({ ok: true, frame: { id: frameId, hash: sampleSha } }) }], isError: false });
+    }
+    if (name === 'vision_camera_controls_get') {
+      return reply(response, message, { content: [{ type: 'text', text: JSON.stringify({ ok: true, controls: { exposureUs: { value: 10000, min: 100, max: 30000, step: 100, writable: true, active: true }, readOnlyInfo: { value: 1, writable: false } } }) }], isError: false });
+    }
+  }, async ({ directory, configFile }) => {
+    const mediaDir = path.join(directory, 'studio-media');
+    const { responses } = await run([
+      rpc(1, 'tools/list'),
+      rpc(2, 'tools/call', { name: 'vision_camera_bringup_flow', arguments: { experimentId: expId, scene: '测试首帧' } }),
+      rpc(3, 'tools/call', { name: 'vision_camera_bringup_flow', arguments: { experimentId: '../escape' } }),
+    ], configFile, 10_000, { RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR: mediaDir });
+
+    const listedNames = responses.find(r => r.id === 1).result.tools.map(t => t.name);
+    assert.ok(listedNames.includes('vision_camera_bringup_flow'));
+    assert.ok(listedNames.includes('vision_camera_frame_preview'));
+    assert.deepEqual(calledAtoms, ['vision_camera_probe', 'vision_camera_bringup', 'vision_pipeline_validate', 'vision_camera_capture_frame', 'vision_camera_controls_get']);
+
+    const flow = JSON.parse(responses.find(r => r.id === 2).result.content[0].text);
+    assert.equal(flow.ok, true);
+    assert.equal(flow.__type, 'studio_local_preview');
+    assert.equal(flow.frame.frameId, frameId);
+    assert.equal(flow.writableControls.length, 1);
+    assert.equal(flow.writableControls[0].name, 'exposureUs');
+    assert.deepEqual(await readFile(path.join(mediaDir, path.basename(flow.imageUrl))), samplePng);
+    assert.equal(responses.find(r => r.id === 3).error.code, -32602);
+
+    // Recovery fence blocks bringup immediately without calling vision_camera_bringup
+    calledAtoms.length = 0;
+    blockRecovery = true;
+    const blocked = await run([
+      rpc(4, 'tools/call', { name: 'vision_camera_bringup_flow', arguments: { experimentId: expId } }),
+    ], configFile);
+    assert.equal(blocked.responses[0].result.isError, true);
+    const blkBody = JSON.parse(blocked.responses[0].result.content[0].text);
+    assert.equal(blkBody.failedStage, 'probe_recovery_fence');
+    assert.deepEqual(calledAtoms, ['vision_camera_probe']);
+  });
+});
+
+test('vision_ai_debug_preview composes real-camera before/after compare JPEG with metrics and verifies frame hashes', async () => {
+  const beforeImg = await readFile(new URL('../../rdk-vision-workshop/web/isp-example/lowlight/gamma-20.jpg', import.meta.url));
+  const afterImg = await readFile(new URL('../../rdk-vision-workshop/web/isp-example/warm_wb/gamma-20.jpg', import.meta.url));
+  const beforeSha = createHash('sha256').update(beforeImg).digest('hex');
+  const afterSha = createHash('sha256').update(afterImg).digest('hex');
+  const expId = 'exp-debug-01';
+  const runId = 'run-debug-01';
+  let tamperAfter = false;
+
+  await withFixture((request, response, message) => {
+    if (request.method === 'GET' && request.url.endsWith('/frames/frame-orig')) {
+      response.writeHead(200, { 'content-type': 'image/jpeg' });
+      response.end(beforeImg);
+      return;
+    }
+    if (request.method === 'GET' && request.url.endsWith('/frames/frame-best')) {
+      response.writeHead(200, { 'content-type': 'image/jpeg' });
+      response.end(tamperAfter ? Buffer.concat([afterImg.subarray(0, afterImg.length - 4), Buffer.from([0, 0, 0xff, 0xd9])]) : afterImg);
+      return;
+    }
+    if (message.method === 'tools/list') {
+      return reply(response, message, { tools: [tool('vision_ai_debug_status'), tool('vision_camera_capture_frame')] });
+    }
+    if (message.params.name === 'vision_ai_debug_status') {
+      return reply(response, message, {
+        content: [{ type: 'text', text: JSON.stringify({
+          ok: true,
+          run: {
+            id: runId, status: 'completed', adjustmentCount: 2, goalSatisfied: true, stopReason: 'model_selected_best_retained',
+            original: { frameId: 'frame-orig', frameHash: beforeSha },
+            best: { frameId: 'frame-best', frameHash: afterSha, iteration: 2 },
+            iterations: [
+              { index: 1, before: { frameId: 'frame-orig', statistics: { meanLuma: 0.22, nearBlackRatio: 0.25, nearWhiteRatio: 0.0, edgeGradientMean: 0.03, flatPatchNoiseProxy: 0.008 } } },
+              { index: 2, before: { frameId: 'frame-best', statistics: { meanLuma: 0.51, nearBlackRatio: 0.03, nearWhiteRatio: 0.01, edgeGradientMean: 0.045, flatPatchNoiseProxy: 0.009 } } },
+            ],
+          },
+        }) }],
+        isError: false,
+      });
+    }
+  }, async ({ directory, configFile }) => {
+    const mediaDir = path.join(directory, 'debug-media');
+    const { responses } = await run([
+      rpc(1, 'tools/list'),
+      rpc(2, 'tools/call', { name: 'vision_ai_debug_preview', arguments: { experimentId: expId, runId, compareTarget: 'best' } }),
+      rpc(3, 'tools/call', { name: 'vision_camera_frame_preview', arguments: { experimentId: expId, frameId: 'frame-orig', label: '原帧查验' } }),
+    ], configFile, 10_000, { RDK_CAMERA_WORKSHOP_STUDIO_MEDIA_DIR: mediaDir });
+
+    const previewTool = responses.find(r => r.id === 1).result.tools.find(t => t.name === 'vision_ai_debug_preview');
+    assert.equal(previewTool.annotations.readOnlyHint, true);
+
+    const cmp = JSON.parse(responses.find(r => r.id === 2).result.content[0].text);
+    assert.equal(cmp.ok, true);
+    assert.equal(cmp.__type, 'studio_local_preview');
+    assert.equal(cmp.composedCompare, true);
+    assert.equal(cmp.metricsSummary.original.edgeGradientMean, 0.03);
+    assert.equal(cmp.metricsSummary.target.flatPatchNoiseProxy, 0.009);
+    const cmpBytes = await readFile(path.join(mediaDir, path.basename(cmp.imageUrl)));
+    assert.equal(cmpBytes[0], 0xff);
+    assert.equal(cmpBytes[1], 0xd8);
+
+    const single = JSON.parse(responses.find(r => r.id === 3).result.content[0].text);
+    assert.equal(single.__type, 'studio_local_preview');
+    assert.equal(single.label, '原帧查验');
+
+    // Hash tamper rejection
+    tamperAfter = true;
+    const tampered = await run([
+      rpc(4, 'tools/call', { name: 'vision_ai_debug_preview', arguments: { experimentId: expId, runId } }),
+    ], configFile);
+    assert.match(tampered.responses[0].error.message, /camera_bridge_frame_integrity_failed/);
+  });
 });

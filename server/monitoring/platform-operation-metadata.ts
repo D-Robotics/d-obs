@@ -656,6 +656,8 @@ export const PLATFORM_OPERATION_EXCLUSIONS: Record<string, string> = {
   'GET /api/ops/observability/vision-workshop/experiments/:id/samples/:sampleId/preview.png': 'Raw 二进制预览；样本分析接口返回受身份保护的图片地址，不能当文本填入模型上下文。',
   'GET /api/ops/observability/vision-workshop/experiments/:id/samples/:sampleId/download': '原始 Raw 二进制下载；样本分析及 ZIP 导出返回受身份保护的制品地址。',
   'GET /api/ops/observability/vision-workshop/experiments/:id/results/:imageId': '实际 ISP 图像二进制读取；实验清单和客观比较接口引用真实图片 ID。',
+  'GET /api/ops/observability/vision-workshop/classroom': '19 MB 离线课堂单页课件 HTML；供浏览器直接打开，不能填入模型文本上下文。',
+  'GET /api/ops/observability/vision-workshop/classroom/plugin': '课堂版 RDK Camera AI 插件 ZIP 二进制下载；供 Studio 用户下载安装，不能填入模型文本上下文。',
   'POST /api/ops/vision-workshop/mcp': '视觉 MCP 协议入口；由 reviewed 视觉原子 REST 能力覆盖，避免递归传输。',
   'POST /api/ops/mcp': 'MCP 协议入口；通过平台 REST 能力目录查询与执行，避免递归调用工具传输。',
   'POST /api/ops/rdk-logs/mcp': 'RDK MCP 协议入口；其功能由 /api/ops/observability/rdk-logs 下 REST 路由覆盖。',

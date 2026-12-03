@@ -26,8 +26,8 @@ enabled: true
 | 高频任务 | 标准原子工具链 | 关键验收与退出门禁 |
 |---|---|---|
 | 新 Sensor 适配缺口评估 | `vision_camera_knowledge_search/get` → `vision_workshop_runtime_status` → `vision_experiment_create`（无匹配 adapter 时省略 `targetId`）→ `vision_camera_workflow` | 仅报真实 `missingAdaptation` 与工程任务，不借用他型号 `targetId` |
-| X5 / IMX415 点亮开流 | `vision_camera_probe` → `vision_camera_bringup` → `vision_pipeline_validate` → `vision_camera_capture_frame` | 核对尺寸、时间、哈希与可辨识新帧；先开流再调优 |
-| 实机有界 AI 看图调优 | `vision_camera_readiness` → `vision_camera_controls_get` → `vision_ai_debug_start(goal,maxRounds)` → 轮询 `vision_ai_debug_status` | 核对 `adjustmentCount`、独立回读与终态新帧；退化则 `vision_ai_debug_restore_original` |
+| X5 / IMX415 点亮开流 | 优先一键 `vision_camera_bringup_flow(experimentId)`（内部按安全顺序串联 `probe` 恢复围栏检查 → `bringup` → `pipeline_validate` → `capture_frame` → `controls_get` 并附首帧预览）；若需分步排查则依次调用单步原子工具 | 核对每阶段回执、首帧哈希与可写参数清单；遇恢复围栏立即停止先恢复 |
+| 实机有界 AI 看图调优 | `vision_camera_readiness` → `vision_camera_controls_get` → `vision_ai_debug_start(goal,maxRounds)` → 轮询 `vision_ai_debug_status` → `vision_ai_debug_preview(experimentId,runId)` 在聊天展示前后对比图 | 核对 `adjustmentCount`、原尺寸锐度/噪点遥测、独立回读与终态新帧；退化则 `vision_ai_debug_restore_original` |
 | 离线标定到安全上板 | `vision_calibration_engines` → `vision_calibration_task_create/run` → `vision_calibration_task_result` → `vision_calibration_apply_plan` → 授权后 `vision_calibration_apply` | 先查 `apply_plan` 且用户确认后再写设备；上板后必拍新帧并保留原快照 |
 | 异常恢复与交付验收 | `vision_camera_readiness` → `vision_isp_restore(baselineId)` 或 `vision_ai_debug_restore_original` → `vision_camera_capture_frame` → `vision_workshop_delivery` | 确认 `recovery.status` 闭环与新帧校验通过，缺终态证据即报未确认 |
 
@@ -68,8 +68,8 @@ enabled: true
 
 ## 自然语言点亮与调优
 
-- **点亮与开流**：依次调用 `vision_camera_probe` → `vision_pipeline_validate` → `vision_camera_bringup`（X5 HBN 首版按 `probe → bringup → pipeline_validate` 顺序，开流前 `actual_stream_required` 为待点亮；先点亮、采新帧并保存原始快照再调优），保存尺寸、时间、配置哈希与来源，无可辨识新帧不报正常。
-- **有界 AI 调优**：先核对 `controls_get` 支持范围/可写态与恢复能力，再用 `vision_ai_debug_start` 提交目标（`maxRounds` 1–6 默认 4，课堂/限时压缩到 1–2 并在目标写明上限）并轮询 `status`（`adjustmentCount` 为实写轮数）。模型看原始/最佳/当前实图，不在技能写死参数序列。
+- **点亮与开流**：工具列表含 `vision_camera_bringup_flow` 时优先一键调用（自动完成 `probe` 恢复围栏检查 → `bringup` → `pipeline_validate` → 首帧 `capture_frame` + Studio 内联看图 → `controls_get` 可调清单）；需单步排查时依次调用 `vision_camera_probe` → `vision_pipeline_validate` → `vision_camera_bringup`（X5 HBN 首版按 `probe → bringup → pipeline_validate` 顺序，开流前 `actual_stream_required` 为待点亮；先点亮、采新帧并保存原始快照再调优），保存尺寸、时间、配置哈希与来源，无可辨识新帧不报正常。单帧查看可用只读 `vision_camera_frame_preview`。
+- **有界 AI 调优**：先核对 `controls_get` 支持范围/可写态与恢复能力，再用 `vision_ai_debug_start` 提交目标（`maxRounds` 1–6 默认 4，课堂/限时压缩到 1–2 并在目标写明上限）并轮询 `status`（`adjustmentCount` 为实写轮数）。调试完成或阶段性检视时调用只读 `vision_ai_debug_preview` 把真实相机原始帧与最优/终态帧合成为带亮度/暗部/高光/原尺寸锐度与噪点差值的对照图内联展示给用户。模型看原始/最佳/当前实图，不在技能写死参数序列。
 - **原生 ISP AI 路径**：要求 `probe.baseline` 为完整 `x5-hbn-isp-v2`（需 ABI 2 库；ABI 1 仅支持 MANUAL CPROC，缺库保持只读）及真实允许 `rules`，且支持 `apply_tuning`/`tuning_export`。数值调整用 `patches:[{path,value,reason}]`（每轮 ≤3 规则叶子）；具 SDK 模式读回资格的布尔开关可用 `values` 单独切换（模式与数值不可混写，切后先 `tuning_get` 建该模式新基线再于下轮调值；AUTO 旧锚点不可写 MANUAL；完整原始快照独立保留）。UVC/普通路径按实际 `controls` 用 `values`；AUTO 下不把 `manual_attr` 当生效值。
 - **RAW 与手动前提**：原生 ISP / RAW 仅在适配器声明支持时调用 `vision_raw_capture`、`vision_isp_generate/process_raw/apply/restore`；允许路径取自真实基线，不编造厂商字段。基线导入可用 typed `vision_tuning_baseline_import` 或目录中的 baseline 操作。IR-CUT 与手动调焦无软件接口时交操作员处理。
 - **诚实评价**：核对每轮新帧、真实回读、停止原因与恢复回执；模型 `improved/done`、全图变暗或统计变化不等同画质通过，不代填人工评分、不编造 SNR；构图变化或自动算法未稳时保留比较限制，目标退化时否决候选。
