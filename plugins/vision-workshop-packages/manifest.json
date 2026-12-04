@@ -2,22 +2,11 @@
   "schema": "rdk.vision-plugin-packages.v1",
   "packages": [
     {
-      "kind": "platform",
-      "name": "RDK Camera Workshop",
-      "version": "1.2.1",
-      "bytes": 835127,
-      "sha256": "ae285588e54f545510986ce3f9c8805bf29b42d07a48ddceb92e30fc332beaa2",
-      "requirements": [
-        "Matching Studio native camera build and configured account bridge",
-        "Knowledge 2.0.3; hardware and quality require current-device acceptance"
-      ]
-    },
-    {
       "kind": "studio",
       "name": "RDK Camera AI",
-      "version": "1.5.16",
-      "bytes": 1798473,
-      "sha256": "818f5366aaf2a8a7717471404697ee7487d92b5178d65a8f49e68c92312e7aba",
+      "version": "1.5.17",
+      "bytes": 1805258,
+      "sha256": "80945bc3eec53232bdadfb664bb75aef389c3d3ff584c0f2bd4d2b139d76437f",
       "requirements": [
         "Node.js 22+",
         "RDK Studio 1.4+ 或兼容 MCP 宿主",

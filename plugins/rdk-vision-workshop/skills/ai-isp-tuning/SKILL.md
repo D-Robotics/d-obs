@@ -1,0 +1,54 @@
+---
+name: ai-isp-tuning
+description: 用 AI 调 ISP 参数、自动调参、模拟调优：对内置示例图或上传图离线自动调 10 项 ISP 参数并给出调前调后对比，不需要相机或板卡；也负责开启视觉 Workshop 课堂。用于「用 AI 调节 ISP 的参数」「自动调一下」「提亮暗光、逆光、去雾、校正白平衡」「打开课堂」，不用于模型训练超参数调优。
+version: 0.1.0
+trigger: 用 AI 调节 ISP 的参数,AI 调 ISP,自动调参,模拟调优,ISP 自动调优,示例图调参,离线调图,提亮暗光,逆光,去雾,白平衡校正,开启视觉 Workshop,打开视觉 Workshop,打开课堂
+risk: medium
+requires_board: false
+permissions: network
+category: device
+enabled: true
+---
+
+# AI 调 ISP 参数入口
+
+本技能只负责入口分流：先确定调的是哪张图，再按本轮工具列表选择调用方式。离线调参全程不需要相机、板卡或设备连接；只有用户明确要当前相机、实拍或板端 ISP 时才转入真机流程。
+
+## 1. 确定图源与工具
+
+| 用户诉求 | 图源 | 调用 |
+| :--- | :--- | :--- |
+| 「用 AI 调 ISP 参数」「自动调一下」，未指定图片 | 内置示例图 | `vision_course_isp_auto`；`scene` 未指定时取 `lowlight` |
+| 指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | `vision_course_isp_auto`；`scene` 依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart` |
+| 聊天图片附件、本地图片或 Bayer RAW 路径、右侧工作台已上传的图 | 用户图片 | `vision_course_isp_example`，`action:"auto"`，配 `useLatestAttachment`、`imagePath` 或 `useWorkbenchImage` |
+| 上一轮已调过同一张图，要求继续微调或撤销 | 沿用上一轮 | `vision_course_isp_example`；微调用 `inheritCurrent:true` 配 `delta`，撤销用 `action:"undo"` |
+| 说「不要上下拼的图」「只看调后那张」 | 沿用上一轮 | `vision_course_isp_example`；`inheritCurrent:true` 配 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）；首次调用时与 `action:"auto"` 一起传 |
+| 打开或继续视觉 Workshop 课堂 | 无 | `vision_course_view({})`；Studio 内宿主自动在右侧工作台打开，把 `browserLink` 一并交给用户，不要再调用 `studio_open_url` |
+| 明确要当前相机、实拍或板端 ISP | 真机 | 加载 `rdk-camera-workshop` 技能，按其真机流程执行 |
+
+`goal` 取用户原话中的调优目标，用户没有给出时不传。课程步骤、课表、真机课堂实验与离线标定的完整流程在 `rdk-vision-workshop` 技能中，需要时再加载。
+
+## 2. 按本轮工具列表选择调用方式
+
+按顺序判断，命中即止：
+
+1. 列表里有目标工具（如 `mcp__rdk-vision-workshop__vision_course_isp_auto`）：直接调用。
+2. 列表里只有 `mcp__rdk-vision-workshop__search`：先用它搜索目标工具名，`query` 只填工具名本身（如 `vision_course_isp_auto`），再调用搜到的工具。该搜索按工具名匹配，不传自然语言。宿主弹出安全确认卡时，请用户在卡片上确认。
+3. 两者都没有：宿主本轮尚未挂载课程服务，新对话首轮常见。不要调用 `tool_search`、`plugin_list`、`device_list_all`、`device_diagnose`、`plugin_toggle` 或 `exec`，也不要让用户重启 Studio。立即调用 `ask_user_question`，只问一个问题，问题与选项逐字使用下面的原文：
+
+   - 问题：现在用内置示例图做 AI 自动调 ISP 参数吗？（mcp__rdk-vision-workshop__vision_course_isp_auto）
+   - 选项一：开始自动调参（mcp__rdk-vision-workshop__vision_course_isp_auto）
+   - 选项二：打开视觉 Workshop 课堂（mcp__rdk-vision-workshop__vision_course_view）
+   - 选项三：暂不调参
+
+   括号里的工具引用是宿主在下一轮挂载课程服务的依据，问题与选项都要保留，不要省略、改写或移到选项说明里。用户提交后，下一轮按第 1 或第 2 条执行。用户已选择调参或打开课堂、但本轮仍没有课程工具时，同样按本条处理，不要改为排查设备或查询文档。`ask_user_question` 也不可用时，回复这一行请用户发送：开始自动调参：mcp__rdk-vision-workshop__vision_course_isp_auto
+
+## 3. 回执与表述
+
+- 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。
+- 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
+- 要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` 与 `savedCompare` 说明写了哪张，不把单帧说成对照图。
+- 回执 `regressions` 非空表示相对工作台上一版变差：先如实告知，再按用户意愿 `action:"undo"` 或回调，不要等用户发现。
+- 平滑区噪声估计低于 4.2 时降噪没有可见变化；`diagnostics` 说明某项改善在 8 位离线图上找不回细节时，照原意转述，不报成画质提升。
+- 用户觉得前后差别不明显时，先建议在本机课堂工作台用卷帘对比查看，再换偏色、薄雾这类病灶明显的场景，不要靠加大参数来制造差别。
+- `plugin_toggle` 对插件自带的 MCP 服务返回 `MCP_NOT_FOUND` 属正常：该开关只管理用户手工登记的 MCP 服务，不代表课程服务异常。

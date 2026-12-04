@@ -48,6 +48,9 @@ export const ISP_PARAM_STEPS = Object.freeze({
 
 export const ISP_PARAM_KEYS = Object.freeze(Object.keys(DEFAULT_ISP_PARAMS));
 
+// 8-bit code values; a flat-patch noise estimate at or below this is not visible on screen.
+export const NOISE_VISIBLE_THRESHOLD = 4.2;
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const clampByte = (v) => (v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0);
 
@@ -492,7 +495,7 @@ export function analyzeIspImage(bytes, width, height, stride = 3) {
   const count = width * height;
   const histY = new Uint32Array(256);
   let sumR = 0, sumG = 0, sumB = 0, sumY = 0, sumY2 = 0, sumSat = 0;
-  let dark = 0, clip = 0;
+  let dark = 0, clip = 0, hardClip = 0;
   // Bright-neutral pixels (Y in [95, 238]) give cleaner WB cast estimation than dark shadows
   let midR = 0, midG = 0, midB = 0, midCount = 0;
 
@@ -515,6 +518,7 @@ export function analyzeIspImage(bytes, width, height, stride = 3) {
     sumSat += mx - mn;
     if (y < 16) dark++;
     if (y > 248) clip++;
+    if (y >= 254) hardClip++;
     if (y >= 85 && y <= 240) {
       midR += r;
       midG += g;
@@ -590,6 +594,8 @@ export function analyzeIspImage(bytes, width, height, stride = 3) {
     contrastStd: Number(contrastStd.toFixed(2)),
     darkPct: Number(darkPct.toFixed(2)),
     clipPct: Number(clipPct.toFixed(2)),
+    // Share of pixels already at/near pure white: their detail cannot be recovered on an 8-bit source.
+    hardClipPct: Number(((hardClip * 100) / count).toFixed(2)),
     meanSat: Number(meanSat.toFixed(2)),
     edgeSharpness: Number(edgeSharpness.toFixed(2)),
     noiseEstimate: Number(noiseEstimate.toFixed(2)),
@@ -659,7 +665,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const wantNeutralWb = /白平衡|偏色|偏黄|偏暖|偏冷|偏蓝|还原白|中性白|white balance|wb|cast|yellow|warm|cool/i.test(goal);
   const wantDehaze = /去雾|去灰|雾感|画面发灰|dehaze|hazy|\bhaze\b/i.test(goal);
   const wantSharp = /更清晰|提高清晰|锐化|加锐|提锐|增强细节|sharpen|sharper|crisper/i.test(goal);
-  const wantDenoise = /降噪|噪点|颗粒|干净|denoise|noise|clean/i.test(goal);
+  const wantDenoise = /降噪|压噪|噪点|颗粒|干净|denoise|noise|clean/i.test(goal);
   const wantNatural = /自然|真实|克制|别太艳|不过饱和|别过饱和|natural|subtle/i.test(goal);
   const wantVivid = /鲜艳|艳丽|生动|vivid|colorful/i.test(goal);
 
@@ -702,13 +708,23 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   // 2. Diagnose Haze / Lifted Black Floor (must have low saturation too — never confuse colorful bright scenes!)
   const isHazy = before.hazeScore >= 0.45 && before.p05Luma >= 34 && before.darkPct < 4 && before.meanSat < 48;
   if (isHazy || wantDehaze) {
-    if (isHazy) defects.push(`雾感/黑位抬升（P05=${before.p05Luma}，标准差 ${before.contrastStd}）`);
-    const hPow = isHazy ? clamp(before.hazeScore, 0.5, 1.0) : 0.65;
-    p.brightness = Math.min(p.brightness, -Math.round(12 + hPow * 12));
-    p.contrast = Math.max(p.contrast, 1.25 + hPow * 0.30);
-    p.gamma = isUnderexposed ? p.gamma : Math.max(p.gamma, 1.12 + hPow * 0.10);
-    p.saturation = Math.max(p.saturation, 1.25 + hPow * 0.18);
-    p.sharpness = Math.max(p.sharpness, 0.45);
+    if (isHazy) defects.push(`雾感/黑位抬升（P05=${before.p05Luma}，标准差 ${before.contrastStd}）${wantDehaze ? '' : '；未提去雾，仅做轻度去灰'}`);
+    if (wantDehaze) {
+      const hPow = isHazy ? clamp(before.hazeScore, 0.5, 1.0) : 0.65;
+      p.brightness = Math.min(p.brightness, -Math.round(12 + hPow * 12));
+      p.contrast = Math.max(p.contrast, 1.25 + hPow * 0.30);
+      p.gamma = isUnderexposed ? p.gamma : Math.max(p.gamma, 1.12 + hPow * 0.10);
+      p.saturation = Math.max(p.saturation, 1.25 + hPow * 0.18);
+      p.sharpness = Math.max(p.sharpness, 0.45);
+    } else {
+      // "No dark pixels" alone also describes bright, evenly lit photos; without an explicit
+      // dehaze request only a mild correction is safe.
+      p.brightness = Math.min(p.brightness, -6);
+      p.contrast = Math.max(p.contrast, 1.10);
+      p.gamma = isUnderexposed ? p.gamma : Math.max(p.gamma, 1.04);
+      p.saturation = Math.max(p.saturation, 1.06);
+      p.sharpness = Math.max(p.sharpness, 0.30);
+    }
   }
 
   // 3. Diagnose White Balance Color Cast (Warm / Cool) in linear ratio domain
@@ -745,8 +761,8 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
     p.sharpness = Math.max(p.sharpness, 0.95);
     p.contrast = Math.max(p.contrast, 1.12);
   }
-  if (before.noiseEstimate > 4.2 || wantDenoise) {
-    if (before.noiseEstimate > 4.2) defects.push(`暗部/平滑区噪点偏高（${before.noiseEstimate}）`);
+  if (before.noiseEstimate > NOISE_VISIBLE_THRESHOLD || wantDenoise) {
+    if (before.noiseEstimate > NOISE_VISIBLE_THRESHOLD) defects.push(`暗部/平滑区噪点偏高（${before.noiseEstimate}）`);
     p.denoise = Math.max(p.denoise, wantDenoise ? 0.45 : 0.30);
   }
 
@@ -817,7 +833,10 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
 
   const clipLimit = before.clipPct + clipAllowance;
   const darkLimit = before.darkPct + (wantDehaze ? 6 : 3);
-  const noiseLimit = wantDenoise ? before.noiseEstimate : Math.max(4.5, before.noiseEstimate * 1.65);
+  // Capping noise at the source level only makes sense when that noise is actually visible;
+  // on a clean source it would throttle the shadow lift and force heavy NR.
+  const noiseVisible = before.noiseEstimate > NOISE_VISIBLE_THRESHOLD;
+  const noiseLimit = wantDenoise && noiseVisible ? before.noiseEstimate : Math.max(4.5, before.noiseEstimate * 1.65);
   const respectsLimits = stats =>
     stats.clipPct <= clipLimit && stats.darkPct <= darkLimit && stats.noiseEstimate <= noiseLimit;
   const render = params => {
@@ -839,7 +858,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
     for (const strength of trials) {
       const params = Object.fromEntries(ISP_PARAM_KEYS.map(key =>
         [key, DEFAULT_ISP_PARAMS[key] + (refined[key] - DEFAULT_ISP_PARAMS[key]) * strength]));
-      if (wantDenoise) {
+      if (wantDenoise && noiseVisible) {
         params.sharpness = 0;
         params.denoise = 0.9;
       }
@@ -851,8 +870,11 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
       }
     }
   }
-  if (wantDenoise && result.afterStats.noiseEstimate >= before.noiseEstimate) {
+  if (wantDenoise && noiseVisible && result.afterStats.noiseEstimate >= before.noiseEstimate) {
     refinements.push('平滑区噪声估计未下降，降噪目标未验证');
+  }
+  if (wantDenoise && !noiseVisible) {
+    refinements.push(`原图平滑区噪声估计 ${before.noiseEstimate} 低于可见阈值 ${NOISE_VISIBLE_THRESHOLD}，降噪项无可见变化，未加重降噪或清零锐度`);
   }
   if (wantLiftDarks && result.afterStats.p05Luma <= before.p05Luma &&
       result.afterStats.darkPct >= before.darkPct) {
@@ -864,13 +886,13 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const after = result.afterStats;
   if (wantLiftDarks) checks.push({ goal: 'lift_shadows', met: after.darkPct < before.darkPct || after.p05Luma > before.p05Luma });
   if (wantProtectHighlights) checks.push({ goal: 'protect_highlights', met: after.clipPct <= clipLimit });
-  if (wantDenoise) checks.push({ goal: 'reduce_noise', met: after.noiseEstimate < before.noiseEstimate });
+  if (wantDenoise) checks.push({ goal: 'reduce_noise', met: after.noiseEstimate < before.noiseEstimate || (!noiseVisible && after.noiseEstimate <= NOISE_VISIBLE_THRESHOLD) });
   if (wantNeutralWb) checks.push({ goal: 'reduce_color_cast', met: Math.abs(after.wbCastIndex) < Math.abs(before.wbCastIndex) });
   if (wantSharp) checks.push({ goal: 'improve_edge_detail', met: after.edgeSharpness > before.edgeSharpness });
   const tradeoffs = [];
   if (after.clipPct > before.clipPct) tradeoffs.push('increased_highlight_clipping');
   if (after.darkPct > before.darkPct) tradeoffs.push('increased_crushed_shadows');
-  if (after.noiseEstimate > before.noiseEstimate) tradeoffs.push('increased_noise_estimate');
+  if (after.noiseEstimate > before.noiseEstimate && after.noiseEstimate > NOISE_VISIBLE_THRESHOLD) tradeoffs.push('increased_noise_estimate');
   const quality = {
     outcome: !changed ? 'kept_original' : tradeoffs.length || checks.some(check => !check.met)
       ? 'tradeoff' : checks.length ? 'checks_passed' : 'rendered',
@@ -903,6 +925,10 @@ export function buildIspDiagnosisNotes(before, after, params, autoMeta = null) {
   }
   if (after.clipPct > before.clipPct + 2.5 && after.clipPct > 2.0) {
     notes.push(`高光过曝风险：>248 裁切占比由 ${before.clipPct}% 升至 ${after.clipPct}%，建议加强高光保护（highlights < 0）或回调曝光。`);
+  } else if (after.clipPct < before.clipPct - 1.0 && before.clipPct > 0.2) {
+    // On an 8-bit source this drop only means bright tones were pushed below 248.
+    const hardShare = Number.isFinite(before.hardClipPct) ? Math.round((before.hardClipPct / before.clipPct) * 100) : 0;
+    notes.push(`高光裁切由 ${before.clipPct}% 降至 ${after.clipPct}%：这是把亮部压到 248 以下的结果，离线 8 位图上不会找回已损失的细节（其中 ${hardShare}% 原已接近纯白 ≥254）。`);
   }
   if (after.darkPct < before.darkPct - 5.0) {
     notes.push(`暗部细节救回：死黑占比由 ${before.darkPct}% 降至 ${after.darkPct}%，均亮由 ${before.meanLuma} 升至 ${after.meanLuma}。`);
@@ -915,11 +941,35 @@ export function buildIspDiagnosisNotes(before, after, params, autoMeta = null) {
   } else if (after.edgeSharpness > before.edgeSharpness * 1.12 && params.sharpness > 0.1) {
     notes.push(`边缘锐度估计 ${before.edgeSharpness} → ${after.edgeSharpness}，平滑区噪声估计 ${before.noiseEstimate} → ${after.noiseEstimate}。`);
   }
-  if (params.denoise >= 0.15 && after.noiseEstimate < before.noiseEstimate * 0.92) {
+  if (params.denoise >= 0.15 && before.noiseEstimate > NOISE_VISIBLE_THRESHOLD && after.noiseEstimate < before.noiseEstimate * 0.92) {
     notes.push(`降噪生效：平滑区噪点估计由 ${before.noiseEstimate} 降至 ${after.noiseEstimate}。`);
+  } else if (params.denoise >= 0.15 && before.noiseEstimate <= NOISE_VISIBLE_THRESHOLD) {
+    notes.push(`降噪无可见变化：原图平滑区噪点估计 ${before.noiseEstimate} 已低于可见阈值 ${NOISE_VISIBLE_THRESHOLD}。`);
   }
   if (!notes.length) {
     notes.push(`线性域 10 参数已更新（${formatIspParamSummary(params)}），均亮 ${before.meanLuma} → ${after.meanLuma}，动态范围 ${before.dynamicRange} → ${after.dynamicRange}。`);
   }
   return notes;
+}
+
+/**
+ * Metrics that got visibly worse relative to the previously applied parameter set.
+ * Pure reporting: an intentional trade-off stays visible to the caller instead of being vetoed.
+ */
+export function detectIspRegressions(previous, next) {
+  if (!previous || !next) return [];
+  const list = [];
+  const add = (metric, label, regressed) => {
+    if (regressed) list.push({ metric, label, previous: previous[metric], current: next[metric] });
+  };
+  add('wbCastIndex', '偏色指数', Math.abs(next.wbCastIndex) > Math.abs(previous.wbCastIndex) + 4);
+  add('clipPct', '高光裁切%', next.clipPct > previous.clipPct + 1.5 && next.clipPct > 0.5);
+  add('darkPct', '死黑占比%', next.darkPct > previous.darkPct + 4);
+  add('edgeSharpness', '边缘锐度', previous.edgeSharpness >= 6 && next.edgeSharpness < previous.edgeSharpness * 0.85);
+  add('noiseEstimate', '平滑区噪声估计', next.noiseEstimate > NOISE_VISIBLE_THRESHOLD && next.noiseEstimate > previous.noiseEstimate * 1.5);
+  return list;
+}
+
+export function formatIspRegressions(regressions) {
+  return (regressions ?? []).map(item => `${item.label} ${item.previous} → ${item.current}`).join('；');
 }

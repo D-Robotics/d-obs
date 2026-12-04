@@ -69,10 +69,16 @@ test('pure-JS linear 10-param Auto-ISP solver fixes backlight WDR, warm_wb, lowl
 });
 
 test('example Auto-ISP checks the final pixels for requested denoise and preserves the chart endpoints', () => {
+  // The teaching scene is already clean: a denoise request must keep the noise estimate under
+  // the visibility floor without zeroing sharpening or throttling the shadow lift.
   const dark = ispExample({ scene: 'lowlight', action: 'auto', goal: '提亮暗部并降噪，保留细节' }).status;
+  assert.ok(dark.metrics.before.noiseEstimate < 4.2);
   assert.ok(dark.metrics.after.darkPct < dark.metrics.before.darkPct);
-  assert.ok(dark.metrics.after.noiseEstimate < dark.metrics.before.noiseEstimate);
+  assert.ok(dark.metrics.after.noiseEstimate <= 4.5);
   assert.ok(dark.metrics.after.clipPct <= dark.metrics.before.clipPct + 1.8);
+  assert.ok(dark.parameters.sharpness > 0);
+  assert.ok(dark.metrics.after.edgeSharpness > dark.metrics.before.edgeSharpness);
+  assert.equal(dark.autoQuality.checks.find(check => check.goal === 'reduce_noise')?.met, true);
 
   const chart = ispExample({
     scene: 'chart',

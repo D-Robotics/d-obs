@@ -816,18 +816,23 @@ export function composeCompareRgb(
   const muted = [203, 213, 225];
   const accentBefore = [100, 116, 139];
   const accentAfter = [34, 197, 94];
+  // 5x7 glyphs advance 6*scale px: draw each banner at the largest of 3x / 2x that fits.
+  const bannerScale = text => (String(text).length * 18 + 16 <= width ? 3 : 2);
+  const bannerY = scale => Math.floor((barHeight - 7 * scale) / 2);
+  const topScale = bannerScale(topLabel);
+  const bottomScale = bannerScale(bottomLabel);
 
   // Top banner + baseline image
   drawRect(out, width, totalHeight, 0, 0, width, barHeight, bg);
   drawRect(out, width, totalHeight, 0, 0, 6, barHeight, accentBefore);
-  drawText(out, width, totalHeight, topLabel, 16, Math.floor((barHeight - 14) / 2), 2, fg);
+  drawText(out, width, totalHeight, topLabel, 16, bannerY(topScale), topScale, fg);
   out.set(beforeRgb, barHeight * width * 3);
 
   // Middle banner + adjusted image
   const midY = barHeight + height;
   drawRect(out, width, totalHeight, 0, midY, width, barHeight, bg);
   drawRect(out, width, totalHeight, 0, midY, 6, barHeight, accentAfter);
-  drawText(out, width, totalHeight, bottomLabel, 16, midY + Math.floor((barHeight - 14) / 2), 2, fg);
+  drawText(out, width, totalHeight, bottomLabel, 16, midY + bannerY(bottomScale), bottomScale, fg);
   out.set(afterRgb, (midY + barHeight) * width * 3);
 
   if (hasFooter) {

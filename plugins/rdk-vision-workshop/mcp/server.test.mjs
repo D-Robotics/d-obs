@@ -504,10 +504,68 @@ test('the chat browser link and CLI reuse the open classroom without altering pr
   const byDefault=await open({});
   assert.equal(byDefault.openInStudio,undefined);
   assert.equal(byDefault.browserLink,browser.browserLink);
+  assert.equal(byDefault.studioNavigation,undefined);
   assert.equal((await open({presentation:'unknown'})).isError,true);
+  // Inside Studio (the host injects the media dir) the default also opens the right-hand panel.
+  const mediaDir=join(root,'media');
+  await mkdir(mediaDir);
+  async function openInStudio(args) {
+    const child=exec(process.execPath,[entry],{env:{...env,RDK_VISION_COURSE_STUDIO_MEDIA_DIR:mediaDir}});
+    child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+      params:{name:'vision_course_view',arguments:args}})+'\n');
+    const {result}=JSON.parse((await child).stdout);
+    return {isError:result.isError,...JSON.parse(result.content[0].text)};
+  }
+  const panel=await openInStudio({});
+  assert.deepEqual(panel.studioNavigation,{url:view.url,target:'local'});
+  assert.deepEqual(panel.openInStudio,{url:view.url,target:'local'});
+  assert.equal(panel.browserLink,browser.browserLink);
+  assert.match(panel.instruction,/不要再调用 studio_open_url/);
+  const linkOnly=await openInStudio({presentation:'browser'});
+  assert.equal(linkOnly.studioNavigation,undefined);
+  assert.equal(linkOnly.openInStudio,undefined);
+  assert.equal(linkOnly.browserLink,browser.browserLink);
   const cli=await exec(process.execPath,[entry,'--classroom-link'],{env});
   assert.equal(cli.stdout.trim(),view.url);
   assert.deepEqual(view.read(),original);
+});
+
+test('inside Studio the example tool publishes the selected view and reports honestly what was generated',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'workshop-isp-view-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const mediaDir=join(root,'media');
+  await mkdir(mediaDir);
+  const entry=fileURLToPath(new URL('./server.mjs',import.meta.url));
+  const env={...process.env,RDK_VISION_COURSE_SESSION_DIR:root,RDK_VISION_COURSE_STUDIO_MEDIA_DIR:mediaDir};
+  const exec=promisify(execFile);
+  async function call(name,args) {
+    const child=exec(process.execPath,[entry],{env});
+    child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n');
+    const {result}=JSON.parse((await child).stdout);
+    return {isError:result.isError,receipt:JSON.parse(result.content[0].text),content:result.content};
+  }
+  // Unchanged Gamma returns the baseline only: no comparison may be claimed.
+  const unchanged=await call('vision_course_isp_example',{scene:'chart'});
+  assert.equal(unchanged.isError,false);
+  assert.deepEqual(unchanged.receipt.comparison,{generated:false,reason:'gamma_unchanged',layout:'baseline_only'});
+  assert.equal(unchanged.content.some(item=>item.type==='image'),false);
+  // view:"tuned" publishes the tuned single frame as the Studio card instead of the composite.
+  const tuned=await call('vision_course_isp_example',{scene:'lowlight',action:'auto',goal:'提亮暗部',view:'tuned'});
+  assert.equal(tuned.isError,false);
+  assert.equal(tuned.receipt.previewView,'tuned');
+  assert.equal(tuned.receipt.__type,'studio_local_preview');
+  assert.match(tuned.receipt.fileName,/调优结果/);
+  const published=await readFile(join(mediaDir,tuned.receipt.imageUrl.split('/').at(-1)));
+  assert.equal(published[0],0xff);
+  assert.equal(published[1],0xd8);
+  assert.deepEqual(tuned.receipt.comparison,{generated:true,layout:'before_top_after_bottom'});
+  const exported=await call('vision_course_isp_example',{scene:'lowlight',action:'auto',goal:'提亮暗部',
+    outputPath:join(root,'tuned.jpg'),compareOutputPath:join(root,'compare.jpg')});
+  assert.equal(exported.receipt.savedOutput.kind,'tuned');
+  assert.equal(exported.receipt.savedCompare.kind,'comparison');
+  assert.deepEqual(exported.receipt.savedCompare.dimensions,[840,1004]);
+  // view only exists for the 10-parameter mode; the exact-Gamma mode rejects it instead of ignoring it.
+  assert.equal((await call('vision_course_isp_example',{scene:'chart',view:'tuned'})).isError,true);
 });
 
 test('ISP advice keeps the current Gamma and history until the candidate is applied',async t=>{

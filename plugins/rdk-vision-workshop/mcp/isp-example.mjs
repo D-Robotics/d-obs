@@ -12,7 +12,9 @@ import {
   applyIspPipeline,
   buildIspDiagnosisNotes,
   demosaicBayerRaw,
+  detectIspRegressions,
   formatIspParamSummary,
+  formatIspRegressions,
   normalizeIspParams,
   parseRelativeGoalDelta,
   solveAutoIsp,
@@ -128,7 +130,7 @@ const NAMED_PRESETS = {
 
 const ALLOWED_KEYS = new Set([
   'action', 'mode', 'scene', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta',
+  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   ...ISP_PARAM_KEYS,
 ]);
@@ -148,6 +150,32 @@ const MAX_LOCAL_IMAGE_BYTES = 32 * 1024 * 1024;
 
 function withHint(code, hint) {
   return Object.assign(new Error(code), { hint });
+}
+
+const PREVIEW_VIEWS = new Set(['compare', 'tuned', 'before']);
+
+/** outputPath / compareOutputPath must be an absolute .jpg/.png path in an existing directory. */
+function resolveOutputPath(value, label) {
+  if (typeof value !== 'string' || !isAbsolute(value)) {
+    throw withHint('invalid_arguments', `${label} 必须是绝对路径（.jpg 或 .png）。`);
+  }
+  const outExt = extname(value).toLowerCase();
+  if (!ALLOWED_OUTPUT_EXTS.has(outExt)) {
+    throw withHint('invalid_arguments', `${label} 仅支持 .jpg/.jpeg/.png。`);
+  }
+  if (!existsSync(dirname(value))) {
+    throw withHint('invalid_arguments', `${label} 所在目录不存在：${dirname(value)}`);
+  }
+  if (existsSync(value) && lstatSync(value).isSymbolicLink()) {
+    throw withHint('invalid_arguments', `${label} 不允许覆盖符号链接：${value}`);
+  }
+  return value;
+}
+
+function encodeExport(width, height, rgb, path, jpegQuality) {
+  return extname(path).toLowerCase() === '.png'
+    ? encodePng(width, height, rgb)
+    : encodeJpeg(width, height, rgb, jpegQuality);
 }
 
 function readImage(scene, name, label) {
@@ -410,6 +438,9 @@ export function ispExample(args = {}, context = {}) {
 
   // ── Legacy single-Gamma exact mode (100% backward compatible with course & tests) ──
   if (!useLabMode) {
+    if (args.view !== undefined || args.compareOutputPath !== undefined) {
+      throw withHint('invalid_arguments', 'view 与 compareOutputPath 用于 10 参数调参模式，请同时传 action、preset、goal 或任一 ISP 参数。');
+    }
     const sceneId = args.scene ?? 'chart';
     const scene = sceneMap.get(sceneId);
     if (!scene) {
@@ -450,6 +481,9 @@ export function ispExample(args = {}, context = {}) {
       images: index === 20 ? [baseline] : [baseline, candidate],
       preview,
       practiceSync: { mode: 'gamma', scene: scene.id, gamma: Number(gamma.toFixed(2)), source: 'chat' },
+      comparison: index === 20
+        ? { generated: false, reason: 'gamma_unchanged', layout: 'baseline_only' }
+        : { generated: true, layout: 'before_top_after_bottom' },
     };
   }
 
@@ -525,23 +559,15 @@ export function ispExample(args = {}, context = {}) {
     sourceTitle = scene.shortTitle;
   }
 
-  // Validate optional outputPath
-  let outputPath = '';
-  if (args.outputPath !== undefined) {
-    if (typeof args.outputPath !== 'string' || !isAbsolute(args.outputPath)) {
-      throw withHint('invalid_arguments', 'outputPath 必须是绝对路径（.jpg 或 .png）。');
-    }
-    const outExt = extname(args.outputPath).toLowerCase();
-    if (!ALLOWED_OUTPUT_EXTS.has(outExt)) {
-      throw withHint('invalid_arguments', 'outputPath 仅支持 .jpg/.jpeg/.png。');
-    }
-    if (!existsSync(dirname(args.outputPath))) {
-      throw withHint('invalid_arguments', 'outputPath 所在目录不存在：' + dirname(args.outputPath));
-    }
-    if (existsSync(args.outputPath) && lstatSync(args.outputPath).isSymbolicLink()) {
-      throw withHint('invalid_arguments', 'outputPath 不允许覆盖符号链接：' + args.outputPath);
-    }
-    outputPath = args.outputPath;
+  // Validate optional exports
+  const outputPath = args.outputPath === undefined ? '' : resolveOutputPath(args.outputPath, 'outputPath');
+  const compareOutputPath = args.compareOutputPath === undefined
+    ? '' : resolveOutputPath(args.compareOutputPath, 'compareOutputPath');
+
+  // Which image the Studio preview card shows
+  const view = args.view ?? 'compare';
+  if (!PREVIEW_VIEWS.has(view)) {
+    throw withHint('invalid_arguments', 'view 仅支持 compare（上下对照拼图，默认）、tuned（调后单帧）、before（调前单帧）。');
   }
 
   // Decode source image cleanly in pure JS (PNG/JPEG/Bayer RAW; fallback to Python only for WebP/BMP/progressive)
@@ -633,6 +659,23 @@ export function ispExample(args = {}, context = {}) {
     afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
   }
 
+  // `before` is always the original frame; also measure against the parameters currently
+  // applied in the workbench so that a round that is worse than the previous one is reported.
+  const previousParams = sameWorkbenchTarget && wbState?.params && preset !== 'reset'
+    ? normalizeIspParams(wbState.params)
+    : null;
+  let previousStats = null;
+  let regressions = [];
+  if (previousParams && ISP_PARAM_KEYS.some(key => previousParams[key] !== params[key])) {
+    previousStats = analyzeIspImage(
+      applyIspPipeline(decoded.data, decoded.width, decoded.height, previousParams, 3),
+      decoded.width,
+      decoded.height,
+      3,
+    );
+    regressions = detectIspRegressions(previousStats, afterStats);
+  }
+
   if (adviceOnly) {
     return { status: {
       mode: 'recommend',
@@ -643,7 +686,12 @@ export function ispExample(args = {}, context = {}) {
       parameters: params,
       parameterSummary: formatIspParamSummary(params),
       autoSolver: autoMeta,
-      candidateMetrics: { before: beforeStats, after: afterStats },
+      candidateMetrics: {
+        before: beforeStats,
+        after: afterStats,
+        ...(previousStats ? { previous: previousStats, vsPrevious: computeDeltaMetrics(previousStats, afterStats) } : {}),
+      },
+      regressions,
       note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
     } };
   }
@@ -658,24 +706,34 @@ export function ispExample(args = {}, context = {}) {
   });
   const compareJpeg = encodeJpeg(cmp.width, cmp.height, cmp.data, 88);
 
-  // Optional export of full-resolution tuned file to outputPath
+  // Optional exports: outputPath writes the tuned single frame, compareOutputPath the
+  // before(top)/after(bottom) composite. savedOutput.kind says which one a path received.
+  const describeExport = (kind, path, bytes, width, height) => ({
+    kind,
+    path,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    bytes: bytes.length,
+    dimensions: [width, height],
+  });
   let savedOutput = null;
   if (outputPath) {
-    const outExt = extname(outputPath).toLowerCase();
-    const outBytes = outExt === '.png'
-      ? encodePng(decoded.width, decoded.height, afterRgb)
-      : encodeJpeg(decoded.width, decoded.height, afterRgb, 94);
+    const outBytes = encodeExport(decoded.width, decoded.height, afterRgb, outputPath, 94);
     writeFileSync(outputPath, outBytes);
-    savedOutput = {
-      path: outputPath,
-      sha256: createHash('sha256').update(outBytes).digest('hex'),
-      bytes: outBytes.length,
-    };
+    savedOutput = describeExport('tuned', outputPath, outBytes, decoded.width, decoded.height);
+  }
+  let savedCompare = null;
+  if (compareOutputPath) {
+    const outBytes = encodeExport(cmp.width, cmp.height, cmp.data, compareOutputPath, 94);
+    writeFileSync(compareOutputPath, outBytes);
+    savedCompare = describeExport('comparison', compareOutputPath, outBytes, cmp.width, cmp.height);
   }
 
   const summary = formatIspParamSummary(params);
   const deltaMetrics = computeDeltaMetrics(beforeStats, afterStats);
   const diagnostics = buildIspDiagnosisNotes(beforeStats, afterStats, params, autoMeta);
+  if (regressions.length) {
+    diagnostics.unshift(`相对上一版变差：${formatIspRegressions(regressions)}。若非本轮目标，可用 action:"undo" 回到上一版，或回调对应参数后重试。`);
+  }
   if (params.sharpness >= 1.55 && !diagnostics.some(m => m.includes('锐度 USM'))) {
     diagnostics.unshift(`锐度 USM 已推到 ${params.sharpness.toFixed(2)}，黑白高反差边缘会出现明显白边光晕（Overshoot），请用 2.5× 放大镜核查。`);
   }
@@ -686,7 +744,7 @@ export function ispExample(args = {}, context = {}) {
   const compareAsset = {
     bytes: compareJpeg,
     sha256: compareSha,
-    label: `${sourceTitle} · ${summary}`,
+    label: `${sourceTitle} · 前后对照（上调前/下调后） (${summary})`,
     mimeType: 'image/jpeg',
   };
   const tunedAsset = {
@@ -695,6 +753,18 @@ export function ispExample(args = {}, context = {}) {
     label: `${sourceTitle} · 调优结果 (${summary})`,
     mimeType: 'image/jpeg',
   };
+  const beforeAsset = view === 'before'
+    ? (() => {
+      const bytes = encodeJpeg(decoded.width, decoded.height, decoded.data, 90);
+      return {
+        bytes,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        label: `${sourceTitle} · 调前原图`,
+        mimeType: 'image/jpeg',
+      };
+    })()
+    : null;
+  const previewAsset = view === 'tuned' ? tunedAsset : view === 'before' ? beforeAsset : compareAsset;
 
   // Encode custom source preview JPEG for workbench SSE sync when using local/attachment/RAW image
   let customPreviewBase64;
@@ -726,6 +796,7 @@ export function ispExample(args = {}, context = {}) {
     ...(goal ? { goal } : {}),
     parameters: params,
     parameterSummary: summary,
+    previewView: view,
     dimensions: {
       original: [decoded.origWidth, decoded.origHeight],
       rendered: [decoded.width, decoded.height],
@@ -734,20 +805,24 @@ export function ispExample(args = {}, context = {}) {
       before: beforeStats,
       after: afterStats,
       delta: deltaMetrics,
+      ...(previousStats ? { previous: previousStats, vsPrevious: computeDeltaMetrics(previousStats, afterStats) } : {}),
     },
+    regressions,
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
+    ...(savedCompare ? { savedCompare } : {}),
     availableScenes: sceneCatalog.map(item => ({
       id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
     })),
     availablePresets: ISP_EXAMPLE_PRESETS,
-    note: '离线线性 RGB 图像调参。对照图上方为调前，下方为调后。工作台是否收到结果以 workbenchSynced 为准。',
+    note: '离线线性 RGB 图像调参。对照图上方为调前，下方为调后；previewView 为 tuned/before 时 Studio 卡片只显示该单帧。savedOutput 是调后单帧，savedCompare 是上下对照拼图。工作台是否收到结果以 workbenchSynced 为准。',
   };
 
   return {
     status,
-    images: [compareAsset, tunedAsset],
-    preview: compareAsset,
+    images: beforeAsset ? [compareAsset, tunedAsset, beforeAsset] : [compareAsset, tunedAsset],
+    preview: previewAsset,
+    comparison: { generated: true, layout: 'before_top_after_bottom' },
     practiceSync: {
       mode: 'lab',
       source: 'chat',
