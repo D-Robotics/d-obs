@@ -3,7 +3,8 @@
     "rdk-camera-workshop": {
       "transport": "stdio",
       "command": "node",
-      "args": ["mcp/bridge.mjs"]
+      "args": ["mcp/bridge.mjs"],
+      "env": { "RDK_CAMERA_WORKSHOP_ONBOARDING": "1" }
     }
   }
 }
