@@ -260,6 +260,26 @@ function coerceFiniteNumber(val) {
   return NaN;
 }
 
+// Models sometimes stringify nested objects and booleans; accept those spellings at this boundary.
+function coerceModelArguments(args) {
+  const out = { ...args };
+  for (const key of ['useWorkbenchImage', 'useLatestAttachment', 'inheritCurrent']) {
+    if (typeof out[key] === 'string' && /^(true|false)$/.test(out[key].trim())) {
+      out[key] = out[key].trim() === 'true';
+    }
+  }
+  if (typeof out.delta === 'string') {
+    let parsed;
+    try {
+      parsed = JSON.parse(out.delta);
+    } catch {
+      throw withHint('invalid_arguments', 'delta 必须为对象，例如 { sharpness: 0.15 }。');
+    }
+    out.delta = parsed;
+  }
+  return out;
+}
+
 function validateParamMap(obj, labelPrefix = '') {
   for (const key of ISP_PARAM_KEYS) {
     if (!Object.hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
@@ -367,6 +387,7 @@ export function ispExample(args = {}, context = {}) {
   for (const key of Object.keys(args)) {
     if (!ALLOWED_KEYS.has(key)) throw new Error('invalid_arguments');
   }
+  args = coerceModelArguments(args);
 
   const action = args.action ?? 'tune';
   const adviceOnly = action === 'recommend';

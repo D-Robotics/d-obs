@@ -123,3 +123,34 @@ test('a cooperative idle worker retires before the replacement reuses its statio
   assert.deepEqual(live.resume,resumeWithRunEvidence());
   assert.equal(await session.open(),next);
 });
+
+test('practice calls replace an idle previous-build workbench instead of skipping the sync',async t=>{
+  const {session,view,registry}=await fixture(t,{build:previousBuild});
+  const closed=once(view.server,'close');
+  const params={exposureEv:0.5,shadows:0,highlights:0,gamma:1,brightness:0,contrast:1,saturation:1,wbShift:0,denoise:0,sharpness:0};
+  const synced=await session.syncPractice({mode:'lab',source:'chat',scene:'lowlight',params});
+  await closed;
+  assert.equal(synced.synced,true);
+  assert.notEqual(synced.url,view.url);
+  assert.equal(await readFile(registry,'utf8'),synced.url);
+  const state=await session.readPractice();
+  assert.equal(state?.state?.scene,'lowlight');
+  assert.equal(state?.historyCount,1);
+  // A second round gives the workbench something to undo, and undo returns to the first one.
+  assert.equal((await session.syncPractice({mode:'lab',source:'chat',scene:'lowlight',params:{...params,exposureEv:1}})).synced,true);
+  assert.equal((await session.readPractice())?.state?.params?.exposureEv,1);
+  const undone=await session.undoPractice();
+  assert.equal(undone?.ok,true);
+  assert.equal((await session.readPractice())?.state?.params?.exposureEv,0.5);
+});
+
+test('a busy previous-build workbench is left alone by practice calls',async t=>{
+  const {session,view,registry}=await fixture(t,{build:previousBuild,cameraIsp:{
+    experimentId:resume.camera.experimentId,recoveryPending:true,changesActive:true,
+  }});
+  const synced=await session.syncPractice({mode:'lab',source:'chat',scene:'lowlight',params:{}});
+  assert.deepEqual(synced,{synced:false});
+  assert.equal(await session.readPractice(),null);
+  assert.equal(view.server.listening,true);
+  assert.equal(await readFile(registry,'utf8'),view.url);
+});
