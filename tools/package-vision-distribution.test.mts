@@ -42,8 +42,10 @@ test('packageVisionDistribution builds studio.zip & classroom.zip directly from 
     const studioZip = await readFile(path.join(out, 'studio.zip'));
     const entries = extractZipEntries(studioZip);
     const mcpJson = JSON.parse(entries.get('rdk-camera-workshop/.mcp.json')!.toString('utf8')) as {
-      mcpServers: Record<string, { permissions?: { tools?: Record<string, string> } }>;
+      mcpServers: Record<string, { env?: Record<string, string>; permissions?: { tools?: Record<string, string> } }>;
     };
+    // The packaged launch configuration must keep the onboarding diagnostics that the README contract describes.
+    assert.equal(mcpJson.mcpServers['rdk-camera-workshop']?.env?.RDK_CAMERA_WORKSHOP_ONBOARDING, '1');
     assert.equal(mcpJson.mcpServers['rdk-camera-workshop']?.permissions?.tools?.vision_camera_bringup_flow, 'approval');
     assert.equal(mcpJson.mcpServers['rdk-camera-workshop']?.permissions?.tools?.vision_ai_debug_preview, 'readonly');
     assert.equal(mcpJson.mcpServers['rdk-camera-workshop']?.permissions?.tools?.vision_camera_frame_preview, 'readonly');

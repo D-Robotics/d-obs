@@ -431,8 +431,19 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     const before=await capture(binding,'isp',{scene:'课堂 Gamma 对照 · 原始'});
     if(before.tuningHash!==original.hash||!before.sdkTimestampNs) throw new Error('camera_isp_readback_invalid');
     onPhase('gamma_plan',{before});
-    const {candidate}=await json('/experiments/'+experiment.id+'/candidates',
-      {body:{frameIds:[before.id],goal:'课程 Gamma 单次对照，只允许修改 Gamma 曲线，不切换模式。观察目标：'+goal}});
+    let candidate;
+    let localFallback=false;
+    try {
+      ({candidate}=await json('/experiments/'+experiment.id+'/candidates',
+        {body:{frameIds:[before.id],goal:'课程 Gamma 单次对照，只允许修改 Gamma 曲线，不切换模式。观察目标：'+goal}}));
+    } catch(error) {
+      if(error.message!=='vision_model_disabled') throw error;
+      const capabilities=await json('/capabilities');
+      if(capabilities.classroomGammaCandidate!==true) throw error;
+      localFallback=true;
+      ({candidate}=await json('/experiments/'+experiment.id+'/classroom-gamma-candidate',
+        {body:{baselineId:original.baselineId,baselineHash:original.hash,frameId:before.id,goal}}));
+    }
     const mode=original.config.modules?.gamma?.mode;
     const field=mode===0?'auto_attr.curve':mode===1?'manual_attr.curve':undefined;
     const stripCurve=config=>{
@@ -440,8 +451,9 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
       const {[field]:_curve,...settings}=gamma??{};
       return {...config,modules:{...otherModules,gamma:settings}};
     };
+    const validSource=localFallback?candidate?.source==='manual':candidate?.source==='model';
     if(!field||!Array.isArray(candidate?.tuning?.modules?.gamma?.[field])||
-        candidate?.source!=='model'||!cameraId.test(candidate.id)||candidate.baselineHash!==original.hash||
+        !validSource||!cameraId.test(candidate.id)||candidate.baselineHash!==original.hash||
         candidate.baselineId!==original.baselineId||!candidate.frameIds?.includes(before.id)||
         !hash.test(candidate.hash)||!record(candidate.tuning)||sha256(JSON.stringify(candidate.tuning))!==candidate.hash||
         candidate.hash===original.hash||!Array.isArray(candidate.patches)||!candidate.patches.length||
@@ -454,7 +466,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
     if([beforeCurve,curve].some(nodes=>nodes.length!==64||nodes.some(n=>!Number.isInteger(n)||n<0||n>1023))) {
       throw new Error('camera_gamma_candidate_rejected');
     }
-    const model=typeof candidate.model==='string'?candidate.model.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,100):undefined;
+    const model=localFallback?'bounded-gamma-local':(typeof candidate.model==='string'?candidate.model.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,100):undefined);
     const reasons=[...new Set(candidate.patches.map(patch=>typeof patch.reason==='string'?
       patch.reason.replace(/[\u0000-\u001f\u007f]/gu,' ').trim().slice(0,220):'').filter(Boolean))].slice(0,3);
     return {before,candidateId:candidate.id,hash:candidate.hash,baselineHash:original.hash,

@@ -119,15 +119,35 @@ function readDeveloperMachineProfile(file=process.env.RDK_VISION_COURSE_DEVMACHI
   } catch {return {status:'invalid'};}
 }
 
-export async function startWorkbench(input={}, port=0, cameraSource=createCameraSource(), {
+function readActiveQuickstartRuntime() {
+  const file=process.env.RDK_VISION_COURSE_QUICKSTART_RUNTIME!==undefined
+    ? process.env.RDK_VISION_COURSE_QUICKSTART_RUNTIME
+    : join(homedir(),'.config','rdk-vision-workshop','quickstart','runtime.json');
+  if(!file||!isAbsolute(file)||!existsSync(file)) return;
+  try {
+    const info=lstatSync(file);
+    const posixPrivate=process.platform==='win32'||((info.mode&0o777)===0o600&&info.uid===process.getuid?.());
+    if(!info.isFile()||info.isSymbolicLink()||info.size>32768||!posixPrivate) return;
+    const data=JSON.parse(readFileSync(file,'utf8'));
+    if(typeof data?.experimentId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(data.experimentId)) return;
+    if(!Number.isSafeInteger(data.workbenchPid)||data.workbenchPid<=0) return;
+    process.kill(data.workbenchPid,0);
+    return data;
+  } catch {return;}
+}
+
+export async function startWorkbench(input={}, port=0, cameraSource, {
   idleMs,roboGo=createRoboGo(),stateFile,practiceReturnUrl,stationActions,isActiveStation,stationKind,lastStation,priorTraining,
   classroomPlan:plan=defaultPlan,workbenchBuild:reportedBuild=workbenchBuild,onPracticeMirror
 }={}) {
+  const quickstart=cameraSource===undefined?readActiveQuickstartRuntime():undefined;
+  cameraSource??=createCameraSource();
   const direct=plan.training.workflow==='devmachine';
   const stored=readWorkbenchState(stateFile);
   let verifiedRun=stored?.verifiedRun;
   let lockedRun=stored?.lockedRun;
   const initial={...(stored?.resume??input)};
+  if(quickstart&&initial.camera===undefined&&!stored?.resume) initial.camera={experimentId:quickstart.experimentId};
   if(initial.run?.modelSha256!==undefined&&(initial.run.id!==verifiedRun?.id||initial.run.modelSha256!==verifiedRun?.modelSha256)) {
     initial.run={...initial.run};delete initial.run.modelSha256;
   }
@@ -169,7 +189,8 @@ export async function startWorkbench(input={}, port=0, cameraSource=createCamera
     error.message:'camera_calibration_invalid';
   const board=boardEvidence();
   const presetBoard=process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE?boardEvidence(process.env.RDK_VISION_COURSE_PRESET_BOARD_ARCHIVE):board;
-  const boardLauncher=createBoardLauncher(undefined,{onChange:()=>emitEvent('board')});
+  const boardLauncherFile=process.env.RDK_VISION_COURSE_BOARD_LAUNCHER??quickstart?.launcherPath;
+  const boardLauncher=createBoardLauncher(boardLauncherFile,{onChange:()=>emitEvent('board')});
   let lastRoboGoCheck, checkingRoboGo;
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;

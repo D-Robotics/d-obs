@@ -14,7 +14,7 @@ enabled: true
 
 本课程依据 [飞书方案](https://horizonrobotics.feishu.cn/docx/UdhhdVXYXoPLgfxmZ32cJBSAnRb)。课程执行方法见 [操作稿](references/course-runbook.md)，实机交接见 [检测交接](references/tuning-handoff.md)。
 
-0. **工具发现（Studio 延迟挂载）**：调用任何 `vision_course_*` 或 `vision_*` 工具前，若当前轮次工具列表中尚未出现目标工具，先调用一次 `tool_search` 检索并加载 `rdk-vision-workshop`（涉及真机底层控制、AI 自动调试或标定上板时一并加载 `rdk-camera-workshop`），避免直调未挂载工具造成空跑。
+0. **工具发现（Studio 延迟挂载）**：调用任何 `vision_course_*` 或 `vision_*` 工具前，若当前轮次工具列表中尚未出现目标工具，先调用对应 MCP 服务的按需检索元工具 `mcp__rdk-vision-workshop__search`（涉及真机底层控制、AI 自动调试或标定上板时一并调用 `mcp__rdk-camera-workshop__search`）。**切勿**把插件 MCP 服务名传给内置 `tool_search(group)`（它只接受 Studio 内置工具组名），也不要绕过 MCP 用 `exec` 拼命令；若宿主本轮未挂载插件 MCP 服务，如实告知用户并在提问中附带 `mcp__rdk-vision-workshop__vision_course_view` 即可触发宿主挂载。
 
 ## 双插件意图分流与防误调矩阵
 
@@ -25,7 +25,7 @@ enabled: true
 | 课堂拍照、三张基线图（RAW/ISP/重渲染）、三层预检、板端检测归档帧 | `rdk-vision-workshop`：`vision_course_camera` / `vision_course_camera_status` / `vision_course_preflight` / `vision_course_detection_status` | 查看已归档图保持只读，禁止擅自改 AE/AWB 或烧录 |
 | 课堂真机 X5 ISP（保存期初快照、自动规划、多参数联调、两轮 Gamma、单项练习、恢复停流） | `rdk-vision-workshop`：`vision_course_isp`（`save` → `auto_plan`/`multi_apply`/`gamma_prepare`/`gamma_apply`/`gamma_discard`/`decision`/`revert`/`restore`）+ `vision_course_isp_status` | 任何写入前必须先 `save`；若恢复未确认严禁叠加新写入 |
 | 本组离线标定（BLC / LSC / CCM / AWB 创建、运行、查图表与 `apply_plan`） | `rdk-vision-workshop`：`vision_course_calibration_status` / `vision_course_calibration` | 本工具永不直接写板卡；上板须核对 `apply_plan` 后切 `rdk-camera-workshop` 的 `vision_calibration_apply`（AWB 必带 `options:{illuminantId}`） |
-| 底层 X5/S100 设备注册、点亮/开流、直接 AI 多轮自动调优、原始寄存器读写、标定上板与紧急恢复 | `rdk-camera-workshop`：`vision_device_run` / `vision_ai_debug_start` / `vision_calibration_apply` / `vision_experiment_*` | 需先用 `tool_search` 加载 `rdk-camera-workshop`；写设备操作按权限确认 |
+| 底层 X5/S100 设备注册、点亮/开流、直接 AI 多轮自动调优、原始寄存器读写、标定上板与紧急恢复 | `rdk-camera-workshop`：`vision_device_run` / `vision_ai_debug_start` / `vision_calibration_apply` / `vision_experiment_*` | 需先用 `mcp__rdk-camera-workshop__search` 加载 `rdk-camera-workshop`；写设备操作按权限确认 |
 
 1. 用户要开始或继续时调用 `vision_course_next`；想看某一具体阶段的操作步骤与所需回执字段时调用 `vision_course_stage`。带回已有 `resume`，并更新当前实际回执。如果知道课堂开始时间，传入实际经过的 `elapsedMinutes`。用户明确彩排时可以使用彩排时钟，标注模拟时间。展示工作台时调用 `vision_course_view`，把返回的本机地址交给 `studio_open_url`，等待宿主显示加载状态。网页工具不可用时，给出可点击的 Markdown 链接「打开课堂工作台」。仅取得本机地址时告诉学员链接已准备好。用户看总课表时调用 `vision_course_plan`。
 2. 工作台打开后，用 `vision_course_sync` 的空参数读取当前记录。完成实际工具操作后，用 `{patch:{evidence:{...}}}` 把本轮实际回执引用同步到工作台；确实解决的阻塞放入 `clearBlockers`。根据宿主对本地记录更新的权限执行。每轮只给学员当前一步，说明完成条件和证据。宿主有可用且已授权的工具时，从相机、GPU 或板端工具执行当前一步。实际工具缺失时指出哪项配置或操作需要用户或助教处理。不要把课程工具的规划回执当成执行回执。

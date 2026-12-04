@@ -25,8 +25,8 @@ import { visionCrc32 } from '../server/monitoring/vision-workshop-export.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';
 export const COURSE_ID = 'rdk-vision-workshop';
-export const DEFAULT_STUDIO_VERSION = '1.5.11';
-export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.27';
+export const DEFAULT_STUDIO_VERSION = '1.5.13';
+export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.28';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SECRET_PATTERN =
@@ -546,7 +546,7 @@ export async function verifySingleArchive(
   const mcpJson = JSON.parse(extracted.get(`${prefix}.mcp.json`)!.toString('utf8')) as {
     mcpServers: Record<
       string,
-      { args: string[]; requestTimeoutMs?: number; permissions?: { default?: string; tools?: Record<string, string> } }
+      { args: string[]; env?: Record<string, string>; requestTimeoutMs?: number; permissions?: { default?: string; tools?: Record<string, string> } }
     >;
   };
   if (pluginJson.name !== CAMERA_ID) throw new Error(`Unexpected plugin.json name: ${pluginJson.name}`);
@@ -595,7 +595,8 @@ export async function verifySingleArchive(
       {
         HOME: homeDir,
         USERPROFILE: homeDir,
-        RDK_CAMERA_WORKSHOP_ONBOARDING: '1',
+        // Launch exactly as the packaged .mcp.json declares, so the shipped configuration is what gets verified.
+        ...(mcpJson.mcpServers[CAMERA_ID].env ?? {}),
         RDK_CAMERA_WORKSHOP_CONFIG: path.join(homeDir, 'missing-connection.json'),
       },
     );
@@ -831,7 +832,7 @@ function parseCli(argv: string[]) {
       console.log(
         [
           'Usage:',
-          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.11] [--classroom-version 1.5.9-rc.27] [--lesson-html <path>]',
+          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.13] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
           '  npm run vision:verify  -- [--dir <dir>]',
         ].join('\n'),
       );

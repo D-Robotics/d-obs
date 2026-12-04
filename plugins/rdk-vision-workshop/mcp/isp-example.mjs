@@ -221,14 +221,33 @@ export function findLatestChatAttachment(
   return newest;
 }
 
+function coerceFiniteNumber(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return NaN;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+}
+
 function validateParamMap(obj, labelPrefix = '') {
   for (const key of ISP_PARAM_KEYS) {
-    if (!Object.hasOwn(obj, key) || obj[key] === undefined) continue;
-    const val = obj[key];
+    if (!Object.hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
+      if (obj[key] === null) delete obj[key];
+      continue;
+    }
+    const raw = obj[key];
+    const val = coerceFiniteNumber(raw);
     const [lo, hi] = ISP_PARAM_BOUNDS[key];
-    if (typeof val !== 'number' || !Number.isFinite(val) || val < lo || val > hi) {
+    if (!Number.isFinite(val)) {
+      throw withHint('invalid_arguments', `${labelPrefix}${key} 必须为有限数值（收到 ${typeof raw}: ${JSON.stringify(raw)}）。`);
+    }
+    if (val < lo || val > hi) {
       throw withHint('invalid_arguments', `${labelPrefix}${key} 必须在 [${lo}, ${hi}] 范围内。`);
     }
+    obj[key] = val;
   }
 }
 
@@ -236,15 +255,24 @@ function validateDeltaMap(delta) {
   if (!delta || typeof delta !== 'object' || Array.isArray(delta)) {
     throw withHint('invalid_arguments', 'delta 必须为对象，例如 { wbShift: -10, sharpness: -0.2 }。');
   }
-  for (const [key, val] of Object.entries(delta)) {
+  for (const [key, raw] of Object.entries(delta)) {
+    if (raw === undefined || raw === null) {
+      delete delta[key];
+      continue;
+    }
     if (!ISP_PARAM_KEYS.includes(key)) {
       throw withHint('invalid_arguments', `delta 不支持参数 ${key}，可用：${ISP_PARAM_KEYS.join(', ')}。`);
     }
+    const val = coerceFiniteNumber(raw);
     const [lo, hi] = ISP_PARAM_BOUNDS[key];
     const span = hi - lo;
-    if (typeof val !== 'number' || !Number.isFinite(val) || Math.abs(val) > span) {
+    if (!Number.isFinite(val)) {
+      throw withHint('invalid_arguments', `delta.${key} 必须为有限数值（收到 ${typeof raw}: ${JSON.stringify(raw)}）。`);
+    }
+    if (Math.abs(val) > span) {
       throw withHint('invalid_arguments', `delta.${key} 增量超出合理跨度（±${span}）。`);
     }
+    delta[key] = val;
   }
 }
 
@@ -359,9 +387,14 @@ export function ispExample(args = {}, context = {}) {
     throw withHint('invalid_arguments', 'scene、imagePath、useWorkbenchImage 与 useLatestAttachment 请只传其中一个。');
   }
 
-  // Validate explicit parameters & delta early
-  validateParamMap(args);
-  if (args.delta !== undefined) validateDeltaMap(args.delta);
+  // Validate explicit parameters & delta early (work on shallow copy so caller args are not mutated unexpectedly)
+  const workingArgs = { ...args, ...(args.delta && typeof args.delta === 'object' && !Array.isArray(args.delta) ? { delta: { ...args.delta } } : {}) };
+  validateParamMap(workingArgs);
+  if (workingArgs.delta !== undefined) {
+    validateDeltaMap(workingArgs.delta);
+    if (Object.keys(workingArgs.delta).length === 0) delete workingArgs.delta;
+  }
+  args = workingArgs;
 
   // Determine whether to run 10-param linear Lab mode vs exact legacy single-Gamma course mode
   const useLabMode = LAB_TRIGGER_KEYS.some(k => args[k] !== undefined);
@@ -520,21 +553,24 @@ export function ispExample(args = {}, context = {}) {
       ((sourceKind === 'local' || sourceKind === 'attachment') && wbState.hasCustomImage && wbState.customImageLabel === customLabel)
     ),
   );
+  const hasExplicitDelta = Boolean(args.delta && Object.keys(args.delta).length > 0);
   const shouldInheritParams = Boolean(
     sameWorkbenchTarget &&
     preset !== 'reset' &&
     preset !== 'recommended' &&
     preset !== 'auto' &&
     args.mode !== 'auto' &&
-    action !== 'auto' &&
-    (args.inheritCurrent === true || args.delta !== undefined || (!preset && !hasExplicitNumericParams && Boolean(goal))),
+    (action !== 'auto' || (args.inheritCurrent === true && hasExplicitDelta)) &&
+    (args.inheritCurrent === true || hasExplicitDelta || (!preset && !hasExplicitNumericParams && Boolean(goal))),
   );
 
   const wantAutoSolve =
-    action === 'auto' ||
-    args.mode === 'auto' ||
-    preset === 'auto' ||
-    (!preset && !hasExplicitNumericParams && !args.delta && !shouldInheritParams && Boolean(goal));
+    !shouldInheritParams && (
+      action === 'auto' ||
+      args.mode === 'auto' ||
+      preset === 'auto' ||
+      (!preset && !hasExplicitNumericParams && !hasExplicitDelta && Boolean(goal))
+    );
 
   let params;
   let afterRgb;
