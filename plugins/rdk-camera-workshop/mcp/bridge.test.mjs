@@ -3,16 +3,37 @@ import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveConfigPath } from './bridge.mjs';
+import { resolveConfigPath, sameModulePath } from './bridge.mjs';
 
 const bridge = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
 test('stdio bridge negotiates the MCP version used by older Studio clients', async () => {
   const { responses } = await run([rpc(1, 'initialize', { protocolVersion: '2024-11-05' })], '/missing-camera-bridge-config');
   assert.equal(responses[0].result.protocolVersion, '2024-11-05');
+});
+const caseInsensitiveVolume = existsSync(path.dirname(bridge).toUpperCase());
+const casedBridge = path.join(path.dirname(bridge).toUpperCase(), path.basename(bridge));
+test('the bridge starts when the launch path uses another letter case than the module file', { skip: caseInsensitiveVolume ? false : 'requires a case-insensitive volume' }, async () => {
+  const child = spawn(process.execPath, [casedBridge], { env: { ...process.env, RDK_CAMERA_WORKSHOP_CONFIG: '/missing-camera-bridge-config' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = ''; child.stdout.on('data', data => { stdout += data; });
+  child.stdin.on('error', () => {}); child.stdin.end(JSON.stringify(rpc(1, 'initialize', { protocolVersion: '2025-06-18' })) + '\n');
+  const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+  assert.equal(code, 0); assert.match(stdout, /"serverInfo"/);
+});
+test('sameModulePath compares canonical paths so short names, symlinks and letter case cannot hide the entry module', async () => {
+  assert.equal(sameModulePath(bridge, bridge), true);
+  assert.equal(sameModulePath(casedBridge, bridge), caseInsensitiveVolume);
+  assert.equal(sameModulePath(bridge, path.join(path.dirname(bridge), 'setup.mjs')), false);
+  assert.equal(sameModulePath('/missing-camera-bridge-entry', bridge), false);
+  const directory = await mkdtemp(path.join(tmpdir(), 'camera-bridge-entry-'));
+  try {
+    await symlink(path.dirname(bridge), path.join(directory, 'link'));
+    assert.equal(sameModulePath(path.join(directory, 'link', path.basename(bridge)), bridge), true);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 const endpoint = '/dobs/api/ops/vision-workshop/mcp';
 const secret = 'fixture-camera-private-credential-never-printed';
