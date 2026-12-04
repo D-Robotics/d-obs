@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { requireVisionWorkshopAccess, requireVisionWorkshopUploadAccess, visionWorkshopOwner, visionWorkshopDevices } from './vision-workshop-access.js';
 import { requireOpsMutationGuard } from './observability-route-kit.js';
+import { gammaCanonicalStrength } from './vision-workshop-gamma-transform.js';
 import { VisionWorkshopService, VisionWorkshopError, buildVisionHandbook, imageDimensions, visionWorkshopLimitsFromEnv, type VisionExperiment, type VisionJsonObject, type VisionRawMetadata, type VisionRawSample, type VisionProcessedImage, type VisionCameraFrame, type VisionDeviceCapability, type VisionCapabilities } from './vision-workshop-service.js';
 import { generateVisionIspCandidate, visionModelEnabled, type VisionModelInput, type VisionIspCandidate } from './vision-workshop-model.js';
 import { analyzeVisionRaw } from './vision-workshop-raw.js';
@@ -66,6 +67,11 @@ const classroomSharpnessPaths = [
 const classroomSharpnessInput = z.object({
   baselineId: id, baselineHash: z.string().regex(/^[a-f0-9]{64}$/), frameId: id,
   path: z.enum(classroomSharpnessPaths), value: z.number().finite(),
+}).strict();
+const classroomGammaPath = '/modules/gamma/auto_attr.curve';
+const classroomGammaInput = z.object({
+  baselineId: id, baselineHash: z.string().regex(/^[a-f0-9]{64}$/), frameId: id,
+  goal: goalSchema.optional(), strength: z.number().finite().positive().max(0.99).optional(),
 }).strict();
 const candidateInput = z.object({ goal: goalSchema.optional(), frameIds: z.array(id).min(1).max(16).refine(values => new Set(values).size === values.length).optional(), targetAnalysisFrameId: id.optional() }).strict();
 const resultInput = z.object({ sampleId: id, candidateId: id.optional(), filename: z.string().max(200).optional(), mimeType: z.enum(['image/png', 'image/jpeg']).optional() }).strict();
@@ -278,7 +284,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
   });
   get('/capabilities', async (req, res) => {
     const experimentCreationCapacity = await service().experimentCreationCapacity(visionWorkshopOwner(req)).catch(() => undefined);
-    res.json({ ok: true, contract: VISION_WORKSHOP_CONTRACT, ...runtimeCapabilities(req), experimentCreationCapacity, classroomSharpnessCandidate: true, mcpEndpoint: VISION_WORKSHOP_MCP,
+    res.json({ ok: true, contract: VISION_WORKSHOP_CONTRACT, ...runtimeCapabilities(req), experimentCreationCapacity, classroomSharpnessCandidate: true, ...(options.localOperatorLogin ? { classroomGammaCandidate: true } : {}), mcpEndpoint: VISION_WORKSHOP_MCP,
       atomicOperations: [...Object.keys(VISION_WORKSHOP_OPERATIONS), ...Object.keys(VISION_CALIBRATION_OPERATIONS)], knowledge: { status: 'available', contract: VISION_KNOWLEDGE_CONTRACT, searchPath: VISION_WORKSHOP_API + '/knowledge' }, binaryUpload: { rawHeader: 'x-vision-sample', imageHeader: 'x-vision-result', type: 'application/octet-stream', metadataEncoding: 'encodeURIComponent(JSON.stringify(metadata))' } });
   });
   get('/experiment-capacity', async (req, res) => {
@@ -417,6 +423,43 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     });
     res.status(201).json({ ok: true, candidate });
   });
+  if (options.localOperatorLogin) {
+    post('/experiments/:id/classroom-gamma-candidate', async (req, res) => {
+      const input = classroomGammaInput.parse(req.body);
+      const owner = visionWorkshopOwner(req);
+      const experiment = await service().getExperiment(owner, String(req.params.id));
+      const baseline = experiment.baseline;
+      if (!experiment.targetId || !baseline || baseline.id !== input.baselineId || baseline.hash !== input.baselineHash)
+        throw new VisionWorkshopError('vision_baseline_changed', 'Use the current verified camera baseline', 409);
+      const gammaRule = baseline.rules.find(rule => rule.path === classroomGammaPath && rule.transform?.kind === 'x5-common-auto-gamma-band-v1');
+      if (baseline.tuning.kind !== 'x5-hbn-isp-v2' || !gammaRule || !gammaRule.step || gammaRule.step <= 0)
+        throw new VisionWorkshopError('vision_camera_control_unavailable', 'Bounded classroom Gamma transform is not available in this baseline', 409);
+      const frame = experiment.cameraFrames.find(item => item.id === input.frameId);
+      if (!frame || frame.source !== 'runner' || frame.adapterId !== experiment.targetId || frame.tuningHash !== baseline.hash || frame.mimeType !== 'image/png')
+        throw new VisionWorkshopError('vision_matching_frame_required', 'Use a current PNG camera frame of this baseline', 409);
+      const stored = await service().readCameraFrame(owner, experiment.id, frame.id);
+      const statistics = analyzeVisionProcessedPng(stored.data);
+      const step = gammaRule.step;
+      const minStrength = step;
+      const maxStrength = gammaRule.max;
+      const goalText = input.goal ?? experiment.goal ?? '';
+      let desired = input.strength;
+      if (desired === undefined) {
+        let ratio = 0.50;
+        if (statistics.meanLuma < 95 || statistics.nearBlackRatio > 0.15) ratio = 0.35;
+        else if (statistics.meanLuma > 145 || /对比|发灰|清晰|笔画|文字/.test(goalText)) ratio = 0.65;
+        if (/柔和|轻微|保护暗部/.test(goalText)) ratio = Math.min(ratio, 0.35);
+        desired = minStrength + (maxStrength - minStrength) * ratio;
+      }
+      const clamped = Math.min(maxStrength, Math.max(minStrength, gammaCanonicalStrength(desired, step)));
+      const reason = `本地帧亮度分析（均亮 ${statistics.meanLuma.toFixed(1)}，近黑 ${(statistics.nearBlackRatio * 100).toFixed(1)}%）生成的有界 Gamma 建议（强度 ${clamped}），无需外接模型网关；请结合前后实拍与独立回读判断保留或恢复。`;
+      const candidate = await service().createCandidate(owner, experiment.id, {
+        source: 'manual', baselineId: baseline.id, baselineHash: baseline.hash, frameIds: [frame.id], sampleIds: [],
+        patches: [{ path: classroomGammaPath, value: clamped, reason }],
+      });
+      res.status(201).json({ ok: true, candidate });
+    });
+  }
   post('/experiments/:id/candidates', async (req, res) => {
     const input = candidateInput.parse(req.body ?? {}); const owner = visionWorkshopOwner(req); const experimentId = String(req.params.id); const experiment = await service().getExperiment(owner, experimentId);
     if (!experiment.baseline) throw new VisionWorkshopError('vision_baseline_required', 'Import a validated baseline before generating candidates', 409);

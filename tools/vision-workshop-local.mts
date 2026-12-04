@@ -24,7 +24,7 @@ if (config.adminCredentialFile !== undefined) {
 }
 // Trusted optional dependency paths, never accepted from a task/tool argument.
 if (config.calibration) {
-  for (const [key, env] of Object.entries({ ispstudioRoot: 'RDK_VISION_ISPSTUDIO_ROOT', ispcalRepository: 'RDK_VISION_ISPCAL_REPOSITORY', pythonExecutable: 'RDK_VISION_CALIBRATION_PYTHON' })) {
+  for (const [key, env] of Object.entries({ ispstudioRoot: 'RDK_VISION_ISPSTUDIO_ROOT', ispcalRepository: 'RDK_VISION_ISPCAL_REPOSITORY', pythonExecutable: 'RDK_VISION_CALIBRATION_PYTHON', scriptPath: 'RDK_VISION_CALIBRATION_SCRIPT_PATH' })) {
     if (config.calibration[key] !== undefined) {
       if (typeof config.calibration[key] !== 'string' || !path.isAbsolute(config.calibration[key]) || /[\x00-\x1f\x7f]/.test(config.calibration[key])) throw new Error('Invalid calibration dependency path');
       process.env[env] = config.calibration[key];

@@ -703,7 +703,17 @@ test('linkage polish: exposureTrial avoids probe, restoreOriginalIsp handles arc
   assert.equal(tokenCount,2);
 });
 
-test('linkage polish: calibration AWB handoff/ROI/spread, server hints, symlink rejection, SKILL tool_search and timeout',async t=>{
+test('continuous ISP edits apply string deltas to the current settings despite a conflicting auto action',()=>{
+  const args={scene:'lowlight',action:'auto',inheritCurrent:true,delta:{wbShift:'-12'}};
+  const workbenchPractice={state:{scene:'lowlight',params:{wbShift:5,brightness:16}}};
+  const result=ispExample(args,{workbenchPractice});
+  assert.equal(result.status.parameters.wbShift,-7);
+  assert.equal(result.status.parameters.brightness,16);
+  assert.equal(args.delta.wbShift,'-12');
+  assert.throws(()=>ispExample({...args,delta:{wbShift:'NaN'}},{workbenchPractice}),/invalid_arguments/);
+});
+
+test('linkage polish: calibration AWB handoff/ROI/spread, server hints, symlink rejection, SKILL MCP discovery and timeout',async t=>{
   const expId=randomUUID(),taskId=randomUUID();
   const rawIds=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
 
@@ -750,10 +760,11 @@ test('linkage polish: calibration AWB handoff/ROI/spread, server hints, symlink 
   assert.throws(()=>ispExample({imagePath:linkIn}),/invalid_arguments/);
   assert.throws(()=>ispExample({scene:'lowlight',preset:'lowlight_rescue',outputPath:linkOut}),/invalid_arguments/);
 
-  // 6. SKILL.md uses tool_search (never discover_configured_tools) and .mcp.json has 120s timeout.
+  // 6. SKILL.md names the configured vision MCP search tools and .mcp.json has 120s timeout.
   const skillText=await readFile(new URL('../skills/rdk-vision-workshop/SKILL.md',import.meta.url),'utf8');
-  assert.match(skillText,/tool_search/);
-  assert.doesNotMatch(skillText,/discover_configured_tools/);
+  assert.match(skillText,/`mcp__rdk-vision-workshop__search`/);
+  assert.match(skillText,/`mcp__rdk-camera-workshop__search`/);
+  assert.doesNotMatch(skillText,/先调用一次 `tool_search`/);
   const mcpCfg=JSON.parse(await readFile(new URL('../.mcp.json',import.meta.url),'utf8'));
   assert.ok(mcpCfg.mcpServers['rdk-vision-workshop'].requestTimeoutMs>=120000);
 });

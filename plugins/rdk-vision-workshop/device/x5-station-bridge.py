@@ -37,8 +37,18 @@ def client(options):
     host = config['sshHost']
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}', host):
         raise ValueError('invalid_station_ssh_alias')
-    command = ['python3', config['boardBridge'], 'board', '--config',
-               config['boardConfig'], '--run-id', run_id, '--model-hash', model]
+    use_sudo = config.get('useSudo', False)
+    if not isinstance(use_sudo, bool):
+        raise ValueError('invalid_station_sudo_flag')
+    ssh_port = config.get('sshPort')
+    if ssh_port is not None and (type(ssh_port) is not int or not 1 <= ssh_port <= 65535):
+        raise ValueError('invalid_station_ssh_port')
+    board_python = config.get('boardPython', '/usr/bin/python3' if use_sudo else 'python3')
+    if not isinstance(board_python, str) or not re.fullmatch(r'(?:/[A-Za-z0-9._-]+)+|python3(?:\.[0-9]+)?', board_python):
+        raise ValueError('invalid_station_board_python')
+    command = (['sudo', '-n'] if use_sudo else []) + [
+        board_python, config['boardBridge'], 'board', '--config',
+        config['boardConfig'], '--run-id', run_id, '--model-hash', model]
     approved = os.environ.get('RDK_COURSE_APPROVED_ISP')
     if os.environ.get('RDK_COURSE_COMPARE_ISP') == '1':
         if not approved:
@@ -46,7 +56,8 @@ def client(options):
         command.append('--comparison')
     with Path(approved).open('rb') if approved else nullcontext(subprocess.DEVNULL) as document:
         ssh_config = ['-F', config['sshConfig']] if config.get('sshConfig') else []
-        ssh = [config.get('sshExecutable', 'ssh'), *ssh_config, '-T', '-o', 'BatchMode=yes', '-o',
+        ssh_port_args = ['-p', str(ssh_port)] if ssh_port is not None else []
+        ssh = [config.get('sshExecutable', 'ssh'), *ssh_config, *ssh_port_args, '-T', '-o', 'BatchMode=yes', '-o',
                'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=6', host, shlex.join(command)]
         with subprocess.Popen(ssh, stdin=document, stdout=subprocess.PIPE) as process:
             try:

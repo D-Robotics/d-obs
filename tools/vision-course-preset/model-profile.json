@@ -1,0 +1,36 @@
+{
+  "schema": "rdk.vision-course-model-profile.v1",
+  "name": "course-yolov8s-a2_bayese_640x640_nv12.bin",
+  "sha256": "59dd362fb5d2369168b8f43bca4c465ef1590cc6d8deb3e122370bb842243fd8",
+  "precision": "INT8",
+  "architecture": "bayes-e",
+  "classes": [
+    "park",
+    "qrcode",
+    "obstacle"
+  ],
+  "input": {
+    "name": "images",
+    "width": 640,
+    "height": 640,
+    "type": "NV12",
+    "resize": "direct"
+  },
+  "decoder": {
+    "type": "ultralytics_yolov8_6head",
+    "heads": [
+      { "name": "output0", "shape": [1, 80, 80, 3] },
+      { "name": "326", "shape": [1, 80, 80, 64] },
+      { "name": "334", "shape": [1, 40, 40, 3] },
+      { "name": "342", "shape": [1, 40, 40, 64] },
+      { "name": "350", "shape": [1, 20, 20, 3] },
+      { "name": "358", "shape": [1, 20, 20, 64] }
+    ]
+  },
+  "provenance": {
+    "runId": "job-c2c5897c2ad3",
+    "openExplorer": "1.2.8",
+    "mapper": "1.24.3",
+    "verifiedAt": "2026-11-22T21:49:27+08:00"
+  }
+}
