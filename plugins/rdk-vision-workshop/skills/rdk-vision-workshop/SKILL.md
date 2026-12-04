@@ -60,7 +60,7 @@ enabled: true
 
 学员用自然语言提出调图需求——无论说纯人话（如「帮我把这张暗光图救亮但别过曝」「去黄还原中性白」「把右侧刚上传的图去雾提清晰」「再冷一点、锐度降一点」「撤销上一步」）、拖入聊天图片附件、指定本地 JPEG/PNG/10-bit Bayer RAW（`imagePath`），还是在 7 套典型场景中练习——都优先调用 `vision_course_isp_example`（纯 JS 零 Python 依赖，线性 RGB 域 10 参数：`exposureEv / shadows / highlights / gamma / brightness / contrast / saturation / wbShift / denoise / sharpness`）：
 - **纯人话自动诊断求解**：不猜参数，直接传 `action:"auto"`（或 `preset:"auto"`）与用户原话 `goal`，工具会执行 2-Pass 像素闭环诊断与防过曝/白平衡阻尼校验并同步到工作台；
-- **多轮增量微调 & 撤销**：用户追问「再冷一点、锐度降一点」时传 `inheritCurrent:true`（配 `delta` 或直接传相对目标 `goal`），不会冲掉上一轮已调好的其他参数；说「撤销/恢复上一版」时传 `action:"undo"`；想看右侧工作台当前图与参数时传 `action:"inspect"`；
+- **多轮增量微调 & 撤销**：用户追问「再冷一点、锐度降一点」时传 `inheritCurrent:true`（加上要改的顶层参数，或直接传相对目标 `goal`；不要传 `action:"auto"`，`delta` 须为对象），不会冲掉上一轮已调好的其他参数；说「撤销/恢复上一版」时传 `action:"undo"`；想看右侧工作台当前图与参数时传 `action:"inspect"`；
 - **双向图源打通**：用户把图上传到了右侧工作台时传 `useWorkbenchImage:true`；用户把图片拖进聊天框发送时传 `useLatestAttachment:true`（或直接传附件绝对路径 `imagePath`）；支持直接读取 10/12-bit Bayer RAW（配 `rawWidth`/`rawHeight`/`bayerPattern`/`bitDepth`/`blackLevel`）。不要把离线模拟称为真机硬件回读。
 
 学员要求用自然语言直接调试**真实 X5 相机硬件 ISP**（如「帮我看看真实相机画面太暗偏黄怎么调」「一次性把曝光和白平衡都调好」）时：

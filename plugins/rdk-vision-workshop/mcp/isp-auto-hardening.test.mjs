@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, solveAutoIsp } from '../web/isp-engine.mjs';
+import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp } from '../web/isp-engine.mjs';
 import { decodeJpeg } from './isp-codec.mjs';
 import { ispExample } from './isp-example.mjs';
 
@@ -175,4 +175,32 @@ test('model-stringified delta and booleans are accepted at the tool boundary', a
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: 'sharpness 0.15' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '5' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '{"exposure": 1}' }), /invalid_arguments/);
+});
+
+test('an explicit inheritCurrent keeps the previous round: no re-solve, no overwrite, flat increments on top', async () => {
+  await loadScene('hazy');
+  const tuned = { gamma: 1.2, brightness: -24, contrast: 1.55, saturation: 1.45, sharpness: 0.65 };
+  const practice = { state: { scene: 'hazy', params: tuned }, historyCount: 3, canUndo: true };
+  // "只看调后那张" after several rounds must show the current parameters, not a fresh solution.
+  const view = ispExample({ scene: 'hazy', action: 'auto', inheritCurrent: true, view: 'tuned' }, { workbenchPractice: practice });
+  assert.equal(view.status.inheritedPreviousParams, true);
+  assert.equal(view.status.autoSolver, undefined);
+  assert.deepEqual(view.status.parameters, normalizeIspParams(tuned));
+  assert.equal(view.status.previewView, 'tuned');
+  assert.deepEqual(view.status.regressions, []);
+  // A flat increment changes only the named parameter.
+  const bump = ispExample({ scene: 'hazy', inheritCurrent: true, sharpness: 0.9 }, { workbenchPractice: practice });
+  assert.equal(bump.status.inheritedPreviousParams, true);
+  assert.equal(bump.status.parameters.sharpness, 0.9);
+  assert.equal(bump.status.parameters.gamma, 1.2);
+  assert.equal(bump.status.parameters.contrast, 1.55);
+  // Without inheritCurrent the same call still solves from scratch.
+  const fresh = ispExample({ scene: 'hazy', action: 'auto', view: 'tuned' }, { workbenchPractice: practice });
+  assert.equal(fresh.status.inheritedPreviousParams, false);
+  assert.ok(fresh.status.autoSolver);
+  assert.notDeepEqual(fresh.status.parameters, normalizeIspParams(tuned));
+  // No previous round for this target: nothing to inherit, so the first call solves.
+  const first = ispExample({ scene: 'hazy', action: 'auto', inheritCurrent: true, view: 'tuned' }, { workbenchPractice: null });
+  assert.equal(first.status.inheritedPreviousParams, false);
+  assert.ok(first.status.autoSolver);
 });
