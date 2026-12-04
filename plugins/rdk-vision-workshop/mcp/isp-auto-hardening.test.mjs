@@ -159,3 +159,20 @@ test('diagnostics neither claim invisible noise reduction nor detail recovered f
   );
   assert.ok(notesWithoutStats.some(msg => msg.includes('降噪无可见变化')), notesWithoutStats.join('\n'));
 });
+
+test('model-stringified delta and booleans are accepted at the tool boundary', async () => {
+  await loadScene('warm_wb');
+  const round1 = { exposureEv: 0.05, contrast: 1.1, saturation: 1.1, wbShift: -46, sharpness: 0.65 };
+  const practice = { state: { scene: 'warm_wb', params: round1 }, historyCount: 1, canUndo: true };
+  const stringified = ispExample(
+    { scene: 'warm_wb', inheritCurrent: 'true', delta: '{"sharpness": 0.15}' },
+    { workbenchPractice: practice },
+  );
+  assert.equal(stringified.status.inheritedPreviousParams, true);
+  assert.deepEqual(stringified.status.appliedDelta, { sharpness: 0.15 });
+  assert.equal(stringified.status.parameters.sharpness, 0.8);
+  assert.equal(stringified.status.parameters.wbShift, -46);
+  assert.throws(() => ispExample({ scene: 'warm_wb', delta: 'sharpness 0.15' }), /invalid_arguments/);
+  assert.throws(() => ispExample({ scene: 'warm_wb', delta: '5' }), /invalid_arguments/);
+  assert.throws(() => ispExample({ scene: 'warm_wb', delta: '{"exposure": 1}' }), /invalid_arguments/);
+});

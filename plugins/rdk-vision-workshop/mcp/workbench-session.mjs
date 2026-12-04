@@ -214,6 +214,18 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   const scope=createHash('sha256').update(worker+'|persistent-workbench').digest('hex').slice(0,32);
   const directory=join(root,scope);
   const open=async options=>openStation(directory,await selectedStation(directory),options);
+  // A previous-build workbench can keep listening after an in-place import. Practice calls go
+  // through the regular open path so it is replaced (retired when idle) rather than skipped.
+  const currentStation=async()=>{
+    const registry=registryFor(directory,await selectedStation(directory));
+    try {
+      return await runningStation(registry);
+    } catch(error) {
+      if(error.message!=='workbench_previous_version_running') throw error;
+      await open();
+      return runningStation(registry);
+    }
+  };
   return {open,async sync(body,{allowPrevious=false}={}) {
     const current=await runningStation(registryFor(directory,await selectedStation(directory)),{allowPrevious:!body&&allowPrevious});
     if (!current) throw new Error('open_workbench_first');
@@ -391,7 +403,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   },async readPractice(includeImage=false) {
     if(!existsSync(directory)) return null;
     try {
-      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      const current=await currentStation();
       if(!current) return null;
       return await request(current.url,undefined,'/practice/state'+(includeImage?'?includeImage=1':''),2000);
     } catch {
@@ -400,7 +412,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   },async undoPractice() {
     if(!existsSync(directory)) return {ok:false,error:'workbench_not_running'};
     try {
-      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      const current=await currentStation();
       if(!current) return {ok:false,error:'workbench_not_running'};
       return await request(current.url,{},'/practice/undo',2000);
     } catch(error) {
@@ -409,7 +421,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   },async syncPractice(payload) {
     if(!payload||!existsSync(directory)) return {synced:false};
     try {
-      const current=await runningStation(registryFor(directory,await selectedStation(directory)));
+      const current=await currentStation();
       if(!current) return {synced:false};
       const res=await request(current.url,payload,'/practice/sync',2500);
       return {synced:true,url:current.url,practice:res?.practice};

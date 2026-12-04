@@ -4,9 +4,9 @@
     {
       "kind": "studio",
       "name": "RDK Camera AI",
-      "version": "1.5.17",
-      "bytes": 1805258,
-      "sha256": "80945bc3eec53232bdadfb664bb75aef389c3d3ff584c0f2bd4d2b139d76437f",
+      "version": "1.5.18",
+      "bytes": 1805576,
+      "sha256": "e1154cb88c3aabb877c6484c179b0087b7546387e5adc4b1c79070a14a1f1637",
       "requirements": [
         "Node.js 22+",
         "RDK Studio 1.4+ 或兼容 MCP 宿主",
