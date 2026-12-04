@@ -25,7 +25,7 @@ import { visionCrc32 } from '../server/monitoring/vision-workshop-export.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';
 export const COURSE_ID = 'rdk-vision-workshop';
-export const DEFAULT_STUDIO_VERSION = '1.5.14';
+export const DEFAULT_STUDIO_VERSION = '1.5.15';
 export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.28';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -416,7 +416,7 @@ async function assembleCombinedArchive(
         '在 RDK Studio 导入包含 `plugin.json` 的目录并启用扩展即可同时使用日常相机调试与 180 分钟视觉 Workshop。',
         '',
         `- **日常相机调试**：按 [相机操作技能](skills/${CAMERA_ID}/SKILL.md) 执行点亮、采流诊断、AI 看图调 ISP、恢复与验收。`,
-        `- **视觉 Workshop（v${String(courseManifest.version)}）**：调用 \`vision_course_view\` 打开可视化工作台，支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、7 场景离线标定与板端检测，详见 [WORKSHOP.md](WORKSHOP.md)。`,
+        `- **视觉 Workshop（v${String(courseManifest.version)}）**：对助手说「开启视觉 Workshop」打开本机课堂工作台，支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、7 场景离线标定与板端检测，详见 [WORKSHOP.md](WORKSHOP.md)。`,
         '- **连接自检**：`node mcp/setup.mjs doctor`（私有凭据仅存放于 `~/.config/rdk-camera-workshop/`）。',
         '',
       ].join('\n'),
@@ -832,7 +832,7 @@ function parseCli(argv: string[]) {
       console.log(
         [
           'Usage:',
-          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.14] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
+          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.15] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
           '  npm run vision:verify  -- [--dir <dir>]',
         ].join('\n'),
       );

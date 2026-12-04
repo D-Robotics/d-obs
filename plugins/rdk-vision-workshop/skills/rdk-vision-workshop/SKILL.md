@@ -1,6 +1,6 @@
 ---
 name: rdk-vision-workshop
-description: 在 Studio 按 180 分钟方案带学员完成 X5 + IMX415 点亮、Gamma 调优、RoboGO 异步训练、A/B/C 分流、实时检测和个人成果打包。
+description: 在 Studio 开启并带领 180 分钟视觉 Workshop：开启课堂只需打开本机课堂工作台，不需要板卡、相机或设备连接；再按方案带学员完成 X5 + IMX415 点亮、Gamma 调优、RoboGO 异步训练、A/B/C 分流、实时检测和个人成果打包。
 version: 0.8.1
 trigger: 视觉 Workshop,视觉 Pipeline,课堂工作台,打开工作台,相机与 BPU 工作坊,继续视觉任务,相机训练部署全流程,采集基线图,三张基线图,展示基线图,ISP 示例图,ISP 调参,自然语言调图,图片调优,提亮暗部,白平衡校正,去雾去灰,真机 ISP 联调,Bayer RAW 调参,课程测试卡,示例图调 Gamma,本组离线标定,本组黑电平标定,本组 ISPStudio 标定,镜头阴影标定,色彩矩阵标定,白平衡标定,ispcal-lsc
 risk: medium
@@ -14,7 +14,21 @@ enabled: true
 
 本课程依据 [飞书方案](https://horizonrobotics.feishu.cn/docx/UdhhdVXYXoPLgfxmZ32cJBSAnRb)。课程执行方法见 [操作稿](references/course-runbook.md)，实机交接见 [检测交接](references/tuning-handoff.md)。
 
-0. **工具发现（Studio 延迟挂载）**：调用任何 `vision_course_*` 或 `vision_*` 工具前，若当前轮次工具列表中尚未出现目标工具，先调用对应 MCP 服务的按需检索元工具 `mcp__rdk-vision-workshop__search`（涉及真机底层控制、AI 自动调试或标定上板时一并调用 `mcp__rdk-camera-workshop__search`）。**切勿**把插件 MCP 服务名传给内置 `tool_search(group)`（它只接受 Studio 内置工具组名），也不要绕过 MCP 用 `exec` 拼命令；若宿主本轮未挂载插件 MCP 服务，如实告知用户并在提问中附带 `mcp__rdk-vision-workshop__vision_course_view` 即可触发宿主挂载。
+## 先打开课堂
+
+学员要打开、开始或继续视觉 Workshop 时，调用 `vision_course_view({"presentation":"browser"})`，把回执中的 `browserLink` 原样发给学员，并按 `nextStep` 给出当前一个动作。该调用保留原实验进度，不需要板卡、相机或设备连接，开课不运行设备预检。仅在学员要求 Studio 右侧工作台时传 `{"presentation":"studio"}`。
+
+调用前先看本轮工具列表：
+
+- 有 `mcp__rdk-vision-workshop__search`：先搜索 `vision_course_view` 一次，再调用。宿主弹出安全确认卡时，请学员在卡片上确认。不要把插件服务名传给内置 `tool_search(group)`，也不要用 `exec` 绕过 MCP。
+- 没有 `mcp__rdk-vision-workshop__search`：宿主本轮尚未挂载课程服务，新对话首轮常见。不要调用 `tool_search`、`plugin_list`、`device_list_all`、`device_diagnose` 或 `exec`，立即调用 `ask_user_question`，只问一个问题，问题和选项用下面的原文：
+  - 问题：本轮对话尚未加载视觉 Workshop 的课堂工具，现在打开课堂吗？
+  - 选项一：打开视觉 Workshop（mcp__rdk-vision-workshop__vision_course_view）
+  - 选项二：暂不打开
+
+  学员提交后，下一轮工具列表会出现搜索入口，再按上一条执行。`ask_user_question` 也不可用时，回复这一行请学员发送：开启视觉 Workshop：mcp__rdk-vision-workshop__vision_course_view
+
+只有取得真实回执后才给出课堂地址。
 
 ## 双插件意图分流与防误调矩阵
 
@@ -27,14 +41,14 @@ enabled: true
 | 本组离线标定（BLC / LSC / CCM / AWB 创建、运行、查图表与 `apply_plan`） | `rdk-vision-workshop`：`vision_course_calibration_status` / `vision_course_calibration` | 本工具永不直接写板卡；上板须核对 `apply_plan` 后切 `rdk-camera-workshop` 的 `vision_calibration_apply`（AWB 必带 `options:{illuminantId}`） |
 | 底层 X5/S100 设备注册、点亮/开流、直接 AI 多轮自动调优、原始寄存器读写、标定上板与紧急恢复 | `rdk-camera-workshop`：`vision_device_run` / `vision_ai_debug_start` / `vision_calibration_apply` / `vision_experiment_*` | 需先用 `mcp__rdk-camera-workshop__search` 加载 `rdk-camera-workshop`；写设备操作按权限确认 |
 
-1. 用户要开始或继续时调用 `vision_course_next`；想看某一具体阶段的操作步骤与所需回执字段时调用 `vision_course_stage`。带回已有 `resume`，并更新当前实际回执。如果知道课堂开始时间，传入实际经过的 `elapsedMinutes`。用户明确彩排时可以使用彩排时钟，标注模拟时间。展示工作台时调用 `vision_course_view`，把返回的本机地址交给 `studio_open_url`，等待宿主显示加载状态。网页工具不可用时，给出可点击的 Markdown 链接「打开课堂工作台」。仅取得本机地址时告诉学员链接已准备好。用户看总课表时调用 `vision_course_plan`。
+1. 用户要开始或继续时调用 `vision_course_next`；想看某一具体阶段的操作步骤与所需回执字段时调用 `vision_course_stage`。带回已有 `resume`，并更新当前实际回执。如果知道课堂开始时间，传入实际经过的 `elapsedMinutes`。用户明确彩排时可以使用彩排时钟，标注模拟时间。用户看总课表时调用 `vision_course_plan`。
 2. 工作台打开后，用 `vision_course_sync` 的空参数读取当前记录。完成实际工具操作后，用 `{patch:{evidence:{...}}}` 把本轮实际回执引用同步到工作台；确实解决的阻塞放入 `clearBlockers`。根据宿主对本地记录更新的权限执行。每轮只给学员当前一步，说明完成条件和证据。宿主有可用且已授权的工具时，从相机、GPU 或板端工具执行当前一步。实际工具缺失时指出哪项配置或操作需要用户或助教处理。不要把课程工具的规划回执当成执行回执。
 3. 相机工具返回实际实验 ID 后，把 `camera:{experimentId}` 写入 `vision_course_sync` 的 `patch`。有实际相机 AI Run 后同步 `{camera:{experimentId,runId}}`。提示学员在工作台核对这轮新帧、实际回读和采集时间，再附入成果包。
 4. 开场第 35–45 分钟采三种基线，第 45–50 分钟按组提交 RoboGO。收到已有 Run ID 后只查询原 Run。茶歇由助教核对，第 110 分钟个人盲选，第 120 分钟助教预检，第 130 分钟按实际产物与设备状态做 A/B/C 选择。
 5. A 使用本人训练和量化产物。B 记录预置模型来源，完成本人板端操作。C 只归档已观看的演示记录。切换路径保留原 Run 和实际来源。板端模型需核对三类输出与实际 SHA-256。检测流须读取实际生效的 ISP 配置和本轮新帧。
 6. 操作相机前保存原始配置。ISP 未恢复时按相机插件的恢复状态继续处理。交付时保存个人手册、tuning、媒体、实际模型来源、待完成项及终态恢复记录，并打开 ZIP 核对。传给用户的文件从真实制品取，未完成的路径保留说明。
 
-学员要开场、继续 Workshop、接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_archive_capacity` / `vision_device_history_capacity` 表示当前实验操作归档记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
+学员要接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_archive_capacity` / `vision_device_history_capacity` 表示当前实验操作归档记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
 
 学员用自然语言提出调图需求——无论说纯人话（如「帮我把这张暗光图救亮但别过曝」「去黄还原中性白」「把右侧刚上传的图去雾提清晰」「再冷一点、锐度降一点」「撤销上一步」）、拖入聊天图片附件、指定本地 JPEG/PNG/10-bit Bayer RAW（`imagePath`），还是在 7 套典型场景中练习——都优先调用 `vision_course_isp_example`（纯 JS 零 Python 依赖，线性 RGB 域 10 参数：`exposureEv / shadows / highlights / gamma / brightness / contrast / saturation / wbShift / denoise / sharpness`）：
 - **纯人话自动诊断求解**：不猜参数，直接传 `action:"auto"`（或 `preset:"auto"`）与用户原话 `goal`，工具会执行 2-Pass 像素闭环诊断与防过曝/白平衡阻尼校验并同步到工作台；

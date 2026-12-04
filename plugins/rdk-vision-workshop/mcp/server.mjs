@@ -13,13 +13,16 @@ import { publishImage, studioMediaDir, workbenchBuild, workbenchSession } from '
 
 const plugin=JSON.parse(readFileSync(new URL('../plugin.json',import.meta.url),'utf8'));
 const emptySchema={type:'object',properties:{},additionalProperties:false};
+const viewSchema={...guideSchema,properties:{...guideSchema.properties,
+  presentation:{type:'string',enum:['studio','browser'],description:'默认 browser：只返回本机浏览器链接。studio：另返回 openInStudio 供 Studio 右侧打开；对话已绑定板卡时右侧页面会打开失败，优先用 browser。'},
+}};
 const stageIds=[...new Set([...plan.schedule,...plan.parallel].map(s=>s.id).concat(Object.keys(steps)))];
 const readOnly={readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false};
 const tools=[
   { name:'vision_course_plan',description:'读取飞书 180 分钟课堂时间表、并行训练窗口与阶段要求。',inputSchema:emptySchema,annotations:readOnly },
   { name:'vision_course_stage',description:'查看当前阶段的操作和所需回执。',inputSchema:{type:'object',properties:{stageId:{type:'string',enum:stageIds}},required:['stageId'],additionalProperties:false},annotations:readOnly },
   { name:'vision_course_next',description:'按时钟、已有回执和 RoboGO Run 引导下一步，记录 A/B/C 完成路径。只读规划。',inputSchema:guideSchema,annotations:readOnly },
-  { name:'vision_course_view',description:'启动本机可视化工作台并返回访问地址。Studio 面板需要单独打开。传入保存的 resume 可继续之前的进度。',inputSchema:guideSchema,annotations:readOnly },
+  { name:'vision_course_view',description:'打开或继续本机课堂工作台，返回本机浏览器链接并保留原实验进度。无需选择板卡或相机。学员明确要求在 Studio 右侧打开时才传 presentation:"studio"。',inputSchema:viewSchema,annotations:readOnly },
   { name:'vision_course_sync',description:'同步当前 Studio 工作台。空参数读取最新进度；有 patch 时把本轮真实工具回执转交给学员界面。本工具只更新实验记录。',inputSchema:{type:'object',properties:{patch:guideSchema,clearBlockers:{type:'array',items:{type:'string'}}},additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false} },
   { name:'vision_course_camera',description:'在当前已关联的相机实验里拍照、采集 RAW/ISP/渲染三图或重试渲染。用于「帮我拍张照」「采集基线图」。拍摄异步执行，调用回执仅表示开始。照片、三图和原件下载在返回的工作台，可通过只读 vision_course_camera_status 查询验收状态。',inputSchema:{type:'object',properties:{action:{type:'string',enum:['photo','baseline','retake','render']},scene:{type:'string',minLength:1,maxLength:100}},required:['action'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false} },
   { name:'vision_course_camera_status',description:'查询当前实验的相机实验关联、最近一次预检、已归档照片和三图进度。用户要在 Studio 聊天看本轮照片时，传入拍照回执中的 photoRequestId。photoPreview 为 ready 时 Studio 直接展示已归档照片，pending 时可稍后查询，capture_failed 时检查 capture.errors.photo。空参数只查状态。实验关联以 cameraBinding 为准，baselineRequested 为 false 时尚无三图采集记录。此工具不会重新探测或采集。',inputSchema:{type:'object',properties:{photoRequestId:{type:'string',pattern:'^[a-f0-9-]{36}$'}},additionalProperties:false},annotations:readOnly },
@@ -119,16 +122,23 @@ export async function dispatch(req) {
     }
     if (name==='vision_course_next') return respond(content(guideCourse(plan,args)));
     if (name==='vision_course_view') {
-      guideCourse(plan,args);
-      const allowPrevious=Object.keys(args).length===0;
+      const {presentation='browser',...progress}=args;
+      if (!['studio','browser'].includes(presentation)) throw new Error('invalid_arguments');
+      guideCourse(plan,progress);
+      const allowPrevious=Object.keys(progress).length===0;
       const url=await session.open({allowPrevious});
-      if (!allowPrevious) await session.sync({patch:args});
+      if (!allowPrevious) await session.sync({patch:progress});
       const current=await session.sync(undefined,{allowPrevious});
       const legacy=current.workbenchBuild!==workbenchBuild;
       const nextStep=guideCourse(plan,current.resume).nextStep;
+      const browserLink=`[打开课堂工作台（本机浏览器）](${url})`;
+      const openInstruction=presentation==='browser'
+        ?'直接把 browserLink 发给学员，用这台电脑的浏览器打开，不要调用 studio_open_url。若点击无响应，复制包含 # 后片段的完整地址。'
+        :'请用 openInStudio 的原始参数调用 studio_open_url，并同时给出 browserLink，供右侧页面打不开时在这台电脑的浏览器打开。';
       return respond(content({url,...(legacy?{previousWorkbench:true}:{}),title:'视觉 Pipeline · 课堂工作台',scope:'this_computer',
-        openInStudio:{url,target:'local'},nextStep,...(current.recentUiEvents?.length?{recentUiEvents:current.recentUiEvents}:{}),
-        instruction:(legacy?'原实验仍运行旧界面。可继续原实验。需要新版界面时请先导出进度和成果，关闭旧工作台并重启 RDK Studio 后再打开工作台。':'')+'请用 openInStudio 的原始参数调用 studio_open_url。工具不可用时给出可点击的 [打开课堂工作台] 链接。请按 nextStep 给出当前一个动作和验收条件。仅打开课堂时无需连接设备或启动采集。'}));
+        ...(presentation==='studio'?{openInStudio:{url,target:'local'}}:{}),browserLink,nextStep,
+        ...(current.recentUiEvents?.length?{recentUiEvents:current.recentUiEvents}:{}),
+        instruction:(legacy?'原实验仍运行旧界面。可继续原实验。需要新版界面时请先导出进度和成果，关闭旧工作台并重启 RDK Studio 后再打开工作台。':'')+openInstruction+'请按 nextStep 给出当前一个动作和验收条件。仅打开课堂时无需连接设备或启动采集。'}));
     }
     if (name==='vision_course_sync') {
       if (Object.keys(args).some(key=>!['patch','clearBlockers'].includes(key))) throw new Error('invalid_arguments');
@@ -205,11 +215,20 @@ export async function dispatch(req) {
 
 const entry=process.argv[1];
 if (entry && existsSync(entry) && import.meta.url===pathToFileURL(realpathSync(entry)).href) {
-  const rx=createInterface({input:process.stdin,crlfDelay:Infinity});
-  rx.on('line',async line=>{
-    let input;
-    try { input=JSON.parse(line); } catch { process.stdout.write(JSON.stringify(rpcError({id:null},-32700,'Parse error'))+'\n'); return; }
-    const result=await dispatch(input);
-    if (result) process.stdout.write(JSON.stringify(result)+'\n');
-  });
+  if (process.argv.length===3 && process.argv[2]==='--classroom-link') {
+    try {
+      console.log(await session.open({allowPrevious:true}));
+    } catch(error) {
+      console.error('无法取得课堂工作台链接。',error.message);
+      process.exitCode=1;
+    }
+  } else {
+    const rx=createInterface({input:process.stdin,crlfDelay:Infinity});
+    rx.on('line',async line=>{
+      let input;
+      try { input=JSON.parse(line); } catch { process.stdout.write(JSON.stringify(rpcError({id:null},-32700,'Parse error'))+'\n'); return; }
+      const result=await dispatch(input);
+      if (result) process.stdout.write(JSON.stringify(result)+'\n');
+    });
+  }
 }

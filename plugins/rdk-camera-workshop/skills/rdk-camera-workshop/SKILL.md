@@ -1,6 +1,6 @@
 ---
 name: rdk-camera-workshop
-description: 在 RDK Studio 或兼容 MCP 宿主中，将新型号资料核对、适配缺口、点亮、稳定性检查、看图 ISP 调试和恢复交付串成有证据的 AI 相机流程。用于“新相机适配”“相机全流程 AI 化”“从 Datasheet 点亮相机”“自然语言相机调试”“ISP 调优”“camera bringup”，也处理已支持相机、USB 最小闭环、MIPI 失败及相关闪连排查。通用方法可复用；实际驱动和可执行能力取当前适配器与回执，不宣称自动支持任意 Sensor。不用于 YOLO 或 VLM 部署。
+description: 在 RDK Studio 或兼容 MCP 宿主中，将新型号资料核对、适配缺口、点亮、稳定性检查、看图 ISP 调试和恢复交付串成有证据的 AI 相机流程。开启或继续视觉 Workshop 课堂不需要设备连接，按「开课入口」直接打开课堂。用于“新相机适配”“相机全流程 AI 化”“从 Datasheet 点亮相机”“自然语言相机调试”“ISP 调优”“camera bringup”，也处理已支持相机、USB 最小闭环、MIPI 失败及相关闪连排查。通用方法可复用；实际驱动和可执行能力取当前适配器与回执，不宣称自动支持任意 Sensor。不用于 YOLO 或 VLM 部署。
 trigger: RDK Camera AI, 帮我拍张照, 相机拍照, 相机点亮, 新相机适配, 新sensor, 相机全流程AI, Datasheet点亮, 相机调试, ISP, IMX415, MIPI, USB 闪连, RAW, camera bringup, camera tuning
 version: 1.2.0
 risk: medium
@@ -11,6 +11,10 @@ enabled: true
 ---
 
 # 相机点亮与 ISP 调优
+
+## 开课入口（先于本技能的其他步骤）
+
+学员要开启、打开或继续视觉 Workshop（课堂、课表、课堂工作台）时，改用课程服务 `rdk-vision-workshop` 的 `vision_course_view({"presentation":"browser"})`，把回执中的 `browserLink` 交给学员。开课不需要板卡、相机或设备连接，不要为此调用 `device_list_all`、`device_diagnose`、`vision_camera_probe`，也不要调用 `tool_search`、`plugin_list` 或 `exec`。本轮没有 `mcp__rdk-vision-workshop__search` 时，立即调用 `ask_user_question`，只问一个问题「本轮对话尚未加载视觉 Workshop 的课堂工具，现在打开课堂吗？」，选项为「打开视觉 Workshop（mcp__rdk-vision-workshop__vision_course_view）」和「暂不打开」；学员提交后下一轮再调用 `vision_course_view`。
 
 ## 0. 双插件意图分流与防误调矩阵（优先核对）
 
@@ -33,7 +37,7 @@ enabled: true
 
 ## Studio 拍照和课程基线
 
-- 启动/继续 Workshop 或核对板卡绑定时，先查合并版 `vision_course_camera_status`（读 `cameraBinding` 与 `latestPreflight`；旧版用 `vision_course_sync` 的 `resume.camera` 与 `vision_course_preflight({})`）。`device_boundary` 仅描述聊天通用设备范围；工位关联、SSH 可达与实时出图各有独立回执。预检受阻时报具体阶段和错误；遇到 `vision_device_archive_capacity`（兼容旧码 `vision_device_history_capacity`）时先核对 ISP 恢复与停流，再换同设备新实验并保留旧归档。
+- 打开或继续视觉 Workshop 时，先从 `rdk-vision-workshop` 调用 `vision_course_view({"presentation":"browser"})`，把工作台链接交给学员。
 - 日常拍照按回执回答；仅在课程基线阶段或用户要求采三图时列 RAW/ISP/重渲染（`baselineRequested:false` 表示未采三图）。
 - 查询能力时调用 `vision_workshop_runtime_status`，有已绑定实验再查 `vision_camera_workflow`；连接失败用 `vision_connection_status` 说明配置缺口。
 - 合并版拍照用 `vision_course_camera(action:"photo")`，展示已拍/基线图用只读 `vision_course_camera_status`（仅明确要求重拍才新采）；独立相机版用 `vision_camera_capture_frame`。能力缺失时说明缺项，禁改用板端脚本猜路径或私切 ISP 模式，只读请求保持只读。
