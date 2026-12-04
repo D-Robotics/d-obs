@@ -21,8 +21,8 @@ enabled: true
 | 「用 AI 调 ISP 参数」「自动调一下」，未指定图片 | 内置示例图 | `vision_course_isp_auto`；`scene` 未指定时取 `lowlight` |
 | 指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | `vision_course_isp_auto`；`scene` 依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart` |
 | 聊天图片附件、本地图片或 Bayer RAW 路径、右侧工作台已上传的图 | 用户图片 | `vision_course_isp_example`，`action:"auto"`，配 `useLatestAttachment`、`imagePath` 或 `useWorkbenchImage` |
-| 上一轮已调过同一张图，要求继续微调或撤销 | 沿用上一轮 | `vision_course_isp_example`；微调用 `inheritCurrent:true` 配 `delta`，撤销用 `action:"undo"` |
-| 说「不要上下拼的图」「只看调后那张」 | 沿用上一轮 | `vision_course_isp_example`；`inheritCurrent:true` 配 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）；首次调用时与 `action:"auto"` 一起传 |
+| 上一轮已调过同一张图，要求继续微调或撤销 | 沿用上一轮 | `vision_course_isp_example`；微调传 `inheritCurrent:true` 加上要改的顶层参数（直接传数值，例如 `sharpness: 0.7`），不要传 `action:"auto"`，也不要用 `delta` 对象；撤销用 `action:"undo"` |
+| 说「不要上下拼的图」「只看调后那张」 | 沿用上一轮 | `vision_course_isp_example`；`inheritCurrent:true` 配 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）；可同时带 `action:"auto"`，工作台已有上一版时沿用上一版，首次调用时才自动求解 |
 | 打开或继续视觉 Workshop 课堂 | 无 | `vision_course_view({})`；Studio 内宿主自动在右侧工作台打开，把 `browserLink` 一并交给用户，不要再调用 `studio_open_url` |
 | 明确要当前相机、实拍或板端 ISP | 真机 | 加载 `rdk-camera-workshop` 技能，按其真机流程执行 |
 

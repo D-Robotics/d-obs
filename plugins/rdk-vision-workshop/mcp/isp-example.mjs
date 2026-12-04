@@ -616,7 +616,8 @@ export function ispExample(args = {}, context = {}) {
     preset !== 'recommended' &&
     preset !== 'auto' &&
     args.mode !== 'auto' &&
-    (action !== 'auto' || (args.inheritCurrent === true && hasExplicitDelta)) &&
+    // An explicit request to keep the current parameters wins over re-solving, even with action:"auto".
+    (action !== 'auto' || args.inheritCurrent === true) &&
     (args.inheritCurrent === true || hasExplicitDelta || (!preset && !hasExplicitNumericParams && Boolean(goal))),
   );
 
