@@ -14,28 +14,28 @@ enabled: true
 
 本课程依据 [飞书方案](https://horizonrobotics.feishu.cn/docx/UdhhdVXYXoPLgfxmZ32cJBSAnRb)。课程执行方法见 [操作稿](references/course-runbook.md)，实机交接见 [检测交接](references/tuning-handoff.md)。
 
-调内置示例图无需开启课堂或检查设备。直接使用 `mcp__rdk-vision-workshop__vision_course_isp_auto`，例如暗光示例传 `{"scene":"lowlight","goal":"提亮暗部并降噪"}`。只要建议时用下方的建议工具。
+调内置示例图无需开启课堂或检查设备。直接使用 `mcp__rdk-vision-workshop__vision_course_isp_auto`，例如暗光示例传 `{"scene":"lowlight"}`；`goal` 只取学员原话里的目标，学员没说的病灶不要替他补上。只要建议时用下方的建议工具。
 
 ## 仅在明确要求开课时打开课堂
 
-学员要打开、开始或继续视觉 Workshop 时，调用 `vision_course_view({"presentation":"browser"})`，把回执中的 `browserLink` 原样发给学员，并按 `nextStep` 给出当前一个动作。该调用保留原实验进度，不需要板卡、相机或设备连接，开课不运行设备预检。仅在学员要求 Studio 右侧工作台时传 `{"presentation":"studio"}`。
+学员要打开、开始或继续视觉 Workshop 时，调用 `vision_course_view({})`：在 Studio 内宿主会自动在右侧工作台打开，同时把回执中的 `browserLink` 发给学员备用，并按 `nextStep` 给出当前一个动作。不要再为此调用 `studio_open_url`。学员明确只要浏览器链接时传 `{"presentation":"browser"}`。该调用保留原实验进度，不需要板卡、相机或设备连接，开课不运行设备预检。
 
 调用前先看本轮工具列表：
 
 - 有 `mcp__rdk-vision-workshop__search`：先搜索 `vision_course_view` 一次，再调用。宿主弹出安全确认卡时，请学员在卡片上确认。不要把插件服务名传给内置 `tool_search(group)`，也不要用 `exec` 绕过 MCP。
-- 没有 `mcp__rdk-vision-workshop__search`：宿主本轮尚未挂载课程服务，新对话首轮常见。不要调用 `tool_search`、`plugin_list`、`device_list_all`、`device_diagnose` 或 `exec`，立即调用 `ask_user_question`，只问一个问题，问题和选项用下面的原文：
-  - 问题：本轮对话尚未加载视觉 Workshop 的课堂工具，现在打开课堂吗？
+- 没有 `mcp__rdk-vision-workshop__search`：宿主本轮尚未挂载课程服务，新对话首轮常见。不要调用 `tool_search`、`plugin_list`、`device_list_all`、`device_diagnose`、`plugin_toggle` 或 `exec`，立即调用 `ask_user_question`，只问一个问题，问题和选项用下面的原文：
+  - 问题：本轮对话尚未加载视觉 Workshop 的课堂工具（mcp__rdk-vision-workshop__vision_course_view），现在打开课堂吗？
   - 选项一：打开视觉 Workshop（mcp__rdk-vision-workshop__vision_course_view）
   - 选项二：暂不打开
 
-  学员提交后，下一轮工具列表会出现搜索入口，再按上一条执行。`ask_user_question` 也不可用时，回复这一行请学员发送：开启视觉 Workshop：mcp__rdk-vision-workshop__vision_course_view
+  问题与选项里的工具引用是宿主在下一轮挂载课程服务的依据，逐字保留，不要省略、改写或移到选项说明里。学员提交后，下一轮工具列表会出现搜索入口，再按上一条执行。学员已选择打开、但本轮仍没有搜索入口时，按上面的原文重新提问一次。`plugin_toggle` 只管理用户手工登记的 MCP 服务，对插件自带的服务返回 `MCP_NOT_FOUND`，不代表课程服务异常，不要据此让学员重启 Studio。`ask_user_question` 也不可用时，回复这一行请学员发送：开启视觉 Workshop：mcp__rdk-vision-workshop__vision_course_view
 
 只有取得真实回执后才给出课堂地址。
 
 ## 示例图 ISP 建议与应用
 
 - 学员只问「怎么调」「给我参数建议」时，用 `vision_course_isp_example` 的 `action:"recommend"`，带上图源和学员目标。根据 `autoSolver` 和 `candidateMetrics` 给出推荐值、原因和取舍。
-- 学员说「帮我自动调」「给我看前后对比」时，内置示例图用 `vision_course_isp_auto`，上传图或本地图用 `vision_course_isp_example` 的 `action:"auto"`。根据 `comparison`、`autoQuality` 和 `workbenchSynced` 报告出图、指标及同步。学员要应用已确认的建议时，用 `action:"tune"`、同一图源与已确认的参数。回执带图时按上方调前、下方调后解读。
+- 学员说「帮我自动调」「给我看前后对比」时，内置示例图用 `vision_course_isp_auto`，上传图或本地图用 `vision_course_isp_example` 的 `action:"auto"`。根据 `comparison`、`autoQuality` 和 `workbenchSynced` 报告出图、指标及同步。学员要应用已确认的建议时，用 `action:"tune"`、同一图源与已确认的参数。回执带图时按上方调前、下方调后解读。学员说「不要上下拼的图」「只看调后那张」时传 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）。要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` / `savedCompare` 如实说明写了哪张。回执 `regressions` 非空表示相对工作台上一版变差，先如实告知，再按学员意愿 `action:"undo"` 或回调。平滑区噪声估计低于 4.2 时降噪没有可见变化，不要为了压低这个数字加重降噪或牺牲锐度。
 - 工具已在当前列表时直接调用。若只有 `mcp__rdk-vision-workshop__search`，只按本轮目标工具的精确名称搜索一次，按 Studio 的确认卡执行。搜索后仍无法调用时，优先给本机工作台「示例图练习」入口，已有真实课堂链接时直接复用。没有入口时给可复制指令：用 mcp__rdk-vision-workshop__vision_course_isp_example 给暗光示例提亮暗部、保护高光，先给建议。工具回执到达前不报告已出图、已同步或已调参。
 
 ## 双插件意图分流与防误调矩阵

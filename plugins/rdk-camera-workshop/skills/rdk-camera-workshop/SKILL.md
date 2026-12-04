@@ -14,7 +14,9 @@ enabled: true
 
 ## 开课入口（先于本技能的其他步骤）
 
-学员要开启、打开或继续视觉 Workshop（课堂、课表、课堂工作台）时，改用课程服务 `rdk-vision-workshop` 的 `vision_course_view({"presentation":"browser"})`，把回执中的 `browserLink` 交给学员。开课不需要板卡、相机或设备连接，不要为此调用 `device_list_all`、`device_diagnose`、`vision_camera_probe`，也不要调用 `tool_search`、`plugin_list` 或 `exec`。本轮没有 `mcp__rdk-vision-workshop__search` 时，立即调用 `ask_user_question`，只问一个问题「本轮对话尚未加载视觉 Workshop 的课堂工具，现在打开课堂吗？」，选项为「打开视觉 Workshop（mcp__rdk-vision-workshop__vision_course_view）」和「暂不打开」；学员提交后下一轮再调用 `vision_course_view`。
+学员说「用 AI 调 ISP 参数」「自动调参」「模拟调优」，且没有明确要当前相机、实拍或板端 ISP 时，加载 `ai-isp-tuning` 技能并按其入口执行离线自动调参。已登记的板卡离线不改变这一分流，不要先做设备预检。
+
+学员要开启、打开或继续视觉 Workshop（课堂、课表、课堂工作台）时，改用课程服务 `rdk-vision-workshop` 的 `vision_course_view({})`：在 Studio 内宿主会自动在右侧工作台打开，把回执中的 `browserLink` 一并交给学员备用，不要再调用 `studio_open_url`。开课不需要板卡、相机或设备连接，不要为此调用 `device_list_all`、`device_diagnose`、`vision_camera_probe`，也不要调用 `tool_search`、`plugin_list` 或 `exec`。本轮没有 `mcp__rdk-vision-workshop__search` 时，立即调用 `ask_user_question`，只问一个问题「本轮对话尚未加载视觉 Workshop 的课堂工具（mcp__rdk-vision-workshop__vision_course_view），现在打开课堂吗？」，选项为「打开视觉 Workshop（mcp__rdk-vision-workshop__vision_course_view）」和「暂不打开」；问题与选项里的工具引用是宿主在下一轮挂载课程服务的依据，逐字保留。学员提交后下一轮再调用 `vision_course_view`。
 
 ## 0. 双插件意图分流与防误调矩阵（优先核对）
 
