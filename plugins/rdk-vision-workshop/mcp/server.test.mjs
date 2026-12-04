@@ -510,6 +510,46 @@ test('the chat browser link and CLI reuse the open classroom without altering pr
   assert.deepEqual(view.read(),original);
 });
 
+test('ISP advice keeps the current Gamma and history until the candidate is applied',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'workshop-isp-advice-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const worker=fileURLToPath(new URL('./workbench-session.mjs',import.meta.url));
+  const scope=createHash('sha256').update(worker+'|persistent-workbench').digest('hex').slice(0,32);
+  const directory=join(root,scope);
+  await mkdir(directory);
+  const view=await startWorkbench({},0);
+  t.after(()=>new Promise(resolve=>view.server.close(resolve)));
+  const version=plan.classroomId?'v7-'+plan.classroomId:'v6';
+  await writeFile(join(directory,'session-learner-isp-'+version),view.url);
+  view.syncPractice({scene:'chart',mode:'gamma',gamma:0.85,source:'ui'});
+
+  const entry=fileURLToPath(new URL('./server.mjs',import.meta.url));
+  async function call(args) {
+    const child=promisify(execFile)(process.execPath,[entry],{env:{...process.env,
+      RDK_VISION_COURSE_SESSION_DIR:root,RDK_VISION_COURSE_STUDIO_MEDIA_DIR:''}});
+    child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+      params:{name:'vision_course_isp_example',arguments:args}})+'\n');
+    return JSON.parse((await child).stdout).result;
+  }
+  const initial=view.readPractice();
+  const current=JSON.parse((await call({action:'inspect'})).content[0].text);
+  assert.equal(current.practiceMode,'gamma');
+  assert.deepEqual(current.currentParameters,{gamma:0.85});
+  const result=await call({action:'recommend',scene:'lowlight',goal:'提亮暗部，保护高光'});
+  assert.equal(result.isError,false);
+  assert.equal(result.content.length,1);
+  const advice=JSON.parse(result.content[0].text);
+  assert.equal(advice.applied,false);
+  assert.ok(advice.autoSolver.diagnosedDefects.length);
+  assert.ok(advice.candidateMetrics.after.darkPct < advice.candidateMetrics.before.darkPct);
+  assert.deepEqual(view.readPractice(),initial);
+  assert.equal((await call({action:'recommend',scene:'lowlight',outputPath:join(root,'unexpected.jpg')})).isError,true);
+  const applied=await call({action:'tune',scene:'lowlight',...advice.parameters});
+  assert.equal(applied.isError,false);
+  assert.deepEqual(view.readPractice().state.params,advice.parameters);
+  assert.equal(view.readPractice().historyCount,initial.historyCount+1);
+});
+
 test('classroom Gamma example previews the same chart without opening a camera session', async t=>{
   const directory=await mkdtemp(join(tmpdir(),'workshop-isp-example-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));

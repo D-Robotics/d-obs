@@ -31,6 +31,12 @@ MCP 打开的本机工作台跨对话保留，重新调用 `vision_course_view` 
 
 工作台和课程工具处理本机实验记录。相机、RoboGO、PTQ 和板端操作由实际宿主工具执行。参考 [完整课程操作稿](skills/rdk-vision-workshop/references/course-runbook.md)。
 
+## 在 Studio 对话里调示例图
+
+- 「暗光示例怎么调？先给建议。」返回 10 项参数、诊断和候选指标，保留当前画面与历史。
+- 「应用这组建议，展示前后对比。」用同一张示例图生成对照，工作台打开时同步结果。图上方是调前，下方是调后。
+- Studio 新对话找不到工具时，可复制「用 mcp__rdk-vision-workshop__vision_course_isp_example 给暗光示例提亮暗部、保护高光，先给建议」。按 Studio 卡片确认后仍未执行时，可从本机工作台「示例图练习」继续。
+
 ## RoboGO 原 Run
 
 学员从训练卡「连接 RoboGO」进入官方 SSO 授权。进程重启后重新授权。工作台每约 20 秒只读核对原 Run，直至失败或核实 X5 INT8 产物，也可按「刷新原 Run」。若原 Run 的响应没有附带唯一且明确标为 X5 INT8 的制品摘要，A 保持待核对。下载后把 .bin 的 SHA-256 与原 Run、PTQ 和上板回执比对。
