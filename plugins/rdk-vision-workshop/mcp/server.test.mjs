@@ -469,6 +469,47 @@ test('native MCP validates inputs and exposes the workbench through its register
   } finally {await new Promise(resolve=>view.server.close(resolve));}
 });
 
+test('the chat browser link and CLI reuse the open classroom without altering progress',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'workshop-classroom-link-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const worker=fileURLToPath(new URL('./workbench-session.mjs',import.meta.url));
+  const scope=createHash('sha256').update(worker+'|persistent-workbench').digest('hex').slice(0,32);
+  const directory=join(root,scope);
+  await mkdir(directory);
+  const view=await startWorkbench({elapsedMinutes:25});
+  t.after(()=>new Promise(resolve=>view.server.close(resolve)));
+  const version=plan.classroomId?'v7-'+plan.classroomId:'v6';
+  await writeFile(join(directory,'session-learner-isp-'+version),view.url);
+
+  const entry=fileURLToPath(new URL('./server.mjs',import.meta.url));
+  const env={...process.env,RDK_VISION_COURSE_SESSION_DIR:root};
+  const exec=promisify(execFile);
+  async function open(args) {
+    const child=exec(process.execPath,[entry],{env});
+    child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+      params:{name:'vision_course_view',arguments:args}})+'\n');
+    const {result}=JSON.parse((await child).stdout);
+    return {isError:result.isError,...JSON.parse(result.content[0].text)};
+  }
+
+  const original=view.read();
+  const browser=await open({presentation:'browser'});
+  assert.equal(browser.isError,false);
+  assert.equal(browser.url,view.url);
+  assert.equal(browser.browserLink,`[打开课堂工作台（本机浏览器）](${view.url})`);
+  assert.equal(browser.openInStudio,undefined);
+  const studio=await open({presentation:'studio'});
+  assert.deepEqual(studio.openInStudio,{url:view.url,target:'local'});
+  assert.equal(studio.browserLink,browser.browserLink);
+  const byDefault=await open({});
+  assert.equal(byDefault.openInStudio,undefined);
+  assert.equal(byDefault.browserLink,browser.browserLink);
+  assert.equal((await open({presentation:'unknown'})).isError,true);
+  const cli=await exec(process.execPath,[entry,'--classroom-link'],{env});
+  assert.equal(cli.stdout.trim(),view.url);
+  assert.deepEqual(view.read(),original);
+});
+
 test('classroom Gamma example previews the same chart without opening a camera session', async t=>{
   const directory=await mkdtemp(join(tmpdir(),'workshop-isp-example-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
