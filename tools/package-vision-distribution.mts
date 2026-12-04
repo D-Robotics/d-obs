@@ -25,7 +25,7 @@ import { visionCrc32 } from '../server/monitoring/vision-workshop-export.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';
 export const COURSE_ID = 'rdk-vision-workshop';
-export const DEFAULT_STUDIO_VERSION = '1.5.15';
+export const DEFAULT_STUDIO_VERSION = '1.5.16';
 export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.28';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -832,7 +832,7 @@ function parseCli(argv: string[]) {
       console.log(
         [
           'Usage:',
-          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.15] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
+          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.16] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
           '  npm run vision:verify  -- [--dir <dir>]',
         ].join('\n'),
       );

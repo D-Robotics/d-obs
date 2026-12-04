@@ -341,8 +341,13 @@ export function ispExample(args = {}, context = {}) {
   }
 
   const action = args.action ?? 'tune';
-  if (!['tune', 'auto', 'undo', 'inspect'].includes(action)) {
-    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / undo / inspect。');
+  const adviceOnly = action === 'recommend';
+  if (!['tune', 'auto', 'recommend', 'undo', 'inspect'].includes(action)) {
+    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / recommend / undo / inspect。');
+  }
+
+  if (adviceOnly && args.outputPath !== undefined) {
+    throw withHint('invalid_arguments', '仅建议模式不导出图片。确认后用 tune 应用并导出。');
   }
 
   const wbPractice = context.workbenchPractice ?? null;
@@ -350,6 +355,8 @@ export function ispExample(args = {}, context = {}) {
 
   // ── Inspect current bidirectional workbench practice state ──
   if (action === 'inspect') {
+    const currentParameters = wbState?.params ? normalizeIspParams(wbState.params)
+      : Number.isFinite(wbState?.gamma) ? { gamma: wbState.gamma } : null;
     return {
       status: {
         mode: 'inspect',
@@ -358,8 +365,10 @@ export function ispExample(args = {}, context = {}) {
         activeScene: wbState?.scene ?? (wbState?.hasCustomImage ? 'custom' : null),
         hasCustomImage: Boolean(wbState?.hasCustomImage),
         customImageLabel: wbState?.customImageLabel ?? null,
-        currentParameters: wbState?.params ? normalizeIspParams(wbState.params) : null,
-        parameterSummary: wbState?.params ? formatIspParamSummary(wbState.params) : null,
+        practiceMode: wbState?.mode ?? null,
+        currentParameters,
+        parameterSummary: wbState?.params ? formatIspParamSummary(wbState.params)
+          : currentParameters ? 'Gamma ' + currentParameters.gamma.toFixed(2) : null,
         historyCount: wbPractice?.historyCount ?? 0,
         canUndo: Boolean(wbPractice?.canUndo),
         recentHistory: wbPractice?.history ?? [],
@@ -564,19 +573,20 @@ export function ispExample(args = {}, context = {}) {
     (args.inheritCurrent === true || hasExplicitDelta || (!preset && !hasExplicitNumericParams && Boolean(goal))),
   );
 
-  const wantAutoSolve =
+  const wantAutoSolve = adviceOnly || (
     !shouldInheritParams && (
       action === 'auto' ||
       args.mode === 'auto' ||
       preset === 'auto' ||
       (!preset && !hasExplicitNumericParams && !hasExplicitDelta && Boolean(goal))
-    );
+    ));
 
   let params;
   let afterRgb;
   let beforeStats;
   let afterStats;
   let autoMeta = null;
+  let autoQuality = null;
   let appliedDelta = null;
 
   if (wantAutoSolve) {
@@ -585,6 +595,7 @@ export function ispExample(args = {}, context = {}) {
     afterRgb = solved.outputBytes;
     beforeStats = solved.beforeStats;
     afterStats = solved.afterStats;
+    autoQuality = solved.quality;
     autoMeta = {
       iterations: solved.iterations,
       diagnosedDefects: solved.diagnosedDefects,
@@ -620,6 +631,21 @@ export function ispExample(args = {}, context = {}) {
     beforeStats = analyzeIspImage(decoded.data, decoded.width, decoded.height, 3);
     afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
     afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+  }
+
+  if (adviceOnly) {
+    return { status: {
+      mode: 'recommend',
+      deviceUsed: false,
+      applied: false,
+      scene: scene?.id ?? 'custom',
+      goal,
+      parameters: params,
+      parameterSummary: formatIspParamSummary(params),
+      autoSolver: autoMeta,
+      candidateMetrics: { before: beforeStats, after: afterStats },
+      note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
+    } };
   }
 
   // Encode tuned JPEG & before/after vertical comparison JPEG in pure JS (zero Python!)
@@ -695,7 +721,7 @@ export function ispExample(args = {}, context = {}) {
     deviceUsed: false,
     inheritedPreviousParams: shouldInheritParams,
     ...(appliedDelta ? { appliedDelta } : {}),
-    ...(autoMeta ? { autoSolver: autoMeta } : {}),
+    ...(autoMeta ? { autoSolver: autoMeta, autoQuality } : {}),
     ...(preset ? { preset } : {}),
     ...(goal ? { goal } : {}),
     parameters: params,
@@ -715,7 +741,7 @@ export function ispExample(args = {}, context = {}) {
       id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
     })),
     availablePresets: ISP_EXAMPLE_PRESETS,
-    note: '基于纯 JS 线性 RGB 域 10 参数 ISP 管线实时渲染（零 Python 依赖），不是实时相机硬件寄存器回读；已同步至右侧工作台「示例图练习」可继续微调或撤销。',
+    note: '离线线性 RGB 图像调参。对照图上方为调前，下方为调后。工作台是否收到结果以 workbenchSynced 为准。',
   };
 
   return {

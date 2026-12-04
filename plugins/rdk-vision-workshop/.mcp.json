@@ -22,6 +22,7 @@
           "vision_course_calibration_demo": "readonly",
           "vision_course_calibration_status": "readonly",
           "vision_course_calibration": "approval",
+          "vision_course_isp_auto": "readonly",
           "vision_course_isp_example": "readonly",
           "vision_course_isp": "approval",
           "vision_course_isp_status": "readonly",

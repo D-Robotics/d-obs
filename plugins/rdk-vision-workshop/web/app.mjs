@@ -1848,7 +1848,11 @@ if(practiceReturnUrl) {
       values.sort((a,b)=>a.g-b.g);
     }
     presetsWrap.replaceChildren(...values.map(item=>{
-      const btn=button(item.label,()=>{gamma.value=item.g.toFixed(2);updateGamma();},'ghost');
+      const btn=button(item.label,()=>{
+        gamma.value=item.g.toFixed(2);
+        updateGamma();
+        pushPracticeUiState();
+      },'ghost');
       btn.dataset.gamma=item.g.toFixed(2);
       return btn;
     }));
@@ -1890,9 +1894,15 @@ if(practiceReturnUrl) {
     try {note.value=localStorage.getItem(draftKeyFor(scene.id))??'';} catch {note.value='';}
     loadLabBase(scene);
     if(practiceMode==='lab') renderLabFrame(resetToRecommended);
-    else updateGamma();
+    else {
+      updateGamma();
+      if(resetToRecommended) pushPracticeUiState();
+    }
   };
-  gamma.oninput=updateGamma;
+  gamma.oninput=()=>{
+    updateGamma();
+    pushPracticeUiState({coalesce:true});
+  };
   note.oninput=()=>{
     try {localStorage.setItem(draftKeyFor(currentScene.id),note.value);} catch {}
   };
@@ -1925,6 +1935,7 @@ if(practiceReturnUrl) {
     lastPracticeSeq=payload.seq;
     updateUndoButton(Boolean(payload.canUndo));
     if(payload.source==='ui') return;
+    clearTimeout(uiSyncTimer);
     suppressUiSync=true;
     try {
       if(payload.hasCustomImage) {

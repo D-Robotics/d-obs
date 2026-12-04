@@ -14,7 +14,9 @@ enabled: true
 
 本课程依据 [飞书方案](https://horizonrobotics.feishu.cn/docx/UdhhdVXYXoPLgfxmZ32cJBSAnRb)。课程执行方法见 [操作稿](references/course-runbook.md)，实机交接见 [检测交接](references/tuning-handoff.md)。
 
-## 先打开课堂
+调内置示例图无需开启课堂或检查设备。直接使用 `mcp__rdk-vision-workshop__vision_course_isp_auto`，例如暗光示例传 `{"scene":"lowlight","goal":"提亮暗部并降噪"}`。只要建议时用下方的建议工具。
+
+## 仅在明确要求开课时打开课堂
 
 学员要打开、开始或继续视觉 Workshop 时，调用 `vision_course_view({"presentation":"browser"})`，把回执中的 `browserLink` 原样发给学员，并按 `nextStep` 给出当前一个动作。该调用保留原实验进度，不需要板卡、相机或设备连接，开课不运行设备预检。仅在学员要求 Studio 右侧工作台时传 `{"presentation":"studio"}`。
 
@@ -29,6 +31,12 @@ enabled: true
   学员提交后，下一轮工具列表会出现搜索入口，再按上一条执行。`ask_user_question` 也不可用时，回复这一行请学员发送：开启视觉 Workshop：mcp__rdk-vision-workshop__vision_course_view
 
 只有取得真实回执后才给出课堂地址。
+
+## 示例图 ISP 建议与应用
+
+- 学员只问「怎么调」「给我参数建议」时，用 `vision_course_isp_example` 的 `action:"recommend"`，带上图源和学员目标。根据 `autoSolver` 和 `candidateMetrics` 给出推荐值、原因和取舍。
+- 学员说「帮我自动调」「给我看前后对比」时，内置示例图用 `vision_course_isp_auto`，上传图或本地图用 `vision_course_isp_example` 的 `action:"auto"`。根据 `comparison`、`autoQuality` 和 `workbenchSynced` 报告出图、指标及同步。学员要应用已确认的建议时，用 `action:"tune"`、同一图源与已确认的参数。回执带图时按上方调前、下方调后解读。
+- 工具已在当前列表时直接调用。若只有 `mcp__rdk-vision-workshop__search`，只按本轮目标工具的精确名称搜索一次，按 Studio 的确认卡执行。搜索后仍无法调用时，优先给本机工作台「示例图练习」入口，已有真实课堂链接时直接复用。没有入口时给可复制指令：用 mcp__rdk-vision-workshop__vision_course_isp_example 给暗光示例提亮暗部、保护高光，先给建议。工具回执到达前不报告已出图、已同步或已调参。
 
 ## 双插件意图分流与防误调矩阵
 

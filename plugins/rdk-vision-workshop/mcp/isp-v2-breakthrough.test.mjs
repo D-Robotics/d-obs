@@ -15,18 +15,19 @@ import {
   solveAutoIsp,
 } from '../web/isp-engine.mjs';
 import { decodeJpeg, encodeJpeg } from './isp-codec.mjs';
+import { ispExample } from './isp-example.mjs';
 import { quantizeControlToHardware, planHardwareIspFromFrame } from './learner-isp.mjs';
 import { startWorkbench } from './workbench.mjs';
 
 const execFileAsync = promisify(execFile);
 const serverEntry = fileURLToPath(new URL('./server.mjs', import.meta.url));
 
-async function callMcp(args, envExtra = {}) {
+async function callMcp(args, envExtra = {}, name = 'vision_course_isp_example') {
   const child = execFileAsync(process.execPath, [serverEntry], {
     env: { ...process.env, ...envExtra },
   });
   child.child.stdin.end(
-    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_course_isp_example', arguments: args } }) + '\n',
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
   );
   const { stdout } = await child;
   return JSON.parse(stdout).result;
@@ -65,6 +66,44 @@ test('pure-JS linear 10-param Auto-ISP solver fixes backlight WDR, warm_wb, lowl
   const denoised = applyIspPipeline(noisy, w, h, { denoise: 0.75 }, 3);
   const afterNoise = analyzeIspImage(denoised, w, h, 3).noiseEstimate;
   assert.ok(afterNoise < beforeNoise * 0.7, `expected denoise reduction ${beforeNoise} -> ${afterNoise}`);
+});
+
+test('example Auto-ISP checks the final pixels for requested denoise and preserves the chart endpoints', () => {
+  const dark = ispExample({ scene: 'lowlight', action: 'auto', goal: '提亮暗部并降噪，保留细节' }).status;
+  assert.ok(dark.metrics.after.darkPct < dark.metrics.before.darkPct);
+  assert.ok(dark.metrics.after.noiseEstimate < dark.metrics.before.noiseEstimate);
+  assert.ok(dark.metrics.after.clipPct <= dark.metrics.before.clipPct + 1.8);
+
+  const chart = ispExample({
+    scene: 'chart',
+    action: 'auto',
+    goal: '黑位不浮、中间调通透、白块不溢出、灰阶层次分明、色彩不过饱和',
+  }).status;
+  assert.ok(chart.metrics.after.clipPct <= chart.metrics.before.clipPct);
+  assert.ok(chart.metrics.after.darkPct <= chart.metrics.before.darkPct + 3);
+  assert.ok(chart.autoSolver.diagnosedDefects.every(item => !item.includes('欠曝')));
+  assert.ok(chart.autoSolver.refinements.every(item => !item.includes('暗部补亮')));
+});
+
+test('built-in auto tool reports real comparison and sync state without accepting other image sources', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'isp-built-in-auto-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const env = { RDK_VISION_COURSE_SESSION_DIR: directory, RDK_VISION_COURSE_STUDIO_MEDIA_DIR: '' };
+  const name = 'vision_course_isp_auto';
+  const result = await callMcp({ scene: 'lowlight', goal: '提亮暗部并降噪' }, env, name);
+  const receipt = JSON.parse(result.content[0].text);
+  assert.equal(receipt.deviceUsed, false);
+  assert.equal(receipt.workbenchSynced, false);
+  assert.deepEqual(receipt.comparison, { generated: true, layout: 'before_top_after_bottom' });
+  assert.ok(result.content.some(item => item.type === 'image' && Buffer.from(item.data, 'base64').length > 0));
+  assert.deepEqual(receipt.autoQuality.checks, [
+    { goal: 'lift_shadows', met: true },
+    { goal: 'reduce_noise', met: true },
+  ]);
+  assert.equal(receipt.autoQuality.outcome, 'tradeoff');
+  assert.ok(receipt.autoQuality.tradeoffs.includes('increased_highlight_clipping'));
+  const invalid = await callMcp({ scene: 'lowlight', useLatestAttachment: true }, env, name);
+  assert.equal(invalid.isError, true);
 });
 
 test('10-bit Bayer RAW (.raw) flows directly into natural-language Auto-ISP without Python', async (t) => {

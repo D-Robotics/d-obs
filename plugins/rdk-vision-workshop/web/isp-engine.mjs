@@ -644,8 +644,7 @@ export function parseRelativeGoalDelta(goalText = '') {
  * 2-Pass Closed-Loop Auto-ISP Diagnostic Solver.
  *
  * Pass 1: Diagnoses physical image faults from real pixel statistics + honors natural-language goal.
- * Pass 2: Renders candidate pixels, re-measures actual output telemetry, and automatically corrects
- *         highlight clipping, WB overshoot, residual shadow darkness, or post-lift noise explosion.
+ * Pass 2: Re-measures the rendered candidate, refines it, and checks the actual returned pixels.
  */
 export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3) {
   const goal = String(goalText || '').trim();
@@ -653,19 +652,22 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const p = { ...DEFAULT_ISP_PARAMS };
   const defects = [];
 
-  const wantProtectHighlights = /不过曝|别过曝|防过曝|保高光|逆光|高光|highlight|hdr|wdr/i.test(goal);
-  const wantLiftDarks = /暗|黑|看不清|提亮|救亮|水杯|文字|字|lowlight|dark|bright|text|clear/i.test(goal);
+  const wantNoExtraClipping = /(?:白块|高光).{0,6}(?:不|别|避免)(?:再)?(?:溢出|过曝|裁切)|(?:避免|不要|防止)(?:高光)?(?:过曝|裁切)|(?:no|avoid) (?:highlight )?clipping/i.test(goal);
+  const wantProtectHighlights = wantNoExtraClipping ||
+    /不过曝|别过曝|防过曝|保高光|逆光|高光|highlight|hdr|wdr/i.test(goal);
+  const wantLiftDarks = /提亮|抬升?(?:暗部|阴影)|救(?:亮|暗部)|欠曝|暗部太暗|压黑|看不清|lowlight|lift (?:the )?(?:shadows|darks)|brighten/i.test(goal);
   const wantNeutralWb = /白平衡|偏色|偏黄|偏暖|偏冷|偏蓝|还原白|中性白|white balance|wb|cast|yellow|warm|cool/i.test(goal);
-  const wantDehaze = /去雾|去灰|通透|发灰|发白|反差|对比|dehaze|haze|contrast/i.test(goal);
-  const wantSharp = /锐|清晰|细节|刻度|文字|字|sharp|detail|crisp/i.test(goal);
+  const wantDehaze = /去雾|去灰|雾感|画面发灰|dehaze|hazy|\bhaze\b/i.test(goal);
+  const wantSharp = /更清晰|提高清晰|锐化|加锐|提锐|增强细节|sharpen|sharper|crisper/i.test(goal);
   const wantDenoise = /降噪|噪点|颗粒|干净|denoise|noise|clean/i.test(goal);
-  const wantNatural = /自然|真实|克制|别太艳|natural|subtle/i.test(goal);
+  const wantNatural = /自然|真实|克制|别太艳|不过饱和|别过饱和|natural|subtle/i.test(goal);
   const wantVivid = /鲜艳|艳丽|生动|vivid|colorful/i.test(goal);
 
   // 1. Diagnose Backlight / High Dynamic Range vs Global Underexposure
   const isBacklit = (before.darkPct >= 10 && (before.clipPct >= 1.5 || before.p95Luma >= 232)) ||
     (before.p95Luma >= 238 && before.p05Luma <= 20 && before.medianLuma < 95);
-  const isUnderexposed = !isBacklit && (before.meanLuma < 96 || before.darkPct > 18);
+  const isUnderexposed = !isBacklit && (before.darkPct > 18 ||
+    (before.meanLuma < 96 && before.p95Luma < 190));
   const isOverexposed = before.meanLuma > 185 || before.clipPct > 12;
 
   if (isBacklit) {
@@ -776,7 +778,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const refinements = [];
 
   // Guard 1: Highlight clipping protection
-  const clipAllowance = wantProtectHighlights ? 0.6 : 1.8;
+  const clipAllowance = wantNoExtraClipping ? 0 : wantProtectHighlights ? 0.6 : 1.8;
   if (pass1Stats.clipPct > before.clipPct + clipAllowance && pass1Stats.clipPct > 1.2) {
     const excess = pass1Stats.clipPct - before.clipPct;
     p2.exposureEv = clamp(p2.exposureEv - Math.min(0.55, 0.20 + excess * 0.06), -1.5, 1.5);
@@ -813,22 +815,78 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
     refinements.push(`二轮噪点抑制：提暗后平滑区噪点升至 ${pass1Stats.noiseEstimate}，补强 2DNR 降噪并收敛锐度`);
   }
 
-  const finalParams = normalizeIspParams(p2);
-  const changedInPass2 = ISP_PARAM_KEYS.some((k) => Math.abs(finalParams[k] - pass1Params[k]) > 1e-6);
-  const finalRgb = changedInPass2
-    ? applyIspPipeline(srcBytes, width, height, finalParams, stride)
-    : pass1Rgb;
-  const afterStats = changedInPass2 ? analyzeIspImage(finalRgb, width, height, stride) : pass1Stats;
+  const clipLimit = before.clipPct + clipAllowance;
+  const darkLimit = before.darkPct + (wantDehaze ? 6 : 3);
+  const noiseLimit = wantDenoise ? before.noiseEstimate : Math.max(4.5, before.noiseEstimate * 1.65);
+  const respectsLimits = stats =>
+    stats.clipPct <= clipLimit && stats.darkPct <= darkLimit && stats.noiseEstimate <= noiseLimit;
+  const render = params => {
+    const normalized = normalizeIspParams(params);
+    const outputBytes = applyIspPipeline(srcBytes, width, height, normalized, stride);
+    return { params: normalized, outputBytes, afterStats: analyzeIspImage(outputBytes, width, height, stride) };
+  };
+  const refined = normalizeIspParams(p2);
+  const changedInPass2 = ISP_PARAM_KEYS.some(key => refined[key] !== pass1Params[key]);
+  let result = changedInPass2 ? render(refined) : {
+    params: pass1Params, outputBytes: pass1Rgb, afterStats: pass1Stats,
+  };
+  let iterations = changedInPass2 ? 2 : 1;
+  if (!respectsLimits(result.afterStats)) {
+    const trials = [0.75, 0.5, 0.25, 0];
+    const rejected = result.afterStats;
+    refinements.push(`候选超过保护范围（高光裁切 ${rejected.clipPct}%／上限 ${clipLimit.toFixed(2)}%，死黑 ${rejected.darkPct}%／上限 ${darkLimit.toFixed(2)}%，平滑区噪声估计 ${rejected.noiseEstimate}／上限 ${noiseLimit.toFixed(2)}），逐步收敛调节幅度并复测`);
+    result = { params: { ...DEFAULT_ISP_PARAMS }, outputBytes: srcBytes, afterStats: before };
+    for (const strength of trials) {
+      const params = Object.fromEntries(ISP_PARAM_KEYS.map(key =>
+        [key, DEFAULT_ISP_PARAMS[key] + (refined[key] - DEFAULT_ISP_PARAMS[key]) * strength]));
+      if (wantDenoise) {
+        params.sharpness = 0;
+        params.denoise = 0.9;
+      }
+      const candidate = render(params);
+      iterations++;
+      if (respectsLimits(candidate.afterStats)) {
+        result = candidate;
+        break;
+      }
+    }
+  }
+  if (wantDenoise && result.afterStats.noiseEstimate >= before.noiseEstimate) {
+    refinements.push('平滑区噪声估计未下降，降噪目标未验证');
+  }
+  if (wantLiftDarks && result.afterStats.p05Luma <= before.p05Luma &&
+      result.afterStats.darkPct >= before.darkPct) {
+    refinements.push('暗部指标未改善，保留当前保护范围内的画面');
+  }
+  const changed = ISP_PARAM_KEYS.some(key => result.params[key] !== DEFAULT_ISP_PARAMS[key]);
+  if (!changed) refinements.push('未选出通过保护条件的调参结果，保留原图');
+  const checks = [];
+  const after = result.afterStats;
+  if (wantLiftDarks) checks.push({ goal: 'lift_shadows', met: after.darkPct < before.darkPct || after.p05Luma > before.p05Luma });
+  if (wantProtectHighlights) checks.push({ goal: 'protect_highlights', met: after.clipPct <= clipLimit });
+  if (wantDenoise) checks.push({ goal: 'reduce_noise', met: after.noiseEstimate < before.noiseEstimate });
+  if (wantNeutralWb) checks.push({ goal: 'reduce_color_cast', met: Math.abs(after.wbCastIndex) < Math.abs(before.wbCastIndex) });
+  if (wantSharp) checks.push({ goal: 'improve_edge_detail', met: after.edgeSharpness > before.edgeSharpness });
+  const tradeoffs = [];
+  if (after.clipPct > before.clipPct) tradeoffs.push('increased_highlight_clipping');
+  if (after.darkPct > before.darkPct) tradeoffs.push('increased_crushed_shadows');
+  if (after.noiseEstimate > before.noiseEstimate) tradeoffs.push('increased_noise_estimate');
+  const quality = {
+    outcome: !changed ? 'kept_original' : tradeoffs.length || checks.some(check => !check.met)
+      ? 'tradeoff' : checks.length ? 'checks_passed' : 'rendered',
+    checks,
+    tradeoffs,
+    basis: 'image_statistics',
+  };
 
   return {
-    params: finalParams,
-    outputBytes: finalRgb,
+    ...result,
+    quality,
     beforeStats: before,
     pass1Stats,
-    afterStats,
     diagnosedDefects: defects,
     refinements,
-    iterations: changedInPass2 ? 2 : 1,
+    iterations,
   };
 }
 
@@ -841,7 +899,7 @@ export function buildIspDiagnosisNotes(before, after, params, autoMeta = null) {
     notes.push(`自动病灶诊断：${autoMeta.diagnosedDefects.join('；')}。`);
   }
   if (autoMeta?.refinements?.length) {
-    notes.push(`闭环二轮校验：${autoMeta.refinements.join('；')}。`);
+    notes.push(`出图复测：${autoMeta.refinements.join('；')}。`);
   }
   if (after.clipPct > before.clipPct + 2.5 && after.clipPct > 2.0) {
     notes.push(`高光过曝风险：>248 裁切占比由 ${before.clipPct}% 升至 ${after.clipPct}%，建议加强高光保护（highlights < 0）或回调曝光。`);
@@ -855,7 +913,7 @@ export function buildIspDiagnosisNotes(before, after, params, autoMeta = null) {
   if (params.sharpness >= 1.55) {
     notes.push(`过锐白边警告：当前锐度 ${params.sharpness.toFixed(2)} 偏高，请用 2.5× 放大镜核查黑白高反差边缘是否出现亮晕。`);
   } else if (after.edgeSharpness > before.edgeSharpness * 1.12 && params.sharpness > 0.1) {
-    notes.push(`清晰度增益：边缘锐度由 ${before.edgeSharpness} 升至 ${after.edgeSharpness}，同时保持噪声受控（${after.noiseEstimate}）。`);
+    notes.push(`边缘锐度估计 ${before.edgeSharpness} → ${after.edgeSharpness}，平滑区噪声估计 ${before.noiseEstimate} → ${after.noiseEstimate}。`);
   }
   if (params.denoise >= 0.15 && after.noiseEstimate < before.noiseEstimate * 0.92) {
     notes.push(`降噪生效：平滑区噪点估计由 ${before.noiseEstimate} 降至 ${after.noiseEstimate}。`);
