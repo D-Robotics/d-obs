@@ -197,6 +197,15 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   let practiceSyncSeq=0, practiceSyncState=null, practiceSyncPayload=null, practiceCustomImage=null;
   const practiceHistory=[];
   const maxPracticeHistory=20;
+  // Undo returns to an earlier version of the same picture or scene; another one is not a version of it.
+  const practiceTarget=round=>`${round.scene??'custom'}|${round.hasCustomImage?round.customImageLabel??'':''}`;
+  const undoableIndex=()=>{
+    const last=practiceHistory.at(-1);
+    if(!last) return -1;
+    const target=practiceTarget(last);
+    for(let i=practiceHistory.length-2;i>=0;i--) if(practiceTarget(practiceHistory[i])===target) return i;
+    return -1;
+  };
   const uiEvents=[];
   const sseClients=new Set();
   const sseHeartbeat=setInterval(()=>{
@@ -228,7 +237,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
     return {
       state:practiceSyncState,
       historyCount:practiceHistory.length,
-      canUndo:practiceHistory.length>1,
+      canUndo:undoableIndex()>=0,
       history:practiceHistory.slice(-8).map(h=>({
         seq:h.seq,at:h.at,source:h.source,mode:h.mode,
         ...(h.scene?{scene:h.scene}:{}),
@@ -294,7 +303,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
         while(practiceHistory.length>maxPracticeHistory) practiceHistory.shift();
       }
     }
-    const enriched={...nextState,historyCount:practiceHistory.length,canUndo:practiceHistory.length>1};
+    const enriched={...nextState,historyCount:practiceHistory.length,canUndo:undoableIndex()>=0};
     practiceSyncState=enriched;
     if(source!=='ui'||input._broadcastUi===true) {
       emitEvent('practice',{practice:enriched});
@@ -307,8 +316,9 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
     return enriched;
   }
   function undoPracticeSync(input={}) {
-    if(practiceHistory.length<=1) throw new Error('practice_undo_unavailable');
-    practiceHistory.pop();
+    const index=undoableIndex();
+    if(index<0) throw new Error('practice_undo_unavailable');
+    practiceHistory.length=index+1;
     const prev=practiceHistory.at(-1);
     practiceSyncSeq++;
     const restored={
@@ -317,7 +327,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       source:'undo',
       at:new Date().toISOString(),
       historyCount:practiceHistory.length,
-      canUndo:practiceHistory.length>1,
+      canUndo:undoableIndex()>=0,
     };
     practiceSyncState=restored;
     practiceSyncPayload={

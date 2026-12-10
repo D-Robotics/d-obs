@@ -122,6 +122,13 @@ test('a conversation without the workbench inherits and undoes across server pro
   const firstAuto = (await call(root, { scene: 'warm_wb', inheritCurrent: true, action: 'auto', goal: '把偏黄桌面还原到中性白' })).receipt;
   assert.equal(firstAuto.inheritedPreviousParams, false);
   assert.ok(firstAuto.autoSolver);
+  // Undo stays within one picture or scene: the first round of a new one has nothing to go back to.
+  assert.equal(firstAuto.canUndo, false);
+  assert.equal((await call(root, { scene: 'warm_wb', action: 'undo' })).isError, true);
+  const warm2 = (await call(root, { scene: 'warm_wb', inheritCurrent: true, contrast: 1.2 })).receipt;
+  assert.equal(warm2.canUndo, true);
+  const warmUndone = (await call(root, { scene: 'warm_wb', action: 'undo' })).receipt;
+  assert.deepEqual([warmUndone.restored.scene, warmUndone.restored.params.wbShift, warmUndone.restored.canUndo], ['warm_wb', firstAuto.parameters.wbShift, false]);
 
   // A local picture is found again by name, so the next round can build on it.
   const picture = join(root, 'paper.png');

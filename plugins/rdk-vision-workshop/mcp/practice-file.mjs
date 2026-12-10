@@ -14,6 +14,16 @@ const PARAM_BOUNDS = [
 
 const empty = () => ({ schema: SCHEMA, seq: 0, history: [], customImage: null });
 
+// Undo returns to an earlier version of the same picture or scene; another one is not a version of it.
+const targetOf = round => `${round.scene ?? 'custom'}|${round.hasCustomImage ? round.customImageLabel ?? '' : ''}`;
+function undoableIndex(data) {
+  const last = data.history.at(-1);
+  if (!last) return -1;
+  const target = targetOf(last);
+  for (let index = data.history.length - 2; index >= 0; index -= 1) if (targetOf(data.history[index]) === target) return index;
+  return -1;
+}
+
 async function load(file) {
   let data;
   try {
@@ -37,7 +47,7 @@ function snapshot(data, includeImage = false) {
     onDisk: true,
     state: data.history.at(-1) ?? null,
     historyCount: data.history.length,
-    canUndo: data.history.length > 1,
+    canUndo: undoableIndex(data) >= 0,
     history: data.history.slice(-8).map(({ seq, at, source, mode, scene, gamma, goal, hasCustomImage, customImageLabel, params }) => ({
       seq, at, source, mode,
       ...(scene ? { scene } : {}),
@@ -66,7 +76,7 @@ export async function syncFilePractice(directory, input) {
   const data = await load(file);
   if (input.pushHistory === false && data.history.length) {
     const last = data.history.at(-1);
-    return { synced: false, recorded: true, practice: { ...last, historyCount: data.history.length, canUndo: data.history.length > 1 } };
+    return { synced: false, recorded: true, practice: { ...last, historyCount: data.history.length, canUndo: undoableIndex(data) >= 0 } };
   }
   const params = {};
   if (input.params && typeof input.params === 'object' && !Array.isArray(input.params)) {
@@ -104,7 +114,7 @@ export async function syncFilePractice(directory, input) {
   data.history.push(next);
   while (data.history.length > MAX_HISTORY) data.history.shift();
   data.customImage = customImage;
-  const practice = { ...next, historyCount: data.history.length, canUndo: data.history.length > 1 };
+  const practice = { ...next, historyCount: data.history.length, canUndo: undoableIndex(data) >= 0 };
   await save(file, data);
   return { synced: false, recorded: true, practice };
 }
@@ -131,8 +141,9 @@ export function practicePayloadFrom(snapshot) {
 export async function undoFilePractice(directory) {
   const file = join(directory, 'chat-practice.json');
   const data = await load(file);
-  if (data.history.length <= 1) throw new Error('practice_undo_unavailable');
-  data.history.pop();
+  const index = undoableIndex(data);
+  if (index < 0) throw new Error('practice_undo_unavailable');
+  data.history.length = index + 1;
   data.seq += 1;
   const restored = {
     ...data.history.at(-1),
@@ -140,7 +151,7 @@ export async function undoFilePractice(directory) {
     source: 'undo',
     at: new Date().toISOString(),
     historyCount: data.history.length,
-    canUndo: data.history.length > 1,
+    canUndo: undoableIndex(data) >= 0,
   };
   await save(file, data);
   return { ok: true, practice: restored };
