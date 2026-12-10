@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { dispatch } from './server.mjs';
@@ -713,5 +713,7 @@ test('classroom Gamma example previews the same chart without opening a camera s
   assert.equal((await call({scene:'warm_wb',wbShift:99})).isError,true);
   assert.equal((await call({scene:'warm_wb',sharpness:3})).isError,true);
   assert.equal((await call({imagePath:'/nonexistent/file.jpg',contrast:1.2})).isError,true);
-  await assert.rejects(readFile(join(directory,'session')), {code:'ENOENT'});
+  // No station or classroom state is created: the only trace is the chat's own 10-parameter rounds.
+  const entries=await readdir(join(directory,'session'),{recursive:true,withFileTypes:true});
+  assert.deepEqual(entries.filter(entry=>entry.isFile()).map(entry=>relative(join(directory,'session'),join(entry.parentPath,entry.name))).map(path=>path.replace(/^[^/]+\//,'')), ['chat-practice.json']);
 });

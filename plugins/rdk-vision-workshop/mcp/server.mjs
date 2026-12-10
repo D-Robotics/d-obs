@@ -66,6 +66,7 @@ const ERROR_HINTS={
   robogo_login_required:'RoboGO OAuth 授权尚未完成或已失效。请在工作台「训练与量化」点击「连接 RoboGO」完成授权后重试。',
   board_launcher_locked:'板端检测已有另一任务持有设备锁或上次运行未释放锁。请确认无并发检测运行并核对归档目录后再试。',
   invalid_measure:'measure 的写法：{ tone: true 或 [{…}], neutral/snr/edge: [{ id, x, y, width, height }] }，每类最多 8 个区域，坐标用输入图的像素；不带坐标表示整幅图。',
+  nothing_to_inherit:'当前没有可沿用的上一版：本机没有同一图源的调参记录（或图源已更换）。请传完整的 10 项参数，或去掉 inheritCurrent 后重新自动调参；同一图源先调一轮，之后才能增量微调。',
   camera_archive_quota_full:'当前账号的证据归档存储配额已满。请联系助教清理旧归档或扩容后再试。',
 };
 const invalid=(req,error)=>{
@@ -209,6 +210,8 @@ export async function dispatch(req) {
         comparison:outcome.comparison??{generated:true,layout:'before_top_after_bottom'},
         workbenchSynced:sync?.synced===true,
         ...(sync?.synced?{historyCount:sync.practice?.historyCount,canUndo:sync.practice?.canUndo}:{}),
+        // No workbench is open: the round is kept on this machine, so the next one can still inherit or undo.
+        ...(!sync?.synced&&sync?.recorded?{practiceRecorded:true,historyCount:sync.practice?.historyCount,canUndo:sync.practice?.canUndo}:{}),
       };
       return respond(await imageResult(receipt,images,preview));
     }

@@ -225,6 +225,9 @@ test('an explicit inheritCurrent keeps the previous round: no re-solve, no overw
   const first = ispExample({ scene: 'hazy', action: 'auto', inheritCurrent: true, view: 'tuned' }, { workbenchPractice: null });
   assert.equal(first.status.inheritedPreviousParams, false);
   assert.ok(first.status.autoSolver);
+  // An explicit increment with nothing to inherit is refused instead of silently using the defaults.
+  assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, sharpness: 0.9 }, { workbenchPractice: null }), /nothing_to_inherit/);
+  assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, goal: '再冷一点' }, { workbenchPractice: null }), /nothing_to_inherit/);
 });
 
 test('tuning carries objective before/after numbers and flags what got worse', async t => {

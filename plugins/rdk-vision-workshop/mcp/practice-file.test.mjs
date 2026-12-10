@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { encodePng } from './isp-codec.mjs';
+import { workbenchSession } from './workbench-session.mjs';
+
+const entry = fileURLToPath(new URL('./server.mjs', import.meta.url));
+
+async function call(root, args) {
+  const child = promisify(execFile)(process.execPath, [entry], { env: { ...process.env, RDK_VISION_COURSE_SESSION_DIR: root, RDK_VISION_COURSE_STUDIO_MEDIA_DIR: '' } });
+  child.child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_course_isp_example', arguments: args } }) + '\n');
+  const { result } = JSON.parse((await child).stdout);
+  return { isError: result.isError, receipt: JSON.parse(result.content[0].text) };
+}
+
+test('chat rounds are kept on disk when no workbench is open: inherit, undo and nothing else', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-file-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  // Nothing to read or undo before the first round, and the Gamma chart example stays stateless.
+  assert.equal(await session.readPractice(), null);
+  assert.deepEqual(await session.undoPractice(), { ok: false, error: 'workbench_not_running' });
+  assert.deepEqual(await session.syncPractice({ mode: 'gamma', source: 'chat', scene: 'chart', gamma: 0.8 }), { synced: false });
+  assert.deepEqual(await session.syncPractice({ mode: 'lab', source: 'ui', scene: 'chart', params: { gamma: 0.9 } }), { synced: false });
+  assert.deepEqual(await readdir(root), []);
+
+  const first = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', goal: '提亮暗部', params: { exposureEv: 0.4, contrast: 1.2, sharpness: 99 } });
+  assert.deepEqual([first.synced, first.recorded], [false, true]);
+  assert.deepEqual(first.practice.params, { exposureEv: 0.4, contrast: 1.2, sharpness: 2 });
+  const read = await session.readPractice();
+  assert.equal(read.historyCount, 1);
+  assert.equal(read.canUndo, false);
+  assert.equal(read.state.scene, 'lowlight');
+  assert.equal(read.state.goal, '提亮暗部');
+  assert.deepEqual(read.state.params, first.practice.params);
+  assert.deepEqual(await session.undoPractice(), { ok: false, error: 'practice_undo_unavailable' });
+
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { exposureEv: 0.6, contrast: 1.2, sharpness: 2 } });
+  assert.equal((await session.readPractice()).canUndo, true);
+  const undone = await session.undoPractice();
+  assert.equal(undone.ok, true);
+  assert.equal(undone.practice.source, 'undo');
+  assert.deepEqual(undone.practice.params, { exposureEv: 0.4, contrast: 1.2, sharpness: 2 });
+  assert.equal((await session.readPractice(true)).historyCount, 1);
+
+  // The chat image travels with the rounds until a built-in scene replaces it.
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 17 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png' });
+  const withImage = await session.readPractice(true);
+  assert.equal(withImage.state.hasCustomImage, true);
+  assert.equal(withImage.state.customImageLabel, '本地图片 · a.png');
+  assert.equal(withImage.customImageBase64, 'AAAA');
+  assert.equal(withImage.customImageMimeType, 'image/png');
+  assert.equal((await session.readPractice()).customImageBase64, undefined);
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'hazy', params: { contrast: 1.3 } });
+  assert.equal((await session.readPractice(true)).customImageBase64, undefined);
+
+  // The record holds the user's picture, so it is one private file and nothing more.
+  const files = (await readdir(root, { recursive: true, withFileTypes: true })).filter(item => item.isFile());
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, 'chat-practice.json');
+  assert.equal((await stat(join(files[0].parentPath, files[0].name))).mode & 0o777, 0o600);
+
+  // A history longer than twenty rounds forgets the oldest ones.
+  for (let round = 0; round < 25; round += 1) await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'hazy', params: { contrast: 1.3 } });
+  assert.equal((await session.readPractice()).historyCount, 20);
+});
+
+test('a conversation without the workbench inherits and undoes across server processes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-chat-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const round1 = (await call(root, { scene: 'hazy', exposureEv: -0.3, contrast: 1.25, goal: '去灰' })).receipt;
+  assert.equal(round1.workbenchSynced, false);
+  assert.equal(round1.practiceRecorded, true);
+  assert.equal(round1.canUndo, false);
+
+  // The round the assistant tried in Studio: an increment that must keep the earlier correction.
+  const round2 = (await call(root, { scene: 'hazy', inheritCurrent: true, sharpness: 0.9 })).receipt;
+  assert.equal(round2.inheritedPreviousParams, true);
+  assert.equal(round2.parameters.exposureEv, -0.3);
+  assert.equal(round2.parameters.contrast, 1.25);
+  assert.equal(round2.parameters.sharpness, 0.9);
+  assert.equal(round2.historyCount, 2);
+  assert.equal(round2.canUndo, true);
+
+  const inspect = (await call(root, { scene: 'hazy', action: 'inspect' })).receipt;
+  assert.equal(inspect.workbenchOpen, false);
+  assert.equal(inspect.practiceRecorded, true);
+  assert.equal(inspect.currentParameters.sharpness, 0.9);
+
+  // Every applied call is one round, as in the workbench; measuring the current version is one too.
+  const measured = (await call(root, { scene: 'hazy', inheritCurrent: true, measure: { tone: true } })).receipt;
+  assert.equal(measured.historyCount, 3);
+  const second = (await call(root, { scene: 'hazy', action: 'undo' })).receipt;
+  assert.deepEqual([second.mode, second.ok, second.restored.params.sharpness], ['undo', true, 0.9]);
+  const firstAgain = (await call(root, { scene: 'hazy', action: 'undo' })).receipt;
+  assert.deepEqual([firstAgain.ok, firstAgain.restored.params.sharpness, firstAgain.restored.params.contrast], [true, 0, 1.25]);
+  assert.equal((await call(root, { scene: 'hazy', action: 'undo' })).isError, true);
+
+  // An explicit request to inherit with nothing to inherit is refused instead of silently reset.
+  const refused = await call(root, { scene: 'warm_wb', inheritCurrent: true, sharpness: 0.9 });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.receipt.error, 'nothing_to_inherit');
+  assert.match(refused.receipt.hint, /去掉 inheritCurrent/);
+  const relative = await call(root, { scene: 'warm_wb', inheritCurrent: true, goal: '再冷一点' });
+  assert.equal(relative.receipt.error, 'nothing_to_inherit');
+  // With action:"auto" the first call on a target solves, as before.
+  const firstAuto = (await call(root, { scene: 'warm_wb', inheritCurrent: true, action: 'auto', goal: '把偏黄桌面还原到中性白' })).receipt;
+  assert.equal(firstAuto.inheritedPreviousParams, false);
+  assert.ok(firstAuto.autoSolver);
+
+  // A local picture is found again by name, so the next round can build on it.
+  const picture = join(root, 'paper.png');
+  const rgb = new Uint8Array(120 * 90 * 3);
+  for (let i = 0; i < 120 * 90; i += 1) { rgb[i * 3] = 150; rgb[i * 3 + 1] = 152; rgb[i * 3 + 2] = 170; }
+  await writeFile(picture, encodePng(120, 90, rgb));
+  const local1 = (await call(root, { imagePath: picture, wbShift: 17, goal: '纸面偏蓝' })).receipt;
+  assert.equal(local1.practiceRecorded, true);
+  const local2 = (await call(root, { imagePath: picture, inheritCurrent: true, sharpness: 0.5 })).receipt;
+  assert.equal(local2.inheritedPreviousParams, true);
+  assert.equal(local2.parameters.wbShift, 17);
+});
+
+test('rounds synced to an open workbench are mirrored, so they outlive it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-mirror-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  const url = new URL(await session.open());
+  t.after(async () => {
+    const stopped = await fetch(new URL('/session/retire', url), {
+      method: 'POST', headers: { 'X-Workshop-Session': url.hash.slice(1), 'Content-Type': 'application/json' }, body: '{}',
+    }).catch(() => null);
+    assert.ok(!stopped || stopped.status === 200 || stopped.status === 404, `retire ${stopped?.status}`);
+  });
+  const synced = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { exposureEv: 0.5 } });
+  assert.equal(synced.synced, true);
+  // While the workbench runs it stays the source of truth.
+  const live = await session.readPractice();
+  assert.equal(live.onDisk, undefined);
+  assert.equal(live.state.params.exposureEv, 0.5);
+  const retired = await fetch(new URL('/session/retire', url), {
+    method: 'POST', headers: { 'X-Workshop-Session': url.hash.slice(1), 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(retired.status, 200);
+  let fromDisk = null;
+  for (let attempt = 0; attempt < 40 && !fromDisk; attempt += 1) {
+    const read = await session.readPractice();
+    if (read?.onDisk) fromDisk = read;
+    else await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(fromDisk?.state?.params?.exposureEv, 0.5, 'the round must still be there once the workbench is gone');
+  const next = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { exposureEv: 0.7 } });
+  assert.equal(next.recorded, true);
+  assert.deepEqual(await session.undoPractice().then(result => [result.ok, result.practice.params.exposureEv]), [true, 0.5]);
+});
+
+test('a workbench opened after chat-only rounds starts from the last round on disk', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-seed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  const picture = join(root, 'paper.png');
+  const rgb = new Uint8Array(120 * 90 * 3);
+  for (let i = 0; i < 120 * 90; i += 1) { rgb[i * 3] = 150; rgb[i * 3 + 1] = 152; rgb[i * 3 + 2] = 170; }
+  await writeFile(picture, encodePng(120, 90, rgb));
+  const recorded = (await call(root, { imagePath: picture, wbShift: 17, goal: '纸面偏蓝' })).receipt;
+  assert.equal(recorded.practiceRecorded, true);
+  const url = new URL(await session.open());
+  t.after(async () => {
+    await fetch(new URL('/session/retire', url), {
+      method: 'POST', headers: { 'X-Workshop-Session': url.hash.slice(1), 'Content-Type': 'application/json' }, body: '{}',
+    }).catch(() => null);
+  });
+  // The first read carries the round over, picture included, and the workbench is the source from then on.
+  const seeded = await session.readPractice(true);
+  assert.equal(seeded.onDisk, undefined);
+  assert.equal(seeded.state.params.wbShift, 17);
+  assert.equal(seeded.state.hasCustomImage, true);
+  assert.match(seeded.customImageBase64, /^[A-Za-z0-9+/=]+$/);
+  assert.equal(seeded.historyCount, 1);
+  const next = (await call(root, { imagePath: picture, inheritCurrent: true, sharpness: 0.5 })).receipt;
+  assert.deepEqual([next.workbenchSynced, next.inheritedPreviousParams, next.parameters.wbShift, next.parameters.sharpness], [true, true, 17, 0.5]);
+});

@@ -447,7 +447,8 @@ export function ispExample(args = {}, context = {}) {
       status: {
         mode: 'inspect',
         deviceUsed: false,
-        workbenchOpen: Boolean(wbPractice),
+        workbenchOpen: Boolean(wbPractice) && wbPractice.onDisk !== true,
+        practiceRecorded: Boolean(wbPractice?.onDisk),
         activeScene: wbState?.scene ?? (wbState?.hasCustomImage ? 'custom' : null),
         hasCustomImage: Boolean(wbState?.hasCustomImage),
         customImageLabel: wbState?.customImageLabel ?? null,
@@ -649,6 +650,11 @@ export function ispExample(args = {}, context = {}) {
     ),
   );
   const hasExplicitDelta = Boolean(args.delta && Object.keys(args.delta).length > 0);
+  // An explicit request to keep the previous round must not silently fall back to the defaults.
+  if (args.inheritCurrent === true && !sameWorkbenchTarget && action !== 'auto' &&
+      (hasExplicitNumericParams || hasExplicitDelta || Boolean(goal))) {
+    throw withHint('nothing_to_inherit', '当前没有可沿用的上一版：本机没有同一图源的调参记录（或图源已更换）。请传完整的 10 项参数，或去掉 inheritCurrent 后重新自动调参；同一图源先调一轮，之后才能增量微调。');
+  }
   const shouldInheritParams = Boolean(
     sameWorkbenchTarget &&
     preset !== 'reset' &&

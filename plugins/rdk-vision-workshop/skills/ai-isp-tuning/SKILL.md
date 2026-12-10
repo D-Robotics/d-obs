@@ -50,6 +50,8 @@ enabled: true
 
 - 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
+- 回执 `workbenchSynced:false` 且 `practiceRecorded:true` 表示右侧工作台没有打开：本轮参数已记入本机调参记录，可以继续增量微调与撤销，如实说明工作台里暂时看不到；学员要在工作台里看滑块时再调用 `vision_course_view`。
+- 报错 `nothing_to_inherit` 表示没有可沿用的上一版（这张图或这个场景还没调过，或图源换了）：按提示传完整的 10 项参数，或去掉 `inheritCurrent` 重新自动调参，不要原样重试。
 - 要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` 与 `savedCompare` 说明写了哪张，不把单帧说成对照图。
 - 回执 `regressions` 非空表示相对工作台上一版变差：先如实告知，再按用户意愿 `action:"undo"` 或回调，不要等用户发现。
 - 回执带 `objective` 时先报客观数值：逐项说明同一区域的调前、调后与差值（色差 ΔE2000 越小越好，信噪比 dB 与 MTF50 越大越好，高光与暗部裁切百分比越小越好）。`objective.regressions` 非空表示该项被调坏，先说明，再建议 `action:"undo"`。测量项带 `note` 时照 `note` 转述并处理：`无法测量` 的项按 `note` 里的图像尺寸核对坐标；`不是平坦区域` 的项读数仅供参考，请用户换一块没有文字和纹理的区域；`不可用作清晰度结论` 与 `仅弱边缘` 的项不引用其数值作结论。客观数值基于未校准的 8 位 sRGB，只说明这张图的前后变化，不表述为相机硬件指标。

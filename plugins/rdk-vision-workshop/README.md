@@ -39,6 +39,7 @@ MCP 打开的本机工作台跨对话保留，重新调用 `vision_course_view` 
 - 「只看调后那张图」传 `view:"tuned"`，对话卡片显示调后单帧；`view:"before"` 显示调前单帧。要保存对照拼图用 `compareOutputPath`，`outputPath` 保存的是调后单帧。
 - 「调完给出色差和噪声的前后数值」时传 `measure` 指定测量区域（坐标用输入图像素）：`neutral` 灰卡或应为白色的区域，`snr` 无纹理平坦区，`edge` 明暗刀口，`tone: true` 整幅图曝光分布。回执的 `objective` 给出同一区域的调前、调后与差值，并列出被调坏的项；数值基于未校准的 8 位 sRGB，不代表相机硬件指标。只传图和 `measure` 是只测不调，不出对照图，也不改动工作台当前版本。
 - 「校正白平衡，亮度保持不变」这类目标会锁定整幅平均亮度：自动调参后按均亮回补曝光，`autoQuality.checks` 给出 `keep_brightness` 是否达成。
+- 右侧工作台没有打开时，对话里的 10 参数调参轮次记录在本机 `~/.rdk-vision-workshop/<目录>/chat-practice.json`（含上传的图片，仅当前用户可读），下一轮可以继续增量微调与撤销；回执以 `practiceRecorded:true` 标明。删除该文件即清空记录。
 - Studio 新对话找不到工具时，可复制「用 mcp__rdk-vision-workshop__vision_course_isp_example 给暗光示例提亮暗部、保护高光，先给建议」。按 Studio 卡片确认后仍未执行时，可从本机工作台「示例图练习」继续。
 
 ## RoboGO 原 Run

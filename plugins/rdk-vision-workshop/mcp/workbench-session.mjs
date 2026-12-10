@@ -11,6 +11,7 @@ import { plan } from './course.mjs';
 import { readWorkbenchState,writeWorkbenchState } from './workbench-state.mjs';
 import { summarizeCalibration, summarizeCalibrationTask } from './calibration-chat.mjs';
 import { renderCalibrationResultPng } from './calibration-visual.mjs';
+import { practicePayloadFrom, readFilePractice, syncFilePractice, undoFilePractice } from './practice-file.mjs';
 
 const worker=fileURLToPath(import.meta.url);
 const sessionUrl=/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[-a-f0-9]{36}$/;
@@ -404,8 +405,17 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     if(!existsSync(directory)) return null;
     try {
       const current=await currentStation();
-      if(!current) return null;
-      return await request(current.url,undefined,'/practice/state'+(includeImage?'?includeImage=1':''),2000);
+      // Without a running workbench the rounds of a chat-only conversation live on disk.
+      if(!current) return await readFilePractice(directory,includeImage);
+      const read=()=>request(current.url,undefined,'/practice/state'+(includeImage?'?includeImage=1':''),2000);
+      const live=await read();
+      // A workbench opened after chat-only rounds starts empty: the last round is carried over.
+      if(!live?.state) {
+        const disk=await readFilePractice(directory,true);
+        const payload=practicePayloadFrom(disk);
+        if(payload&&await request(current.url,payload,'/practice/sync',2500).catch(()=>null)) return await read();
+      }
+      return live;
     } catch {
       return null;
     }
@@ -413,17 +423,23 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     if(!existsSync(directory)) return {ok:false,error:'workbench_not_running'};
     try {
       const current=await currentStation();
-      if(!current) return {ok:false,error:'workbench_not_running'};
-      return await request(current.url,{},'/practice/undo',2000);
+      if(!current) return await undoFilePractice(directory);
+      const undone=await request(current.url,{},'/practice/undo',2000);
+      // Keep the on-disk rounds aligned, so they do not outlive a workbench that has stopped since.
+      await undoFilePractice(directory).catch(()=>{});
+      return undone;
     } catch(error) {
       return {ok:false,error:error.message};
     }
   },async syncPractice(payload) {
-    if(!payload||!existsSync(directory)) return {synced:false};
+    if(!payload) return {synced:false};
+    // Only a 10-parameter round from the chat is kept on disk; the Gamma chart example stays stateless.
+    const recordable=payload.mode==='lab'&&payload.source==='chat';
     try {
-      const current=await currentStation();
-      if(!current) return {synced:false};
+      const current=existsSync(directory)?await currentStation():null;
+      if(!current) return recordable?await syncFilePractice(directory,payload):{synced:false};
       const res=await request(current.url,payload,'/practice/sync',2500);
+      if(recordable) await syncFilePractice(directory,payload).catch(()=>{});
       return {synced:true,url:current.url,practice:res?.practice};
     } catch {
       return {synced:false};
