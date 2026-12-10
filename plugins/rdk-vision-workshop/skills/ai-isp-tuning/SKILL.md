@@ -53,6 +53,7 @@ enabled: true
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
 - 比较几组参数时用 `action:"measure"` 试算，选定后再应用，不要用多轮正式调参做扫描。
 - 回执 `workbenchSynced:false` 且 `practiceRecorded:true` 表示右侧工作台没有打开：本轮参数已记入本机调参记录，可以继续增量微调与撤销，如实说明工作台里暂时看不到；学员要在工作台里看滑块时再调用 `vision_course_view`。
+- 撤销只调用一次 `action:"undo"`，如实报告恢复到的那一版参数；回执报「没有可撤销的上一版」时照原意转述。不要在撤销之后自行追加一轮调参去修正结果，用户要求时才做。
 - 报错 `nothing_to_inherit` 表示没有可沿用的上一版（这张图或这个场景还没调过，或图源换了）：按提示传完整的 10 项参数，或去掉 `inheritCurrent` 重新自动调参，不要原样重试。
 - 要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` 与 `savedCompare` 说明写了哪张，不把单帧说成对照图。
 - 回执 `regressions` 非空表示相对工作台上一版变差：先如实告知，再按用户意愿 `action:"undo"` 或回调，不要等用户发现。
