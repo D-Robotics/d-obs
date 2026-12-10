@@ -15,7 +15,7 @@ import {
   measureUniformity,
   rgbToLab,
   squareToQuad,
-} from './vision-iq-metrics.mjs';
+} from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/vision-iq-metrics-reference.json', import.meta.url), 'utf8'));
 const near = (actual, expected, tolerance, message) => assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual} vs ${expected} (tol ${tolerance})`);

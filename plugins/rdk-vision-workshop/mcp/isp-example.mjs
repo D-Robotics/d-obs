@@ -19,6 +19,7 @@ import {
   parseRelativeGoalDelta,
   solveAutoIsp,
 } from '../web/isp-engine.mjs';
+import { compareMeasurements, normalizeMeasureSpec, scaleMeasureSpec } from '../web/iq-metrics.mjs';
 import {
   applyGammaRgb,
   composeCompareRgb,
@@ -130,14 +131,14 @@ const NAMED_PRESETS = {
 
 const ALLOWED_KEYS = new Set([
   'action', 'mode', 'scene', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta',
+  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta', 'measure',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   ...ISP_PARAM_KEYS,
 ]);
 
 const LAB_TRIGGER_KEYS = [
   'action', 'mode', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta',
+  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta', 'measure',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   'exposureEv', 'shadows', 'highlights', 'brightness', 'contrast',
   'saturation', 'wbShift', 'denoise', 'sharpness',
@@ -276,6 +277,42 @@ function coerceModelArguments(args) {
       throw withHint('invalid_arguments', 'delta 必须为对象，例如 { sharpness: 0.15 }。');
     }
     out.delta = parsed;
+  }
+  return out;
+}
+
+/** Accept the spellings models use for a measurement request: a stringified object, booleans and numbers as strings. */
+function coerceMeasureSpec(input) {
+  const parse = value => {
+    if (typeof value !== 'string') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  };
+  const source = parse(input);
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
+  const out = {};
+  for (const [kind, value] of Object.entries(source)) {
+    if (typeof value === 'string' && /^(true|false)$/.test(value.trim())) {
+      out[kind] = value.trim() === 'true';
+      continue;
+    }
+    const list = parse(value);
+    if (!Array.isArray(list)) {
+      out[kind] = list;
+      continue;
+    }
+    out[kind] = list.map(item => {
+      const entry = parse(item);
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const copy = { ...entry };
+      for (const key of ['x', 'y', 'width', 'height']) {
+        if (typeof copy[key] === 'string') copy[key] = Number(copy[key]);
+      }
+      return copy;
+    });
   }
   return out;
 }
@@ -453,6 +490,8 @@ export function ispExample(args = {}, context = {}) {
     if (Object.keys(workingArgs.delta).length === 0) delete workingArgs.delta;
   }
   args = workingArgs;
+  // Objective before/after regions; numbers may arrive as strings from the host.
+  const measureSpec = normalizeMeasureSpec(coerceMeasureSpec(args.measure));
 
   // Determine whether to run 10-param linear Lab mode vs exact legacy single-Gamma course mode
   const useLabMode = LAB_TRIGGER_KEYS.some(k => args[k] !== undefined);
@@ -657,7 +696,7 @@ export function ispExample(args = {}, context = {}) {
       base = normalizeIspParams(scene?.recommendedLab ?? NAMED_PRESETS.lowlight_rescue);
     } else if (preset && NAMED_PRESETS[preset]) {
       base = normalizeIspParams(NAMED_PRESETS[preset]);
-    } else if (scene && !hasExplicitNumericParams && !args.delta) {
+    } else if (scene && !hasExplicitNumericParams && !args.delta && !measureSpec) {
       base = normalizeIspParams(scene.recommendedLab ?? DEFAULT_ISP_PARAMS);
     }
 
@@ -698,6 +737,57 @@ export function ispExample(args = {}, context = {}) {
     regressions = detectIspRegressions(previousStats, afterStats);
   }
 
+  // Subjective tuning carries its own evidence: the same regions measured before and after.
+  const resolvedSource = decoded.isRaw
+    ? 'local_bayer_raw_isp_sim'
+    : sourceKind === 'scene'
+      ? (scene.source + '_10param_linear_isp')
+      : 'local_image_7param_isp_sim';
+  let objective = null;
+  if (measureSpec) {
+    const scaled = scaleMeasureSpec(measureSpec, decoded.width / decoded.origWidth, decoded.height / decoded.origHeight);
+    const before = { width: decoded.width, height: decoded.height, data: decoded.data };
+    const after = { width: decoded.width, height: decoded.height, data: afterRgb };
+    const compared = compareMeasurements(before, after, scaled, {
+      source: { width: decoded.origWidth, height: decoded.origHeight },
+    });
+    objective = {
+      basis: '未校准的 8 位 sRGB；区域按输入图坐标换算到实际渲染尺寸',
+      coordinates: 'source',
+      items: compared.items,
+      regressions: compared.regressions,
+    };
+  }
+  const limitedNotes = objective ? objective.items.filter(entry => entry.note) : [];
+
+  // Measuring without changing anything returns numbers only: no comparison of two identical frames,
+  // and no write to the workbench, whose current version has to survive.
+  const measureOnly = Boolean(measureSpec) && !wantAutoSolve && !shouldInheritParams && !preset &&
+    !hasExplicitNumericParams && !hasExplicitDelta && !outputPath && !compareOutputPath;
+  if (measureOnly) {
+    return { status: {
+      mode: 'measure',
+      engine: 'pure_js_linear_10param_isp_v2',
+      source: resolvedSource,
+      ...(scene ? { scene: scene.id, sceneTitle: scene.title, shortTitle: scene.shortTitle } : { scene: 'custom', shortTitle: customLabel }),
+      ...(sourcePath ? { imagePath: sourcePath } : {}),
+      ...(sourceKind === 'attachment' ? { fromChatAttachment: true } : {}),
+      ...(sourceKind === 'workbench' ? { fromWorkbenchUpload: true } : {}),
+      deviceUsed: false,
+      applied: false,
+      parameters: params,
+      parameterSummary: formatIspParamSummary(params),
+      dimensions: {
+        original: [decoded.origWidth, decoded.origHeight],
+        rendered: [decoded.width, decoded.height],
+      },
+      objective,
+      regressions: [],
+      diagnostics: limitedNotes.length ? [`客观测量受限：${limitedNotes.map(entry => `${entry.id} ${entry.note}`).join('；')}。`] : [],
+      comparison: { generated: false, reason: 'measure_only' },
+      note: '本轮只做客观测量，没有调整参数，也没有生成对照图，工作台保持当前版本。各项的调前数值在 objective.items 的 before。',
+    } };
+  }
   if (adviceOnly) {
     return { status: {
       mode: 'recommend',
@@ -714,6 +804,7 @@ export function ispExample(args = {}, context = {}) {
         ...(previousStats ? { previous: previousStats, vsPrevious: computeDeltaMetrics(previousStats, afterStats) } : {}),
       },
       regressions,
+      ...(objective ? { objective } : {}),
       note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
     } };
   }
@@ -753,8 +844,16 @@ export function ispExample(args = {}, context = {}) {
   const summary = formatIspParamSummary(params);
   const deltaMetrics = computeDeltaMetrics(beforeStats, afterStats);
   const diagnostics = buildIspDiagnosisNotes(beforeStats, afterStats, params, autoMeta);
+  const warnings = [];
+  if (objective?.regressions.length) {
+    warnings.push(`客观指标变差：${objective.regressions.map(item => `${item.id} ${item.label} ${item.before} → ${item.after}`).join('；')}。若非本轮目标，可用 action:"undo" 回到上一版。`);
+  }
   if (regressions.length) {
-    diagnostics.unshift(`相对上一版变差：${formatIspRegressions(regressions)}。若非本轮目标，可用 action:"undo" 回到上一版，或回调对应参数后重试。`);
+    warnings.push(`相对上一版变差：${formatIspRegressions(regressions)}。若非本轮目标，可用 action:"undo" 回到上一版，或回调对应参数后重试。`);
+  }
+  diagnostics.unshift(...warnings);
+  if (limitedNotes.length) {
+    diagnostics.push(`客观测量受限：${limitedNotes.map(item => `${item.id} ${item.note}`).join('；')}。`);
   }
   if (params.sharpness >= 1.55 && !diagnostics.some(m => m.includes('锐度 USM'))) {
     diagnostics.unshift(`锐度 USM 已推到 ${params.sharpness.toFixed(2)}，黑白高反差边缘会出现明显白边光晕（Overshoot），请用 2.5× 放大镜核查。`);
@@ -795,12 +894,6 @@ export function ispExample(args = {}, context = {}) {
     customPreviewBase64 = baseJpeg.toString('base64');
   }
 
-  const resolvedSource = decoded.isRaw
-    ? 'local_bayer_raw_isp_sim'
-    : sourceKind === 'scene'
-      ? (scene.source + '_10param_linear_isp')
-      : 'local_image_7param_isp_sim';
-
   const status = {
     mode: 'lab',
     engine: 'pure_js_linear_10param_isp_v2',
@@ -830,6 +923,7 @@ export function ispExample(args = {}, context = {}) {
       ...(previousStats ? { previous: previousStats, vsPrevious: computeDeltaMetrics(previousStats, afterStats) } : {}),
     },
     regressions,
+    ...(objective ? { objective } : {}),
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
     ...(savedCompare ? { savedCompare } : {}),

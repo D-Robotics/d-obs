@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { decodeImageAuto } from '../plugins/rdk-vision-workshop/mcp/isp-codec.mjs';
-import { measureEdge, measureImageQuality } from './vision-iq-metrics.mjs';
+import { measureEdge, measureImageQuality } from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
 
 const USAGE = `用法: node tools/vision-iq-report.mjs <图片> [--chart "x,y x,y x,y x,y"] [--cols 6 --rows 4]
        [--neutral "名称:x,y,宽,高"] [--snr "名称:x,y,宽,高"] [--edge "名称:x,y,宽,高" | auto]

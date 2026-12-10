@@ -689,6 +689,130 @@ export function measureUniformity(image, { zones = 3 } = {}) {
   };
 }
 
+export const MEASURE_KINDS = Object.freeze(['tone', 'neutral', 'snr', 'edge']);
+
+/** Validate a measurement request: per kind, a list of rectangular regions in source-image pixels. */
+export function normalizeMeasureSpec(input) {
+  if (input === undefined || input === null) return null;
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_measure');
+  const spec = {};
+  for (const [kind, value] of Object.entries(input)) {
+    if (!MEASURE_KINDS.includes(kind)) throw new Error('invalid_measure');
+    const list = kind === 'tone' && value === true ? [{ id: 'full' }] : value;
+    if (!Array.isArray(list) || list.length > 8) throw new Error('invalid_measure');
+    spec[kind] = list.map((item, index) => {
+      if (item === undefined || item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error('invalid_measure');
+      const { id, x, y, width, height, ...rest } = item;
+      if (Object.keys(rest).length || (id !== undefined && (typeof id !== 'string' || !id.trim() || id.length > 40))) throw new Error('invalid_measure');
+      // An item without coordinates measures the whole image.
+      const partial = [x, y, width, height].some(v => v !== undefined);
+      if (partial && ![x, y, width, height].every(v => Number.isFinite(v) && v >= 0)) throw new Error('invalid_measure');
+      if (partial && (width < 8 || height < 8)) throw new Error('invalid_measure');
+      const region = partial ? { x, y, width, height } : {};
+      return { id: id ?? `${kind}-${index + 1}`, roi: Object.keys(region).length ? region : undefined };
+    });
+  }
+  if (!Object.keys(spec).length) throw new Error('invalid_measure');
+  return spec;
+}
+
+/** Scale regions given in source-image pixels onto the image actually measured. */
+export function scaleMeasureSpec(spec, scaleX, scaleY) {
+  const scaled = {};
+  for (const [kind, items] of Object.entries(spec)) {
+    scaled[kind] = items.map(({ id, roi }) => ({
+      id,
+      ...(roi ? { roi: {
+        x: roi.x * scaleX, y: roi.y * scaleY,
+        width: Math.max(8, roi.width * scaleX), height: Math.max(8, roi.height * scaleY),
+      } } : {}),
+    }));
+  }
+  return scaled;
+}
+
+const MEASURE_DELTA = {
+  tone: (before, after) => ({ meanLuma: round(after.meanLuma - before.meanLuma, 2), p50: after.percentiles.p50 - before.percentiles.p50,
+    clippedHighPct: round(after.clippedHighPct - before.clippedHighPct, 2), clippedLowPct: round(after.clippedLowPct - before.clippedLowPct, 2) }),
+  neutral: (before, after) => ({ castDeltaE2000: round(after.castDeltaE2000 - before.castDeltaE2000, 3), rgRatio: round(after.rgRatio - before.rgRatio, 4), bgRatio: round(after.bgRatio - before.bgRatio, 4) }),
+  snr: (before, after) => ({ snrDb: round(after.y.snrDb - before.y.snrDb, 2), sigma8Bit: round(after.y.sigma8Bit - before.y.sigma8Bit, 3) }),
+  edge: (before, after) => (before.ok && after.ok ? { cyclesPerPixel: round(after.cyclesPerPixel - before.cyclesPerPixel, 4), rise10to90Px: round(after.rise10to90Px - before.rise10to90Px, 3) } : {}),
+};
+
+/**
+ * Guardrails for a tuning step: objective changes that count as getting worse, whatever the
+ * tuning goal was. They are reported, never applied — a deliberate trade-off stays the caller's call.
+ */
+export function detectMeasureRegressions(items) {
+  const regressions = [];
+  const worse = (item, metric, label, before, after) => regressions.push({ kind: item.kind, id: item.id, metric, label, before, after });
+  for (const item of items) {
+    if (!item.ok) continue;
+    const { before, after } = item;
+    if (item.kind === 'tone') {
+      if (after.clippedHighPct - before.clippedHighPct > 1 && after.clippedHighPct > 1) worse(item, 'clippedHighPct', '高光裁切%', before.clippedHighPct, after.clippedHighPct);
+      if (after.clippedLowPct - before.clippedLowPct > 2) worse(item, 'clippedLowPct', '暗部裁切%', before.clippedLowPct, after.clippedLowPct);
+    } else if (item.kind === 'neutral') {
+      if (after.castDeltaE2000 - before.castDeltaE2000 > 2 && after.castDeltaE2000 > 3) worse(item, 'castDeltaE2000', '中性灰偏色 ΔE2000', before.castDeltaE2000, after.castDeltaE2000);
+    } else if (item.kind === 'snr') {
+      if (Number.isFinite(before.y.snrDb) && Number.isFinite(after.y.snrDb) && before.y.snrDb - after.y.snrDb > 3) worse(item, 'snrDb', '信噪比 dB', before.y.snrDb, after.y.snrDb);
+    } else if (item.kind === 'edge' && before.ok && after.ok && before.confidence === 'usable' && after.confidence === 'usable' && before.cyclesPerPixel > 0) {
+      if ((before.cyclesPerPixel - after.cyclesPerPixel) / before.cyclesPerPixel > 0.2) worse(item, 'cyclesPerPixel', '锐度 MTF50 周期/像素', before.cyclesPerPixel, after.cyclesPerPixel);
+    }
+  }
+  return regressions;
+}
+
+const MEASURE_LIMIT_NOTES = Object.freeze({
+  invalid_roi: '区域超出图像范围或不足 8×8 像素',
+  roi_too_small: '区域太小，不足 24×24 像素',
+  dark_region: '区域全黑，没有可测的信号',
+  edge_not_found: '区域内没有找到明暗刀口',
+  edge_not_slanted: '边缘与图像横轴或纵轴平行，不是斜边',
+  edge_too_close_to_roi_border: '刀口离区域边界太近，两侧留白不足',
+  low_contrast: '刀口明暗对比过低',
+  mtf50_above_nyquist: '边缘已锐于这张图的奈奎斯特频率，测不出 MTF50',
+});
+const WEAK_EDGE_NOTES = Object.freeze({ low_contrast: '对比度低', broad_edge: '边缘过宽或失焦' });
+
+/** Say in words why an item cannot be quoted, so a caller relays the limit instead of a code. */
+function describeMeasureLimit(item, size) {
+  const dims = `输入图 ${size[0]}×${size[1]} 像素，坐标原点在左上角`;
+  if (!item.ok) return `无法测量：${MEASURE_LIMIT_NOTES[item.reason] ?? item.reason}（${dims}）`;
+  if (item.kind !== 'edge') return undefined;
+  const failed = ['before', 'after'].filter(when => !item[when].ok);
+  if (failed.length) {
+    const why = failed.map(when => MEASURE_LIMIT_NOTES[item[when].reason] ?? item[when].reason);
+    const text = new Set(why).size === 1 ? why[0] : failed.map((when, index) => `${when === 'before' ? '调前' : '调后'}${why[index]}`).join('，');
+    return `不可用作清晰度结论：${text}`;
+  }
+  const weak = [...new Set(['before', 'after'].flatMap(when => item[when].weakReasons ?? []))];
+  if (weak.length) return `仅弱边缘（${weak.map(reason => WEAK_EDGE_NOTES[reason] ?? reason).join('、')}），数值仅供参考`;
+  return undefined;
+}
+
+/** Measure the same regions before and after a tuning step and flag what got worse. */
+export function compareMeasurements(beforeImage, afterImage, spec, { source } = {}) {
+  const run = { tone: measureTone, neutral: measureNeutral, snr: measureSnr, edge: measureEdge };
+  // Regions were given in source-image pixels, so a limit names that size rather than the render size.
+  const size = source ? [source.width, source.height] : [beforeImage.width, beforeImage.height];
+  const items = [];
+  for (const kind of MEASURE_KINDS) {
+    for (const { id, roi } of spec[kind] ?? []) {
+      try {
+        const before = run[kind](beforeImage, { roi });
+        const after = run[kind](afterImage, { roi });
+        const item = { kind, id, ok: true, ...(roi ? { roi: before.roi } : {}), before, after, delta: MEASURE_DELTA[kind](before, after) };
+        const note = describeMeasureLimit(item, size);
+        items.push(note ? { ...item, note } : item);
+      } catch (error) {
+        items.push({ kind, id, ok: false, reason: error.message, note: describeMeasureLimit({ ok: false, reason: error.message }, size) });
+      }
+    }
+  }
+  return { items, regressions: detectMeasureRegressions(items) };
+}
+
 export function measureImageQuality(image, { chart, snr = [], edge = [], neutral = [], tone = [], uniformity } = {}) {
   const img = normalizeImage(image);
   const safe = (label, run) => {

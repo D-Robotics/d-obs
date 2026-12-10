@@ -668,6 +668,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const wantDenoise = /降噪|压噪|噪点|颗粒|干净|denoise|noise|clean/i.test(goal);
   const wantNatural = /自然|真实|克制|别太艳|不过饱和|别过饱和|natural|subtle/i.test(goal);
   const wantVivid = /鲜艳|艳丽|生动|vivid|colorful/i.test(goal);
+  const wantKeepBrightness = /(?:亮度|曝光|明暗)(?:保持|不变|不动|不要[改动变]|别[改动变]|不[改动变])|保持(?:着|原样)?(?:整体|当前|原有|原来的|原样)?(?:的)?(?:亮度|曝光|明暗)|(?:不要|别|不许|不)(?:要)?(?:改|动|变|调整)(?:整体|当前|原有)?(?:的)?(?:亮度|曝光|明暗)|keep(?:ing)? (?:the )?(?:overall |original |current )?(?:brightness|exposure)|same (?:overall )?(?:brightness|exposure)|(?:without|no) changing (?:the )?(?:brightness|exposure)|don[’']t change (?:the )?(?:brightness|exposure)/i.test(goal);
 
   // 1. Diagnose Backlight / High Dynamic Range vs Global Underexposure
   const isBacklit = (before.darkPct >= 10 && (before.clipPct >= 1.5 || before.p95Luma >= 232)) ||
@@ -845,8 +846,34 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
     return { params: normalized, outputBytes, afterStats: analyzeIspImage(outputBytes, width, height, stride) };
   };
   const refined = normalizeIspParams(p2);
+
+  // Guard 5: A goal that asks to keep the exposure pins the overall brightness to the source,
+  // whatever the other corrections did to it.
+  let refinedRender = null;
+  if (wantKeepBrightness) {
+    const [evLo, evHi] = ISP_PARAM_BOUNDS.exposureEv;
+    const target = before.meanLuma;
+    let ev = refined.exposureEv;
+    const startLuma = render(refined).afterStats.meanLuma;
+    let luma = startLuma;
+    // The tone curve makes the response nonlinear, so each step is re-aimed with the slope measured on the previous one.
+    let slope = luma * 0.3;
+    for (let attempt = 0; attempt < 3 && luma > 1 && Math.abs(luma - target) > 1.5; attempt++) {
+      const next = clamp(Math.round((ev + (target - luma) / (slope > 4 ? slope : luma * 0.3)) * 20) / 20, evLo, evHi);
+      if (next === ev) break;
+      const previous = { ev, luma };
+      ev = next;
+      luma = render({ ...refined, exposureEv: ev }).afterStats.meanLuma;
+      if (Math.abs(luma - previous.luma) > 0.2) slope = (luma - previous.luma) / (ev - previous.ev);
+    }
+    if (ev !== refined.exposureEv) {
+      refinements.push(`亮度锁定：目标要求亮度保持不变，曝光校正为 ${ev > 0 ? '+' : ''}${ev.toFixed(2)} EV，整幅均亮 ${startLuma} → ${luma}（调前 ${target}）`);
+      refined.exposureEv = ev;
+      refinedRender = render(refined);
+    }
+  }
   const changedInPass2 = ISP_PARAM_KEYS.some(key => refined[key] !== pass1Params[key]);
-  let result = changedInPass2 ? render(refined) : {
+  let result = changedInPass2 ? (refinedRender ?? render(refined)) : {
     params: pass1Params, outputBytes: pass1Rgb, afterStats: pass1Stats,
   };
   let iterations = changedInPass2 ? 2 : 1;
@@ -889,6 +916,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   if (wantDenoise) checks.push({ goal: 'reduce_noise', met: after.noiseEstimate < before.noiseEstimate || (!noiseVisible && after.noiseEstimate <= NOISE_VISIBLE_THRESHOLD) });
   if (wantNeutralWb) checks.push({ goal: 'reduce_color_cast', met: Math.abs(after.wbCastIndex) < Math.abs(before.wbCastIndex) });
   if (wantSharp) checks.push({ goal: 'improve_edge_detail', met: after.edgeSharpness > before.edgeSharpness });
+  if (wantKeepBrightness) checks.push({ goal: 'keep_brightness', met: Math.abs(after.meanLuma - before.meanLuma) <= 2 });
   const tradeoffs = [];
   if (after.clipPct > before.clipPct) tradeoffs.push('increased_highlight_clipping');
   if (after.darkPct > before.darkPct) tradeoffs.push('increased_crushed_shadows');
