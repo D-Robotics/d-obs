@@ -214,7 +214,13 @@ async function notifyFocus(url,panel,round) {
 export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
   const scope=createHash('sha256').update(worker+'|persistent-workbench').digest('hex').slice(0,32);
   const directory=join(root,scope);
-  const open=async options=>openStation(directory,await selectedStation(directory),options);
+  let session;
+  const open=async options=>{
+    const url=await openStation(directory,await selectedStation(directory),options);
+    // Rounds kept while no workbench was open are shown from the moment the workbench appears.
+    await session?.readPractice(true).catch(()=>{});
+    return url;
+  };
   // A previous-build workbench can keep listening after an in-place import. Practice calls go
   // through the regular open path so it is replaced (retired when idle) rather than skipped.
   const currentStation=async()=>{
@@ -227,7 +233,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       return runningStation(registry);
     }
   };
-  return {open,async sync(body,{allowPrevious=false}={}) {
+  session={open,async sync(body,{allowPrevious=false}={}) {
     const current=await runningStation(registryFor(directory,await selectedStation(directory)),{allowPrevious:!body&&allowPrevious});
     if (!current) throw new Error('open_workbench_first');
     if(!body) return current.session;
@@ -445,6 +451,7 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
       return {synced:false};
     }
   }};
+  return session;
 }
 
 async function serve(base,id) {

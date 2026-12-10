@@ -184,6 +184,9 @@ test('a workbench opened after chat-only rounds starts from the last round on di
       method: 'POST', headers: { 'X-Workshop-Session': url.hash.slice(1), 'Content-Type': 'application/json' }, body: '{}',
     }).catch(() => null);
   });
+  // Opening the workbench is enough: the page can show the round before any tuning call reads it.
+  const shown = await (await fetch(new URL('/practice/state', url), { headers: { 'X-Workshop-Session': url.hash.slice(1) } })).json();
+  assert.deepEqual([shown.state?.params?.wbShift, shown.state?.hasCustomImage, shown.historyCount], [17, true, 1]);
   // The first read carries the round over, picture included, and the workbench is the source from then on.
   const seeded = await session.readPractice(true);
   assert.equal(seeded.onDisk, undefined);
