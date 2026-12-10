@@ -22,6 +22,7 @@ enabled: true
 | 指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | `vision_course_isp_auto`；`scene` 依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart` |
 | 聊天图片附件、本地图片或 Bayer RAW 路径、右侧工作台已上传的图 | 用户图片 | `vision_course_isp_example`，`action:"auto"`，配 `useLatestAttachment`、`imagePath` 或 `useWorkbenchImage` |
 | 要求客观依据：色差、偏色、信噪比、清晰度、曝光分布的前后数值 | 用户图片 | `vision_course_isp_example`，在 `action:"auto"` 或微调参数上加 `measure` 指定测量区域 |
+| 只测不调或试算：「先别改，看看色温再冷一点色差会怎样」 | 沿用上一版或指定参数 | `vision_course_isp_example`，`action:"measure"` 配 `measure`；带 `inheritCurrent:true` 测当前版本，带相对目标或若干参数做试算。只返回数值与对照图，不改动当前版本 |
 | 上一轮已调过同一张图，要求继续微调或撤销 | 沿用上一轮 | `vision_course_isp_example`；微调传 `inheritCurrent:true` 加上要改的顶层参数（直接传数值，例如 `sharpness: 0.7`），不要传 `action:"auto"`，也不要用 `delta` 对象；撤销用 `action:"undo"` |
 | 说「不要上下拼的图」「只看调后那张」 | 沿用上一轮 | `vision_course_isp_example`；`inheritCurrent:true` 配 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）；可同时带 `action:"auto"`，工作台已有上一版时沿用上一版，首次调用时才自动求解 |
 | 打开或继续视觉 Workshop 课堂 | 无 | `vision_course_view({})`；Studio 内宿主自动在右侧工作台打开，把 `browserLink` 一并交给用户，不要再调用 `studio_open_url` |
@@ -50,6 +51,7 @@ enabled: true
 
 - 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
+- 比较几组参数时用 `action:"measure"` 试算，选定后再应用，不要用多轮正式调参做扫描。
 - 回执 `workbenchSynced:false` 且 `practiceRecorded:true` 表示右侧工作台没有打开：本轮参数已记入本机调参记录，可以继续增量微调与撤销，如实说明工作台里暂时看不到；学员要在工作台里看滑块时再调用 `vision_course_view`。
 - 报错 `nothing_to_inherit` 表示没有可沿用的上一版（这张图或这个场景还没调过，或图源换了）：按提示传完整的 10 项参数，或去掉 `inheritCurrent` 重新自动调参，不要原样重试。
 - 要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` 与 `savedCompare` 说明写了哪张，不把单帧说成对照图。

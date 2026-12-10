@@ -64,6 +64,10 @@ export async function syncFilePractice(directory, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_practice_sync');
   const file = join(directory, 'chat-practice.json');
   const data = await load(file);
+  if (input.pushHistory === false && data.history.length) {
+    const last = data.history.at(-1);
+    return { synced: false, recorded: true, practice: { ...last, historyCount: data.history.length, canUndo: data.history.length > 1 } };
+  }
   const params = {};
   if (input.params && typeof input.params === 'object' && !Array.isArray(input.params)) {
     for (const [key, bounds] of PARAM_BOUNDS) {

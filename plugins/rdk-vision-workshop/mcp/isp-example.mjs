@@ -428,8 +428,13 @@ export function ispExample(args = {}, context = {}) {
 
   const action = args.action ?? 'tune';
   const adviceOnly = action === 'recommend';
-  if (!['tune', 'auto', 'recommend', 'undo', 'inspect'].includes(action)) {
-    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / recommend / undo / inspect。');
+  // Measuring applies a candidate for the numbers only: the workbench and the rounds stay as they are.
+  const measuring = action === 'measure';
+  if (!['tune', 'auto', 'recommend', 'undo', 'inspect', 'measure'].includes(action)) {
+    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / recommend / undo / inspect / measure。');
+  }
+  if (measuring && args.measure === undefined) {
+    throw withHint('invalid_arguments', 'action:"measure" 只做测量，需要同时传 measure 指定测量区域。');
   }
 
   if (adviceOnly && args.outputPath !== undefined) {
@@ -651,7 +656,7 @@ export function ispExample(args = {}, context = {}) {
   );
   const hasExplicitDelta = Boolean(args.delta && Object.keys(args.delta).length > 0);
   // An explicit request to keep the previous round must not silently fall back to the defaults.
-  if (args.inheritCurrent === true && !sameWorkbenchTarget && action !== 'auto' &&
+  if (args.inheritCurrent === true && !sameWorkbenchTarget && action !== 'auto' && !measuring &&
       (hasExplicitNumericParams || hasExplicitDelta || Boolean(goal))) {
     throw withHint('nothing_to_inherit', '当前没有可沿用的上一版：本机没有同一图源的调参记录（或图源已更换）。请传完整的 10 项参数，或去掉 inheritCurrent 后重新自动调参；同一图源先调一轮，之后才能增量微调。');
   }
@@ -666,13 +671,13 @@ export function ispExample(args = {}, context = {}) {
     (args.inheritCurrent === true || hasExplicitDelta || (!preset && !hasExplicitNumericParams && Boolean(goal))),
   );
 
-  const wantAutoSolve = adviceOnly || (
+  const wantAutoSolve = !measuring && (adviceOnly || (
     !shouldInheritParams && (
       action === 'auto' ||
       args.mode === 'auto' ||
       preset === 'auto' ||
       (!preset && !hasExplicitNumericParams && !hasExplicitDelta && Boolean(goal))
-    ));
+    )));
 
   let params;
   let afterRgb;
@@ -900,10 +905,13 @@ export function ispExample(args = {}, context = {}) {
     customPreviewBase64 = baseJpeg.toString('base64');
   }
 
+  // A round that leaves the parameters as they are must not become a version of its own.
+  const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]);
   const status = {
-    mode: 'lab',
+    mode: measuring ? 'measure' : 'lab',
     engine: 'pure_js_linear_10param_isp_v2',
     source: resolvedSource,
+    ...(measuring ? { applied: false } : {}),
     ...(scene ? { scene: scene.id, sceneTitle: scene.title, shortTitle: scene.shortTitle } : { scene: 'custom', shortTitle: customLabel }),
     ...(sourcePath ? { imagePath: sourcePath } : {}),
     ...(sourceKind === 'attachment' ? { fromChatAttachment: true } : {}),
@@ -937,7 +945,9 @@ export function ispExample(args = {}, context = {}) {
       id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
     })),
     availablePresets: ISP_EXAMPLE_PRESETS,
-    note: '离线线性 RGB 图像调参。对照图上方为调前，下方为调后；previewView 为 tuned/before 时 Studio 卡片只显示该单帧。savedOutput 是调后单帧，savedCompare 是上下对照拼图。工作台是否收到结果以 workbenchSynced 为准。',
+    note: measuring
+      ? '本轮只做测量：对照图上方为原图，下方为所测版本（工作台当前参数或本轮指定的参数）。没有改动工作台和调参记录，也没有新增版本。'
+      : '离线线性 RGB 图像调参。对照图上方为调前，下方为调后；previewView 为 tuned/before 时 Studio 卡片只显示该单帧。savedOutput 是调后单帧，savedCompare 是上下对照拼图。工作台是否收到结果以 workbenchSynced 为准。',
   };
 
   return {
@@ -945,11 +955,12 @@ export function ispExample(args = {}, context = {}) {
     images: beforeAsset ? [compareAsset, tunedAsset, beforeAsset] : [compareAsset, tunedAsset],
     preview: previewAsset,
     comparison: { generated: true, layout: 'before_top_after_bottom' },
-    practiceSync: {
+    practiceSync: measuring ? null : {
       mode: 'lab',
       source: 'chat',
       ...(scene ? { scene: scene.id } : { scene: 'custom' }),
       params,
+      ...(unchanged ? { pushHistory: false } : {}),
       ...(goal ? { goal } : {}),
       ...(customPreviewBase64 ? {
         customImageBase64: customPreviewBase64,

@@ -92,13 +92,23 @@ test('a conversation without the workbench inherits and undoes across server pro
   assert.equal(inspect.practiceRecorded, true);
   assert.equal(inspect.currentParameters.sharpness, 0.9);
 
-  // Every applied call is one round, as in the workbench; measuring the current version is one too.
+  // A round that leaves the parameters alone is not a version of its own.
   const measured = (await call(root, { scene: 'hazy', inheritCurrent: true, measure: { tone: true } })).receipt;
-  assert.equal(measured.historyCount, 3);
-  const second = (await call(root, { scene: 'hazy', action: 'undo' })).receipt;
-  assert.deepEqual([second.mode, second.ok, second.restored.params.sharpness], ['undo', true, 0.9]);
-  const firstAgain = (await call(root, { scene: 'hazy', action: 'undo' })).receipt;
-  assert.deepEqual([firstAgain.ok, firstAgain.restored.params.sharpness, firstAgain.restored.params.contrast], [true, 0, 1.25]);
+  assert.equal(measured.historyCount, 2);
+  const viewed = (await call(root, { scene: 'hazy', inheritCurrent: true, view: 'tuned' })).receipt;
+  assert.equal(viewed.historyCount, 2);
+  // Measuring is a dry run: numbers and a comparison against the original, nothing applied or recorded.
+  const dry = (await call(root, { scene: 'hazy', action: 'measure', inheritCurrent: true, measure: { tone: true } })).receipt;
+  assert.deepEqual([dry.mode, dry.applied, dry.inheritedPreviousParams, dry.parameters.sharpness, dry.workbenchSynced, dry.historyCount, dry.practiceRecorded],
+    ['measure', false, true, 0.9, false, undefined, undefined]);
+  assert.notEqual(dry.objective.items[0].delta.meanLuma, 0);
+  const trial = (await call(root, { scene: 'hazy', action: 'measure', inheritCurrent: true, wbShift: 20, measure: { tone: true } })).receipt;
+  assert.deepEqual([trial.mode, trial.applied, trial.parameters.wbShift, trial.parameters.sharpness], ['measure', false, 20, 0.9]);
+  const after = (await call(root, { scene: 'hazy', action: 'inspect' })).receipt;
+  assert.deepEqual([after.historyCount, after.currentParameters.wbShift, after.currentParameters.sharpness], [2, 0, 0.9]);
+  assert.equal((await call(root, { scene: 'hazy', action: 'measure' })).isError, true);
+  const undone = (await call(root, { scene: 'hazy', action: 'undo' })).receipt;
+  assert.deepEqual([undone.mode, undone.ok, undone.restored.params.sharpness], ['undo', true, 0]);
   assert.equal((await call(root, { scene: 'hazy', action: 'undo' })).isError, true);
 
   // An explicit request to inherit with nothing to inherit is refused instead of silently reset.
