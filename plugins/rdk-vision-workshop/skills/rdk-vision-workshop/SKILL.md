@@ -35,7 +35,7 @@ enabled: true
 ## 示例图 ISP 建议与应用
 
 - 学员只问「怎么调」「给我参数建议」时，用 `vision_course_isp_example` 的 `action:"recommend"`，带上图源和学员目标。根据 `autoSolver` 和 `candidateMetrics` 给出推荐值、原因和取舍。
-- 学员说「帮我自动调」「给我看前后对比」时，内置示例图用 `vision_course_isp_auto`，上传图或本地图用 `vision_course_isp_example` 的 `action:"auto"`。根据 `comparison`、`autoQuality` 和 `workbenchSynced` 报告出图、指标及同步。学员要应用已确认的建议时，用 `action:"tune"`、同一图源与已确认的参数。回执带图时按上方调前、下方调后解读。学员说「不要上下拼的图」「只看调后那张」时传 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）。要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` / `savedCompare` 如实说明写了哪张。回执 `regressions` 非空表示相对工作台上一版变差，先如实告知，再按学员意愿 `action:"undo"` 或回调。平滑区噪声估计低于 4.2 时降噪没有可见变化，不要为了压低这个数字加重降噪或牺牲锐度。
+- 学员说「帮我自动调」「给我看前后对比」时，内置示例图用 `vision_course_isp_auto`，上传图或本地图用 `vision_course_isp_example` 的 `action:"auto"`。根据 `comparison`、`autoQuality` 和 `workbenchSynced` 报告出图、指标及同步。学员要应用已确认的建议时，用 `action:"tune"`、同一图源与已确认的参数。回执带图时按上方调前、下方调后解读。学员说「不要上下拼的图」「只看调后那张」时传 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）。要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` / `savedCompare` 如实说明写了哪张。回执 `regressions` 非空表示相对工作台上一版变差，先如实告知，再按学员意愿 `action:"undo"` 或回调。平滑区噪声估计低于 4.2 时降噪没有可见变化，不要为了压低这个数字加重降噪或牺牲锐度。学员要求客观依据时加 `measure` 指定测量区域（坐标用输入图像素）：`neutral` 灰卡或应为白色的区域，`snr` 无纹理平坦区，`edge` 明暗刀口，`tone: true` 整幅图曝光分布。回执 `objective` 给出同一区域的调前、调后与差值，`objective.regressions` 非空时先说明该项变差。
 - 工具已在当前列表时直接调用。若只有 `mcp__rdk-vision-workshop__search`，只按本轮目标工具的精确名称搜索一次，按 Studio 的确认卡执行。搜索后仍无法调用时，优先给本机工作台「示例图练习」入口，已有真实课堂链接时直接复用。没有入口时给可复制指令：用 mcp__rdk-vision-workshop__vision_course_isp_example 给暗光示例提亮暗部、保护高光，先给建议。工具回执到达前不报告已出图、已同步或已调参。
 
 ## 双插件意图分流与防误调矩阵

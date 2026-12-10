@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp } from '../web/isp-engine.mjs';
-import { decodeJpeg } from './isp-codec.mjs';
+import { decodeJpeg, encodePng } from './isp-codec.mjs';
 import { ispExample } from './isp-example.mjs';
 
 const webRoot = new URL('../web/', import.meta.url);
@@ -64,6 +64,28 @@ test('haze detected from statistics alone gets a mild correction unless dehaze w
   const explicit = solveAutoIsp(bright, 160, 120, '画面发灰有雾感，请去雾', 3);
   assert.ok(explicit.params.brightness <= -12, `brightness ${explicit.params.brightness}`);
   assert.ok(explicit.params.contrast >= 1.25, `contrast ${explicit.params.contrast}`);
+});
+
+test('a goal that asks to keep the brightness pins the overall exposure without dropping the lift', async () => {
+  const { data, width, height } = await loadScene('backlight');
+  const goal = '逆光救暗部同时保住天空不过曝';
+  const free = solveAutoIsp(data, width, height, goal, 3);
+  const locked = solveAutoIsp(data, width, height, `${goal}，整体亮度保持不变`, 3);
+  assert.ok(Math.abs(free.afterStats.meanLuma - free.beforeStats.meanLuma) > 5, `${free.beforeStats.meanLuma} -> ${free.afterStats.meanLuma}`);
+  assert.ok(Math.abs(locked.afterStats.meanLuma - locked.beforeStats.meanLuma) <= 2, `${locked.beforeStats.meanLuma} -> ${locked.afterStats.meanLuma}`);
+  assert.deepEqual(locked.quality.checks.find(check => check.goal === 'keep_brightness'), { goal: 'keep_brightness', met: true });
+  assert.ok(locked.refinements.some(item => item.includes('亮度锁定')), JSON.stringify(locked.refinements));
+  assert.equal(locked.params.shadows, free.params.shadows);
+  assert.equal(locked.params.highlights, free.params.highlights);
+  assert.ok(locked.params.exposureEv < free.params.exposureEv, `${free.params.exposureEv} -> ${locked.params.exposureEv}`);
+  console.log('     backlight p05', free.beforeStats.p05Luma, 'free', free.afterStats.p05Luma, 'locked', locked.afterStats.p05Luma,
+    '| dark%', free.beforeStats.darkPct, 'free', free.afterStats.darkPct, 'locked', locked.afterStats.darkPct,
+    '| clip%', free.beforeStats.clipPct, 'free', free.afterStats.clipPct, 'locked', locked.afterStats.clipPct);
+  // A directional request is not a lock, and the English phrasing is understood.
+  const directional = solveAutoIsp(data, width, height, `${goal}，不要降低亮度`, 3);
+  assert.deepEqual(directional.params, free.params);
+  const english = solveAutoIsp(data, width, height, 'lift the shadows and protect the sky, keep the brightness', 3);
+  assert.ok(Math.abs(english.afterStats.meanLuma - english.beforeStats.meanLuma) <= 2, `${english.beforeStats.meanLuma} -> ${english.afterStats.meanLuma}`);
 });
 
 test('exports state which image they wrote, view selects the preview card, unchanged Gamma reports no comparison', async t => {
@@ -177,6 +199,23 @@ test('model-stringified delta and booleans are accepted at the tool boundary', a
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '{"exposure": 1}' }), /invalid_arguments/);
 });
 
+test('the ten parameters bundled in one object are accepted like top-level parameters', async () => {
+  await loadScene('hazy');
+  const bundled = ispExample({ scene: 'hazy', action: 'measure', parameters: { contrast: 1.2, sharpness: 0.4 }, measure: { tone: true } }).status;
+  assert.equal(bundled.mode, 'measure');
+  assert.equal(bundled.parameters.contrast, 1.2);
+  assert.equal(bundled.parameters.sharpness, 0.4);
+  const spelled = ispExample({ scene: 'hazy', parameters: '{"wbShift":12,"denoise":0.3}' }).status;
+  assert.deepEqual([spelled.parameters.wbShift, spelled.parameters.denoise], [12, 0.3]);
+  const stringNumbers = ispExample({ scene: 'hazy', parameters: { wbShift: '12', denoise: '0.3' } }).status;
+  assert.deepEqual([stringNumbers.parameters.wbShift, stringNumbers.parameters.denoise], [12, 0.3]);
+  // A top-level value wins over the bundled one, and anything that is not an ISP parameter is refused.
+  const mixed = ispExample({ scene: 'hazy', sharpness: 0.9, parameters: { sharpness: 0.2, contrast: 1.1 } }).status;
+  assert.deepEqual([mixed.parameters.sharpness, mixed.parameters.contrast], [0.9, 1.1]);
+  assert.throws(() => ispExample({ scene: 'hazy', parameters: { brightness: 5, nope: 1 } }), /invalid_arguments/);
+  assert.throws(() => ispExample({ scene: 'hazy', parameters: '{oops' }), /invalid_arguments/);
+});
+
 test('an explicit inheritCurrent keeps the previous round: no re-solve, no overwrite, flat increments on top', async () => {
   await loadScene('hazy');
   const tuned = { gamma: 1.2, brightness: -24, contrast: 1.55, saturation: 1.45, sharpness: 0.65 };
@@ -203,4 +242,100 @@ test('an explicit inheritCurrent keeps the previous round: no re-solve, no overw
   const first = ispExample({ scene: 'hazy', action: 'auto', inheritCurrent: true, view: 'tuned' }, { workbenchPractice: null });
   assert.equal(first.status.inheritedPreviousParams, false);
   assert.ok(first.status.autoSolver);
+  // An explicit increment with nothing to inherit is refused instead of silently using the defaults.
+  assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, sharpness: 0.9 }, { workbenchPractice: null }), /nothing_to_inherit/);
+  assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, goal: '再冷一点' }, { workbenchPractice: null }), /nothing_to_inherit/);
+});
+
+test('tuning carries objective before/after numbers and flags what got worse', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'isp-objective-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Measure only: nothing is changed, so every objective delta is zero, no card is built and the workbench is not written.
+  const measureOutcome = ispExample({ scene: 'lowlight', measure: { tone: true } });
+  const measureOnly = measureOutcome.status;
+  assert.equal(measureOnly.mode, 'measure');
+  assert.equal(measureOnly.applied, false);
+  assert.equal(measureOnly.comparison.generated, false);
+  assert.equal(measureOutcome.practiceSync, undefined);
+  assert.equal(measureOutcome.images, undefined);
+  assert.deepEqual(measureOnly.parameters, normalizeIspParams({}));
+  assert.equal(measureOnly.objective.items.length, 1);
+  assert.deepEqual(measureOnly.objective.items[0].delta, { meanLuma: 0, p50: 0, clippedHighPct: 0, clippedLowPct: 0 });
+  assert.deepEqual(measureOnly.objective.regressions, []);
+  // The workbench's current version is neither measured against nor overwritten by a measure-only round.
+  const practice = { state: { scene: 'lowlight', params: { exposureEv: 0.5, contrast: 1.2 } }, historyCount: 1, canUndo: true };
+  const untouched = ispExample({ scene: 'lowlight', measure: { tone: true } }, { workbenchPractice: practice });
+  assert.equal(untouched.status.mode, 'measure');
+  assert.equal(untouched.practiceSync, undefined);
+  // Measuring the workbench's current version against the original is an explicit request.
+  const current = ispExample({ scene: 'lowlight', inheritCurrent: true, measure: { tone: true } }, { workbenchPractice: practice });
+  assert.equal(current.status.mode, 'lab');
+  assert.equal(current.status.inheritedPreviousParams, true);
+  assert.ok(current.status.objective.items[0].delta.meanLuma !== 0, JSON.stringify(current.status.objective.items[0].delta));
+
+  // A left half one step below hard clipping, a right half neutral mid-gray; 1600 px wide so that
+  // regions given in source pixels are scaled onto the 840 px render.
+  const width = 1600;
+  const height = 200;
+  const source = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const o = (y * width + x) * 3;
+      const value = x < width / 2 ? 250 : 110;
+      source[o] = value;
+      source[o + 1] = value;
+      source[o + 2] = value;
+    }
+  }
+  const path = join(dir, 'half-flat.png');
+  await writeFile(path, encodePng(width, height, source));
+  const measure = { tone: [{ id: 'whole' }], neutral: [{ id: 'right-gray', x: 1000, y: 40, width: 400, height: 120 }] };
+  const result = ispExample({ imagePath: path, exposureEv: 2, measure }).status;
+  assert.deepEqual(result.dimensions.rendered, [840, 104]);
+  const tone = result.objective.items.find(item => item.id === 'whole');
+  assert.ok(tone.delta.meanLuma > 10, JSON.stringify(tone.delta));
+  assert.ok(tone.after.clippedHighPct > 40, `the bright half must be reported as clipped: ${tone.after.clippedHighPct}`);
+  const neutral = result.objective.items.find(item => item.id === 'right-gray');
+  // Region x 1000..1400 of 1600 lands on the mid-gray half, so it stays neutral and unclipped.
+  assert.ok(Math.abs(neutral.before.rgRatio - 1) < 0.01 && Math.abs(neutral.after.rgRatio - 1) < 0.01, JSON.stringify(neutral));
+  assert.deepEqual(neutral.roi, { x: 525, y: 21, width: 210, height: 62 });
+  const clipped = result.objective.regressions.find(item => item.metric === 'clippedHighPct');
+  assert.ok(clipped, JSON.stringify(result.objective.regressions));
+  assert.ok(clipped.before < 1 && clipped.after > 40);
+  assert.ok(result.diagnostics.some(msg => msg.startsWith('客观指标变差：whole 高光裁切%')), result.diagnostics.join('\n'));
+  assert.throws(() => ispExample({ scene: 'lowlight', measure: { brightness: true } }), /invalid_measure/);
+  assert.throws(() => ispExample({ scene: 'lowlight', measure: { snr: [{ id: 'x', x: 0, y: 0, width: 2, height: 2 }] } }), /invalid_measure/);
+  // Numeric strings from the host are accepted like the other parameters.
+  const stringified = ispExample({ imagePath: path, measure: { neutral: [{ id: 'right-gray', x: '1000', y: '40', width: '400', height: '120' }] } }).status;
+  assert.equal(stringified.objective.items[0].ok, true);
+  // The request itself, a boolean and a region may each arrive stringified.
+  const spelled = ispExample({ imagePath: path, measure: JSON.stringify({ tone: 'true', neutral: [JSON.stringify({ id: 'right-gray', x: 1000, y: 40, width: 400, height: 120 })] }) }).status;
+  assert.equal(spelled.objective.items.length, 2);
+  assert.ok(spelled.objective.items.every(item => item.ok));
+  assert.throws(() => ispExample({ scene: 'lowlight', measure: '{tone:true' }), /invalid_measure/);
+  // An item that cannot be quoted says why, in words, against the coordinates the caller used.
+  const limited = ispExample({ imagePath: path, measure: {
+    edge: [{ id: 'step', x: 600, y: 20, width: 400, height: 100 }],
+    neutral: [{ id: 'outside', x: 1700, y: 0, width: 100, height: 50 }],
+  } }).status;
+  const step = limited.objective.items.find(item => item.id === 'step');
+  assert.equal(step.ok, true);
+  assert.match(step.note, /不可用作清晰度结论：边缘与图像横轴或纵轴平行，不是斜边/);
+  const outside = limited.objective.items.find(item => item.id === 'outside');
+  assert.equal(outside.ok, false);
+  assert.match(outside.note, /无法测量：区域超出图像范围或不足 8×8 像素（输入图 1600×200 像素，坐标原点在左上角）/);
+  const limitedNote = limited.diagnostics.find(msg => msg.startsWith('客观测量受限：'));
+  assert.ok(limitedNote?.includes('outside ') && limitedNote.includes('step '), limited.diagnostics.join('\n'));
+  const quoted = ispExample({ imagePath: path, measure: { tone: true } }).status;
+  assert.equal(quoted.objective.items[0].note, undefined);
+  assert.ok(!quoted.diagnostics.some(msg => msg.startsWith('客观测量受限')), quoted.diagnostics.join('\n'));
+});
+
+test('the server rejects a malformed measure with a hint that explains the accepted shape', async () => {
+  const { dispatch } = await import('./server.mjs');
+  const reply = await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vision_course_isp_example', arguments: { scene: 'lowlight', measure: { nope: [] } } } });
+  assert.equal(reply.result.isError, true);
+  const error = JSON.parse(reply.result.content[0].text);
+  assert.equal(error.error, 'invalid_measure');
+  assert.match(error.hint, /neutral\/snr\/edge/);
 });

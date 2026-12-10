@@ -142,6 +142,11 @@ test('practice calls replace an idle previous-build workbench instead of skippin
   const undone=await session.undoPractice();
   assert.equal(undone?.ok,true);
   assert.equal((await session.readPractice())?.state?.params?.exposureEv,0.5);
+  // Undo stays within one picture or scene: a round on another scene is not a version of this one.
+  await session.syncPractice({mode:'lab',source:'chat',scene:'backlight',params:{...params,exposureEv:-0.5}});
+  assert.equal((await session.readPractice())?.canUndo,false);
+  assert.deepEqual(await session.undoPractice(),{ok:false,error:'practice_undo_unavailable'});
+  assert.equal((await session.readPractice())?.state?.scene,'backlight');
 });
 
 test('a busy previous-build workbench is left alone by practice calls',async t=>{

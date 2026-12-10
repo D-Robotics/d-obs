@@ -1,8 +1,8 @@
 ---
 name: ai-isp-tuning
-description: 用 AI 调 ISP 参数、自动调参、模拟调优：对内置示例图或上传图离线自动调 10 项 ISP 参数并给出调前调后对比，不需要相机或板卡；也负责开启视觉 Workshop 课堂。用于「用 AI 调节 ISP 的参数」「自动调一下」「提亮暗光、逆光、去雾、校正白平衡」「打开课堂」，不用于模型训练超参数调优。
+description: 用 AI 调 ISP 参数、自动调参、模拟调优：对内置示例图或上传图离线自动调 10 项 ISP 参数并给出调前调后对比，可同时给出色差、信噪比、清晰度的客观前后数值，不需要相机或板卡；也负责开启视觉 Workshop 课堂。用于「用 AI 调节 ISP 的参数」「自动调一下」「提亮暗光、逆光、去雾、校正白平衡」「测一下色差、噪声、清晰度」「打开课堂」，不用于模型训练超参数调优。
 version: 0.1.0
-trigger: 用 AI 调节 ISP 的参数,AI 调 ISP,自动调参,模拟调优,ISP 自动调优,示例图调参,离线调图,提亮暗光,逆光,去雾,白平衡校正,开启视觉 Workshop,打开视觉 Workshop,打开课堂
+trigger: 用 AI 调节 ISP 的参数,AI 调 ISP,自动调参,模拟调优,ISP 自动调优,示例图调参,离线调图,提亮暗光,逆光,去雾,白平衡校正,色差,信噪比,清晰度测量,客观指标,开启视觉 Workshop,打开视觉 Workshop,打开课堂
 risk: medium
 requires_board: false
 permissions: network
@@ -21,12 +21,16 @@ enabled: true
 | 「用 AI 调 ISP 参数」「自动调一下」，未指定图片 | 内置示例图 | `vision_course_isp_auto`；`scene` 未指定时取 `lowlight` |
 | 指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | `vision_course_isp_auto`；`scene` 依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart` |
 | 聊天图片附件、本地图片或 Bayer RAW 路径、右侧工作台已上传的图 | 用户图片 | `vision_course_isp_example`，`action:"auto"`，配 `useLatestAttachment`、`imagePath` 或 `useWorkbenchImage` |
+| 要求客观依据：色差、偏色、信噪比、清晰度、曝光分布的前后数值 | 用户图片 | `vision_course_isp_example`，在 `action:"auto"` 或微调参数上加 `measure` 指定测量区域 |
+| 只测不调或试算：「先别改，看看色温再冷一点色差会怎样」 | 沿用上一版或指定参数 | `vision_course_isp_example`，`action:"measure"` 配 `measure`；带 `inheritCurrent:true` 测当前版本，带相对目标或若干参数做试算。只返回数值与对照图，不改动当前版本 |
 | 上一轮已调过同一张图，要求继续微调或撤销 | 沿用上一轮 | `vision_course_isp_example`；微调传 `inheritCurrent:true` 加上要改的顶层参数（直接传数值，例如 `sharpness: 0.7`），不要传 `action:"auto"`，也不要用 `delta` 对象；撤销用 `action:"undo"` |
 | 说「不要上下拼的图」「只看调后那张」 | 沿用上一轮 | `vision_course_isp_example`；`inheritCurrent:true` 配 `view:"tuned"`（调后单帧）或 `view:"before"`（调前单帧）；可同时带 `action:"auto"`，工作台已有上一版时沿用上一版，首次调用时才自动求解 |
 | 打开或继续视觉 Workshop 课堂 | 无 | `vision_course_view({})`；Studio 内宿主自动在右侧工作台打开，把 `browserLink` 一并交给用户，不要再调用 `studio_open_url` |
 | 明确要当前相机、实拍或板端 ISP | 真机 | 加载 `rdk-camera-workshop` 技能，按其真机流程执行 |
 
-`goal` 取用户原话中的调优目标，用户没有给出时不传。课程步骤、课表、真机课堂实验与离线标定的完整流程在 `rdk-vision-workshop` 技能中，需要时再加载。
+`goal` 取用户原话中的调优目标，用户没有给出时不传。目标里明确要求亮度保持不变时（如「校正白平衡，亮度不变」），自动调参会把整幅平均亮度锁回调前，并在 `autoQuality.checks` 给出 `keep_brightness`。课程步骤、课表、真机课堂实验与离线标定的完整流程在 `rdk-vision-workshop` 技能中，需要时再加载。
+
+`measure` 的坐标用输入图的像素，区域写成 `{ id, x, y, width, height }`：`neutral` 填灰卡或应为白色的区域（色差、R/G、B/G）；`snr` 填无纹理的平坦区；`edge` 填与画面边不平行的明暗刀口；`tone` 填 `true` 测整幅图的曝光分布，或填区域列表。每类最多 8 个区域。用户没有给出区域位置时不要估造坐标：图中确有可辨认的灰卡、平坦区或刀口时才填对应的类，否则只用 `tone: true`，并说明其余指标缺少测量区域。只传图源和 `measure` 是只测不调：回执 `mode:"measure"`，只给数值，不出对照图，工作台保持当前版本；再加 `inheritCurrent:true` 测的是工作台当前版本相对原图的变化。
 
 ## 2. 按本轮工具列表选择调用方式
 
@@ -47,8 +51,13 @@ enabled: true
 
 - 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
+- 比较几组参数时用 `action:"measure"` 试算，选定后再应用，不要用多轮正式调参做扫描。
+- 回执 `workbenchSynced:false` 且 `practiceRecorded:true` 表示右侧工作台没有打开：本轮参数已记入本机调参记录，可以继续增量微调与撤销，如实说明工作台里暂时看不到；学员要在工作台里看滑块时再调用 `vision_course_view`。
+- 撤销只调用一次 `action:"undo"`，如实报告恢复到的那一版参数；回执报「没有可撤销的上一版」时照原意转述。不要在撤销之后自行追加一轮调参去修正结果，用户要求时才做。
+- 报错 `nothing_to_inherit` 表示没有可沿用的上一版（这张图或这个场景还没调过，或图源换了）：按提示传完整的 10 项参数，或去掉 `inheritCurrent` 重新自动调参，不要原样重试。
 - 要落盘时：`outputPath` 写的是调后单帧，上下对照拼图用 `compareOutputPath`，按 `savedOutput.kind` 与 `savedCompare` 说明写了哪张，不把单帧说成对照图。
 - 回执 `regressions` 非空表示相对工作台上一版变差：先如实告知，再按用户意愿 `action:"undo"` 或回调，不要等用户发现。
+- 回执带 `objective` 时先报客观数值：逐项说明同一区域的调前、调后与差值（色差 ΔE2000 越小越好，信噪比 dB 与 MTF50 越大越好，高光与暗部裁切百分比越小越好）。`objective.regressions` 非空表示该项被调坏，先说明，再建议 `action:"undo"`。测量项带 `note` 时照 `note` 转述并处理：`无法测量` 的项按 `note` 里的图像尺寸核对坐标；`不是平坦区域` 的项读数仅供参考，请用户换一块没有文字和纹理的区域；`不可用作清晰度结论` 与 `仅弱边缘` 的项不引用其数值作结论。客观数值基于未校准的 8 位 sRGB，只说明这张图的前后变化，不表述为相机硬件指标。
 - 平滑区噪声估计低于 4.2 时降噪没有可见变化；`diagnostics` 说明某项改善在 8 位离线图上找不回细节时，照原意转述，不报成画质提升。
 - 用户觉得前后差别不明显时，先建议在本机课堂工作台用卷帘对比查看，再换偏色、薄雾这类病灶明显的场景，不要靠加大参数来制造差别。
 - `plugin_toggle` 对插件自带的 MCP 服务返回 `MCP_NOT_FOUND` 属正常：该开关只管理用户手工登记的 MCP 服务，不代表课程服务异常。
