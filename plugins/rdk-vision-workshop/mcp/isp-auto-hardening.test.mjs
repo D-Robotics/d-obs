@@ -199,6 +199,21 @@ test('model-stringified delta and booleans are accepted at the tool boundary', a
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '{"exposure": 1}' }), /invalid_arguments/);
 });
 
+test('the ten parameters bundled in one object are accepted like top-level parameters', async () => {
+  await loadScene('hazy');
+  const bundled = ispExample({ scene: 'hazy', action: 'measure', parameters: { contrast: 1.2, sharpness: 0.4 }, measure: { tone: true } }).status;
+  assert.equal(bundled.mode, 'measure');
+  assert.equal(bundled.parameters.contrast, 1.2);
+  assert.equal(bundled.parameters.sharpness, 0.4);
+  const spelled = ispExample({ scene: 'hazy', parameters: '{"wbShift":12,"denoise":0.3}' }).status;
+  assert.deepEqual([spelled.parameters.wbShift, spelled.parameters.denoise], [12, 0.3]);
+  // A top-level value wins over the bundled one, and anything that is not an ISP parameter is refused.
+  const mixed = ispExample({ scene: 'hazy', sharpness: 0.9, parameters: { sharpness: 0.2, contrast: 1.1 } }).status;
+  assert.deepEqual([mixed.parameters.sharpness, mixed.parameters.contrast], [0.9, 1.1]);
+  assert.throws(() => ispExample({ scene: 'hazy', parameters: { brightness: 5, nope: 1 } }), /invalid_arguments/);
+  assert.throws(() => ispExample({ scene: 'hazy', parameters: '{oops' }), /invalid_arguments/);
+});
+
 test('an explicit inheritCurrent keeps the previous round: no re-solve, no overwrite, flat increments on top', async () => {
   await loadScene('hazy');
   const tuned = { gamma: 1.2, brightness: -24, contrast: 1.55, saturation: 1.45, sharpness: 0.65 };

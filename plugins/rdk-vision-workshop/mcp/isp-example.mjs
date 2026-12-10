@@ -131,14 +131,14 @@ const NAMED_PRESETS = {
 
 const ALLOWED_KEYS = new Set([
   'action', 'mode', 'scene', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta', 'measure',
+  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta', 'measure', 'parameters',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   ...ISP_PARAM_KEYS,
 ]);
 
 const LAB_TRIGGER_KEYS = [
   'action', 'mode', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta', 'measure',
+  'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta', 'measure', 'parameters',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   'exposureEv', 'shadows', 'highlights', 'brightness', 'contrast',
   'saturation', 'wbShift', 'denoise', 'sharpness',
@@ -277,6 +277,25 @@ function coerceModelArguments(args) {
       throw withHint('invalid_arguments', 'delta 必须为对象，例如 { sharpness: 0.15 }。');
     }
     out.delta = parsed;
+  }
+  // The ten parameters bundled in one object mean the same as passing them at the top level.
+  if (out.parameters !== undefined) {
+    let bundled = out.parameters;
+    if (typeof bundled === 'string') {
+      try {
+        bundled = JSON.parse(bundled);
+      } catch {
+        bundled = null;
+      }
+    }
+    if (!bundled || typeof bundled !== 'object' || Array.isArray(bundled)) {
+      throw withHint('invalid_arguments', 'parameters 必须为对象，例如 { wbShift: 12, sharpness: 0.5 }；也可以把这些参数直接写在顶层。');
+    }
+    for (const [key, value] of Object.entries(bundled)) {
+      if (!ISP_PARAM_KEYS.includes(key)) throw withHint('invalid_arguments', `parameters 不支持参数 ${key}，可用：${ISP_PARAM_KEYS.join(', ')}。`);
+      if (out[key] === undefined) out[key] = value;
+    }
+    delete out.parameters;
   }
   return out;
 }
