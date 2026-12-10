@@ -251,6 +251,54 @@ function meanLinear(img, region, limit = 60000) {
   return { linear: [r / n, g / n, b / n], samples: n };
 }
 
+// Above this share of samples on a strong edge, a region carries text or texture and is not a flat reference.
+const FLAT_TEXTURE_PCT_LIMIT = 0.5;
+
+/**
+ * Share of a region's samples that sit on an edge, in percent, taken over the three channels.
+ * White noise gives a Rayleigh-distributed gradient whose 99th percentile is about 2.6 times its
+ * median; text or texture makes the tail heavier. So the noise-adaptive threshold (six robust
+ * standard deviations of the gradient, at least 3 code values per pixel) is used while the tail is
+ * noise-like, and a tail at least 3.4 times the median switches to three medians, because texture
+ * covering part of a region raises the median itself. A region that is dense throughout (over a
+ * third above 12, or four fifths above 6 code values per pixel) is reported with that share.
+ */
+function strongEdgeShare(img, region) {
+  const { x, y, width, height } = region;
+  const step = Math.max(1, Math.ceil(Math.sqrt((width * height) / 60000)));
+  const nx = Math.floor(width / step);
+  const ny = Math.floor(height / step);
+  if (nx < 3 || ny < 3) return 0;
+  const magnitudes = [];
+  for (let j = 1; j < ny - 1; j += 1) {
+    for (let i = 1; i < nx - 1; i += 1) {
+      const px = x + i * step;
+      const py = y + j * step;
+      let strongest = 0;
+      for (let c = 0; c < 3; c += 1) {
+        const at = (qx, qy) => img.data[(qy * img.width + qx) * img.stride + c];
+        const gx = (at(px + step, py) - at(px - step, py)) / (2 * step);
+        const gy = (at(px, py + step) - at(px, py - step)) / (2 * step);
+        strongest = Math.max(strongest, Math.hypot(gx, gy));
+      }
+      magnitudes.push(strongest);
+    }
+  }
+  const sorted = [...magnitudes].sort((a, b) => a - b);
+  const quantile = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
+  const median = quantile(0.5);
+  const share = limit => (100 * sorted.filter(value => value > limit).length) / Math.max(1, sorted.length);
+  const heavyTail = quantile(0.99) > 3.4 * median && quantile(0.99) > 6;
+  const strong = share(heavyTail ? Math.max(3 * median, 3) : Math.max(6 * 1.4826 * median, 3));
+  const dense = share(12) > 35 ? share(12) : share(6) > 80 ? share(6) : 0;
+  return round(Math.max(strong, dense), 2);
+}
+
+/** Whether a measured region is clean enough for its noise or cast numbers to be quoted. */
+export function isFlatReference(value) {
+  return (value?.texturePct ?? 0) <= FLAT_TEXTURE_PCT_LIMIT;
+}
+
 /**
  * Colour of a region that is meant to be neutral (a gray card or white patch) and how far it
  * sits from neutral at the same lightness. The R/G and B/G ratios are the classic white-balance
@@ -270,6 +318,7 @@ export function measureNeutral(image, { roi } = {}) {
     castDeltaE2000: round(deltaE2000({ L: lab.L, a: 0, b: 0 }, lab)),
     rgRatio: round(linear[0] / linear[1], 4),
     bgRatio: round(linear[2] / linear[1], 4),
+    texturePct: strongEdgeShare(img, region),
   };
 }
 
@@ -377,6 +426,7 @@ export function measureSnr(image, { roi } = {}) {
   return {
     roi: region,
     samples: count,
+    texturePct: strongEdgeShare(img, region),
     r: channel((px, py) => linear(px, py, 0)),
     g: channel((px, py) => linear(px, py, 1)),
     b: channel((px, py) => linear(px, py, 2)),
@@ -749,6 +799,8 @@ export function detectMeasureRegressions(items) {
   for (const item of items) {
     if (!item.ok) continue;
     const { before, after } = item;
+    // A region carrying text or texture is no flat reference, so its numbers do not guard anything.
+    if ((item.kind === 'neutral' || item.kind === 'snr') && (!isFlatReference(before) || !isFlatReference(after))) continue;
     if (item.kind === 'tone') {
       if (after.clippedHighPct - before.clippedHighPct > 1 && after.clippedHighPct > 1) worse(item, 'clippedHighPct', '高光裁切%', before.clippedHighPct, after.clippedHighPct);
       if (after.clippedLowPct - before.clippedLowPct > 2) worse(item, 'clippedLowPct', '暗部裁切%', before.clippedLowPct, after.clippedLowPct);
@@ -779,6 +831,12 @@ const WEAK_EDGE_NOTES = Object.freeze({ low_contrast: '对比度低', broad_edge
 function describeMeasureLimit(item, size) {
   const dims = `输入图 ${size[0]}×${size[1]} 像素，坐标原点在左上角`;
   if (!item.ok) return `无法测量：${MEASURE_LIMIT_NOTES[item.reason] ?? item.reason}（${dims}）`;
+  if (item.kind === 'neutral' || item.kind === 'snr') {
+    const texture = Math.max(item.before.texturePct ?? 0, item.after.texturePct ?? 0);
+    if (texture > FLAT_TEXTURE_PCT_LIMIT) {
+      return `区域内有文字或纹理（强边缘像素占 ${texture}%），不是平坦区域，${item.kind === 'snr' ? '信噪比' : '偏色'}读数仅供参考`;
+    }
+  }
   if (item.kind !== 'edge') return undefined;
   const failed = ['before', 'after'].filter(when => !item[when].ok);
   if (failed.length) {

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { decodeJpeg } from '../plugins/rdk-vision-workshop/mcp/isp-codec.mjs';
+import { decodeJpeg, encodeJpeg } from '../plugins/rdk-vision-workshop/mcp/isp-codec.mjs';
 import {
   COLORCHECKER24,
+  compareMeasurements,
   deltaE2000,
   deltaE76,
   measureColorAccuracy,
@@ -13,6 +14,7 @@ import {
   measureSnr,
   measureTone,
   measureUniformity,
+  normalizeMeasureSpec,
   rgbToLab,
   squareToQuad,
 } from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
@@ -298,6 +300,35 @@ test('a neutral patch reports its cast and white-balance ratios, tone reports wh
   assert.equal(tone.percentiles.p50, 128);
   assert.equal(tone.percentiles.p1, 0);
   assert.equal(tone.percentiles.p99, 255);
+});
+
+test('a region meant to be flat is flagged when it carries print, and not for noise, a gradient or JPEG', () => {
+  const noise = random(11);
+  const roi = { x: 100, y: 70, width: 120, height: 100 };
+  const source = image(320, 240, () => { const v = 150 + gaussian(noise) * 3; return [v, v, v]; });
+  assert.equal(measureSnr(source, { roi }).texturePct, 0);
+  const jpeg = decodeJpeg(encodeJpeg(source.width, source.height, source.data, 75));
+  assert.equal(measureSnr(jpeg, { roi }).texturePct, 0);
+  const gradient = image(320, 240, x => { const v = 120 + x * 0.2; return [v - 12, v, v + 20]; });
+  assert.equal(measureNeutral(gradient, { roi }).texturePct, 0);
+  // One printed character covers 1.4% of the region and moves σ by a factor of nine.
+  const clean = image(320, 240, () => { const v = 165 + gaussian(noise) * 0.6; return [v, v, v]; });
+  const withPrint = image(320, 240, (x, y) => {
+    const v = x > 150 && x < 162 && y > 100 && y < 114 ? 95 : 165 + gaussian(noise) * 0.6;
+    return [v, v, v];
+  });
+  const printed = measureSnr(withPrint, { roi });
+  assert.ok(printed.texturePct > 0.5, `texture ${printed.texturePct}`);
+  assert.ok(printed.y.sigma8Bit > 4, `σ ${printed.y.sigma8Bit}`);
+  // Text filling the region raises its own noise estimate, so the shape of the tail is what flags it.
+  const text = image(320, 240, (x, y) => { const v = (x % 12) < 5 && (y % 14) < 6 ? 95 : 165; return [v, v, v]; });
+  assert.ok(measureNeutral(text, { roi }).texturePct > 0.5, `texture ${measureNeutral(text, { roi }).texturePct}`);
+  // A flagged region is explained in words, and its numbers do not guard anything.
+  const compared = compareMeasurements(clean, withPrint, normalizeMeasureSpec({ snr: [{ id: 'patch', ...roi }] }));
+  assert.match(compared.items[0].note, /区域内有文字或纹理（强边缘像素占 [\d.]+%），不是平坦区域，信噪比读数仅供参考/);
+  assert.ok(compared.items[0].delta.snrDb < -3, JSON.stringify(compared.items[0].delta));
+  assert.deepEqual(compared.regressions, []);
+  assert.equal(compareMeasurements(clean, clean, normalizeMeasureSpec({ snr: [{ id: 'patch', ...roi }] })).items[0].note, undefined);
 });
 
 test('a combined report runs on a packaged example frame', async () => {

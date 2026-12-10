@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { decodeImageAuto } from '../plugins/rdk-vision-workshop/mcp/isp-codec.mjs';
-import { measureEdge, measureImageQuality } from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
+import { isFlatReference, measureEdge, measureImageQuality } from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
 
 const USAGE = `用法: node tools/vision-iq-report.mjs <图片> [--chart "x,y x,y x,y x,y"] [--cols 6 --rows 4]
        [--neutral "名称:x,y,宽,高"] [--snr "名称:x,y,宽,高"] [--edge "名称:x,y,宽,高" | auto]
@@ -90,6 +90,7 @@ function findEdges(frame, { window = 192, limit = 5 } = {}) {
 }
 
 const pad = (text, width) => String(text).padEnd(width);
+const flat = item => (isFlatReference(item) ? '' : `  非平坦区域（强边缘像素占 ${item.texturePct}%），仅供参考`);
 const pct = value => (value === null ? '—' : `${(100 * value).toFixed(1)}%`);
 
 function print(report) {
@@ -111,12 +112,12 @@ function print(report) {
   }
   for (const item of report.neutral) {
     out.push(item.ok
-      ? `[中性灰] ${pad(item.id, 12)} 区域 ${item.roi.x},${item.roi.y} ${item.roi.width}×${item.roi.height}  sRGB ${item.meanSrgb.join(',')}  a* ${item.lab.a}  b* ${item.lab.b}  偏色 ΔE2000 ${item.castDeltaE2000}  R/G ${item.rgRatio}  B/G ${item.bgRatio}`
+      ? `[中性灰] ${pad(item.id, 12)} 区域 ${item.roi.x},${item.roi.y} ${item.roi.width}×${item.roi.height}  sRGB ${item.meanSrgb.join(',')}  a* ${item.lab.a}  b* ${item.lab.b}  偏色 ΔE2000 ${item.castDeltaE2000}  R/G ${item.rgRatio}  B/G ${item.bgRatio}${flat(item)}`
       : `[中性灰] ${item.id} 失败: ${item.reason}`);
   }
   for (const item of report.snr) {
     out.push(item.ok
-      ? `[信噪比] ${pad(item.id, 12)} 区域 ${item.roi.x},${item.roi.y} ${item.roi.width}×${item.roi.height}  SNR R ${item.r.snrDb}  G ${item.g.snrDb}  B ${item.b.snrDb}  Y ${item.y.snrDb} dB   σ ${item.y.sigma8Bit} 码值`
+      ? `[信噪比] ${pad(item.id, 12)} 区域 ${item.roi.x},${item.roi.y} ${item.roi.width}×${item.roi.height}  SNR R ${item.r.snrDb}  G ${item.g.snrDb}  B ${item.b.snrDb}  Y ${item.y.snrDb} dB   σ ${item.y.sigma8Bit} 码值${flat(item)}`
       : `[信噪比] ${item.id} 失败: ${item.reason}`);
   }
   for (const item of report.edge) {
