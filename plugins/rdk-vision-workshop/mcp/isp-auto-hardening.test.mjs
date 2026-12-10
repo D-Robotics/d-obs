@@ -207,6 +207,8 @@ test('the ten parameters bundled in one object are accepted like top-level param
   assert.equal(bundled.parameters.sharpness, 0.4);
   const spelled = ispExample({ scene: 'hazy', parameters: '{"wbShift":12,"denoise":0.3}' }).status;
   assert.deepEqual([spelled.parameters.wbShift, spelled.parameters.denoise], [12, 0.3]);
+  const stringNumbers = ispExample({ scene: 'hazy', parameters: { wbShift: '12', denoise: '0.3' } }).status;
+  assert.deepEqual([stringNumbers.parameters.wbShift, stringNumbers.parameters.denoise], [12, 0.3]);
   // A top-level value wins over the bundled one, and anything that is not an ISP parameter is refused.
   const mixed = ispExample({ scene: 'hazy', sharpness: 0.9, parameters: { sharpness: 0.2, contrast: 1.1 } }).status;
   assert.deepEqual([mixed.parameters.sharpness, mixed.parameters.contrast], [0.9, 1.1]);

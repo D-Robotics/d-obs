@@ -293,7 +293,8 @@ function coerceModelArguments(args) {
     }
     for (const [key, value] of Object.entries(bundled)) {
       if (!ISP_PARAM_KEYS.includes(key)) throw withHint('invalid_arguments', `parameters 不支持参数 ${key}，可用：${ISP_PARAM_KEYS.join(', ')}。`);
-      if (out[key] === undefined) out[key] = value;
+      // Numbers inside the bundle may arrive as strings, like the other parameters.
+      if (out[key] === undefined) out[key] = typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
     }
     delete out.parameters;
   }
