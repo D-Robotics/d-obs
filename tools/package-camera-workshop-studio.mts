@@ -119,7 +119,7 @@ export async function packageStudioCameraWorkshop(studioSource: string, output: 
     files: entries.map(entry => ({ path: entry.name, bytes: entry.data.length, sha256: sha(entry.data) })) };
   const checksums = Buffer.from(JSON.stringify(sourceManifest, null, 2) + '\n');
   entries.push({ name: prefix + 'SOURCE-MANIFEST.json', data: checksums });
-  const zip = createVisionArchive(entries); verifyStudioArchive(zip, entries);
+  const zip = await createVisionArchive(entries); verifyStudioArchive(zip, entries);
   output = path.resolve(output); await mkdir(output, { recursive: true });
   const target = path.join(output, 'rdk-camera-workshop-studio-' + version);
   try { await lstat(target); throw new Error('Studio candidate directory already exists'); }

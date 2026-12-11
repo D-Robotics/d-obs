@@ -2,7 +2,7 @@ import { VISION_DEVICE_EVIDENCE_MAX_BYTES, VISION_DEVICE_RECEIPT_MAX_BYTES, visi
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { inflateSync } from 'node:zlib';
+import { CodecJobError, runCodecJob } from './vision-workshop-codec-pool.js';
 import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, VISION_BASELINE_MAX_NODES, VISION_BASELINE_MAX_BYTES } from './vision-workshop-model.js';
 import { validateVisionRaw } from './vision-workshop-raw.js';
 import { visionAcceptancePlanInput, visionAcceptanceRecordInput, type VisionCameraControls, type VisionDeviceOperation, type VisionAcceptancePlan, type VisionAcceptanceRecord, type VisionAcceptanceImage, type VisionAiDebugRun, type VisionArchivedEffectLibrary, type VisionBaseline, type VisionCameraFrame, type VisionCameraIdentity, type VisionCandidate, type VisionComparison, type VisionDeviceRun, type VisionDeviceRunInput, type VisionEffectLibraryFile, type VisionEvaluation, type VisionExperiment, type VisionExperimentIndexEntry, type VisionExperimentInput, type VisionJsonObject, type VisionJsonValue, type VisionNumericRule, type VisionParameterPatch, type VisionProcessedImage, type VisionRawMetadata, type VisionRawSample, type VisionVendorArtifact } from './vision-workshop-domain-types.js';
@@ -437,7 +437,7 @@ export class VisionWorkshopService {
       const experiment = this.owned(store, owner, experimentId);
       this.buffer(data, this.limits.maxRawBytes, 'Raw');
       if (experiment.samples.length >= 64) fail('quota_exceeded', 'Raw 样本数量已达到上限', 409);
-      const metadata = this.validate(() => validateVisionRaw(data, input.metadata)) as VisionRawMetadata;
+      const metadata = await this.validateAsync(() => validateVisionRaw(data, input.metadata)) as VisionRawMetadata;
       // A single upload represents exactly one frame; trailing frames are rejected.
       if (data.length !== metadata.stride * metadata.height) fail('invalid_raw_length', 'Raw 字节数必须等于 stride × height');
       const sample: VisionRawSample = {
@@ -527,7 +527,7 @@ export class VisionWorkshopService {
         if (!experiment.baselineHistory.some((entry) => entry.hash === input.tuningHash)) fail('invalid_evidence', '执行器处理图像必须关联实验中已有基线参数哈希');
         tuningHash = input.tuningHash;
       }
-      const dimensions = imageDimensions(data, input.mimeType);
+      const dimensions = await imageDimensions(data, input.mimeType);
       if (dimensions.width !== sample.metadata.width || dimensions.height !== sample.metadata.height) fail('invalid_image_dimensions', '处理图像尺寸必须与所关联 Raw 样本一致');
       const image: VisionProcessedImage = {
         id: randomUUID(), sampleId: sample.id, ...(input.candidateId ? { candidateId: input.candidateId } : {}),
@@ -565,7 +565,7 @@ export class VisionWorkshopService {
       if (input.capturedAt !== undefined && (!Number.isFinite(Date.parse(input.capturedAt)) || input.capturedAt.length > 64)) fail('invalid_evidence', '相机采集时间无效');
       const frame: VisionCameraFrame = {
         id: randomUUID(), filename: this.filename(input.filename, input.mimeType === 'image/png' ? 'camera.png' : 'camera.jpg'), mimeType: input.mimeType,
-        hash: sha256(data), byteLength: data.length, ...imageDimensions(data, input.mimeType), ...cameraIdentity(experiment as unknown as Record<string, unknown>),
+        hash: sha256(data), byteLength: data.length, ...await imageDimensions(data, input.mimeType), ...cameraIdentity(experiment as unknown as Record<string, unknown>),
         adapterId: text(input.adapterId, 'adapterId', 120)!, source: 'runner', verification: 'unverified', createdAt: new Date().toISOString(),
         ...(input.scene ? { scene: text(input.scene, 'scene', 120) } : {}), ...(input.controls ? { controls: clone(input.controls) } : {}),
         ...(input.tuningHash ? { tuningHash: input.tuningHash } : {}), ...(input.candidateId ? { candidateId: input.candidateId } : {}), ...(input.capturedAt ? { capturedAt: input.capturedAt } : {}),
@@ -963,6 +963,9 @@ export class VisionWorkshopService {
   private validate<T>(operation: () => T): T {
     try { return operation(); } catch (error) { if (error instanceof VisionWorkshopError) throw error; return fail('invalid_input', error instanceof Error ? error.message : '无效的实验输入'); }
   }
+  private async validateAsync<T>(operation: () => Promise<T>): Promise<T> {
+    try { return await operation(); } catch (error) { if (error instanceof VisionWorkshopError || error instanceof CodecJobError) throw error; return fail('invalid_input', error instanceof Error ? error.message : '无效的实验输入'); }
+  }
 }
 
 function hasMatchedApply(experiment: VisionExperiment): boolean {
@@ -1021,50 +1024,15 @@ function boundedEvidence(input: unknown, maxNodes = 4096, maxBytes = 64 * 1024):
   return evidence;
 }
 
-export function imageDimensions(data: Buffer, mimeType: unknown): { width: number; height: number } {
+export async function imageDimensions(data: Buffer, mimeType: unknown): Promise<{ width: number; height: number }> {
   if (mimeType === 'image/png') {
-    if (data.length < 45 || !data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) fail('invalid_image', '文件不是 PNG 图像');
-    let offset = 8; let dimensions: { width: number; height: number } | undefined; let hasData = false; let ended = false;
-    let depth = 0; let color = 0; let interlace = 0; let palette = false; let chunks = 0; const compressed: Buffer[] = [];
-    while (offset + 12 <= data.length) {
-      if (++chunks > 20_000) fail('invalid_image', 'PNG 块数量超过上限');
-      const length = data.readUInt32BE(offset); const end = offset + 12 + length;
-      if (end > data.length) fail('invalid_image', 'PNG 数据被截断');
-      const kind = data.toString('ascii', offset + 4, offset + 8);
-      if (!/^[A-Za-z]{4}$/.test(kind)) fail('invalid_image', 'PNG 块类型无效');
-      let crc = 0xffffffff;
-      for (let index = offset + 4; index < end - 4; index += 1) crc = pngCrcTable[(crc ^ data[index]!) & 255]! ^ crc >>> 8;
-      if (((crc ^ 0xffffffff) >>> 0) !== data.readUInt32BE(end - 4)) fail('invalid_image', 'PNG 块校验失败');
-      if (offset === 8 && (kind !== 'IHDR' || length !== 13)) fail('invalid_image', 'PNG 缺少有效 IHDR');
-      if (kind === 'IHDR') {
-        if (dimensions || length !== 13) fail('invalid_image', 'PNG IHDR 无效');
-        dimensions = { width: data.readUInt32BE(offset + 8), height: data.readUInt32BE(offset + 12) };
-        depth = data[offset + 16]!; color = data[offset + 17]!; interlace = data[offset + 20]!;
-        const allowedDepths: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
-        if (!allowedDepths[color]?.includes(depth) || data[offset + 18] !== 0 || data[offset + 19] !== 0 || ![0, 1].includes(interlace)) fail('invalid_image', 'PNG 像素格式无效');
-      }
-      if (kind === 'PLTE') { if (palette || hasData || !length || length % 3 || length > 768) fail('invalid_image', 'PNG 色板无效'); palette = true; }
-      if (kind === 'IDAT') { if (length > 0) hasData = true; compressed.push(data.subarray(offset + 8, end - 4)); }
-      if (kind === 'IEND') { if (length !== 0 || end !== data.length) fail('invalid_image', 'PNG 结束块无效'); ended = true; break; }
-      if (!['IHDR', 'PLTE', 'IDAT'].includes(kind) && kind[0] === kind[0]?.toUpperCase()) fail('invalid_image', 'PNG 包含未知关键块');
-      offset = end;
+    // PNG 分支须逐块校验 CRC 并完整解压，属于 CPU 密集工作，放到编解码工作线程执行。
+    try { return await runCodecJob<{ width: number; height: number }>({ kind: 'png-dimensions', data }); }
+    catch (error) {
+      if (!(error instanceof CodecJobError)) throw error;
+      if (error.code === 'invalid_image') return fail('invalid_image', error.message, error.status ?? 400);
+      return fail('vision_codec_worker_failed', '图像编解码工作线程不可用', 503);
     }
-    if (!dimensions || !dimensions.width || !dimensions.height || !hasData || !ended) fail('invalid_image', 'PNG 图像内容不完整');
-    if (dimensions.width > 8192 || dimensions.height > 8192 || dimensions.width * dimensions.height > 32 * MIB || (color === 3 && !palette)) fail('invalid_image', 'PNG 尺寸或色板无效');
-    const channels: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
-    const passes = interlace ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
-    const rows = passes.map(([x, y, dx, dy]) => {
-      const width = Math.max(0, Math.ceil((dimensions!.width - x!) / dx!)); const height = Math.max(0, Math.ceil((dimensions!.height - y!) / dy!));
-      return { height: width ? height : 0, stride: 1 + Math.ceil(width * channels[color]! * depth / 8) };
-    });
-    const expected = rows.reduce((sum, row) => sum + row.height * row.stride, 0);
-    if (expected > 128 * MIB) fail('invalid_image', 'PNG 解码大小超过上限');
-    let inflated: Buffer;
-    try { inflated = inflateSync(Buffer.concat(compressed), { maxOutputLength: expected + 1 }); } catch { return fail('invalid_image', 'PNG 像素压缩数据无效'); }
-    if (inflated.length !== expected) fail('invalid_image', 'PNG 像素字节数无效');
-    let rowOffset = 0;
-    for (const row of rows) for (let index = 0; index < row.height; index += 1) { if (inflated[rowOffset]! > 4) fail('invalid_image', 'PNG 行过滤器无效'); rowOffset += row.stride; }
-    return dimensions;
   }
   if (mimeType === 'image/jpeg') {
     if (data.length < 12 || data[0] !== 0xff || data[1] !== 0xd8 || data[data.length - 2] !== 0xff || data[data.length - 1] !== 0xd9) fail('invalid_image', '文件不是完整 JPEG 图像');
@@ -1088,9 +1056,3 @@ export function imageDimensions(data: Buffer, mimeType: unknown): { width: numbe
   }
   return fail('invalid_image', '只接受 PNG 或 JPEG 图像');
 }
-
-const pngCrcTable = Uint32Array.from({ length: 256 }, (_, index) => {
-  let crc = index;
-  for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ crc >>> 1 : crc >>> 1;
-  return crc >>> 0;
-});

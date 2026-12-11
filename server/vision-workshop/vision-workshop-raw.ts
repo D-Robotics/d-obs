@@ -1,5 +1,10 @@
 /** Bounded Bayer decoding for workshop evidence. The preview is not ISP output. */
-import { deflateSync } from 'node:zlib';
+import { deflate as deflateOnThreadPool } from 'node:zlib';
+import { promisify } from 'node:util';
+import { runCodecJob } from './vision-workshop-codec-pool.js';
+
+// 与 deflateSync 使用相同的 zlib 默认参数，预览 PNG 字节不变；压缩本身改在 libuv 线程池执行。
+const deflate = promisify(deflateOnThreadPool);
 
 export type VisionRawMetadata = {
   scene: string; width: number; height: number; bitDepth: 8 | 10 | 12 | 14 | 16;
@@ -59,20 +64,15 @@ export function validateVisionRawMetadata(input: unknown): VisionRawMetadata {
 }
 
 /** The declared stride includes row padding; a file must contain exactly one frame. */
-export function validateVisionRaw(data: Buffer, input: unknown): VisionRawMetadata {
+export async function validateVisionRaw(data: Buffer, input: unknown): Promise<VisionRawMetadata> {
   const metadata = validateVisionRawMetadata(input);
   if (!Buffer.isBuffer(data) || data.length !== metadata.stride * metadata.height || data.length > VISION_RAW_MAX_BYTES) return fail('byte count must equal stride × height');
   // Packed groups cannot exceed their declared bit depth. For unpacked words,
   // validate every pixel, including pixels omitted from the bounded statistics.
   if (metadata.packing === 'unpacked16le' && metadata.bitDepth < 16) {
-    const maximum = 2 ** metadata.bitDepth - 1;
-    for (let y = 0; y < metadata.height; y++) {
-      const row = y * metadata.stride;
-      for (let x = 0; x < metadata.width; x++) {
-        const offset = row + x * 2;
-        if ((data[offset]! | data[offset + 1]! << 8) > maximum) return fail('pixel exceeds declared bitDepth; check packing and alignment');
-      }
-    }
+    // 最坏情况要读取 3200 万个像素；放在编解码工作线程，避免占住 Web 进程的事件循环。
+    const exceedsDepth = await runCodecJob<boolean>({ kind: 'raw-pixel-range', data, layout: { width: metadata.width, height: metadata.height, stride: metadata.stride, maximum: 2 ** metadata.bitDepth - 1 } });
+    if (exceedsDepth) return fail('pixel exceeds declared bitDepth; check packing and alignment');
   }
   return metadata;
 }
@@ -139,7 +139,7 @@ function pngChunk(type: string, bytes: Buffer): Buffer {
   const trailer = Buffer.alloc(4); trailer.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
   return Buffer.concat([header, bytes, trailer]);
 }
-function preview(data: Buffer, metadata: VisionRawMetadata): { png: Buffer; width: number; height: number } {
+async function preview(data: Buffer, metadata: VisionRawMetadata): Promise<{ png: Buffer; width: number; height: number }> {
   const sourceWidth = metadata.width / 2; const sourceHeight = metadata.height / 2;
   const scale = Math.min(1, 320 / sourceWidth, 240 / sourceHeight);
   const width = Math.max(1, Math.floor(sourceWidth * scale)); const height = Math.max(1, Math.floor(sourceHeight * scale));
@@ -159,12 +159,12 @@ function preview(data: Buffer, metadata: VisionRawMetadata): { png: Buffer; widt
   }
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
   return { width, height, png: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', deflateSync(scanlines)), pngChunk('IEND', Buffer.alloc(0))]) };
+    pngChunk('IDAT', await deflate(scanlines)), pngChunk('IEND', Buffer.alloc(0))]) };
 }
 
-export function analyzeVisionRaw(data: Buffer, input: unknown): VisionRawAnalysis {
-  const metadata = validateVisionRaw(data, input);
-  const measured = statistics(data, metadata); const rendered = preview(data, metadata);
+export async function analyzeVisionRaw(data: Buffer, input: unknown): Promise<VisionRawAnalysis> {
+  const metadata = await validateVisionRaw(data, input);
+  const measured = statistics(data, metadata); const rendered = await preview(data, metadata);
   const warnings = ['Raw Bayer 预览仅作查看：采用 2×2 色块、黑白电平归一化和显示 Gamma；未经 ISP，不代表调优后的输出。',
     '统计为 Raw 像素值；均值及阈值比例不能单独证明画质达标，饱和和黑电平比例以提供的 whiteLevel/blackLevel 为准。'];
   if (measured.sampled) warnings.push(`使用 ${measured.sampleCount} 个空间采样像素；局部缺陷、噪声和运动表现需另行验证。`);

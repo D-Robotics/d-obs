@@ -16,10 +16,10 @@ function acceptanceFixturePng(): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.from([0, 96, 160]))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-test('ZIP preserves original tuning and Raw bytes with valid CRC and directory offsets', () => {
+test('ZIP preserves original tuning and Raw bytes with valid CRC and directory offsets', async () => {
   const raw = Buffer.from([0, 255, 1, 0, 10, 13, 128, 17]);
   const files = [{ name: 'candidate_tuning.json', data: Buffer.from('{"strength":2}') }, { name: 'raw/sample.raw', data: raw }, { name: 'handbook.md', data: Buffer.from('调优记录\n') }];
-  const zip = createVisionArchive(files); let position = 0;
+  const zip = await createVisionArchive(files); let position = 0;
   for (const file of files) {
     assert.equal(zip.readUInt32LE(position), 0x04034b50);
     const nameSize = zip.readUInt16LE(position + 26); const size = zip.readUInt32LE(position + 18);
@@ -33,19 +33,19 @@ test('ZIP preserves original tuning and Raw bytes with valid CRC and directory o
   assert.equal(zip.readUInt16LE(end + 10), files.length); assert.equal(zip.readUInt32LE(end + 16), position);
   assert.equal(visionCrc32(Buffer.from('123456789')), 0xcbf43926);
 });
-test('ZIP refuses duplicate, traversal and absolute entries', () => {
-  for (const name of ['../x', '/x', 'foo/../../x', 'foo//x', 'foo\\bar', '']) assert.throws(() => createVisionArchive([{ name, data: Buffer.alloc(0) }]), /invalid_name/);
-  assert.throws(() => createVisionArchive([{ name: 'x', data: Buffer.alloc(0) }, { name: 'x', data: Buffer.alloc(0) }]), /invalid_name/);
+test('ZIP refuses duplicate, traversal and absolute entries', async () => {
+  for (const name of ['../x', '/x', 'foo/../../x', 'foo//x', 'foo\\bar', '']) await assert.rejects(createVisionArchive([{ name, data: Buffer.alloc(0) }]), /invalid_name/);
+  await assert.rejects(createVisionArchive([{ name: 'x', data: Buffer.alloc(0) }, { name: 'x', data: Buffer.alloc(0) }]), /invalid_name/);
 });
-test('ZIP admits the full 517-artifact experiment graph including delivery/vendor files and refuses more than 640 entries', () => {
+test('ZIP admits the full 517-artifact experiment graph including delivery/vendor files and refuses more than 640 entries', async () => {
   const files = ['manifest.json', 'handbook.md', 'delivery.json', 'ai-debug/runs.json', 'calibration/tasks.json'].map(name => ({ name, data: Buffer.from('{}') }));
   for (const [prefix, count] of [['frames', 128], ['processed', 128], ['raw', 64], ['ai-debug/reports', 48], ['calibration/results', 128], ['vendor-tuning', 16]] as const) {
     for (let index = 0; index < count; index++) files.push({ name: prefix + '/' + index + '.json', data: Buffer.from('{}') });
   }
   assert.equal(files.length, 517);
-  const archive = createVisionArchive(files); assert.equal(archive.readUInt16LE(archive.length - 12), 517);
+  const archive = await createVisionArchive(files); assert.equal(archive.readUInt16LE(archive.length - 12), 517);
   for (let index = 0; index < 124; index++) files.push({ name: 'additional/' + index + '.json', data: Buffer.from('{}') });
-  assert.equal(files.length, 641); assert.throws(() => createVisionArchive(files), /vision_archive_entry_limit/);
+  assert.equal(files.length, 641); await assert.rejects(createVisionArchive(files), /vision_archive_entry_limit/);
 });
 test('handbook shows unknown camera fields as unrecorded and never fills a demonstration vendor or board', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'vision-export-generic-'));
@@ -88,7 +88,7 @@ test('UVC handbook preserves real frame hashes, control readback, failed recover
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
-function nativeExportFixture(): VisionAiDebugRun {
+async function nativeExportFixture(): Promise<VisionAiDebugRun> {
   const sha256 = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
   const png = (pixels: number[]) => { const chunk = (name: string, bytes: Buffer) => { const payload = Buffer.concat([Buffer.from(name), bytes]); const length = Buffer.alloc(4); length.writeUInt32BE(bytes.length); const crc = Buffer.alloc(4); crc.writeUInt32BE(visionCrc32(payload)); return Buffer.concat([length, payload, crc]); }; const header = Buffer.alloc(13); header.writeUInt32BE(2); header.writeUInt32BE(1, 4); header[8] = 8; return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.from([0, ...pixels]))), chunk('IEND', Buffer.alloc(0))]); };
   const originalTuning = { kind: 'uvc-controls-v1', controls: { autoExposure: true, exposureUs: 15000, gain: 1 } };
@@ -96,8 +96,8 @@ function nativeExportFixture(): VisionAiDebugRun {
   const originalControls = { exposureUs: { value: 15000, min: 100, max: 20000, step: 100, writable: true, active: false }, autoExposure: { value: true, writable: true }, gain: { value: 1, min: 1, max: 8, writable: true } };
   const bestControls = { ...originalControls, exposureUs: { ...originalControls.exposureUs, value: 1500, active: true }, autoExposure: { value: false, writable: true } };
   const beforeBytes = png([128, 255]); const afterBytes = png([100, 240]);
-  const before = { frameId: randomUUID(), frameHash: sha256(beforeBytes), controls: originalControls, statistics: analyzeVisionProcessedPng(beforeBytes), tuningHash: sha256(JSON.stringify(originalTuning)) };
-  const after = { frameId: randomUUID(), frameHash: sha256(afterBytes), controls: bestControls, statistics: analyzeVisionProcessedPng(afterBytes), tuningHash: sha256(JSON.stringify(bestTuning)) };
+  const before = { frameId: randomUUID(), frameHash: sha256(beforeBytes), controls: originalControls, statistics: await analyzeVisionProcessedPng(beforeBytes), tuningHash: sha256(JSON.stringify(originalTuning)) };
+  const after = { frameId: randomUUID(), frameHash: sha256(afterBytes), controls: bestControls, statistics: await analyzeVisionProcessedPng(afterBytes), tuningHash: sha256(JSON.stringify(bestTuning)) };
   const assessment = { improved: true, sceneUsable: true, goalSatisfied: false, issue: 'exposure' as const, reason: '文字仍可见，但反光无法仅用曝光完全修复' };
   return { id: randomUUID(), source: 'model', tool: 'camera_debug_decision', status: 'completed', goal: '减轻过曝，保留文字', maxRounds: 4, adjustmentCount: 1,
     original: { controls: originalControls, tuning: originalTuning, hash: before.tuningHash, frameId: before.frameId, frameHash: before.frameHash },
@@ -109,8 +109,8 @@ function nativeExportFixture(): VisionAiDebugRun {
     cancelRequested: false, goalSatisfied: false, stopReason: 'model_completed', createdAt: '2026-10-13T12:00:00Z', updatedAt: '2026-10-13T12:00:03Z', completedAt: '2026-10-13T12:00:03Z' };
 }
 
-test('native AI export preserves exact original/best tuning hashes and actual image/model/readback provenance without manual candidates', () => {
-  const run = nativeExportFixture();
+test('native AI export preserves exact original/best tuning hashes and actual image/model/readback provenance without manual candidates', async () => {
+  const run = await nativeExportFixture();
   const entries = buildVisionAiDebugExport({ aiDebugRuns: [run] });
   assert.deepEqual(entries.map(entry => entry.name), ['ai-debug/' + run.id + '/original_tuning.json', 'ai-debug/' + run.id + '/best_tuning.json', 'ai-debug/' + run.id + '/report.json']);
   for (const [entry, snapshot] of [[entries[0], run.original!], [entries[1], run.best!]] as const) { assert.deepEqual(JSON.parse(entry.data.toString()), snapshot.tuning); assert.equal(createHash('sha256').update(entry.data).digest('hex'), snapshot.hash); }
@@ -122,11 +122,11 @@ test('native AI export preserves exact original/best tuning hashes and actual im
   assert.equal(report.iterations[0].readback.exposureUs.value, 1500); assert.equal(report.iterations[0].requestedValues.autoExposure, false);
   assert.equal(report.final.restored, false); assert.equal(report.final.tuningHash, run.best!.hash);
   assert.equal(report.humanEvaluation, 'not_recorded_by_ai_debug'); assert.doesNotMatch(entries[2].data.toString(), /"rating"|"candidateId"/);
-  assert.ok(createVisionArchive(entries).length > 0);
+  assert.ok((await createVisionArchive(entries)).length > 0);
 });
 
-test('native report excludes adapter/model private extras and full SDK receipts while preserving recovery proof', () => {
-  const run = nativeExportFixture();
+test('native report excludes adapter/model private extras and full SDK receipts while preserving recovery proof', async () => {
+  const run = await nativeExportFixture();
   (run as any).apiKey = 'PRIVATE_MODEL_KEY'; (run as any).adapterUrl = 'https://private-adapter.invalid';
   run.operations[0].receipt = { ...run.operations[0].receipt, token: 'PRIVATE_ADAPTER_TOKEN', contentBase64: 'PRIVATE_FRAME_PAYLOAD', authorization: 'PRIVATE_AUTH', url: 'https://private-runner.invalid' };
   const entries = buildVisionAiDebugExport({ aiDebugRuns: [run] }); const text = entries[2].data.toString();
@@ -140,7 +140,7 @@ test('native handbook remains truthful without manual selection and separates un
   const dataDir = await mkdtemp(join(tmpdir(), 'vision-export-ai-native-'));
   try {
     const service = new VisionWorkshopService({ dataDir }); const experiment = await service.createExperiment('owner', { title: '自主看图调试', goal: '改善反光，保留可辨认内容' });
-    const run = nativeExportFixture(); await service.saveAiDebugRun('owner', experiment.id, run);
+    const run = await nativeExportFixture(); await service.saveAiDebugRun('owner', experiment.id, run);
     const text = renderVisionHandbook(await service.exportHandbook('owner', experiment.id), await service.exportManifest('owner', experiment.id));
     assert.match(text, /AI 自主看图调试/); assert.match(text, /source:model/); assert.match(text, /实际调整 1 次.*模型判断 2 次/);
     assert.match(text, /目标尚未达到，不作为画质验收通过/); assert.ok(text.includes('ai-debug/' + run.id + '/best_tuning.json'));
@@ -186,7 +186,7 @@ test('Workshop 2 guide has a bounded 225-minute agenda while an empty experiment
     assert.match(text, /- \[ \] 最终参数已经实际加载并独立回读/); assert.doesNotMatch(text, /- \[[xX]\]/);
     const raw = Buffer.from([0, 255, 13, 10, 64, 128]), tuning = Buffer.from('{\n "kind": "fixture", "value": 1.00\n}\n');
     const files = [{ name: 'raw/fixture.raw', data: raw }, { name: 'candidate_tuning.json', data: tuning }, ...entries];
-    const zip = createVisionArchive(files); let offset = 0;
+    const zip = await createVisionArchive(files); let offset = 0;
     for (const file of files) {
       const nameSize = zip.readUInt16LE(offset + 26), size = zip.readUInt32LE(offset + 18), actual = zip.subarray(offset + 30 + nameSize, offset + 30 + nameSize + size);
       assert.equal(zip.subarray(offset + 30, offset + 30 + nameSize).toString(), file.name);
@@ -201,7 +201,7 @@ test('customer handbook binds actual acceptance measurements and image/config ha
   try {
     const service = new VisionWorkshopService({ dataDir });
     const experiment = await service.createExperiment('owner', { title: '合成软件验收流程', goal: '验证记录导出，不验证真实相机', board: 'Fixture board', sdkVersion: 'fixture-sdk', cameraMode: 'fixture-mode' });
-    const run = nativeExportFixture(); await service.saveAiDebugRun('owner', experiment.id, run);
+    const run = await nativeExportFixture(); await service.saveAiDebugRun('owner', experiment.id, run);
     const frame = await service.addCameraFrame('owner', experiment.id, { adapterId: 'synthetic-fixture', mimeType: 'image/png', scene: '固定灰卡软件场景', tuningHash: run.best!.hash }, acceptanceFixturePng());
     const criteria = [
       { id: 'readability', label: '固定目标可辨认', kind: 'visual', required: true },
@@ -240,7 +240,7 @@ test('native snapshot configuration remains session-bound and is never described
   const dataDir = await mkdtemp(join(tmpdir(), 'vision-export-workshop2-native-'));
   try {
     const service = new VisionWorkshopService({ dataDir }); const experiment = await service.createExperiment('owner', { title: '原生配置格式边界', goal: '保留真实部署限制' });
-    const run = nativeExportFixture();
+    const run = await nativeExportFixture();
     run.best!.tuning = { kind: 'x5-hbn-isp-v2', snapshotId: 'fixture-private-snapshot', layout: 'fixture-layout', modules: { exposure: 1000 } };
     run.best!.hash = createHash('sha256').update(JSON.stringify(run.best!.tuning)).digest('hex');
     await service.saveAiDebugRun('owner', experiment.id, run);
@@ -289,8 +289,8 @@ test('vendor handoff guide renders a completed saved evidence chain and downgrad
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
-test('ISP report retains patch requests, configuration readback and model image provenance without private extras', () => {
-  const run = nativeExportFixture();
+test('ISP report retains patch requests, configuration readback and model image provenance without private extras', async () => {
+  const run = await nativeExportFixture();
   const patch = { path: '/modules/cproc/manual_attr.contrast', value: 1.03125, reason: '仅修改已取得资格的对比度' };
   delete run.iterations[0].requestedValues;
   run.iterations[0].requestedPatches = [{ ...patch, privateToken: 'PRIVATE_PATCH_SECRET' } as any];
@@ -313,7 +313,7 @@ test('ISP handbook describes requested numeric patches and separates saved strea
   const dataDir = await mkdtemp(join(tmpdir(), 'vision-export-isp-history-'));
   try {
     const service = new VisionWorkshopService({ dataDir }); const experiment = await service.createExperiment('owner', { title: '原生ISP导出', goal: '核对历史写入，不能声称当前在线' });
-    const run = nativeExportFixture(); delete run.iterations[0].requestedValues;
+    const run = await nativeExportFixture(); delete run.iterations[0].requestedValues;
     run.iterations[0].requestedPatches = [{ path: '/modules/cproc/manual_attr.contrast', value: 1.03125, reason: '单独核对对比度' }];
     run.iterations[0].readbackHash = run.best!.hash;
     run.final = { ...run.final!, restored: true, hash: run.original!.hash, streamVerification: 'failed' };

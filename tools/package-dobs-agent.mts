@@ -14,6 +14,6 @@ const manifest = { version: '0.1.0', publication: 'not_published', productionCon
 entries.push({ name: 'SOURCE-MANIFEST.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') });
 const output = path.resolve(process.argv[2] ?? path.join(root, 'output/d-obs-agent-0.1.0.zip'));
 await mkdir(path.dirname(output), { recursive: true });
-const archive = createVisionArchive(entries);
+const archive = await createVisionArchive(entries);
 await writeFile(output, archive, { flag: 'wx' });
 console.log(JSON.stringify({ output, bytes: archive.length, sha256: createHash('sha256').update(archive).digest('hex'), ...manifest }));

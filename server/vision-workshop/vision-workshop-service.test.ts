@@ -513,13 +513,13 @@ test('different vendors, boards, modes and Raw packings reuse the same evidence,
         }
       }
       const sample = await env.service.addRawSample('account-a', experiment.id, { metadata: info }, bytes);
-      assert.equal(analyzeVisionRaw(bytes, info).statistics.sampleCount, 8);
+      assert.equal((await analyzeVisionRaw(bytes, info)).statistics.sampleCount, 8);
       const base = await env.service.setBaseline('account-a', experiment.id, baselineInput);
       const candidate = await env.service.createCandidate('account-a', experiment.id, { baselineId: base.id, baselineHash: base.hash, sampleIds: [sample.id], source: 'model', model: 'fixture-generic-model', patches: [{ path: '/denoise/strength', value: 3, reason: '受实际基线字段约束的候选' }] });
       const beforeData = png(); const afterData = png(4, 2, undefined, 128);
       const before = await env.service.addProcessedImage('account-a', experiment.id, { sampleId: sample.id, mimeType: 'image/png' }, beforeData);
       const after = await env.service.addProcessedImage('account-a', experiment.id, { sampleId: sample.id, candidateId: candidate.id, mimeType: 'image/png' }, afterData);
-      const metrics = compareVisionProcessedPng(beforeData, afterData);
+      const metrics = await compareVisionProcessedPng(beforeData, afterData);
       const comparison = await env.service.recordComparison('account-a', experiment.id, { baselineImageId: before.id, candidateImageId: after.id, metrics: JSON.parse(JSON.stringify(metrics)) });
       assert.equal(comparison.method, 'png-output-comparison'); assert.equal(comparison.baselineTuningHash, candidate.baselineHash);
       await env.service.addEvaluation('account-a', experiment.id, { imageId: after.id, rating: 4, notes: '实际图像需与动态场景共同评估' });
@@ -527,7 +527,7 @@ test('different vendors, boards, modes and Raw packings reuse the same evidence,
       const manifest = await env.service.exportManifest('account-a', experiment.id); const handbook = await env.service.exportHandbook('account-a', experiment.id);
       assert.equal(manifest.experiment.sensorVendor, camera.sensorVendor); assert.equal(manifest.experiment.comparisons.length, 1); assert.equal(manifest.experiment.samples[0]?.metadata.packing, packing);
       const document = renderVisionHandbook(handbook, manifest); assert.match(document, new RegExp(camera.sensorVendor)); assert.match(document, new RegExp(camera.sensorModel)); assert.match(document, new RegExp(camera.cameraMode));
-      const archive = createVisionArchive([{ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) }, { name: 'handbook.md', data: Buffer.from(document) }, { name: 'candidate_tuning.json', data: Buffer.from(JSON.stringify(manifest.selectedTuning)) }, { name: 'raw/' + sample.id + '.raw', data: bytes }]);
+      const archive = await createVisionArchive([{ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) }, { name: 'handbook.md', data: Buffer.from(document) }, { name: 'candidate_tuning.json', data: Buffer.from(JSON.stringify(manifest.selectedTuning)) }, { name: 'raw/' + sample.id + '.raw', data: bytes }]);
       assert.equal(archive.readUInt32LE(0), 0x04034b50);
       const restarted = new VisionWorkshopService({ dataDir: env.dataDir }); assert.equal((await restarted.getExperiment('account-a', experiment.id)).cameraMode, camera.cameraMode);
     }

@@ -131,14 +131,14 @@ export class VisionAiDebugManager {
     const result = captured.result;
     const bytes = typeof result.contentBase64 === 'string' ? Buffer.from(result.contentBase64, 'base64') : Buffer.alloc(0);
     if (!bytes.length || bytes.length > this.service.capabilities().limits.maxImageBytes || bytes.toString('base64') !== result.contentBase64 || hash(bytes) !== result.sha256 || result.mimeType !== 'image/png') throw new VisionWorkshopError('vision_ai_debug_frame_invalid', 'AI debug requires actual hashed PNG camera pixels', 502);
-    imageDimensions(bytes, 'image/png');
+    await imageDimensions(bytes, 'image/png');
     if (typeof result.tuningHash !== 'string' || !/^[a-f0-9]{64}$/.test(result.tuningHash)) throw new VisionWorkshopError('vision_ai_debug_snapshot_required', 'Capture must report its actual full configuration hash', 502);
     const controls = validateVisionCameraControls(result.controls);
     const frame: VisionCameraFrame = await this.service.addCameraFrame(owner, experimentId, { filename: typeof result.filename === 'string' ? result.filename : undefined, mimeType: 'image/png', adapterId: captured.profile.id, controls, scene, tuningHash: result.tuningHash, ...(typeof result.capturedAt === 'string' ? { capturedAt: result.capturedAt } : {}) }, bytes);
-    const preview = prepareVisionModelPng(bytes);
+    const preview = await prepareVisionModelPng(bytes);
     const { data: previewBytes, ...provenance } = preview;
     if (provenance.sourceSha256 !== frame.hash) throw new VisionWorkshopError('vision_ai_debug_frame_invalid', 'Model preview is not bound to its archived source frame', 502);
-    const observation = { frameId: frame.id, frameHash: frame.hash, controls, ...analyzeVisionDebugPng(bytes), tuningHash: result.tuningHash, modelPreview: provenance };
+    const observation = { frameId: frame.id, frameHash: frame.hash, controls, ...await analyzeVisionDebugPng(bytes), tuningHash: result.tuningHash, modelPreview: provenance };
     return { observation, image: { mimeType: 'image/png', contentBase64: previewBytes.toString('base64'), provenance } };
   }
 

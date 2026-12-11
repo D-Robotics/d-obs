@@ -7,7 +7,7 @@ import { generateVisionIspCandidate, resolveVisionModelTarget, validateVisionBas
 const tuning = { isp: { gamma: { strength: 1 }, noise: 2 }, 'a/b': { '~gain': [3] }, api_key: 'UNRELATED_SECRET' };
 const rules: VisionNumericRule[] = [{ path: '/isp/gamma/strength', label: 'Gamma 强度', min: 0.5, max: 2 }, { path: '/a~1b/~0gain/0', label: '已有数值', min: 0, max: 5 }];
 const raw = Buffer.alloc(8); [0, 512, 256, 1023].forEach((value, index) => raw.writeUInt16LE(value, index * 2));
-const statistics = analyzeVisionRaw(raw, { scene: '逆光', width: 2, height: 2, bitDepth: 10, bayer: 'RGGB', packing: 'unpacked16le', stride: 4, blackLevel: 0, whiteLevel: 1023 }).statistics;
+const statistics = (await analyzeVisionRaw(raw, { scene: '逆光', width: 2, height: 2, bitDepth: 10, bayer: 'RGGB', packing: 'unpacked16le', stride: 4, blackLevel: 0, whiteLevel: 1023 })).statistics;
 function input(overrides: Partial<VisionModelInput> = {}): VisionModelInput {
   return { baseline: tuning, rules, rawStatistics: statistics, goal: '降低高光过曝，阴影适度提亮', ...overrides };
 }

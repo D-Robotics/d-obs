@@ -114,7 +114,7 @@ test('configured HTTP adapter interoperates with the real SDK runner for probe, 
     const captured = await fixture.registry.execute(fixture.id, 'capture_raw', CONTEXT, { scene: '逆光' });
     const bytes = Buffer.from(captured.result.contentBase64 as string, 'base64');
     assert.deepEqual(bytes, RAW); assert.equal(captured.result.sha256, digest(RAW));
-    assert.deepEqual(analyzeVisionRaw(bytes, captured.result.metadata).statistics.channelMeans, { R: 0, G: 384, B: 1023 });
+    assert.deepEqual((await analyzeVisionRaw(bytes, captured.result.metadata)).statistics.channelMeans, { R: 0, G: 384, B: 1023 });
     const tuningHash = digest(JSON.stringify(TUNING));
     const processed = await fixture.registry.execute(fixture.id, 'process_raw', CONTEXT, {
       raw: { filename: captured.result.filename, metadata: captured.result.metadata, sha256: captured.result.sha256, contentBase64: captured.result.contentBase64 },
@@ -232,7 +232,7 @@ test('two camera vendors, Raw layouts and SDK tuning schemas use the same real H
       const bytes = Buffer.from(capture.result.contentBase64 as string, 'base64');
       assert.deepEqual(bytes, camera.raw); assert.equal(capture.result.sha256, digest(camera.raw));
       assert.deepEqual(capture.result.metadata, camera.metadata);
-      assert.deepEqual(analyzeVisionRaw(bytes, capture.result.metadata).statistics.channelMeans, camera.channelMeans);
+      assert.deepEqual((await analyzeVisionRaw(bytes, capture.result.metadata)).statistics.channelMeans, camera.channelMeans);
       const tuningHash = digest(JSON.stringify(camera.tuning));
       const processed = await fixture.registry.execute(fixture.id, 'process_raw', context, { raw: { filename: capture.result.filename, metadata: capture.result.metadata, sha256: capture.result.sha256, contentBase64: capture.result.contentBase64 }, tuning: camera.tuning, tuningHash });
       assert.equal(processed.result.sha256, digest(PNG));

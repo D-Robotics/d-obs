@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { buildVisionTargetChartPng, VISION_TARGET_PATCHES } from '../server/vision-workshop/vision-workshop-quality.js';
 
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'assets', 'vision-target-chart-v1.png');
-const png = buildVisionTargetChartPng();
+const png = await buildVisionTargetChartPng();
 writeFileSync(out, png, { mode: 0o644 });
 console.log('written:', out);
 console.log('bytes:', png.length, 'sha256:', createHash('sha256').update(png).digest('hex'));

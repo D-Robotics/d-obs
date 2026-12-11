@@ -13,10 +13,12 @@ function png(): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.from([0, 20, 40, 60, 60, 80, 100, 0, 100, 120, 140, 140, 160, 180]))), chunk('IEND', Buffer.alloc(0))]);
 }
 const bytes = png();
+// 统计在整个文件中只依赖同一个固定 PNG，求值一次即可。
+const statistics = await analyzeVisionProcessedPng(bytes);
 const image = { mimeType: 'image/png' as const, contentBase64: bytes.toString('base64') };
 const input = (extra: Partial<VisionAiDebugInput> = {}): VisionAiDebugInput => ({ goal: '减轻高光并保留可识别文字', round: 0, maxRounds: 4,
   controls: { exposureUs: { value: 15600, min: 1000, max: 62600, step: 100, writable: true, active: false }, autoExposure: { value: true, writable: true } },
-  originalImage: image, currentImage: image, bestImage: image, currentStatistics: analyzeVisionProcessedPng(bytes), history: [], ...extra });
+  originalImage: image, currentImage: image, bestImage: image, currentStatistics: statistics, history: [], ...extra });
 const valid = { action: 'adjust', values: { autoExposure: false, exposureUs: 8000 }, notes: '关闭自动曝光后小幅降低曝光并重新观察真实图像。',
   assessment: { improved: false, sceneUsable: true, goalSatisfied: false, issue: 'exposure', reason: '当前图像仍有局部反光，尚未调整。', regressions: [] }, done: false };
 const caller = (decision: unknown): VisionDebugModelCaller => async () => ({ model: 'explicit-fixture-vision', toolCalls: [{ name: 'camera_debug_decision', arguments: JSON.stringify(decision) }] });
@@ -267,7 +269,7 @@ test('native model can request only separately qualified boolean modes before a 
 });
 
 test('visualTelemetry exposes cross-round deltas, color-balance trends, regional deltas, and hotspots', async () => {
-  const baseStats = { ...analyzeVisionProcessedPng(bytes), edgeGradientMean: 0.03, flatPatchNoiseProxy: 0.005 };
+  const baseStats = { ...(await analyzeVisionProcessedPng(bytes)), edgeGradientMean: 0.03, flatPatchNoiseProxy: 0.005 };
   const brighterStats = {
     ...baseStats,
     meanLuma: baseStats.meanLuma + 0.12,

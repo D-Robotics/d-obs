@@ -53,7 +53,7 @@ export async function analyzeVisionCameraResponse(service: Pick<VisionWorkshopSe
       const stored = await service.readCameraFrame(owner, experimentId, frame.id);
       // readCameraFrame verifies the archive bytes against SHA256 and byteLength.
       if (stored.frame.hash !== frame.hash || stored.frame.tuningHash !== frame.tuningHash) mismatch('Archived frame binding changed during analysis');
-      observations.push({ frameId: frame.id, sha256: frame.hash, byteLength: frame.byteLength, capturedAt: frame.capturedAt!, statistics: analyzeVisionProcessedPng(stored.data, input.roi) });
+      observations.push({ frameId: frame.id, sha256: frame.hash, byteLength: frame.byteLength, capturedAt: frame.capturedAt!, statistics: await analyzeVisionProcessedPng(stored.data, input.roi) });
     }
     return { tuningHash: frames[0]!.tuningHash!, frames: observations, meanLuma: range(observations.map(frame => frame.statistics.meanLuma)) };
   };

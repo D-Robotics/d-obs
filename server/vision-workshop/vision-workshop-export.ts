@@ -1,6 +1,8 @@
 import type { VisionExperiment, VisionAiDebugRun, VisionAiDebugSnapshot, VisionAiDebugObservation, VisionAcceptanceRecord } from './vision-workshop-domain-types.js';
 import type { VisionExportManifest, VisionHandbookData } from './vision-workshop-service.js';
+import { crc32 } from 'node:zlib';
 import { buildVisionWorkshopDelivery, evaluateVisionAcceptance, type VisionWorkshopDelivery } from './vision-workshop-delivery.js';
+import { runCodecJob } from './vision-workshop-codec-pool.js';
 
 export interface VisionArchiveEntry { name: string; data: Buffer }
 
@@ -8,41 +10,14 @@ export interface VisionArchiveEntry { name: string; data: Buffer }
 export function buildVisionWorkshopDeliveryExport(experiment: VisionExperiment): VisionArchiveEntry[] {
   return [{ name: 'delivery.json', data: Buffer.from(JSON.stringify(buildVisionWorkshopDelivery(experiment), null, 2)) }];
 }
-const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
-  let value = index;
-  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-  return value >>> 0;
-});
 export function visionCrc32(data: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of data) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc32(data);
 }
 
 /** Bounded ZIP STORE archive: original bytes and hashes are preserved. */
-export function createVisionArchive(entries: VisionArchiveEntry[]): Buffer {
-  // Current graph: 4 metadata + 128 frames + 128 images + 64 RAW + 48 AI + 1 task index + 128 results + 16 vendor files = 517; retain bounded headroom.
-  if (!entries.length || entries.length > 640) throw new Error('vision_archive_entry_limit');
-  const names = new Set<string>();
-  const chunks: Buffer[] = []; const directory: Buffer[] = [];
-  let offset = 0; let total = 0;
-  for (const entry of entries) {
-    if (!/^[A-Za-z0-9_./-]{1,200}$/.test(entry.name) || entry.name.startsWith('/') || entry.name.split('/').some((p) => !p || p === '.' || p === '..') || names.has(entry.name)) throw new Error('vision_archive_invalid_name');
-    names.add(entry.name); total += entry.data.length;
-    if (total > 192 * 1024 * 1024) throw new Error('vision_archive_size_limit');
-    const name = Buffer.from(entry.name); const crc = visionCrc32(entry.data);
-    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x800, 6);
-    local.writeUInt16LE(0x21, 12);
-    local.writeUInt32LE(crc, 14); local.writeUInt32LE(entry.data.length, 18); local.writeUInt32LE(entry.data.length, 22); local.writeUInt16LE(name.length, 26);
-    chunks.push(local, name, entry.data);
-    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x800, 8);
-    central.writeUInt16LE(0x21, 14);
-    central.writeUInt32LE(crc, 16); central.writeUInt32LE(entry.data.length, 20); central.writeUInt32LE(entry.data.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
-    directory.push(central, name); offset += local.length + name.length + entry.data.length;
-  }
-  const centralSize = directory.reduce((n, b) => n + b.length, 0);
-  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...chunks, ...directory, end]);
+export function createVisionArchive(entries: VisionArchiveEntry[]): Promise<Buffer> {
+  // 逐条目 CRC 与整包拼装在最坏情况下覆盖 192 MiB，放到编解码工作线程；结果整段转移回主线程。
+  return runCodecJob<Buffer>({ kind: 'zip-store', entries });
 }
 
 function inline(value: unknown): string { return String(value ?? '').replace(/[\r\n|]/g, ' ').replace(/[<>]/g, '').slice(0, 4000); }

@@ -104,7 +104,7 @@ const fileManifest = entries.map(entry => ({ path: entry.name, bytes: entry.data
 const checksums = Buffer.from(JSON.stringify({ version, hardwareVerification: 'unverified', files: fileManifest }, null, 2) + '\n');
 await writeFile(path.join(target, 'SOURCE-MANIFEST.json'), checksums);
 entries.push({ name: 'rdk-camera-workshop/SOURCE-MANIFEST.json', data: checksums });
-const zip = createVisionArchive(entries);
+const zip = await createVisionArchive(entries);
 const archivePath = path.join(output, 'rdk-camera-workshop-' + version + '.zip'); await writeFile(archivePath, zip);
 await writeFile(path.join(output, 'camera-workshop-package.json'), JSON.stringify({ version, knowledgeId: VISION_X5_IMX415_KNOWLEDGE.id, knowledgeIds: [VISION_X5_IMX415_KNOWLEDGE.id, VISION_S100_IMX219_KNOWLEDGE.id], hardwareVerification: 'unverified', nativeStudioConnection: 'loopback-local-only', deployment: 'not_deployed', declaration: { filename: 'camera-workshop.json', sha256: createHash('sha256').update(declaration).digest('hex') }, archive: { filename: path.basename(archivePath), sha256: createHash('sha256').update(zip).digest('hex'), bytes: zip.length }, studioDirectory: path.basename(target), sourceFiles: fileManifest.length }, null, 2) + '\n');
 console.log(JSON.stringify({ declarationPath, archivePath, studioDirectory: target, hardwareVerification: 'unverified' }));
