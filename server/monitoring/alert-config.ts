@@ -71,6 +71,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'process-unhandled-error': 'host/self',
   // 网关
   'nginx-5xx-log': 'gateway/nginx',
+  'access-5xx-rate': 'gateway/nginx',
   'nginx-auth-abuse': 'gateway/nginx',
   'nginx-cc-or-rate-limit': 'gateway/nginx',
   'nginx-vuln-scan': 'gateway/nginx',
@@ -85,6 +86,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   // 数据库
   'postgres-error-log': 'database/postgresql',
   'central-database': 'database/postgresql',
+  'backup-freshness': 'service/d-obs',
   // 主站应用（rdkstudio）
   'api-5xx-spike': 'service/rdkstudio-web',
   'sso-infrastructure-failure': 'service/rdkstudio-web',
@@ -209,6 +211,14 @@ export const ALERT_RULE_DEFINITIONS = [
     fields: ['threshold', 'criticalThreshold'],
   },
   {
+    key: 'backup-freshness',
+    category: 'metric',
+    title: '备份新鲜度',
+    description:
+      '本机数据库转储与数据中心文件快照的最近一份距今的分钟数（阈值与严重阈值的单位为分钟）。只认磁盘上真实存在的最新产物，目录存在但没有产物按最严重处理；未配置相应目录的环境不评估该项。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
     key: 'node-memory-pressure',
     category: 'metric',
     title: '本机内存压力',
@@ -288,6 +298,14 @@ export const ALERT_RULE_DEFINITIONS = [
     title: 'Nginx 5xx 日志',
     description:
       '公网反向代理 access log 中的 5xx 响应；设备可视状态轮询路径上的应用层设备离线 503 按设计排除。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'access-5xx-rate',
+    category: 'log',
+    title: '访问日志 5xx 速率（按方法·类别·状态）',
+    description:
+      '已入库公网访问日志（service=rdstudio-access）中，单一「方法·类别·状态码」签名在窗口内的 5xx 次数。入库日志不含请求路径，粒度止于该签名；按入库时间以整分钟对齐统计，不读取本机日志文件，与 Nginx 5xx 日志规则相互独立。',
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
@@ -703,6 +721,15 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       criticalThreshold: 95,
       openAfter: 1,
     }),
+    // 定时备份每小时一轮：预警 180 分钟容许一次延迟；严重 720 分钟（12 小时）意味着备份已实质停止。
+    // 有目录但没有任何产物（例如备份脚本空转）按最严重处理。
+    'backup-freshness': rule({
+      windowMinutes: 60,
+      threshold: 180,
+      criticalThreshold: 720,
+      openAfter: 1,
+      resolveAfter: 1,
+    }),
     'node-memory-pressure': rule({
       threshold: 90,
       criticalThreshold: 95,
@@ -765,6 +792,18 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       windowMinutes: 5,
       threshold: 3,
       criticalThreshold: 8,
+    }),
+    // 阈值按 2026-12-10 12:00～12-11 14:26 生产 503 风暴的入库访问日志回放校准（每 10 分钟、按单一签名）：
+    // 风暴期 POST api 503 为 8000～12691 次，风暴后 6 小时平静期峰值 68 次、通常低于 10 次。
+    // 预警 150 约为平静期峰值的 2.2 倍；严重 1500 低于风暴期下限 8000 的一半，最低风暴速率下第 2 个整分钟即达严重。
+    // 连续 2 轮达到阈值才开事故，只在一轮评估中可见的尖峰不会开事故；恢复需连续 3 轮正常，
+    // 避免窗口滑动、计数在阈值附近摆动时反复开关事故。
+    'access-5xx-rate': rule({
+      windowMinutes: 10,
+      threshold: 150,
+      criticalThreshold: 1500,
+      openAfter: 2,
+      resolveAfter: 3,
     }),
     // 排除白名单 IP 与客户端会话过期后的被动轮询 401/403；2026-12-02 生产非被动 5m 峰值约 58，阈值取 80/200。
     'nginx-auth-abuse': rule({

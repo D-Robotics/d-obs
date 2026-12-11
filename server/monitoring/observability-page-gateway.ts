@@ -44,7 +44,7 @@ export const OPS_OBSERVABILITY_GATEWAY_SCRIPT = String.raw`
       const gatewayCheckGroups=[
         ['模型网关', [['gateway-request-quality','真实请求质量','gateway-traffic'],['agent-model-target-degraded','主备模型目标','incident'],['gateway-audit-freshness','审计采集心跳']]],
         ['OTLP 采集', [['otlp-collector-export-health','Collector 抓取与导出'],['otlp-trace-freshness','Trace 端到端入库']]],
-        ['公网入口', [['public-health','入口健康'],['nginx-5xx-log','Nginx 5xx','incident'],['external-dns','异地 DNS'],['external-tls','异地 TLS']]],
+        ['公网入口', [['public-health','入口健康'],['nginx-5xx-log','Nginx 5xx','incident'],['access-5xx-rate','访问日志 5xx 速率','incident'],['external-dns','异地 DNS'],['external-tls','异地 TLS']]],
       ];
       function gatewayPlatformAvailable(){return !opsTenantMode&&!opsMemberMode&&!adminTenantQuery()}
       function gatewayScopeNotice(root){

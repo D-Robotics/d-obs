@@ -6,6 +6,15 @@
  * RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS（默认 14 天）周期清理。
  */
 
+/**
+ * 公网访问日志（service=rdstudio-access）中 5xx 记录的 body 形态，由 tools/d-obs-log-bridge.mjs
+ * 的 parseStudioAccessLine 生成（不含请求路径）。日志查询的「HTTP 5xx」筛选与告警规则
+ * access-5xx-rate 共用同一模式，保证下钻看到的与规则计数的是同一批记录；三个捕获组依次为
+ * 方法、类别、状态码。
+ */
+export const ACCESS_LOG_5XX_BODY_PATTERN =
+  '^studio[.]access method=([A-Z]+) category=([a-z]+) status=(5[0-9]{2}) bytes=';
+
 export type NormalizedLogRecord = {
   service: string;
   environment: string;
@@ -195,7 +204,7 @@ function logQueryConditions(options: LogQueryOptions) {
   }
   if (options.http5xx) {
     conditions.push("service = 'rdstudio-access'");
-    conditions.push("body ~ '^studio[.]access method=[A-Z]+ category=[a-z]+ status=5[0-9]{2} bytes='");
+    conditions.push(`body ~ '${ACCESS_LOG_5XX_BODY_PATTERN}'`);
   }
   const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
   return { where, params };

@@ -246,7 +246,7 @@ export const OPS_OBSERVABILITY_ALERT_DETAIL_SCRIPT = `
         if (key === 'metric-anomaly' || key === 'otlp-metrics-freshness') {
           return { label: '查看指标趋势', route: 'signals/metrics' };
         }
-        if (key === 'nginx-5xx-log') {
+        if (key === 'nginx-5xx-log' || key === 'access-5xx-rate') {
           return {
             label: '查看 5xx 日志',
             route: 'signals/logs?' + new URLSearchParams({ service: 'rdstudio-access', severity: '17', minutes: '60' }).toString(),

@@ -100,7 +100,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       function mountAlertLogLink(root,key,evidence,returnToEvidence){
         const gateway=key==='gateway-request-quality';
         const services=gateway?['rdk-gateway','rdk-gateway-standby']:['rdstudio-access'];
-        if((!gateway&&!['nginx-5xx-log','api-5xx-spike'].includes(key))||!alertEvidenceCanOpenEvent())return;
+        if((!gateway&&!['nginx-5xx-log','access-5xx-rate','api-5xx-spike'].includes(key))||!alertEvidenceCanOpenEvent())return;
         const from=Date.parse(evidence.windowStart),to=Date.parse(evidence.windowEnd);
         if(!Number.isFinite(from)||!Number.isFinite(to)||from>=to)return;
         add(root,'p','alert-evidence-note',gateway

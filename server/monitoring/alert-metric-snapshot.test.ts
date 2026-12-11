@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
+import { ACCESS_LOG_5XX_BODY_PATTERN } from '../observability/ai-ecosystem-logs-store.js';
 import {
   buildFeishuMetricChartElement,
   collectAlertMetricSnapshot,
@@ -180,6 +181,42 @@ test('collectAlertMetricSnapshot：支持 Prometheus 范围查询、自定义 Pr
     pool: mockPool,
   });
   assert.equal(none, null);
+});
+
+test('collectAlertMetricSnapshot：access-5xx-rate 曲线为每 10 分钟单一签名最高次数并带双阈值，深链指向 5xx 访问日志', async () => {
+  const at = '2026-12-11T14:26:00.000Z';
+  const pool = {
+    async query(sql: string, params?: unknown[]) {
+      assert.match(sql, /from public\.studio_observability_logs/);
+      assert.match(sql, /and service = 'rdstudio-access'/);
+      assert.match(sql, /and severity_number >= 17/);
+      assert.match(sql, /and body ~ \$2::text/);
+      assert.match(sql, /group by 1, regexp_match\(body, \$2::text\)/, '按签名分组后每桶取最高值，而不是全站 5xx 总数');
+      assert.match(sql, /select bucket, max\(cnt\)::int as cnt from per_signature group by bucket/);
+      assert.deepEqual(params, [at, ACCESS_LOG_5XX_BODY_PATTERN]);
+      return {
+        rows: [
+          { t: new Date('2026-12-11T14:10:00Z'), v: 60 },
+          { t: new Date('2026-12-11T14:20:00Z'), v: 2538 },
+        ],
+      };
+    },
+  };
+  const snapshot = await collectAlertMetricSnapshot({
+    alertKey: 'access-5xx-rate', at, config: DEFAULT_ALERT_CONFIG, pool,
+  });
+  assert.ok(snapshot);
+  assert.equal(snapshot.title, '访问日志 5xx · 单一签名最高次数（每 10 分钟）');
+  assert.equal(snapshot.unit, '次');
+  assert.equal(snapshot.windowLabel, '近 2 小时');
+  assert.equal(snapshot.source, 'access-logs');
+  assert.deepEqual(snapshot.points.map((point) => point.v), [60, 2538]);
+  assert.equal(snapshot.threshold, 150);
+  assert.equal(snapshot.criticalThreshold, 1500);
+  assert.deepEqual(resolveAlertMonitoringTarget({ alertKey: 'access-5xx-rate' }), {
+    label: '查看 5xx 日志',
+    hash: 'signals/logs?service=rdstudio-access&severity=17&minutes=60',
+  });
 });
 
 test('resolveAlertMonitoringTarget：按规则类型与快照元数据路由到真实实时视图', () => {

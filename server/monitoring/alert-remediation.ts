@@ -89,6 +89,7 @@ export const REMEDIATION_PLAYBOOKS: RemediationPlaybook[] = [
     safety: 'standby 不 active 时拒绝执行，避免重启窗口造成真实停服',
     appliesTo: [
       'nginx-5xx-log',
+      'access-5xx-rate',
       'internal-health',
       'public-health',
       'service-crash-signature',
@@ -164,7 +165,7 @@ export const REMEDIATION_PLAYBOOKS: RemediationPlaybook[] = [
     description:
       '前置校验 nginx -t（不通过拒绝）→ systemctl reload nginx.service → 公网健康拨测。只 reload 不 restart、不修改任何配置文件。',
     safety: '只 reload 不 restart、不改配置；校验失败拒绝执行',
-    appliesTo: ['nginx-5xx-log', 'public-health'],
+    appliesTo: ['nginx-5xx-log', 'access-5xx-rate', 'public-health'],
     target: 'local-host',
     successSummary: 'nginx 已 reload，公网健康检查通过',
     steps: [
