@@ -1076,7 +1076,7 @@ export async function deliverTransition(
   if (channel === 'feishu') {
     feishuCard = buildFeishuAlertCard(transition, config, options);
     if (!options?.forceTest) {
-      const analysis = await analyzeFeishuOps({ facts: feishuAlertFacts(transition), timeoutMs: 6_000 });
+      const analysis = await analyzeFeishuOps({ facts: feishuAlertFacts(transition), timeoutMs: 8_000 });
       feishuCard = withFeishuOpsAnalysis(feishuCard, analysis);
     }
   }

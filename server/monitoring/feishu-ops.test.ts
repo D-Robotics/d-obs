@@ -242,12 +242,14 @@ function config() {
 test('告警、日报和周报每次取当次证据，应用机器人以同一身份投递', async (t) => {
   env(t, { ...appEnv, ...modelEnv, RDK_FEISHU_APP_SEND_REPORTS: '1' });
   const prompts: string[] = [];
+  const thinking: unknown[] = [];
   const cards: string[] = [];
   const ids = new Set<string>();
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     if (url === GATEWAY) {
       prompts.push(body.messages[1].content);
+      thinking.push(body.enable_thinking);
       return Response.json({ choices: [{ message: { content: JSON.stringify({
         assessment: '优先核对现有告警', uncertainty: '根因仍待核实', nextCheck: '查看最近巡检', evidenceIds: [1, 2],
       }) } }] });
@@ -271,6 +273,7 @@ test('告警、日报和周报每次取当次证据，应用机器人以同一�
   assert.equal((await deliverDailyErrorDigest(daily, config())).delivered, true);
   assert.equal((await deliverWeeklyOpsDigest(weekly, config())).delivered, true);
   assert.equal(prompts.length, 3);
+  assert.deepEqual(thinking, [false, false, false]);
   assert.equal(cards.length, 3);
   assert.equal(ids.size, 3);
   for (const card of cards) {

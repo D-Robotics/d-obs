@@ -78,7 +78,7 @@ export async function resolveGatewayChatTarget(): Promise<{ baseUrl: string; mod
   return candidates[0] ?? null;
 }
 
-export async function callGatewayChat(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, timeoutMs: number, options: { maxTokens?: number; retryTransient?: boolean } = {}): Promise<string> {
+export async function callGatewayChat(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, timeoutMs: number, options: { maxTokens?: number; retryTransient?: boolean; thinking?: boolean } = {}): Promise<string> {
   const attempts = options.retryTransient ? 2 : 1;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const started = Date.now();
@@ -98,7 +98,7 @@ async function callGatewayChatOnce(
   target: { baseUrl: string; model: string; apiKey: string },
   messages: Array<{ role: string; content: string }>,
   timeoutMs: number,
-  options: { maxTokens?: number; retryTransient?: boolean } = {},
+  options: { maxTokens?: number; retryTransient?: boolean; thinking?: boolean } = {},
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -117,6 +117,7 @@ async function callGatewayChatOnce(
         stream: false,
         temperature: 0.2,
         max_tokens: options.maxTokens ?? 1_200,
+        ...(options.thinking === false ? { enable_thinking: false } : {}),
       }),
       signal: controller.signal,
     });

@@ -107,7 +107,8 @@ export async function analyzeFeishuOps(input: {
         ].join('\n'),
       },
       { role: 'user', content: JSON.stringify({ facts, question: sanitizeOpsSummary(input.question, 600), previous }) },
-    ], input.timeoutMs ?? 16_000, { maxTokens: 1_200 });
+    // 告警投递时限以秒计，推理模型的隐藏思考会耗尽时限与输出预算。
+    ], input.timeoutMs ?? 16_000, { maxTokens: 1_200, thinking: false });
     const parsed = extractJson(raw);
     const ids = parsed?.evidenceIds;
     const fields = [parsed?.assessment, parsed?.uncertainty, parsed?.nextCheck];

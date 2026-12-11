@@ -17,6 +17,18 @@ systemctl daemon-reload
 systemctl enable --now d-obs-daily-digest.timer d-obs-weekly-digest.timer
 ```
 
+卡片中的「AI 研判」需要模型网关。两个日报单元与评估 Worker 默认只加载 `/etc/d-obs.env`，
+须各自用 drop-in 加载平台 AI 助手的环境文件，否则卡片标注「模型网关未配置」：
+
+```bash
+for u in d-obs-daily-digest d-obs-weekly-digest rdk-observability-worker; do
+  install -d -m 755 /etc/systemd/system/$u.service.d
+  printf '%s\n' '[Service]' 'EnvironmentFile=/etc/d-obs-assistant.env' \
+    > /etc/systemd/system/$u.service.d/platform-assistant.conf
+done
+systemctl daemon-reload
+```
+
 手动触发（真实投递）与预览：
 
 ```bash
