@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { applyIspPipeline } from '../plugins/rdk-vision-workshop/web/isp-engine.mjs';
 import { decodeJpeg, encodeJpeg } from '../plugins/rdk-vision-workshop/mcp/isp-codec.mjs';
 import {
   COLORCHECKER24,
   compareMeasurements,
   deltaE2000,
   deltaE76,
+  judgeMeasurements,
   measureColorAccuracy,
   measureEdge,
   measureImageQuality,
@@ -17,6 +19,7 @@ import {
   normalizeMeasureSpec,
   rgbToLab,
   squareToQuad,
+  summarizeAcceptance,
 } from '../plugins/rdk-vision-workshop/web/iq-metrics.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/vision-iq-metrics-reference.json', import.meta.url), 'utf8'));
@@ -243,6 +246,56 @@ test('slanted-edge MTF50 tracks a known Gaussian blur', () => {
   assert.ok(measureEdge(render(0.9, 10)).cyclesPerPixel > measureEdge(render(1.5, 10)).cyclesPerPixel, 'softer edge → lower MTF50');
   assert.equal(measureEdge(render(0.9, 0)).reason, 'edge_not_slanted');
   assert.equal(measureEdge(image(120, 120, () => [110, 110, 110])).reason, 'edge_not_found');
+});
+
+test('a window over two edges of a stripe never reports a negative MTF50', () => {
+  // A light stripe on a noisy dark frame, softened inside the stripe. The window takes in the
+  // stripe's right edge and the slanted edge inside it; after heavy denoising the DC term of the
+  // windowed line spread function changes sign, which used to turn the whole MTF curve negative.
+  let seed = 11;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const gauss = () => { const u = Math.max(1e-9, next()); const v = next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const width = 640;
+  const height = 400;
+  const sharp = image(width, height, (x, y) => {
+    const level = x < 380 ? 62 : x < 480 ? (x < 430 + (y - 200) / 8 ? 30 : 150) : 48;
+    const noise = gauss() * 7;
+    return [level + noise, level + noise * 0.9 + 2, level + noise * 1.1 - 2];
+  });
+  const softened = { width, height, data: new Uint8Array(sharp.data) };
+  for (let y = 1; y < height - 1; y += 1) for (let x = 382; x < 478; x += 1) for (let c = 0; c < 3; c += 1) {
+    let sum = 0;
+    for (let dx = -1; dx <= 1; dx += 1) sum += sharp.data[(y * width + x + dx) * 3 + c];
+    softened.data[(y * width + x) * 3 + c] = Math.round(sum / 3);
+  }
+  const denoised = { width, height, data: applyIspPipeline(softened.data, width, height, { exposureEv: 0.8, shadows: 46, highlights: -15, gamma: 0.8, contrast: 1.1, saturation: 1.15, denoise: 0.9, sharpness: 0 }, 3) };
+  const roi = { x: 420, y: 80, width: 110, height: 140 };
+  const before = measureEdge(softened, { roi });
+  const after = measureEdge(denoised, { roi });
+  assert.deepEqual([before.ok, before.confidence, before.cyclesPerPixel], [true, 'weak', 0.3496]);
+  // Measured, but weak: it is reported as a number that cannot be quoted, never as an impossible one.
+  assert.deepEqual([after.ok, after.confidence], [true, 'weak']);
+  near(after.cyclesPerPixel, 0.1471, 1e-3, 'MTF50 after denoising');
+  assert.ok(after.mtfAtNyquist >= 0, `MTF at Nyquist ${after.mtfAtNyquist}`);
+  // A clean edge of the same frame keeps the value it had.
+  const clean = measureEdge(denoised, { roi: { x: 405, y: 120, width: 60, height: 130 } });
+  near(clean.cyclesPerPixel, 0.2039, 1e-3, 'MTF50 of the usable edge');
+  assert.equal(clean.confidence, 'usable');
+});
+
+test('the acceptance verdict comes with counts of its rows', () => {
+  const rows = judgeMeasurements([
+    { kind: 'tone', id: 'full', ok: true, before: { clippedHighPct: 0, clippedLowPct: 0 }, after: { clippedHighPct: 0.02, clippedLowPct: 0 } },
+    { kind: 'snr', id: 'flat', ok: true, before: { y: { snrDb: 13.2 } }, after: { y: { snrDb: 16.3 } } },
+    { kind: 'edge', id: 'edge', ok: true, before: { ok: true, cyclesPerPixel: 0.2368 }, after: { ok: true, cyclesPerPixel: 0.2452 } },
+    { kind: 'edge', id: 'weak', ok: true, note: '仅弱边缘（对比度低、边缘过宽或失焦），数值仅供参考', before: { ok: true, cyclesPerPixel: 0.3496 }, after: { ok: true, cyclesPerPixel: 0.1471 } },
+    { kind: 'neutral', id: 'paper', ok: false, reason: 'roi_out_of_range', before: {}, after: {} },
+  ]);
+  assert.deepEqual(rows.map(row => row.passed), [true, true, false, false, null, null]);
+  assert.deepEqual(summarizeAcceptance(rows), { verdict: 'failed', counts: { passed: 2, failed: 2, unjudged: 2 } });
+  const allPass = judgeMeasurements([{ kind: 'tone', id: 'full', ok: true, before: { clippedHighPct: 0, clippedLowPct: 0 }, after: { clippedHighPct: 0, clippedLowPct: 0 } }]);
+  assert.deepEqual(summarizeAcceptance(allPass), { verdict: 'passed', counts: { passed: 2, failed: 0, unjudged: 0 } });
+  assert.deepEqual(summarizeAcceptance([]), { verdict: 'unjudged', counts: { passed: 0, failed: 0, unjudged: 0 } });
 });
 
 test('uniformity reports corner falloff and colour shading of a synthetic flat field', () => {

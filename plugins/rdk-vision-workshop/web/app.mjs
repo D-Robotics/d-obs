@@ -21,7 +21,7 @@ import {
   compareMeasurements,
   judgeMeasurements,
   normalizeAcceptance,
-  verdictOf,
+  summarizeAcceptance,
 } from '/iq-metrics.mjs';
 import { createBoardPanel } from '/board-panel.mjs';
 
@@ -1604,6 +1604,19 @@ if(practiceReturnUrl) {
     clippedLowPct:value=>value.toFixed(2)+'%',
   };
   let measureRegions={neutral:[],snr:[],edge:[]};
+  // The spatial colour correction of the current version, as the chat tool fitted it from neutral patches.
+  let labShading=null;
+  const renderShadingState=()=>{
+    const tag=$('shading-state');
+    const clear=$('shading-clear');
+    if(!tag||!clear) return;
+    tag.hidden=!labShading;
+    clear.hidden=!labShading;
+    if(!labShading) return;
+    const gains=labShading.patches.flatMap(item=>[item.logR,item.logB]);
+    const percent=value=>(value>=0?'+':'')+Math.round((Math.pow(2,value)-1)*1000)/10+'%';
+    tag.textContent='空间色偏校正 · 按 '+labShading.patches.length+' 块中性区 · '+percent(Math.min(...gains))+' 到 '+percent(Math.max(...gains));
+  };
   let measureKind='';
   let measureTimer=null;
   let acceptance={...DEFAULT_ACCEPTANCE};
@@ -1672,7 +1685,7 @@ if(practiceReturnUrl) {
     }
     const compared=compareMeasurements(image(labSourceData.data),image(labOutputData.data),spec,{source:{width:labSourceData.width,height:labSourceData.height}});
     const rows=judgeMeasurements(compared.items,acceptance);
-    return {...compared,rows,verdict:verdictOf(rows)};
+    return {...compared,rows,...summarizeAcceptance(rows)};
   };
   const renderMeasureResults=()=>{
     const box=$('measure-results');
@@ -1682,9 +1695,12 @@ if(practiceReturnUrl) {
     const head=element('div','','isp-measure-head');
     const verdictTag=element('span',verdict,'isp-measure-verdict '+(measured.verdict==='passed'?'is-pass':measured.verdict==='failed'?'is-fail':''));
     verdictTag.dataset.verdict=measured.verdict;
+    const countsTag=element('span',`通过 ${measured.counts.passed} · 未通过 ${measured.counts.failed} · 不可判 ${measured.counts.unjudged}`,'isp-measure-counts');
+    countsTag.dataset.counts=`${measured.counts.passed}/${measured.counts.failed}/${measured.counts.unjudged}`;
     head.append(
       element('strong','客观测量'),
       verdictTag,
+      countsTag,
       element('small','数值基于未校准的 8 位 sRGB，只说明这张图的前后变化；验收线可直接在表格里改。标「仅供参考」的区域含文字或纹理，不参与判定。'),
     );
     const table=element('table','','isp-measure-table');
@@ -1729,6 +1745,11 @@ if(practiceReturnUrl) {
     measureTimer=setTimeout(renderMeasureResults,180);
   };
   for(const node of document.querySelectorAll('#measure-kind [data-kind]')) node.onclick=()=>setMeasureKind(node.dataset.kind);
+  $('shading-clear').onclick=()=>{
+    labShading=null;
+    renderLabFrame(true);
+    notify('已撤掉空间色偏校正，回到整幅白平衡。');
+  };
   $('measure-clear').onclick=()=>{
     measureRegions={neutral:[],snr:[],edge:[]};
     renderRegionOverlays();
@@ -1753,7 +1774,7 @@ if(practiceReturnUrl) {
         basis:'未校准的 8 位 sRGB；只说明这张图的前后变化，不代表相机硬件指标',
         items:measured.items,
         regressions:measured.regressions,
-        acceptance:{thresholds:{...acceptance},rows:measured.rows,verdict:measured.verdict},
+        acceptance:{thresholds:{...acceptance},rows:measured.rows,verdict:measured.verdict,counts:measured.counts},
       },
     };
     download(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'画质客观测量报告-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json');
@@ -1775,6 +1796,7 @@ if(practiceReturnUrl) {
           mode:practiceMode,
           scene:currentScene.id,
           ...(practiceMode==='gamma'?{gamma:Number(gamma.value)}:{params:labParams()}),
+          shading:labShading,
           ...pending,
         };
         const res=await fetch('/practice/sync',{
@@ -1846,10 +1868,11 @@ if(practiceReturnUrl) {
     const p=labParams();
     renderLabReadouts(p);
     if(!labSourceData||!labOutputData) return;
-    const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,p,4);
+    const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,p,4,labShading??undefined);
     labOutputData.data.set(processed);
     labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
-    const summaryText=formatIspParamSummary(p);
+    const summaryText=formatIspParamSummary(p)+(labShading?' 空间色偏校正':'');
+    renderShadingState();
     scheduleMeasure();
     stage.setCanvases({
       beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
@@ -1912,9 +1935,12 @@ if(practiceReturnUrl) {
     loadLabImageUrl(src,'custom:'+Date.now(),()=>{
       if(uploadToBackend) {
         try {
-          const dataUrl=labCanvasBefore.toDataURL('image/jpeg',0.88);
+          // Lossless, so the chat tool measures the same pixels this page measures; only a PNG too
+          // large to sync is sent as JPEG.
+          const png=labCanvasBefore.toDataURL('image/png');
+          const dataUrl=png.length<=4*1024*1024?png:labCanvasBefore.toDataURL('image/jpeg',0.88);
           const b64=dataUrl.split(',')[1];
-          if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:'image/jpeg',customImageLabel:label});
+          if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:dataUrl.startsWith('data:image/png')?'image/png':'image/jpeg',customImageLabel:label});
         } catch {}
       }
     });
@@ -1943,7 +1969,7 @@ if(practiceReturnUrl) {
       if(data?.practice) void applyRemotePractice(data.practice);
     } catch { notify('撤销失败，请稍后重试。'); }
   };
-  $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame(true);};
+  $('practice-lab-reset').onclick=()=>{setLabParams({});labShading=null;renderLabFrame(true);};
   $('practice-upload-btn').onclick=()=>$('practice-upload').click();
   $('practice-upload').onchange=event=>{
     const file=event.target.files?.[0];
@@ -2133,6 +2159,7 @@ if(practiceReturnUrl) {
             if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
             customObjectUrl=URL.createObjectURL(blob);
             setLabParams(payload.params??{});
+            labShading=payload.shading??null;
             selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'',false);
             if(payload.source!=='restore') notify(payload.source==='undo'?'已撤销到上一版本地图 ISP 参数。':'已实时同步 AI 对话调参（本地图片）。');
             return;
@@ -2140,6 +2167,7 @@ if(practiceReturnUrl) {
         } catch {}
       }
       const target=payload.scene?scenes.find(s=>s.id===payload.scene):null;
+      labShading=payload.shading??null;
       if(target) selectScene(target,false);
       if(payload.mode==='gamma'&&Number.isFinite(payload.gamma)) {
         gamma.value=payload.gamma.toFixed(2);

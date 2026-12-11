@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp, solveNeutralWb } from '../web/isp-engine.mjs';
-import { measureNeutral } from '../web/iq-metrics.mjs';
-import { decodeJpeg, encodePng } from './isp-codec.mjs';
+import { measureNeutral, measureSnr } from '../web/iq-metrics.mjs';
+import { decodeJpeg, encodeJpeg, encodePng } from './isp-codec.mjs';
 import { ispExample } from './isp-example.mjs';
 
 const webRoot = new URL('../web/', import.meta.url);
@@ -194,11 +194,18 @@ test('model-stringified delta and booleans are accepted at the tool boundary', a
   );
   assert.equal(stringified.status.inheritedPreviousParams, true);
   assert.deepEqual(stringified.status.appliedDelta, { sharpness: 0.15 });
+  assert.deepEqual(stringified.status.changedFromPrevious, { sharpness: [0.65, 0.8] });
   assert.equal(stringified.status.parameters.sharpness, 0.8);
   assert.equal(stringified.status.parameters.wbShift, -46);
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: 'sharpness 0.15' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '5' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'warm_wb', delta: '{"exposure": 1}' }), /invalid_arguments/);
+  // A bare list of tone entries is the whole-frame exposure; a bare list of anything else is still refused.
+  const toneList = ispExample({ scene: 'warm_wb', measure: [{ id: 'tone', tone: true }] }).status;
+  assert.deepEqual([toneList.mode, toneList.objective.items.map(item => item.id)], ['measure', ['tone']]);
+  const toneRegions = ispExample({ scene: 'warm_wb', measure: JSON.stringify([{ id: 'left', tone: 'true', x: 0, y: 0, width: 200, height: 100 }]) }).status;
+  assert.deepEqual(toneRegions.objective.items[0].roi, { x: 0, y: 0, width: 200, height: 100 });
+  assert.throws(() => ispExample({ scene: 'warm_wb', measure: [{ id: 'paper', x: 0, y: 0, width: 40, height: 40 }] }), /invalid_measure/);
 });
 
 test('the ten parameters bundled in one object are accepted like top-level parameters', async () => {
@@ -229,9 +236,12 @@ test('an explicit inheritCurrent keeps the previous round: no re-solve, no overw
   assert.deepEqual(view.status.parameters, normalizeIspParams(tuned));
   assert.equal(view.status.previewView, 'tuned');
   assert.deepEqual(view.status.regressions, []);
+  // What changed on top of the previous version is stated with both values, so it is not recalled.
+  assert.deepEqual(view.status.changedFromPrevious, {});
   // A flat increment changes only the named parameter.
   const bump = ispExample({ scene: 'hazy', inheritCurrent: true, sharpness: 0.9 }, { workbenchPractice: practice });
   assert.equal(bump.status.inheritedPreviousParams, true);
+  assert.deepEqual(bump.status.changedFromPrevious, { sharpness: [0.65, 0.9] });
   assert.equal(bump.status.parameters.sharpness, 0.9);
   assert.equal(bump.status.parameters.gamma, 1.2);
   assert.equal(bump.status.parameters.contrast, 1.55);
@@ -244,6 +254,7 @@ test('an explicit inheritCurrent keeps the previous round: no re-solve, no overw
   const first = ispExample({ scene: 'hazy', action: 'auto', inheritCurrent: true, view: 'tuned' }, { workbenchPractice: null });
   assert.equal(first.status.inheritedPreviousParams, false);
   assert.ok(first.status.autoSolver);
+  assert.equal(first.status.changedFromPrevious, undefined);
   // An explicit increment with nothing to inherit is refused instead of silently using the defaults.
   assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, sharpness: 0.9 }, { workbenchPractice: null }), /nothing_to_inherit/);
   assert.throws(() => ispExample({ scene: 'hazy', inheritCurrent: true, goal: '再冷一点' }, { workbenchPractice: null }), /nothing_to_inherit/);
@@ -446,6 +457,99 @@ test('a region declared neutral is the white-balance reference, solved in closed
   const clamped = ispExample({ imagePath: extremePath, action: 'auto', goal: '校正白平衡', measure: { neutral: [card] } }).status;
   assert.equal(clamped.neutralAnchor.clamped, true);
   assert.ok(clamped.diagnostics.some(msg => msg.includes('取边界值')), clamped.diagnostics.join('\n'));
+});
+
+test('the copy kept for later rounds is lossless, so their "before" is the first round\'s "before"', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'isp-lossless-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Noisy and warm. A JPEG copy of it measures differently, and that copy is what a later round starts from.
+  let seed = 3;
+  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const width = 300;
+  const height = 200;
+  const source = syntheticFrame(width, height, () => {
+    const v = Math.max(0, Math.min(255, Math.round(110 + (next() - 0.5) * 36)));
+    return [v + 14, v, v - 12];
+  });
+  const path = join(dir, 'noisy-warm.png');
+  await writeFile(path, encodePng(width, height, source));
+  const measure = { snr: [{ id: 'flat', x: 40, y: 40, width: 220, height: 120 }], neutral: [{ id: 'flat', x: 40, y: 40, width: 220, height: 120 }] };
+  const first = ispExample({ imagePath: path, action: 'auto', goal: '这张图偏色，帮我把白平衡校正过来', measure });
+  const copy = first.practiceSync;
+  assert.deepEqual([copy.customImageMimeType, Buffer.from(copy.customImageBase64, 'base64').equals(await readFile(path))], ['image/png', true]);
+  const practice = {
+    state: { scene: 'custom', params: first.status.parameters, hasCustomImage: true, customImageLabel: copy.customImageLabel },
+    customImageBase64: copy.customImageBase64, customImageMimeType: copy.customImageMimeType, customImageLabel: copy.customImageLabel,
+    historyCount: 1, canUndo: true,
+  };
+  const second = ispExample({ inheritCurrent: true, sharpness: 0.5, measure }, { workbenchPractice: practice });
+  assert.deepEqual(
+    [second.status.inheritedPreviousParams, second.status.fromWorkbenchUpload, second.practiceSync.customImageBase64 === copy.customImageBase64],
+    [true, true, true],
+  );
+  const baseline = (outcome, kind) => JSON.stringify(outcome.status.objective.items.find(item => item.kind === kind).before);
+  assert.equal(baseline(second, 'snr'), baseline(first, 'snr'));
+  assert.equal(baseline(second, 'neutral'), baseline(first, 'neutral'));
+  assert.ok(!second.status.diagnostics.some(msg => msg.includes('无法无损同步')), second.status.diagnostics.join('\n'));
+  // What a lossy copy would have cost: one JPEG round trip moves the noise reading of the unchanged frame.
+  const roi = { x: 40, y: 40, width: 220, height: 120 };
+  const original = measureSnr({ width, height, data: source }, { roi }).y.snrDb;
+  const lossy = measureSnr(decodeJpeg(encodeJpeg(width, height, source, 88)), { roi }).y.snrDb;
+  assert.ok(Math.abs(lossy - original) > 0.3, `${original} vs ${lossy}`);
+});
+
+test('a goal that asks for nothing but the colour cast changes nothing but white balance', async () => {
+  // A dark, soft, noisy frame: the whole diagnosis would lift, sharpen and denoise it.
+  const { data, width, height } = await loadScene('lowlight');
+  const neutral = { rgRatio: 0.92, bgRatio: 1.3 };
+  const defaults = normalizeIspParams({});
+  const without = (params, keys) => JSON.stringify(Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key))));
+  const wbAndExposureOnly = params => without(params, ['wbShift', 'wbTint', 'exposureEv']) === without(defaults, ['wbShift', 'wbTint', 'exposureEv']);
+  const only = solveAutoIsp(data, width, height, '这张图偏蓝，帮我把白平衡校正过来，亮度保持不变', 3, { neutral });
+  assert.deepEqual([wbAndExposureOnly(only.params), only.params.wbShift > 0, only.diagnosedDefects.some(line => line.startsWith('只校正白平衡'))], [true, true, true],
+    JSON.stringify(only.params));
+  // Holding the brightness is the one other thing the goal asked for.
+  assert.ok(only.quality.checks.some(check => check.goal === 'keep_brightness' && check.met), JSON.stringify(only.quality));
+  // Naming another correction, or asking for overall improvement, keeps the whole diagnosis.
+  const lifted = solveAutoIsp(data, width, height, '校正白平衡，并提亮暗部', 3, { neutral });
+  assert.ok(lifted.params.shadows > 0, JSON.stringify(lifted.params));
+  const overall = solveAutoIsp(data, width, height, '以灰卡为准校正偏色，再整体优化一下画质', 3, { neutral });
+  assert.ok(overall.params.contrast > 1 || overall.params.sharpness > 0, JSON.stringify(overall.params));
+  // Without a reference the request is answered the same way: the shift comes from the frame's own
+  // statistics, whether or not the wording spells out that nothing else may change.
+  const cool = syntheticFrame(320, 200, x => (x < 200 ? [150, 158, 196] : [20, 70, 200]));
+  const unanchored = solveAutoIsp(cool, 320, 200, '这张图偏蓝，帮我把白平衡校正过来，亮度保持不变', 3);
+  assert.deepEqual([wbAndExposureOnly(unanchored.params), unanchored.params.wbShift > 0], [true, true], JSON.stringify(unanchored.params));
+  const wording = solveAutoIsp(cool, 320, 200, '这张图偏蓝，只动白平衡', 3);
+  assert.deepEqual([wbAndExposureOnly(wording.params), wording.params.wbShift > 0], [true, true], JSON.stringify(wording.params));
+  // A frame without a cast has nothing to correct: the wording does not invent a shift.
+  const neutralFrame = solveAutoIsp(data, width, height, '这张图偏蓝，只动白平衡', 3);
+  assert.deepEqual([wbAndExposureOnly(neutralFrame.params), neutralFrame.quality.outcome], [true, 'kept_original'], JSON.stringify(neutralFrame.params));
+  // A goal that says nothing about colour is untouched by this rule.
+  const scene = solveAutoIsp(data, width, height, '画面偏暗，帮我提亮', 3, { neutral });
+  assert.ok(scene.params.shadows > 0 && scene.params.exposureEv > 0.3, JSON.stringify(scene.params));
+});
+
+test('the latest attachment named by its own path next to the flag for it is one source', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'isp-attachment-source-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const previous = process.env.RDK_VISION_COURSE_CHAT_ATTACHMENTS_DIR;
+  process.env.RDK_VISION_COURSE_CHAT_ATTACHMENTS_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RDK_VISION_COURSE_CHAT_ATTACHMENTS_DIR;
+    else process.env.RDK_VISION_COURSE_CHAT_ATTACHMENTS_DIR = previous;
+  });
+  const path = join(dir, '1797000000000-paper.png');
+  await writeFile(path, encodePng(120, 80, syntheticFrame(120, 80, () => [150, 158, 196])));
+  // A later round of the same conversation passes the path from the earlier receipt and the flag together.
+  const both = ispExample({ imagePath: path, useLatestAttachment: true, measure: { tone: true } }).status;
+  assert.deepEqual([both.mode, both.imagePath === path], ['measure', true]);
+  // A path to another picture next to the flag is still two sources.
+  const other = join(dir, '1797000000001-other.png');
+  await writeFile(other, encodePng(120, 80, syntheticFrame(120, 80, () => [200, 160, 140])));
+  const later = new Date(Date.now() + 5000);
+  await utimes(other, later, later);
+  assert.throws(() => ispExample({ imagePath: path, useLatestAttachment: true, measure: { tone: true } }), /invalid_arguments/);
 });
 
 test('the server rejects a malformed measure with a hint that explains the accepted shape', async () => {

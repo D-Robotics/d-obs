@@ -54,6 +54,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     promInstantQuery: async () => 0,
     probeHttp: async (url: string) => ({ ok: true, elapsedMs: 1, summary: url }),
     probeManagedAgentGateway: async () => gatewayHealth,
+    resolveDobsReadyzUrl: (url: string) => url + '/readyz',
     ttftProbeDue: () => ttftDue,
     probeManagedAgentGatewayTtft: async () => { calls.push('ttft'); return gatewayTtft; },
     ruleSeverity: () => 'warning',

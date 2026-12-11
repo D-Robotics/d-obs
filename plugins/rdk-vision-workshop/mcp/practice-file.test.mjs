@@ -60,6 +60,18 @@ test('chat rounds are kept on disk when no workbench is open: inherit, undo and 
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { contrast: 1.1 } });
   assert.deepEqual([await session.readPractice()].map(snapshot => snapshot.regions), [[]]);
 
+  // The spatial colour correction belongs to the version: a round without it clears it, undo brings it back.
+  const shading = { patches: [{ u: -0.3, v: 0.2, logR: 0.11, logB: -0.07 }, { u: 0.3, v: -0.2, logR: -0.09, logB: 0.12 }] };
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 12 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png', shading });
+  assert.deepEqual((await session.readPractice()).state.shading.patches, shading.patches);
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 14 } });
+  assert.equal((await session.readPractice()).state.shading, undefined);
+  await session.undoPractice();
+  assert.deepEqual((await session.readPractice()).state.shading.patches, shading.patches);
+  // Malformed corrections are dropped rather than trusted.
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 15 }, shading: { patches: [{ u: 9, v: 0, logR: 0.1, logB: 0 }] } });
+  assert.equal((await session.readPractice()).state.shading, undefined);
+
   // The chat image travels with the rounds until a built-in scene replaces it.
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 17 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png' });
   const withImage = await session.readPractice(true);
@@ -80,6 +92,25 @@ test('chat rounds are kept on disk when no workbench is open: inherit, undo and 
   // A history longer than twenty rounds forgets the oldest ones.
   for (let round = 0; round < 25; round += 1) await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'hazy', params: { contrast: 1.3 } });
   assert.equal((await session.readPractice()).historyCount, 20);
+});
+
+test('the version number counts the rounds of the current picture, not of every picture in the record', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-versions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  const picture = (label, params) => session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: label });
+  // Three conversations on three pictures share one record; each picture keeps its own count.
+  assert.equal((await picture('本地图片 · a.png', { contrast: 1.1 })).practice.historyCount, 1);
+  assert.equal((await picture('本地图片 · b.png', { sharpness: 0.5 })).practice.historyCount, 1);
+  assert.equal((await picture('本地图片 · a.png', { contrast: 1.2 })).practice.historyCount, 2);
+  const scene = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'hazy', params: { contrast: 1.3 } });
+  assert.deepEqual([scene.practice.historyCount, scene.practice.canUndo], [1, false]);
+  assert.equal((await session.readPractice()).historyCount, 1);
+  const third = await picture('本地图片 · a.png', { contrast: 1.3 });
+  assert.deepEqual([third.practice.historyCount, third.practice.canUndo], [3, true]);
+  // Undo still returns to the earlier version of the same picture.
+  const undone = await session.undoPractice();
+  assert.deepEqual([undone.practice.params.contrast, undone.practice.historyCount, undone.practice.canUndo], [1.2, 2, true]);
 });
 
 test('a conversation without the workbench inherits and undoes across server processes', async t => {
