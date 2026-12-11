@@ -936,7 +936,7 @@ export function ispExample(args = {}, context = {}) {
     const refined = refineWithMeasurements({
       data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance, shading,
     });
-    measuredTuning = refined.trials;
+    measuredTuning = Object.keys(refined.trials).length ? refined.trials : null;
     if (ISP_PARAM_KEYS.some(key => refined.params[key] !== params[key])) {
       params = refined.params;
       afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
