@@ -47,6 +47,12 @@ function undoableIndex(data) {
   return -1;
 }
 
+// The record holds every picture of the conversation; a version number counts the current picture only.
+function versionOf(data) {
+  const last = data.history.at(-1);
+  return last ? data.history.filter(round => targetOf(round) === targetOf(last)).length : 0;
+}
+
 async function load(file) {
   let data;
   try {
@@ -69,7 +75,7 @@ function snapshot(data, includeImage = false) {
     // Tells the tool that these rounds come from disk, not from an open workbench.
     onDisk: true,
     state: data.history.at(-1) ?? null,
-    historyCount: data.history.length,
+    historyCount: versionOf(data),
     canUndo: undoableIndex(data) >= 0,
     history: data.history.slice(-8).map(({ seq, at, source, mode, scene, gamma, goal, hasCustomImage, customImageLabel, params }) => ({
       seq, at, source, mode,
@@ -101,7 +107,7 @@ export async function syncFilePractice(directory, input) {
   const data = await load(file);
   if (input.pushHistory === false && data.history.length) {
     const last = data.history.at(-1);
-    return { synced: false, recorded: true, practice: { ...last, historyCount: data.history.length, canUndo: undoableIndex(data) >= 0 } };
+    return { synced: false, recorded: true, practice: { ...last, historyCount: versionOf(data), canUndo: undoableIndex(data) >= 0 } };
   }
   const params = {};
   if (input.params && typeof input.params === 'object' && !Array.isArray(input.params)) {
@@ -148,7 +154,7 @@ export async function syncFilePractice(directory, input) {
   data.history.push(next);
   while (data.history.length > MAX_HISTORY) data.history.shift();
   data.customImage = customImage;
-  const practice = { ...next, historyCount: data.history.length, canUndo: undoableIndex(data) >= 0 };
+  const practice = { ...next, historyCount: versionOf(data), canUndo: undoableIndex(data) >= 0 };
   await save(file, data);
   return { synced: false, recorded: true, practice };
 }
@@ -190,7 +196,7 @@ export async function undoFilePractice(directory) {
     seq: data.seq,
     source: 'undo',
     at: new Date().toISOString(),
-    historyCount: data.history.length,
+    historyCount: versionOf(data),
     canUndo: undoableIndex(data) >= 0,
   };
   await save(file, data);

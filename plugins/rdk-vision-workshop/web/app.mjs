@@ -21,7 +21,7 @@ import {
   compareMeasurements,
   judgeMeasurements,
   normalizeAcceptance,
-  verdictOf,
+  summarizeAcceptance,
 } from '/iq-metrics.mjs';
 import { createBoardPanel } from '/board-panel.mjs';
 
@@ -1685,7 +1685,7 @@ if(practiceReturnUrl) {
     }
     const compared=compareMeasurements(image(labSourceData.data),image(labOutputData.data),spec,{source:{width:labSourceData.width,height:labSourceData.height}});
     const rows=judgeMeasurements(compared.items,acceptance);
-    return {...compared,rows,verdict:verdictOf(rows)};
+    return {...compared,rows,...summarizeAcceptance(rows)};
   };
   const renderMeasureResults=()=>{
     const box=$('measure-results');
@@ -1695,9 +1695,12 @@ if(practiceReturnUrl) {
     const head=element('div','','isp-measure-head');
     const verdictTag=element('span',verdict,'isp-measure-verdict '+(measured.verdict==='passed'?'is-pass':measured.verdict==='failed'?'is-fail':''));
     verdictTag.dataset.verdict=measured.verdict;
+    const countsTag=element('span',`通过 ${measured.counts.passed} · 未通过 ${measured.counts.failed} · 不可判 ${measured.counts.unjudged}`,'isp-measure-counts');
+    countsTag.dataset.counts=`${measured.counts.passed}/${measured.counts.failed}/${measured.counts.unjudged}`;
     head.append(
       element('strong','客观测量'),
       verdictTag,
+      countsTag,
       element('small','数值基于未校准的 8 位 sRGB，只说明这张图的前后变化；验收线可直接在表格里改。标「仅供参考」的区域含文字或纹理，不参与判定。'),
     );
     const table=element('table','','isp-measure-table');
@@ -1771,7 +1774,7 @@ if(practiceReturnUrl) {
         basis:'未校准的 8 位 sRGB；只说明这张图的前后变化，不代表相机硬件指标',
         items:measured.items,
         regressions:measured.regressions,
-        acceptance:{thresholds:{...acceptance},rows:measured.rows,verdict:measured.verdict},
+        acceptance:{thresholds:{...acceptance},rows:measured.rows,verdict:measured.verdict,counts:measured.counts},
       },
     };
     download(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'画质客观测量报告-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json');
@@ -1932,9 +1935,12 @@ if(practiceReturnUrl) {
     loadLabImageUrl(src,'custom:'+Date.now(),()=>{
       if(uploadToBackend) {
         try {
-          const dataUrl=labCanvasBefore.toDataURL('image/jpeg',0.88);
+          // Lossless, so the chat tool measures the same pixels this page measures; only a PNG too
+          // large to sync is sent as JPEG.
+          const png=labCanvasBefore.toDataURL('image/png');
+          const dataUrl=png.length<=4*1024*1024?png:labCanvasBefore.toDataURL('image/jpeg',0.88);
           const b64=dataUrl.split(',')[1];
-          if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:'image/jpeg',customImageLabel:label});
+          if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:dataUrl.startsWith('data:image/png')?'image/png':'image/jpeg',customImageLabel:label});
         } catch {}
       }
     });

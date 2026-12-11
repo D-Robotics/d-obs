@@ -94,6 +94,25 @@ test('chat rounds are kept on disk when no workbench is open: inherit, undo and 
   assert.equal((await session.readPractice()).historyCount, 20);
 });
 
+test('the version number counts the rounds of the current picture, not of every picture in the record', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-versions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  const picture = (label, params) => session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: label });
+  // Three conversations on three pictures share one record; each picture keeps its own count.
+  assert.equal((await picture('本地图片 · a.png', { contrast: 1.1 })).practice.historyCount, 1);
+  assert.equal((await picture('本地图片 · b.png', { sharpness: 0.5 })).practice.historyCount, 1);
+  assert.equal((await picture('本地图片 · a.png', { contrast: 1.2 })).practice.historyCount, 2);
+  const scene = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'hazy', params: { contrast: 1.3 } });
+  assert.deepEqual([scene.practice.historyCount, scene.practice.canUndo], [1, false]);
+  assert.equal((await session.readPractice()).historyCount, 1);
+  const third = await picture('本地图片 · a.png', { contrast: 1.3 });
+  assert.deepEqual([third.practice.historyCount, third.practice.canUndo], [3, true]);
+  // Undo still returns to the earlier version of the same picture.
+  const undone = await session.undoPractice();
+  assert.deepEqual([undone.practice.params.contrast, undone.practice.historyCount, undone.practice.canUndo], [1.2, 2, true]);
+});
+
 test('a conversation without the workbench inherits and undoes across server processes', async t => {
   const root = await mkdtemp(join(tmpdir(), 'practice-chat-'));
   t.after(() => rm(root, { recursive: true, force: true }));

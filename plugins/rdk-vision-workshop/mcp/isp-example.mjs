@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
@@ -33,7 +33,7 @@ import {
   normalizeAcceptance,
   normalizeMeasureSpec,
   scaleMeasureSpec,
-  verdictOf,
+  summarizeAcceptance,
 } from '../web/iq-metrics.mjs';
 import { refineWithMeasurements } from '../web/isp-measured-tuning.mjs';
 import {
@@ -53,6 +53,15 @@ export const ISP_EXAMPLE_SCENES = sceneCatalog.map(item => item.id);
 
 const baselineCache = new Map();
 const renderedCache = new Map();
+
+function isSameFile(a, b) {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
 
 function sceneImageUrl(scene, name) {
   const rel = scene.id === 'chart'
@@ -331,7 +340,23 @@ function coerceMeasureSpec(input) {
       return value;
     }
   };
+  const entry = value => {
+    const item = parse(value);
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const copy = { ...item };
+    for (const key of ['x', 'y', 'width', 'height']) {
+      if (typeof copy[key] === 'string') copy[key] = Number(copy[key]);
+    }
+    return copy;
+  };
   const source = parse(input);
+  if (Array.isArray(source)) {
+    // A bare list can only be tone entries, the one kind that is not named by a key of its own.
+    const entries = source.map(entry);
+    const isTone = item => item && typeof item === 'object' && !Array.isArray(item) && [true, 'true'].includes(item.tone);
+    if (!entries.every(isTone)) return source;
+    return { tone: entries.map(({ tone: _flag, ...rest }) => rest) };
+  }
   if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
   const out = {};
   for (const [kind, value] of Object.entries(source)) {
@@ -344,15 +369,7 @@ function coerceMeasureSpec(input) {
       out[kind] = list;
       continue;
     }
-    out[kind] = list.map(item => {
-      const entry = parse(item);
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-      const copy = { ...entry };
-      for (const key of ['x', 'y', 'width', 'height']) {
-        if (typeof copy[key] === 'string') copy[key] = Number(copy[key]);
-      }
-      return copy;
-    });
+    out[kind] = list.map(entry);
   }
   return out;
 }
@@ -411,8 +428,10 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
     return { ...resized, origWidth: demosaiced.width, origHeight: demosaiced.height, isRaw: true };
   }
   let decoded;
+  let format = null;
   try {
     decoded = decodeImageAuto(bytes);
+    format = decoded.format;
   } catch {
     if (filePath && existsSync(filePath)) {
       decoded = decodeWithPythonFallback(filePath);
@@ -421,7 +440,24 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
     }
   }
   const resized = resizeRgb(decoded.data, decoded.width, decoded.height, 840);
-  return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false };
+  return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false, format };
+}
+
+// The copy the workbench and every later round start from must carry exactly the pixels this round
+// measured, or the "before" of a later round drifts from the "before" of the first. The source file
+// does when it decodes here; a raw or a format decoded by the fallback keeps the rendered pixels as
+// PNG. The smaller of the two is taken; one too large to sync is the only case that stays lossy.
+const PRACTICE_IMAGE_LIMIT_BYTES = 6 * 1024 * 1024;
+function pictureCopy({ sourceBytes, sourceFormat, decoded }) {
+  const candidates = [];
+  if (sourceFormat === 'png' || sourceFormat === 'jpeg') {
+    candidates.push({ bytes: Buffer.from(sourceBytes), mimeType: sourceFormat === 'png' ? 'image/png' : 'image/jpeg' });
+  }
+  const png = Buffer.from(encodePng(decoded.width, decoded.height, decoded.data));
+  candidates.push({ bytes: png, mimeType: 'image/png' });
+  return candidates
+    .filter(item => item.bytes.length <= PRACTICE_IMAGE_LIMIT_BYTES)
+    .sort((a, b) => a.bytes.length - b.bytes.length)[0] ?? null;
 }
 
 function computeDeltaMetrics(before, after) {
@@ -523,7 +559,11 @@ export function ispExample(args = {}, context = {}) {
   const hasImagePath = args.imagePath !== undefined;
   const hasSceneArg = args.scene !== undefined;
   const useWbArg = args.useWorkbenchImage === true;
-  const useLatestAttArg = args.useLatestAttachment === true;
+  // The same picture named twice is one source: the latest attachment's own path, given next to the
+  // flag that asks for it, is how a later round of the same conversation refers to that picture.
+  const namedLatest = hasImagePath && args.useLatestAttachment === true && !hasSceneArg && !useWbArg ? findLatestChatAttachment() : null;
+  const sameAttachment = Boolean(namedLatest) && typeof args.imagePath === 'string' && isSameFile(args.imagePath, namedLatest.path);
+  const useLatestAttArg = args.useLatestAttachment === true && !sameAttachment;
   const explicitSourceCount = [hasSceneArg, hasImagePath, useWbArg, useLatestAttArg].filter(Boolean).length;
   if (explicitSourceCount > 1) {
     throw withHint('invalid_arguments', 'scene、imagePath、useWorkbenchImage 与 useLatestAttachment 请只传其中一个。');
@@ -970,6 +1010,11 @@ export function ispExample(args = {}, context = {}) {
     );
     regressions = detectIspRegressions(previousStats, afterStats);
   }
+  // What this round changes on top of the version it was built on, value by value, so that the
+  // previous values are read from here and not recalled from earlier messages.
+  const changedFromPrevious = previousParams
+    ? Object.fromEntries(ISP_PARAM_KEYS.filter(key => params[key] !== previousParams[key]).map(key => [key, [previousParams[key], params[key]]]))
+    : null;
 
   // Subjective tuning carries its own evidence: the same regions measured before and after.
   const resolvedSource = decoded.isRaw
@@ -990,7 +1035,7 @@ export function ispExample(args = {}, context = {}) {
       coordinates: workbenchRegionsUsed ? 'workbench' : 'source',
       items: compared.items,
       regressions: compared.regressions,
-      acceptance: { thresholds: { ...DEFAULT_ACCEPTANCE, ...acceptance }, rows, verdict: verdictOf(rows) },
+      acceptance: { thresholds: { ...DEFAULT_ACCEPTANCE, ...acceptance }, rows, ...summarizeAcceptance(rows) },
     };
   }
   const reportRegions = workbenchRegionsUsed
@@ -1044,6 +1089,15 @@ export function ispExample(args = {}, context = {}) {
   // Measuring without changing anything returns numbers only: no comparison of two identical frames,
   // and no write to the workbench, whose current version has to survive.
   const wbNotes = [];
+  let practiceCopy;
+  // Encoded once, and only for a round that hands the picture to the workbench or a later round.
+  const copyForPractice = () => {
+    if (practiceCopy === undefined) practiceCopy = sourceKind === 'scene' ? null : pictureCopy({ sourceBytes, sourceFormat: decoded.format, decoded });
+    return practiceCopy;
+  };
+  if (sourceKind !== 'scene' && !measuring && !adviceOnly && !copyForPractice()) {
+    wbNotes.push('原图过大，无法无损同步：工作台与后续轮次使用的副本是有损压缩（JPEG），后续轮次的调前数值以那份副本为准，与本轮略有出入。');
+  }
   if (workbenchRegionsUsed) {
     const count = kind => scaledSpec[kind].length;
     wbNotes.push(`已使用工作台标注的测量区域：中性区 ${count('neutral')}、平坦区 ${count('snr')}、刀口 ${count('edge')}。`);
@@ -1198,11 +1252,18 @@ export function ispExample(args = {}, context = {}) {
     : null;
   const previewAsset = view === 'tuned' ? tunedAsset : view === 'before' ? beforeAsset : compareAsset;
 
-  // Encode custom source preview JPEG for workbench SSE sync when using local/attachment/RAW image
+  // The custom source copy for workbench sync when using local/attachment/RAW image
   let customPreviewBase64;
+  let customPreviewMime;
   if (sourceKind !== 'scene') {
-    const baseJpeg = encodeJpeg(decoded.width, decoded.height, decoded.data, 88);
-    customPreviewBase64 = baseJpeg.toString('base64');
+    const copy = copyForPractice();
+    if (copy) {
+      customPreviewBase64 = copy.bytes.toString('base64');
+      customPreviewMime = copy.mimeType;
+    } else {
+      customPreviewBase64 = encodeJpeg(decoded.width, decoded.height, decoded.data, 88).toString('base64');
+      customPreviewMime = 'image/jpeg';
+    }
   }
 
   // A round that leaves the parameters as they are must not become a version of its own.
@@ -1219,6 +1280,7 @@ export function ispExample(args = {}, context = {}) {
     ...(decoded.isRaw ? { bayerRaw: rawMeta } : {}),
     deviceUsed: false,
     inheritedPreviousParams: shouldInheritParams,
+    ...(changedFromPrevious ? { changedFromPrevious } : {}),
     ...(appliedDelta ? { appliedDelta } : {}),
     ...(autoMeta ? { autoSolver: autoMeta, autoQuality } : {}),
     ...(preset ? { preset } : {}),
@@ -1270,7 +1332,7 @@ export function ispExample(args = {}, context = {}) {
       ...(goal ? { goal } : {}),
       ...(customPreviewBase64 ? {
         customImageBase64: customPreviewBase64,
-        customImageMimeType: 'image/jpeg',
+        customImageMimeType: customPreviewMime,
         customImageLabel: customLabel,
       } : {}),
     },

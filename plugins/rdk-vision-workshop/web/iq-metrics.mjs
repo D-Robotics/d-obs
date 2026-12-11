@@ -585,7 +585,10 @@ export function measureEdge(image, { roi, oversampling = 4 } = {}) {
   for (let i = 0; i < length; i += 1) windowed += re[i];
   if (!(Math.abs(windowed) > 0)) return fail('edge_not_found');
   fft(re, im);
-  const mtfAt = k => Math.hypot(re[k], im[k]) / re[0];
+  // Normalised by the size of the DC term: its sign only says which side of the edge is bright, and
+  // a weak edge whose two transitions fall inside the window can leave it negative.
+  const dc = Math.abs(re[0]);
+  const mtfAt = k => Math.hypot(re[k], im[k]) / dc;
   let f50 = null;
   for (let k = 1; k < fftLength / 2; k += 1) {
     const f1 = (k * oversampling) / fftLength;
@@ -597,6 +600,7 @@ export function measureEdge(image, { roi, oversampling = 4 } = {}) {
       break;
     }
   }
+  if (!(f50 >= 0 && f50 <= 0.5)) f50 = null;
   const cross = level => {
     for (let i = 1; i < normal.length; i += 1) {
       if (normal[i] >= level) return (i - 1 + (level - normal[i - 1]) / (normal[i] - normal[i - 1])) / oversampling;
@@ -962,6 +966,12 @@ export function verdictOf(rows) {
   const judgeable = rows.filter(row => row.passed !== null);
   if (!judgeable.length) return 'unjudged';
   return judgeable.every(row => row.passed) ? 'passed' : 'failed';
+}
+
+/** The verdict together with how many rows stand on each side, so nobody has to count the rows. */
+export function summarizeAcceptance(rows) {
+  const count = value => rows.filter(row => row.passed === value).length;
+  return { verdict: verdictOf(rows), counts: { passed: count(true), failed: count(false), unjudged: count(null) } };
 }
 
 export function measureImageQuality(image, { chart, snr = [], edge = [], neutral = [], tone = [], uniformity } = {}) {
