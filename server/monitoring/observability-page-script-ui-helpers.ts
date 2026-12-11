@@ -315,7 +315,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         if (def.key === 'host-tcp-syn-flood') return '5 分钟 TCP 队列溢出/丢包 ≥ ' + rule.threshold + ' 次';
         if (def.key === 'host-network-egress-spike') return '物理网卡 5 分钟出站速率 ≥ ' + rule.threshold + ' MB/s';
         if (def.key === 'nginx-cc-or-rate-limit') {
-          return rule.windowMinutes + ' 分钟单外部 IP 非静态请求 ≥ ' + rule.threshold + ' 次（或 429 ≥ 20 次）';
+          return rule.windowMinutes + ' 分钟单外部 IP 非静态请求（不含服务端 5xx 响应）≥ ' + rule.threshold + ' 次（或 429 ≥ 20 次）';
         }
         if (def.key === 'host-ssh-unexpected-login') {
           return rule.windowMinutes + ' 分钟内出现 ≥ ' + rule.threshold + ' 次非白名单 SSH 登录';
@@ -340,7 +340,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         if (def.key === 'host-tcp-syn-flood') return '严重：≥ ' + rule.criticalThreshold + ' 次';
         if (def.key === 'llm-token-burst') return '严重阈值：' + Number(rule.criticalThreshold).toLocaleString() + ' tokens';
         if (def.key === 'nginx-cc-or-rate-limit') {
-          return '严重：单 IP ≥ ' + rule.criticalThreshold + ' 次（或 429 ≥ 80 次）';
+          return '严重：单 IP ≥ ' + rule.criticalThreshold + ' 次（或 429 ≥ 80 次，或单 IP 服务端 5xx ≥ ' + rule.criticalThreshold + ' 次）';
         }
         if (def.key === 'host-ssh-unexpected-login') return '任意非白名单 SSH 成功登录立即视为严重';
         if (def.key === 'slo-error-budget-burn') return '严重燃烧：≥ ' + rule.criticalThreshold + 'x';

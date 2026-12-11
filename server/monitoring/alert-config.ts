@@ -303,7 +303,7 @@ export const ALERT_RULE_DEFINITIONS = [
     category: 'log',
     title: 'Nginx CC 洪泛或限流击穿',
     description:
-      '公网反向代理短窗口内单外部 IP 非静态请求峰值超过阈值，或 429 限流次数突增（预警 ≥20 / 严重 ≥80 次），识别 L7 CC 与恶意刷接口。',
+      '公网反向代理短窗口内单外部 IP 非静态请求峰值超过阈值，或 429 限流次数突增（预警 ≥20 / 严重 ≥80 次），识别 L7 CC 与恶意刷接口；服务端 5xx 响应不计入峰值（接口故障后的客户端重试由 Nginx 5xx 规则覆盖），单 IP 5xx 达严重阈值时仍告警。',
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
@@ -774,7 +774,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       openAfter: 2,
       resolveAfter: 2,
     }),
-    // 排除静态资源、白名单 IP 与轻量心跳轮询；单外部 IP 5 分钟 ≥600（2 req/s 持续）预警、≥2000 严重。
+    // 排除静态资源、白名单 IP、轻量心跳轮询与服务端 5xx 响应；单外部 IP 5 分钟 ≥600（2 req/s 持续）预警、≥2000 严重。
     'nginx-cc-or-rate-limit': rule({
       windowMinutes: 5,
       threshold: 600,

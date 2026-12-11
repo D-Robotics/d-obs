@@ -405,3 +405,78 @@ test('新安全规则的实时看板深链路由准确指向 PromQL / 日志 / �
   assert.match(resolveAlertMonitoringTarget({ alertKey: 'host-ssh-unexpected-login' })?.hash ?? '', /^signals\/logs\?/);
   assert.equal(resolveAlertMonitoringTarget({ alertKey: 'llm-token-burst' })?.hash, 'operator-metrics');
 });
+
+test('Nginx CC：服务端 5xx 引发的客户端重试不计入单 IP 峰值，摘要注明剔除数量', async () => {
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const config = cloneConfig();
+  const log = [
+    // 接口故障：客户端按固定频率重试上报，全部被服务端 503 拒绝
+    ...Array.from({ length: 602 }, () =>
+      nginxLine('198.51.100.170', now - 30_000, 'POST /rdkstudio/api/telemetry/run HTTP/1.1', 503),
+    ),
+    ...Array.from({ length: 300 }, () =>
+      nginxLine('198.51.100.171', now - 30_000, 'POST /rdkstudio/api/telemetry/run HTTP/1.1', 502),
+    ),
+    // 5xx 与正常响应混合：原始总数 690 超过阈值，但只有 100 次被真正处理
+    ...Array.from({ length: 590 }, () =>
+      nginxLine('198.51.100.174', now - 30_000, 'POST /rdkstudio/api/telemetry/run HTTP/1.1', 503),
+    ),
+    ...Array.from({ length: 100 }, () =>
+      nginxLine('198.51.100.174', now - 30_000, 'GET /rdkstudio/api/credits/my-status HTTP/1.1', 200),
+    ),
+  ].join('\n');
+
+  const analysis = analyzeNginxSecurityAccessLog(log, {
+    nowMs: now,
+    authWindowMinutes: 5,
+    ccWindowMinutes: 5,
+    vulnWindowMinutes: 5,
+  });
+  assert.equal(analysis.ccOrRateLimit.totalNonStatic, 1592);
+  assert.equal(analysis.ccOrRateLimit.topIp?.key, '198.51.100.174');
+  assert.equal(analysis.ccOrRateLimit.topIp?.count, 100);
+  assert.equal(analysis.ccOrRateLimit.serverError5xx, 1492);
+  assert.equal(analysis.ccOrRateLimit.top5xxIp?.key, '198.51.100.170');
+  assert.equal(analysis.ccOrRateLimit.top5xxIp?.count, 602);
+
+  const observations = await collectNginxSecurityObservations(config, {
+    nowMs: now,
+    readAccessLogTail: async () => log,
+  });
+  const cc = observations.find((obs) => obs.key === 'nginx-cc-or-rate-limit');
+  assert.equal(cc?.unhealthy, false);
+  assert.equal(cc?.severity, 'warning');
+  assert.match(cc?.summary ?? '', /单 IP 峰值 100 次（来源 198\.51\.100\.174/);
+  assert.match(cc?.summary ?? '', /已剔除服务端 5xx 响应 1492 次/);
+  assert.match(cc?.summary ?? '', /198\.51\.100\.170 602 次/);
+  assert.match(cc?.summary ?? '', /不计入 CC 峰值，由 Nginx 5xx 规则覆盖/);
+});
+
+test('Nginx CC：全部为服务端 5xx 时不报外部高频 IP；单 IP 5xx 达严重阈值仍告警', async () => {
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const config = cloneConfig();
+  const critical = Number(config.rules['nginx-cc-or-rate-limit'].criticalThreshold);
+  const belowCritical = Array.from({ length: critical - 1 }, () =>
+    nginxLine('198.51.100.175', now - 30_000, 'POST /api/expensive HTTP/1.1', 503),
+  ).join('\n');
+  const atCritical = Array.from({ length: critical }, () =>
+    nginxLine('198.51.100.175', now - 30_000, 'POST /api/expensive HTTP/1.1', 503),
+  ).join('\n');
+
+  const quiet = await collectNginxSecurityObservations(config, {
+    nowMs: now,
+    readAccessLogTail: async () => belowCritical,
+  });
+  const quietCc = quiet.find((obs) => obs.key === 'nginx-cc-or-rate-limit');
+  assert.equal(quietCc?.unhealthy, false);
+  assert.match(quietCc?.summary ?? '', /无服务端 5xx 之外的外部高频 IP/);
+
+  const loud = await collectNginxSecurityObservations(config, {
+    nowMs: now,
+    readAccessLogTail: async () => atCritical,
+  });
+  const loudCc = loud.find((obs) => obs.key === 'nginx-cc-or-rate-limit');
+  assert.equal(loudCc?.unhealthy, true);
+  assert.equal(loudCc?.severity, 'critical');
+  assert.match(loudCc?.summary ?? '', /已达单 IP 严重阈值，需判别是否为攻击导致过载/);
+});
