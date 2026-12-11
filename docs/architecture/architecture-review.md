@@ -278,7 +278,7 @@ ping/set-interval/update-agent，不做任意 exec）、指标统计异常检测
 | F14 | 进程内可变状态（设备租约、AI 调试登记、限流桶）在多实例同时服务时不一致 | `vision-workshop-device.ts`、`vision-workshop-ai-debug.ts`、`observability/ingest-guard.ts` | 高 | 当前形态下不触发 | — / 高 | 本轮记录 | 现部署为单活主备，切换窗口为秒级；启用真正的双活负载均衡前必须先迁出进程内状态 |
 | F15 | 视觉工作台状态目录与标定台账位于本地磁盘，未纳入任何备份单元 | 状态目录默认 `~/.local/state/d-obs/vision-workshop`（`vision-workshop-routes.ts:35`）；数据中心备份单元 `tools/data-center-backup.mjs` 仅覆盖数据中心与采集工作区 | 高 | 未关闭 | 低 / 高 | 视觉工作台 | 备份单元覆盖该目录并通过一次恢复演练 |
 | F16 | （原 F3）定位符与审计引用由上游密钥派生，密钥无版本标识，轮换即失效 | `run-locator.ts:50-60` 的回落链；`README.md:424`、`:454` 的告示 | 高 | 未关闭 | 低 / 中 | 本轮记录 | 密钥带 key id 并保留密钥环；轮换后既有定位符与审计引用仍可解析 |
-| F17 | 没有全局 Express 错误处理中间件，异步路由抛错时请求挂起至超时而非返回 500 | `server/main.ts` 无四参数错误中间件；全仓仅 `data-center-routes.ts:87` 一处局部处理 | 高 | 未关闭 | 低 / 中 | 本轮记录 | 注入异步路由异常后返回 500 且进程存活 |
+| F17 | 没有全局 Express 错误处理中间件，异步路由抛错时请求挂起至超时而非返回 500 | `server/main.ts` 此前无四参数错误中间件；全仓仅 `data-center-routes.ts:87` 一处局部处理 | 高 | **已关闭（本轮）** | 低 / 中 | 本轮 | `server/async-route-guard.ts` 在全部路由挂载之后包裹处理器（生产应用启动日志 `wrapped=997`），拒绝进入错误链，栈尾兜底回 JSON：5xx 统一为 `internal_error` / `service_unavailable` 且不回显内部信息，带状态码的错误保留状态码；响应已开始则中断连接。`server/async-route-guard.test.ts` 6 例覆盖拒绝、状态码、嵌套路由与幂等安装、响应完成后拒绝、流式中断、同步抛错 |
 | F18 | 平台助手执行变更只需单人确认；进程内分派将租户上下文置空，隔离依赖操作目录过滤与各路由守卫 | `platform-assistant-authorization.ts`、`platform-operations.ts` | 高 | 接受并跟踪 | 低 / 高 | 平台助手 | 高危变更纳入双人审批 |
 | F19 | 访问日志维度的 5xx 风暴没有按端点速率的告警，故障只经间接指标暴露 | 12-10 15:03 起 `POST /rdkstudio/api/telemetry/run` 持续返回 503，客户端重试形成风暴（12-11 当日 74.3 万次，UA 为 `node`）；未结事故中没有一条直接指向该端点 | 高 | 未关闭 | 已发生 / 中 | 告警域 | 新增按端点的 5xx 速率规则，并在回放该流量时触发 |
 | F20 | 主线两例测试自 12-03 起持续失败（采集语句新增治理就绪探针后测试桩未同步） | `studio-alert-worker-collection.test.ts` | 高 | **已关闭（本轮）** | — | 本轮 | 该文件 3/3 通过 |
