@@ -11,6 +11,8 @@
  * （完全回到纯文件行为）。
  */
 
+
+import { sharedPool } from '../pg-shared-pool.js';
 export type AlertConfigPool = {
   query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
 };
@@ -21,10 +23,7 @@ async function pool(): Promise<AlertConfigPool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!poolReady) {
     poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => AlertConfigPool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       poolReady = null;
       throw error;

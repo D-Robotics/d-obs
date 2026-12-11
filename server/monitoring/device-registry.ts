@@ -10,6 +10,7 @@
  * （RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS，默认 14 天）。
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { sharedPool } from '../pg-shared-pool.js';
 
 export const DEVICE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const METRIC_KEY_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$/;
@@ -43,10 +44,7 @@ async function pool(): Promise<Pool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!poolReady) {
     poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       poolReady = null;
       throw error;

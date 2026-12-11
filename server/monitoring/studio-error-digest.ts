@@ -14,10 +14,9 @@ import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry
 import { ensureAlertHistorySchema, sendAlertWebhookWithRetry } from './studio-alert-delivery.js';
 import { analyzeFeishuOps, feishuDigestFacts, withFeishuOpsAnalysis } from './feishu-ops-analysis.js';
 import { feishuAppReportTarget, sendFeishuAppCard } from './feishu-ops-app.js';
+import { DISPLAY_TIME_ZONE, ERROR_DIGEST_SCHEMA, type DailyErrorDigest } from './ops-digest-types.js';
 
-const ERROR_DIGEST_SCHEMA = 'rdk.studio.error_digest.v1' as const;
 const DEFAULT_LOOKBACK_HOURS = 24;
-const DISPLAY_TIME_ZONE = 'Asia/Shanghai';
 const CHECK_CATEGORY_LABELS = { metric: '指标', log: '日志', probe: '拨测' } as const;
 const INCIDENT_STATUS_LABELS: Record<string, string> = {
   open: '待确认',
@@ -39,84 +38,6 @@ export type ErrorDigestPool = {
   query: (text: string, params?: unknown[]) => Promise<PgQueryResult>;
   end?: () => Promise<void>;
 };
-
-export interface DailyErrorDigest {
-  schema: typeof ERROR_DIGEST_SCHEMA;
-  generatedAt: string;
-  window: {
-    from: string;
-    to: string;
-    hours: number;
-    timeZone: typeof DISPLAY_TIME_ZONE;
-  };
-  checks: {
-    total: number;
-    enabled: number;
-    healthy: number;
-    pending: number;
-    active: number;
-    disabled: number;
-    stale: number;
-    categories: Array<{
-      key: 'metric' | 'log' | 'probe';
-      total: number;
-      healthy: number;
-      pending: number;
-      active: number;
-      disabled: number;
-      stale: number;
-    }>;
-  };
-  incidents: {
-    open: number;
-    critical: number;
-    items: Array<{
-      alertKey: string;
-      title: string;
-      severity: 'warning' | 'critical';
-      status: string;
-      summary: string;
-      firstSeenAt: string | null;
-      lastSeenAt: string | null;
-      occurrenceCount: number;
-    }>;
-  };
-  errors: {
-    totalEvents: number;
-    distinctFingerprints: number;
-    affectedComponents: number;
-    categories: Array<{
-      key: 'api' | 'tool' | 'desktop' | 'web' | 'login' | 'process' | 'other';
-      count: number;
-      fingerprints: number;
-      criticalCount: number;
-    }>;
-    items: Array<{
-      component: string;
-      eventCode: string;
-      count: number;
-      fingerprints: number;
-      criticalCount: number;
-      latestAt: string | null;
-      summary: string;
-    }>;
-  };
-  aiRuns: {
-    total: number;
-    successful: number;
-    errors: number;
-    partials: number;
-    successRate: number | null;
-  };
-  notifications: {
-    attempts: number;
-    delivered: number;
-    failed: number;
-    suppressed: number;
-    incidentTransitions: number;
-    recoveries: number;
-  };
-}
 
 export interface DailyErrorDigestDelivery {
   delivered: boolean;

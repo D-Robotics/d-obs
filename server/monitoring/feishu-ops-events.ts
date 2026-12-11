@@ -3,7 +3,8 @@ import { Router, raw, type Request } from 'express';
 import { formatBeijingTimestamp } from './alert-time-format.js';
 import { analyzeFeishuOps, feishuGatewayTargetFact, feishuOpsAnalysisText, knownFeishuRuleTitle } from './feishu-ops-analysis.js';
 import { configuredFeishuApp, replyAsFeishuApp } from './feishu-ops-app.js';
-import { getOpsObservabilityPool, listOpsIncidents } from './observability-store.js';
+import { listOpsIncidents } from './observability-store.js';
+import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 
 const EVENT_PATH = '/api/ops/integrations/feishu/events';

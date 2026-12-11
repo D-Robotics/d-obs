@@ -3,9 +3,9 @@ import { Router } from 'express';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { registerVisionWorkshopRoutes } from '../server/monitoring/vision-workshop-routes.js';
-import { VisionWorkshopService } from '../server/monitoring/vision-workshop-service.js';
-import { VisionDeviceRegistry } from '../server/monitoring/vision-workshop-device.js';
+import { registerVisionWorkshopRoutes } from '../server/vision-workshop/vision-workshop-routes.js';
+import { VisionWorkshopService } from '../server/vision-workshop/vision-workshop-service.js';
+import { VisionDeviceRegistry } from '../server/vision-workshop/vision-workshop-device.js';
 
 const token = 'bridge-e2e-token';
 process.env.RDK_CREDITS_ADMIN_TOKEN = token;

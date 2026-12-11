@@ -4,6 +4,8 @@
  * （不显示成本）。表结构与 tools/observability-signals-schema.sql 同源。
  */
 
+
+import { sharedPool } from '../pg-shared-pool.js';
 export type ModelPriceRecord = {
   model: string;
   inputPerM: number;
@@ -25,10 +27,7 @@ async function pool(): Promise<Pool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!poolReady) {
     poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       poolReady = null;
       throw error;

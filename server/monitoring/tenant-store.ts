@@ -10,6 +10,7 @@
  * 与平台自身（'platform'，沿用裸 key）互不冲突。
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { sharedPool } from '../pg-shared-pool.js';
 
 const TENANT_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
 const RESERVED_TENANT_IDS = new Set(['platform', 'admin', 'self', 'default', '106.53']);
@@ -43,10 +44,7 @@ async function pool(): Promise<Pool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!tenantsPool) {
     tenantsPool = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       tenantsPool = null;
       throw error;

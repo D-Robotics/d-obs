@@ -9,6 +9,7 @@
  */
 import { resolveStudioDeploymentProfile } from './studio-deployment.js';
 import { reportAgentRunToCentral } from './central-telemetry-http-client.js';
+import type { AgentRunRecordCentralRow } from './central-telemetry-types.js';
 import { recordOpsEvent } from './monitoring/ops-event-store.js';
 import { resolveStudioTraceStoreEnvironment } from './observability/studio-trace-store.js';
 import {
@@ -151,45 +152,6 @@ async function ensureSchema(p: Pool): Promise<void> {
   }
   return _schemaReady;
 }
-
-export type AgentRunRecordCentralRow = {
-  source_id?: string | null;
-  run_id: string;
-  sso_user_id: string | null;
-  device_id: string | null;
-  device_model: string | null;
-  channel: string;
-  outcome: string;
-  error_category: string | null;
-  error_detail: string | null;
-  tool_sequence: string[];
-  tool_call_count: number;
-  started_at: string;
-  completed_at: string;
-  elapsed_ms: number;
-  first_event_ms?: number | null;
-  first_text_ms?: number | null;
-  prompt_tokens: number | null;
-  completion_tokens: number | null;
-  model: string | null;
-  retry_count?: number;
-  /** RDK Studio 客户端会话 id；仅用于运营权限下精确关联对话归档。 */
-  session_id?: string | null;
-  /** 仅传输本轮失败工具名（可重复表示失败次数）；不含参数、结果或错误正文。 */
-  failed_tool_sequence?: string[];
-  /** 低敏失败类别；不传工具参数、命令、结果或原始错误正文。 */
-  failed_tool_events?: Array<{
-    toolName: string;
-    category: string;
-    toolCallId?: string | null;
-    attempt?: number;
-    code?: string | null;
-    detail?: string;
-  }>;
-  /** 来源形态:web-cloud / desktop / miniapp / web-self-host / local-dev。缺省按本进程部署形态兜底。 */
-  client_type?: string | null;
-  app_version?: string | null;
-};
 
 /**
  * 中心 run 打标。**自路由**:本进程直连中心库 → 直插;否则(桌面等无库形态)→ 经 HTTP 上报到 web-cloud

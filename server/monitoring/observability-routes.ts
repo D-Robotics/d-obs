@@ -23,13 +23,13 @@ import {
   getOpsIncidentOccurrence,
   getOpsIncidentSummary,
   getOpsObservabilityOverview,
-  getOpsObservabilityPool,
   isOpsObservabilityConfigured,
   listOpsIncidents,
   recordOpsConfigurationAudit,
   recordOpsNotificationTest,
   updateOpsIncident,
 } from './observability-store.js';
+import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import {
   deleteManualObject,
   listAlertRuleObjectBindings,
@@ -181,7 +181,7 @@ import {
 import { registerSignalsRoutes } from './observability-signals-routes.js';
 import { registerSshLogRoutes } from './ssh-log-routes.js';
 import { registerRdkLogRoutes } from './rdk-log-routes.js';
-import { registerVisionWorkshopRoutes } from './vision-workshop-routes.js';
+import { registerVisionWorkshopRoutes } from '../vision-workshop/vision-workshop-routes.js';
 import { registerEdgeLlmRoutes } from './edge-llm-routes.js';
 import { renderEdgeLlmPage } from './edge-llm-page.js';
 import { renderSemanticInvestigationPage } from './semantic-investigation-page.js';
@@ -487,7 +487,7 @@ export function createOpsObservabilityRouter(): Router {
         }
         const hours = queryInteger(req.query as Record<string, unknown>, 'hours', 168, 1, 8_760);
         const { getAccountEventLog } = await import('./observability-account-activity.js');
-        const { getOpsObservabilityPool } = await import('./observability-store.js');
+        const { getOpsObservabilityPool } = await import('./ops-observability-pool.js');
         const log = await getAccountEventLog(await getOpsObservabilityPool(), identifier, hours, {
           limit: queryInteger(req.query as Record<string, unknown>, 'limit', 200, 1, 200),
           eventCode: queryText(req.query as Record<string, unknown>, 'eventCode', 80),
@@ -513,7 +513,7 @@ export function createOpsObservabilityRouter(): Router {
         }
         const hours = queryInteger(req.query as Record<string, unknown>, 'hours', 168, 1, 8_760);
         const { getAccountActivity } = await import('./observability-account-activity.js');
-        const { getOpsObservabilityPool } = await import('./observability-store.js');
+        const { getOpsObservabilityPool } = await import('./ops-observability-pool.js');
         const report = await getAccountActivity(await getOpsObservabilityPool(), identifier, hours);
         res.json({ ok: true, report });
       } catch (error) {

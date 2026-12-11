@@ -6,7 +6,8 @@ import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '.
 import { registerSignalsRoutes } from './observability-signals-routes.js';
 import { requireOpsMutationGuard } from './observability-route-kit.js';
 import { registerPlatformOperations } from './platform-operations.js';
-import { PLATFORM_OPERATION_METADATA, type PlatformOperationMetadata } from './platform-operation-metadata.js';
+import { PLATFORM_OPERATION_METADATA } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 /** This partial router declares only its actually mounted, reviewed operations. */
 function registerFixtureCatalog(router: ReturnType<typeof express.Router>) {

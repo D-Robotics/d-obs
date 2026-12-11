@@ -3,7 +3,7 @@ import type {
   PublicObservabilityEvaluationRecord,
   PublicObservabilityScoreRecord,
   PublicObservabilityScalar,
-} from './public-observability-store.js';
+} from './public-observability-types.js';
 import { resolveStudioTraceStoreEnvironment } from '../observability/studio-trace-store.js';
 
 type PgResult = { rows: Array<Record<string, unknown>> };

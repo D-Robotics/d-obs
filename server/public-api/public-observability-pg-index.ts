@@ -1,5 +1,5 @@
 /** Per-run authority. Entity transactions never replace another replica's owner index. */
-import type { PublicObservabilitySnapshotRun } from './public-observability-repository.js';
+import type { PublicObservabilitySnapshotRun } from './public-observability-types.js';
 import type { PublicObservabilityObjectProfile } from '../../shared/public-observability-client.js';
 import type { TelemetryDeletionTombstone } from '../observability/governance-deletion.js';
 import { resolveStudioTraceStoreEnvironment } from '../observability/studio-trace-store.js';

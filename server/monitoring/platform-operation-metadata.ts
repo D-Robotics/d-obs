@@ -1,4 +1,4 @@
-import { VISION_CALIBRATION_OPERATIONS } from './vision-workshop-calibration-operations.js';
+import { VISION_CALIBRATION_OPERATIONS } from '../vision-workshop/vision-workshop-calibration-operations.js';
 import { PLUGIN_OPERATIONS } from './plugin-operations.js';
 import { RSI_LEARNING_OPERATIONS, RSI_FAILURE_OPERATIONS, RSI_LEARNING_EXCLUSIONS } from './rsi-learning-operations.js';
 import { ASSISTANT_EVOLUTION_OPERATIONS, ASSISTANT_EVOLUTION_EXCLUSIONS } from './assistant-evolution-operations.js';
@@ -11,20 +11,12 @@ import { COLLECTION_WORKSPACE_OPERATIONS } from './collection-workspace-operatio
  * validation, tenant scope, audit, and action-state transitions. Caller identity
  * and credentials are inherited from the request, never supplied by the model.
  */
-import { VISION_WORKSHOP_OPERATIONS } from './vision-workshop-operations.js';
+import { VISION_WORKSHOP_OPERATIONS } from '../vision-workshop/vision-workshop-operations.js';
 import { EDGE_LLM_OPERATIONS } from './edge-llm-operations.js';
 import { DATA_CENTER_OPERATIONS } from './data-center-operations.js';
 import { DATA_CENTER_VISION_OPERATIONS } from './data-center-vision-operations.js';
 import { GRAFANA_ASSISTANT_OPERATIONS } from './grafana-assistant-operations.js';
-
-export type PlatformOperationMetadata = {
-  /** Capability visibility only; the HTTP handler still enforces tenant authorization. */
-  tenantAccessible: boolean;
-  group: string;
-  description: string;
-  query?: Record<string, string>;
-  body?: Record<string, string>;
-};
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 const tenantView = '可选管理员数据视角：已存在的租户 ID；platform 或省略为平台视角。租户身份仍由原路由限定。';
 const days30 = '可选回看天数，1–90，默认 30。';

@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createVisionArchive } from '../server/monitoring/vision-workshop-export.js';
+import { createVisionArchive } from '../server/vision-workshop/vision-workshop-export.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const plugin = path.join(root, 'plugins/d-obs-agent');
 // Explicit allowlist: configuration, tests, credentials and working-tree artifacts never enter the ZIP.

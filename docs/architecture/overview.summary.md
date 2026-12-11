@@ -1,8 +1,10 @@
 # 架构工件摘要
 
 - 生成：2026-09-20，`system-modeler` 场景（+ `c4model` / `graphviz` 基础格式）
-- 代码基线：main @ 9a6d74c
-- 一句话回答：d-obs = **双进程（Web + 告警 Worker）+ 一库（PostgreSQL）** 的独立可观测平台，经 D-010 从 RDK Studio 抽取；鉴权 fail-closed、租户按 `tenant_id` 隔离、行动环无裸执行。
+- 最近更新：2026-12-11，`risk-quality-reviewer` 第六轮——评审、风险图与运行拓扑刷新至 main @ 0fafafb；
+  `system-modeler` 产出的 DSL、架构解读与证据表仍为 9-20 基线
+- 代码基线：main @ 9a6d74c（2026-09-20）；评审与风险图见 architecture-review.md 第六轮
+- 一句话回答：d-obs = **双进程（Web + 告警 Worker）+ 一库（PostgreSQL）** 的独立可观测平台，经 D-010 从 RDK Studio 抽取；鉴权 fail-closed、租户按 `tenant_id` 隔离、行动环无裸执行。生产以 Web 主备两实例做零停机滚动发布，中心库为阿里云 RDS。
 
 ## 工件清单
 

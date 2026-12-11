@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
-import {
-  insertConversationTurnCentral,
-  type ConversationTurnCentralRow,
-} from './central-telemetry-store.js';
+import { insertConversationTurnCentral } from './central-telemetry-store.js';
+import type { ConversationTurnCentralRow } from './central-telemetry-types.js';
 import { CONVERSATION_SCHEMA, type ConversationTurnRecord } from './conversation-types.js';
 import { buildSupabaseConversationRow, scheduleCentralConversationInsert } from './supabase-conversation.js';
 

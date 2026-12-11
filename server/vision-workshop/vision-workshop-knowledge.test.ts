@@ -5,12 +5,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Router } from 'express';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 import { VisionDeviceRegistry, type VisionDeviceProfile } from './vision-workshop-device.js';
 import { VISION_KNOWLEDGE_CONTRACT, getVisionCameraKnowledge, searchVisionCameraKnowledge, visionKnowledgeReadiness, summarizeVisionCameraKnowledge, type VisionCameraKnowledge, type VisionKnowledgeReadiness } from './vision-workshop-knowledge.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';
-import { listPlatformOperations } from './platform-operations.js';
+import { listPlatformOperations } from '../monitoring/platform-operations.js';
 import { VISION_X5_IMX415_KNOWLEDGE } from './vision-workshop-x5-imx415-knowledge.js';
 
 const key = 'x5-yahboom-imx415';

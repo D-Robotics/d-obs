@@ -7,7 +7,7 @@ import type { Request } from 'express';
 import { RsiFailureInboxError, RsiFailureInboxService } from '../evolution/rsi-failure-inbox.js';
 import { RsiLedgerService } from '../evolution/rsi-ledger.js';
 import { RsiFailureObserver } from './rsi-failure-observer.js';
-import type { PlatformOperation } from './platform-operations.js';
+import type { PlatformOperation } from './platform-operation-types.js';
 
 const path='/api/ops/observability/overview';
 const operation:PlatformOperation={id:'GET '+path,path,method:'GET',description:'Fixture',group:'Fixture',mutating:false,tenantAccessible:false,parameters:{params:{},query:{},body:{}}};

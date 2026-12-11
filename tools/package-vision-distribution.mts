@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
-import { visionCrc32 } from '../server/monitoring/vision-workshop-export.js';
+import { visionCrc32 } from '../server/vision-workshop/vision-workshop-export.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';

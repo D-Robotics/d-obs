@@ -28,8 +28,7 @@ export {
   issueObservabilityEvidenceProof,
   verifyObservabilityEvidenceProof,
 } from './observability-action-proof.js';
-export { ensureObservabilityActionSchema } from './observability-action-schema.js';
-export { resetObservabilityActionSchemaReadinessForTest } from './observability-action-schema.js';
+import type { ActionStorePool } from './observability-action-pool.js';
 import type { StudioDeploymentEnvironment } from '../../shared/studio-observability.js';
 
 export type ObservabilityActionType = 'investigate' | 'observe' | 'escalate' | 'remediate';
@@ -619,9 +618,6 @@ export async function executeClaimedObservabilityAction(
   if (action.execution) throw new Error('action_execution_already_started');
   return executeClaimedAction(action, deps);
 }
-
-type PgResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
-export type ActionStorePool = { query: (sql: string, params?: unknown[]) => Promise<PgResult> };
 
 /**
  * Atomically claim an approved remediation before invoking systemd.

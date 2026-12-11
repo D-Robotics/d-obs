@@ -4,7 +4,7 @@
 [CONTRIBUTING.md](./CONTRIBUTING.md)，安全问题见 [SECURITY.md](./SECURITY.md)。当前产品评分口径
 见 [docs/scorecard.md](./docs/scorecard.md)；内部生产质量评分与产品化评分分开记录。
 
-面向 D-Robotics 生产环境的独立可观测平台：**一个进程**提供运营工作台（Web UI）、
+面向 D-Robotics 生产环境的独立可观测平台：**Web 服务与告警 worker 两个进程**提供运营工作台（Web UI）、
 告警评估与投递、链路追踪、运营指标、数据库只读资产与模型池控制面，可独立部署、
 独立扩缩容、独立演进。与业务站点的耦合只通过 HTTP 端点、版本化 contract 和共享数据库，
 不依赖任何业务站点的 composition root。
@@ -535,6 +535,7 @@ POST 到飞书/Webhook——这条通知路径不经过 d-obs**；持续失败�
 | 目录 | 内容 |
 | --- | --- |
 | `server/monitoring/` | 工作台页面与页面脚本、路由、告警、对象注册、投递、自愈、行动环、模型池 |
+| `server/vision-workshop/` | 相机点亮与 ISP 标定的视觉工作台：实验、设备中继、离线标定、AI 调试、验收交付 |
 | `server/observability/` | run locator、trace list store、治理审计 |
 | `server/flywheel/` | 运营指标 / 增长聚合 store |
 | `server/credits/` | 模型池网关 admin client 与凭据管理 |

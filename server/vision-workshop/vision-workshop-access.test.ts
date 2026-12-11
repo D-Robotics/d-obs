@@ -9,9 +9,9 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Router, type Request } from 'express';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
-import { requireSshLogAccess } from './ssh-log-routes.js';
-import { registerPlatformOperations } from './platform-operations.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
+import { requireSshLogAccess } from '../monitoring/ssh-log-routes.js';
+import { registerPlatformOperations } from '../monitoring/platform-operations.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 import { VisionDeviceRegistry, type VisionDeviceAdapter } from './vision-workshop-device.js';

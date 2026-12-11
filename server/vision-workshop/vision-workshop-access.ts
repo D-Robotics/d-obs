@@ -4,7 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { requireSshLogAccess, sessionOwner } from './ssh-log-routes.js';
+import { requireSshLogAccess, sessionOwner } from '../monitoring/ssh-log-routes.js';
 import { VisionDeviceRegistry } from './vision-workshop-device.js';
 import { VisionWorkshopError } from './vision-workshop-service.js';
 import { VISION_WORKSHOP_API, VISION_WORKSHOP_MCP } from './vision-workshop-operations.js';

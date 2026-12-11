@@ -1,10 +1,10 @@
 /** Local operator workbench. Private config and state stay outside the checkout. */
-import { visionWorkshopJsonIngress } from '../server/monitoring/vision-workshop-json-ingress.js';
+import { visionWorkshopJsonIngress } from '../server/vision-workshop/vision-workshop-json-ingress.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { configureObservabilityAccess } from '../server/monitoring/observability-access-adapter.js';
-import { registerVisionWorkshopRoutes } from '../server/monitoring/vision-workshop-routes.js';
+import { registerVisionWorkshopRoutes } from '../server/vision-workshop/vision-workshop-routes.js';
 
 const configFile = process.argv[2];
 if (!configFile) throw new Error('Usage: node --import tsx tools/vision-workshop-local.mts /private/workbench.json');

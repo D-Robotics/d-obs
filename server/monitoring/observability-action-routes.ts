@@ -26,7 +26,6 @@ import {
   claimObservabilityAction,
   completeReadOnlyObservabilityAction,
   decideObservabilityAction,
-  ensureObservabilityActionSchema,
   executeClaimedObservabilityAction,
   getObservabilityActionForScopes,
   insertObservabilityAction,
@@ -35,12 +34,13 @@ import {
   markActionRegression,
   observabilityActionOriginStats,
   proposeObservabilityAction,
-  type ActionStorePool,
   type ActionProposalInput,
   type ObservabilityActionRecord,
   updateObservabilityAction,
   verifyObservabilityEvidenceProof,
 } from './observability-action-loop.js';
+import { ensureObservabilityActionSchema } from './observability-action-schema.js';
+import type { ActionStorePool } from './observability-action-pool.js';
 import {
   ensureRemediationSchema,
   getRemediationRun,

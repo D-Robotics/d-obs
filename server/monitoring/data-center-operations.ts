@@ -1,5 +1,5 @@
 /** Reviewed pure capability declarations. */
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 export const DATA_CENTER_API = '/api/ops/observability/data-center';
 export const DATA_CENTER_CONTRACT = 'rdk.data-center.v1';
 const meta = (description: string, body?: Record<string, string>, query?: Record<string, string>): PlatformOperationMetadata => ({ group: '数据闭环中心', tenantAccessible: false, description, ...(body ? { body } : {}), ...(query ? { query } : {}) });

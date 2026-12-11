@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { VISION_X5_IMX415_KNOWLEDGE } from '../server/monitoring/vision-workshop-x5-imx415-knowledge.js';
-import { createVisionArchive, visionCrc32, type VisionArchiveEntry } from '../server/monitoring/vision-workshop-export.js';
+import { VISION_X5_IMX415_KNOWLEDGE } from '../server/vision-workshop/vision-workshop-x5-imx415-knowledge.js';
+import { createVisionArchive, visionCrc32, type VisionArchiveEntry } from '../server/vision-workshop/vision-workshop-export.js';
 
 const prefix = 'rdk-camera-workshop/';
 const knowledgeFile = 'knowledge/x5-yahboom-imx415.json';

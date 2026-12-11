@@ -14,6 +14,8 @@
  * - 数据源 RDK_CHAT_CREDITS_DB_URL，未配置或查询失败时抛错，由路由按 503 降级，不拖垮其余视图。
  */
 
+
+import { sharedPool } from '../pg-shared-pool.js';
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 type Pool = {
   query: (text: string, params?: unknown[]) => Promise<PgQueryResult>;
@@ -237,10 +239,7 @@ async function pool(): Promise<Pool> {
   if (!url) throw new Error('RDK_CHAT_CREDITS_DB_URL 未配置:中心遥测库不可用');
   if (!_poolReady) {
     _poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString: url, max: 2 });
+      return sharedPool(url);
     })().catch((err) => {
       _poolReady = null;
       throw err;

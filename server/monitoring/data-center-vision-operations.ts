@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 const API = '/api/ops/observability/data-center';
 export const DATA_CENTER_VISION_OPERATIONS: Record<string, PlatformOperationMetadata> = {
   ['GET ' + API + '/vision-experiments']: { tenantAccessible: false, group: '数据闭环中心', description: '列出当前身份真实视觉实验的样本与候选数量；没有实验返回空列表。' },

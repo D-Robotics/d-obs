@@ -67,7 +67,7 @@ BPU 示例可复用 `tools/vision-x5-bpu-preview.py` 的单消费者 NV12 路径
 知识改动须同时检查 d-obs 完整插件和 Studio 原生薄包。平台知识搜索返回摘要，详情 GET 才返回
 `vendorPrerequisites`、`diagnosticCases` 和 `historicalObservations`；不能只更新摘要或本地技能，
 让实际分发的插件继续携带旧知识。结构化条目的来源是
-`server/monitoring/vision-workshop-x5-imx415-knowledge.ts`，包内 JSON 必须与完整对象深度一致。
+`server/vision-workshop/vision-workshop-x5-imx415-knowledge.ts`，包内 JSON 必须与完整对象深度一致。
 历史实测按日期保存，不能将旧成功写成实时在线，也不能让后续失败抹掉此前成功证据。
 
 完整包使用 `tools/package-camera-workshop.mts <output>`；Studio 薄包使用

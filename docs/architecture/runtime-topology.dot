@@ -9,7 +9,7 @@ digraph runtime_topology {
   subgraph cluster_dev {
     label="开发机（发布来源）";
     style=dashed;
-    deploy [label="ops/deploy.sh\n构建 → tar 打包 → scp → sha256 双向校验\n→ 解压 releases/ → 硬链 node_modules\n→ 软链切换 → systemctl restart → 健康检查\n失败自动回滚上一 release", fillcolor="#fdf6e3"];
+    deploy [label="ops/deploy.sh\n构建 → tar 打包 → scp → sha256 双向校验\n→ 解压 releases/ → 硬链 node_modules\n→ 软链切换 → 备槽预热 → 零停机主备热切 → 健康检查\n失败自动回滚上一 release", fillcolor="#fdf6e3"];
   }
 
   subgraph cluster_prod {
@@ -17,16 +17,23 @@ digraph runtime_topology {
     style=solid;
     color="#888888";
 
-    nginx [label="nginx 反向代理\n（信任回环 XFF；server/trusted-proxy.ts）", shape=box, fillcolor="#e8f0fe"];
-    web [label="d-obs Web 服务进程\nsystemd 单元：d-obs\n监听 127.0.0.1:18093\n入口：dist/server/main.js\n含治理运行时 + 可选 OTLP/gRPC receiver", shape=box, fillcolor="#d5e8d4"];
+    nginx [label="nginx 反向代理\nupstream d_obs_app：主 18093 / 备 18193\n（信任回环 XFF；server/trusted-proxy.ts）", shape=box, fillcolor="#e8f0fe"];
+    web [label="d-obs Web 主实例\nsystemd 单元：d-obs\n监听 127.0.0.1:18093\n入口：dist/server/main.js\n含治理运行时 + OTLP/gRPC receiver", shape=box, fillcolor="#d5e8d4"];
+    standby [label="d-obs Web 热备实例\nsystemd 单元：d-obs-standby\n监听 127.0.0.1:18193\nnginx backup 上游\n滚动发布时先预热再切主", shape=box, fillcolor="#d5e8d4"];
     releases [label="/opt/d-obs/releases/<tag>-<时间戳>\ncurrent → 最新健康 release（软链）", shape=folder, fillcolor="#f5f5f5"];
     worker [label="告警评估 Worker\n独立进程（studio-alert-worker.ts）\n每 60s 评估一轮\n配置：/var/lib/rdstudio-alert-worker/config.json", shape=box, fillcolor="#d5e8d4"];
-    pg [label="PostgreSQL（d_obs 库）\n告警/事故/通知/租户/事件/\nrun·trace 投影/审计/保留策略", shape=cylinder, fillcolor="#ffe6cc"];
     prom [label="Prometheus\nscrape 127.0.0.1:18093/metrics\n间隔 15s（ops/prometheus/prometheus.yml）", shape=component, fillcolor="#e1d5e7"];
     probeTimer [label="tenant-probe@.timer\n→ rl-platform-probe.mjs\n（平台/租户探针上报）", shape=component, fillcolor="#e1d5e7"];
     retentionTimer [label="tenant-events-retention.timer\n→ tools/trim-tenant-events.mjs\n（租户事件保留期清理）", shape=component, fillcolor="#e1d5e7"];
     gateway [label="模型路由网关\nadmin API 127.0.0.1:3100\n（网关目标 3100/3101）", shape=box, fillcolor="#fff2cc"];
     sso [label="RDK Studio 主站\nSSO 中继 127.0.0.1:18090", shape=box, fillcolor="#fff2cc"];
+  }
+
+  subgraph cluster_cloud {
+    label="阿里云 RDS（中心库不在生产主机）";
+    style=solid;
+    color="#888888";
+    pg [label="PostgreSQL 16（rdk_credits 库）\n告警/事故/通知/租户/事件/\nrun·trace 投影/审计/保留策略", shape=cylinder, fillcolor="#ffe6cc"];
   }
 
   subgraph cluster_ext {
@@ -39,9 +46,11 @@ digraph runtime_topology {
   }
 
   users   -> nginx [label="HTTPS 工作台/API"];
-  nginx   -> web   [label="反代 → 127.0.0.1:18093"];
+  nginx   -> web   [label="主上游 → 127.0.0.1:18093"];
+  nginx   -> standby [label="backup 上游 → 127.0.0.1:18193（主不可用时接管）"];
   deploy  -> releases [label="scp + 软链切换", style=dashed];
   releases -> web [label="运行当前 release"];
+  releases -> standby [label="滚动发布时先起备槽", style=dashed];
   prom    -> web  [label="抓取 /metrics @15s"];
   aiApps  -> web  [label="OTLP 上报 /v1/*"];
   probeTimer -> web [label="POST /api/health/external-probe-report"];

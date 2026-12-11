@@ -29,6 +29,7 @@ import {
 import { telemetryGovernanceProtectedReadsReady } from './governance-runtime-service.js';
 import { clientReportedStudioVersion } from '../telemetry-identity.js';
 import { readRunConversationContext, type RunConversationContext } from './run-conversation-context.js';
+import { sharedPool } from '../pg-shared-pool.js';
 
 type QueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 export type RunObservabilityDb = TraceReadDb & {
@@ -994,10 +995,7 @@ async function productionPool(): Promise<PgPool> {
   if (!connectionString) throw new RunObservabilityStoreUnavailableError();
   if (!productionPoolReady) {
     productionPoolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (config: { connectionString: string; max: number }) => PgPool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 3 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       productionPoolReady = null;
       throw error;

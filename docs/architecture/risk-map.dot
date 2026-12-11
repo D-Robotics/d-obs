@@ -1,47 +1,60 @@
-// d-obs 风险关系图（当前状态，2026-09-20）
-// 节点 = 风险（F1-F8）与其影响的资产/质量属性；边 = 影响/放大关系
+// d-obs 风险关系图（当前状态，2026-12-11，第六轮评审）
+// 场景技能：risk-quality-reviewer；图源格式：Graphviz DOT
+// 节点 = 在役风险（F13-F19）、按触发条件暂缓的事项（D1-D3）与其影响的资产/质量属性；边 = 影响/放大关系
+// 已关闭的历史发现（F1-F12、F20）不画为在役风险，状态见 architecture-review.md 第六轮发现清单
+// 例外：F10 的跨域 6 组环已关闭，视觉工作台内部 1 组 11 文件 SCC 以棘轮基线钉住（只减不增），
+// 因已由 CI 断言约束、不会静默恶化，故不单列为在役风险节点，整改单独立项
 // 再生成：dot -Tsvg risk-map.dot -o risk-map.svg
 digraph risk_map {
   rankdir=TB;
-  graph [label="d-obs 风险关系图（risk-quality-reviewer，2026-09-20）\n红色=高严重度，橙色=中，黄色=低；证据见 architecture-review.md 发现清单", labelloc=t, fontsize=11, fontname="Helvetica"];
+  graph [label="d-obs 风险关系图（risk-quality-reviewer，2026-12-11）\n红色=高严重度（在役或已发生），橙色=中，黄色=低（接受并跟踪），灰色=按触发条件暂缓；证据见 architecture-review.md 第六轮", labelloc=t, fontsize=11, fontname="Helvetica"];
   node [shape=box, style="rounded,filled", fontsize=10, fontname="Helvetica"];
   edge [fontsize=9, fontname="Helvetica", color="#666666"];
 
-  // 资产/能力
+  // 资产 / 质量属性
   subgraph cluster_assets {
     label="受影响资产 / 质量属性";
     style=dashed; color="#999999";
-    alerting [label="告警与投递能力", shape=ellipse, fillcolor="#f5f5f5"];
-    evidence [label="事故/审计/租户数据\n（唯一真源，不可重建）", shape=cylinder, fillcolor="#f5f5f5"];
-    maindb [label="主站共用中心库\n（凭据/商业表）", shape=cylinder, fillcolor="#f5f5f5"];
-    availability [label="平台可用性", shape=ellipse, fillcolor="#f5f5f5"];
-    trust [label="多租户信任边界", shape=ellipse, fillcolor="#f5f5f5"];
-    velocity [label="演进速度 / 拆仓路径", shape=ellipse, fillcolor="#f5f5f5"];
+    availability [label="平台可用性\n（Web 进程事件循环）", shape=ellipse, fillcolor="#f5f5f5"];
+    evidence [label="视觉实验 / 标定台账\n（本地磁盘，不可重建）", shape=cylinder, fillcolor="#f5f5f5"];
+    signalIntegrity [label="告警完整性\n（故障应被直接告警）", shape=ellipse, fillcolor="#f5f5f5"];
+    auditability [label="定位符 / 审计引用可追溯", shape=ellipse, fillcolor="#f5f5f5"];
+    tenancy [label="多租户信任边界", shape=ellipse, fillcolor="#f5f5f5"];
+    hostAvailability [label="跨主机可用性", shape=ellipse, fillcolor="#f5f5f5"];
   }
 
-  // 风险
-  F1 [label="F1 单机共域故障\nWeb+Worker+PG+Prom\netheus+nginx 同机\n（无外部看门狗）", fillcolor="#f8cecc"];
-  F2 [label="F2 备份/DR 无证据\n（待生产核实）", fillcolor="#f8cecc"];
-  F3 [label="F3 密钥兜底链\n轮换耦合", fillcolor="#ffe6cc"];
-  F4 [label="F4 DB 面板默认\n整库可读（fail-open）", fillcolor="#ffe6cc"];
-  F5 [label="F5 手拼 HTML\n转义未系统化\n（待验证）", fillcolor="#ffe6cc"];
-  F6 [label="F6 UI 层零回归测试", fillcolor="#ffe6cc"];
-  F7 [label="F7 observability-routes.ts\n2015 行热点", fillcolor="#ffe6cc"];
-  F8 [label="F8 D-010 Phase 3/4\n（影子双跑）未完成", fillcolor="#fff2cc"];
+  // 在役风险
+  F13 [label="F13 视觉工作台在 Web 进程内\n同步解码多 MiB 图像", fillcolor="#f8cecc"];
+  F15 [label="F15 视觉工作台状态目录\n未纳入备份", fillcolor="#f8cecc"];
+  F16 [label="F16 密钥轮换耦合\n（无 key id / 密钥环）", fillcolor="#ffe6cc"];
+  F17 [label="F17 无全局 Express\n错误处理中间件", fillcolor="#ffe6cc"];
+  F18 [label="F18 平台助手变更单人确认\n分派内租户上下文置空", fillcolor="#fff2cc"];
+  F19 [label="F19 访问日志 5xx 风暴\n无按端点速率告警\n（12-10 起 503 重试风暴未直接告警）", fillcolor="#f8cecc"];
+
+  // 按触发条件暂缓
+  D1 [label="跨主机双活\n触发：>1 外部生产租户\n或年可用性低于 SLO", fillcolor="#e6e6e6"];
+  D2 [label="列式存储\n触发：指标日增 >2000 万\n实测日增约 6 万", fillcolor="#e6e6e6"];
+  D3 [label="连接池收敛\n实测占用 8/820\n触发：过半或排队超时", fillcolor="#e6e6e6"];
 
   // 外因
-  hostFail [label="主机故障 /\n机房故障 / 误操作", shape=hexagon, fillcolor="#f8cecc"];
+  imageLoad [label="课堂 / 标定高峰\n多用户并发上传", shape=hexagon, fillcolor="#f8cecc"];
+  diskLoss [label="主机磁盘损坏 /\n误删状态目录", shape=hexagon, fillcolor="#f8cecc"];
+  keyRotation [label="上游密钥轮换", shape=hexagon, fillcolor="#ffe6cc"];
+  clientRetry [label="客户端上报失败后\n持续重试", shape=hexagon, fillcolor="#f8cecc"];
+  hostFail [label="主机 / 机房故障", shape=hexagon, fillcolor="#f8cecc"];
 
-  hostFail -> F1 [label="触发"];
-  F1 -> alerting [label="告警者与被观测者同时消失"];
-  F1 -> availability [label="单点"];
-  F1 -> F2 [label="放大：故障时无备用副本", style=dashed];
-  F2 -> evidence [label="数据丢失不可恢复"];
-  F3 -> evidence [label="轮换后 locator/审计引用失效"];
-  F4 -> maindb [label="admin token 可导出凭据表"];
-  F4 -> trust [label="横向越过租户隔离"];
-  F5 -> trust [label="（若存在插值漏洞）", style=dashed];
-  F6 -> F5 [label="回归无网，问题更晚发现"];
-  F7 -> velocity [label="变更影响集中，改一处动全身"];
-  F8 -> velocity [label="拆仓门槛缺双跑证据"];
+  imageLoad -> F13 [label="触发"];
+  F13 -> availability [label="阻塞全部 HTTP 与 OTLP 接入"];
+  F13 -> signalIntegrity [label="放大：平台自身变慢时更难看清", style=dashed];
+  diskLoss -> F15 [label="触发"];
+  F15 -> evidence [label="实验与台账不可恢复"];
+  keyRotation -> F16 [label="触发"];
+  F16 -> auditability [label="既有定位符与审计引用不可再解析"];
+  F17 -> availability [label="异步路由抛错时请求挂起至超时"];
+  F18 -> tenancy [label="隔离依赖目录过滤与各路由守卫"];
+  clientRetry -> F19 [label="触发"];
+  F19 -> signalIntegrity [label="故障只经间接指标暴露"];
+  hostFail -> D1 [label="仍为单点"];
+  D1 -> hostAvailability [label="未承接", style=dotted];
+  F13 -> D3 [label="当前规模下不处理", style=dotted];
 }

@@ -354,7 +354,7 @@ vision_workshop_export
 
 ## 实现与验收依据
 
-能力清单对应 d-obs 的 docs/vision-workshop-atomics.md、server/monitoring/vision-workshop-*、tools/vision-workshop-device-runner.mjs 与 tools/vision-uvc-camera.py。
+能力清单对应 d-obs 的 docs/vision-workshop-atomics.md、server/vision-workshop/vision-workshop-*、tools/vision-workshop-device-runner.mjs 与 tools/vision-uvc-camera.py。
 
 Studio 接入对应 rdstudio-web-master 的 plugins/rdk-camera-workshop、server/vision-workshop 和 src/components/vision-workshop。实测依据为 d-obs 的 .codex/artifacts/s100-camera-20261013、s100-ai-native-20261013 与 studio-camera-plugin-20261013 中保存的验收记录；取消能力以较新的 Studio 验收范围为准。
 

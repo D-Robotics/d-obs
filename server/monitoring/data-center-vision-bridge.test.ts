@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { DataCenterService } from './data-center-service.js';
-import { VisionWorkshopService } from './vision-workshop-service.js';
+import { VisionWorkshopService } from '../vision-workshop/vision-workshop-service.js';
 import { importVisionExperiment, registerDataCenterVisionBridge } from './data-center-vision-bridge.js';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
 import { listPlatformOperations } from './platform-operations.js';

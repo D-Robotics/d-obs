@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from 'node:fs/promis
 import path from 'node:path';
 import os from 'node:os';
 import { packageStudioCameraWorkshop, verifyStudioArchive } from './package-camera-workshop-studio.mts';
-import { VISION_X5_IMX415_KNOWLEDGE } from '../server/monitoring/vision-workshop-x5-imx415-knowledge.ts';
+import { VISION_X5_IMX415_KNOWLEDGE } from '../server/vision-workshop/vision-workshop-x5-imx415-knowledge.ts';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 async function fixture() {
