@@ -60,6 +60,18 @@ test('chat rounds are kept on disk when no workbench is open: inherit, undo and 
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { contrast: 1.1 } });
   assert.deepEqual([await session.readPractice()].map(snapshot => snapshot.regions), [[]]);
 
+  // The spatial colour correction belongs to the version: a round without it clears it, undo brings it back.
+  const shading = { patches: [{ u: -0.3, v: 0.2, logR: 0.11, logB: -0.07 }, { u: 0.3, v: -0.2, logR: -0.09, logB: 0.12 }] };
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 12 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png', shading });
+  assert.deepEqual((await session.readPractice()).state.shading.patches, shading.patches);
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 14 } });
+  assert.equal((await session.readPractice()).state.shading, undefined);
+  await session.undoPractice();
+  assert.deepEqual((await session.readPractice()).state.shading.patches, shading.patches);
+  // Malformed corrections are dropped rather than trusted.
+  await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 15 }, shading: { patches: [{ u: 9, v: 0, logR: 0.1, logB: 0 }] } });
+  assert.equal((await session.readPractice()).state.shading, undefined);
+
   // The chat image travels with the rounds until a built-in scene replaces it.
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { wbShift: 17 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png' });
   const withImage = await session.readPractice(true);

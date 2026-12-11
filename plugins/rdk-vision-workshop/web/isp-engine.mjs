@@ -198,8 +198,42 @@ function smoothLuminanceMap(luma, width, height) {
  * Accepts interleaved RGB (stride=3) or RGBA (stride=4) Uint8Array / Uint8ClampedArray.
  * Returns same layout buffer.
  */
-export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride = 3) {
+// Log2 gain a spatial colour correction may reach at any point of the frame (about ±25%).
+export const COLOR_SHADING_GAIN_LOG2_LIMIT = 0.32;
+
+/**
+ * A spatial colour correction held by its neutral patches: each carries its position in the frame
+ * and the log2 gain red and blue still need there after the global correction. Between patches the
+ * gain is a distance-weighted average, so every patch gets exactly its own correction, nothing
+ * overshoots the range of the patches, and the influence of a patch falls off with distance. This
+ * is interpolated from the picture's own neutral patches, not a lens shading calibration.
+ */
+export function normalizeColorShading(input) {
+  const valid = input && typeof input === 'object' && Array.isArray(input.patches) && input.patches.length >= 1 && input.patches.length <= 8 &&
+    input.patches.every(item => item && typeof item === 'object' && [item.u, item.v, item.logR, item.logB].every(Number.isFinite) &&
+      Math.abs(item.u) <= 0.5 && Math.abs(item.v) <= 0.5 && Math.abs(item.logR) <= COLOR_SHADING_GAIN_LOG2_LIMIT && Math.abs(item.logB) <= COLOR_SHADING_GAIN_LOG2_LIMIT);
+  if (!valid) return null;
+  return { patches: input.patches.map(item => ({ u: item.u, v: item.v, logR: item.logR, logB: item.logB })) };
+}
+
+/** `samples` are `{ u, v, logR, logB }` with u, v in [-0.5, 0.5]; the gains are bounded, never refused. */
+export function buildColorShading(samples) {
+  const patches = [];
+  for (const { u, v, logR, logB } of samples) {
+    const clamp = value => Math.max(-COLOR_SHADING_GAIN_LOG2_LIMIT, Math.min(COLOR_SHADING_GAIN_LOG2_LIMIT, value));
+    // Two patches at almost the same place are one correction, the stronger one.
+    const same = patches.find(item => Math.hypot(item.u - u, item.v - v) < 0.02);
+    if (same) {
+      if (Math.abs(logR) + Math.abs(logB) > Math.abs(same.logR) + Math.abs(same.logB)) Object.assign(same, { logR: clamp(logR), logB: clamp(logB) });
+    } else patches.push({ u, v, logR: clamp(logR), logB: clamp(logB) });
+  }
+  const gains = patches.flatMap(item => [item.logR, item.logB]);
+  return { patches, gainLog2: { min: Math.min(...gains), max: Math.max(...gains) }, limited: gains.some(value => Math.abs(value) >= COLOR_SHADING_GAIN_LOG2_LIMIT) };
+}
+
+export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride = 3, shading = undefined) {
   const p = normalizeIspParams(rawParams);
+  const shade = shading ? normalizeColorShading(shading) : null;
   const count = width * height;
   const out = stride === 4 ? new Uint8ClampedArray(count * 4) : new Uint8Array(count * 3);
 
@@ -214,7 +248,8 @@ export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride
     Math.abs(p.wbShift) < 1e-6 &&
     Math.abs(p.wbTint) < 1e-6 &&
     p.denoise < 1e-6 &&
-    p.sharpness < 1e-6;
+    p.sharpness < 1e-6 &&
+    !shade;
 
   if (isIdentity) {
     out.set(srcBytes);
@@ -240,10 +275,40 @@ export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride
   const useWdr = Math.abs(p.shadows) >= 1 || Math.abs(p.highlights) >= 1;
   const lumaForWdr = useWdr ? new Float32Array(count) : null;
 
+  // One squared-distance term per patch, split into a column part and a row part.
+  let pixelR = null;
+  let pixelB = null;
+  if (shade) {
+    const patches = shade.patches;
+    const column = patches.map(item => Array.from({ length: width }, (_, x) => (width > 1 ? x / (width - 1) - 0.5 : 0) ** 2 - 2 * (width > 1 ? x / (width - 1) - 0.5 : 0) * item.u));
+    const row = patches.map(item => Array.from({ length: height }, (_, y) => (height > 1 ? y / (height - 1) - 0.5 : 0) ** 2 - 2 * (height > 1 ? y / (height - 1) - 0.5 : 0) * item.v));
+    const gainsR = patches.map(item => Math.pow(2, item.logR));
+    const gainsB = patches.map(item => Math.pow(2, item.logB));
+    pixelR = new Float32Array(count);
+    pixelB = new Float32Array(count);
+    let i = 0;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1, i += 1) {
+        let sum = 0;
+        let red = 0;
+        let blue = 0;
+        for (let k = 0; k < patches.length; k += 1) {
+          // The constant terms of the squared distance are left out: they only shift every weight alike.
+          const weight = 1 / Math.max(1e-6, column[k][x] + row[k][y] + patches[k].u ** 2 + patches[k].v ** 2);
+          sum += weight;
+          red += weight * gainsR[k];
+          blue += weight * gainsB[k];
+        }
+        pixelR[i] = red / sum;
+        pixelB[i] = blue / sum;
+      }
+    }
+  }
+
   for (let i = 0, o = 0; i < count; i++, o += stride) {
-    const r = SRGB_TO_LINEAR[srcBytes[o]] * rGain;
+    const r = SRGB_TO_LINEAR[srcBytes[o]] * rGain * (pixelR ? pixelR[i] : 1);
     const g = SRGB_TO_LINEAR[srcBytes[o + 1]] * gGain;
-    const b = SRGB_TO_LINEAR[srcBytes[o + 2]] * bGain;
+    const b = SRGB_TO_LINEAR[srcBytes[o + 2]] * bGain * (pixelB ? pixelB[i] : 1);
     linR[i] = r;
     linG[i] = g;
     linB[i] = b;
@@ -819,6 +884,12 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3,
     p.gamma = Math.min(p.gamma, 0.85);
   }
   if (wantVivid) p.saturation = Math.max(p.saturation, 1.30);
+  // A neutral reference means accurate colour is the goal: boosting saturation would scale the
+  // very chroma the reference was used to remove, unless the goal asks for vivid colour.
+  if (anchored && !wantVivid && p.saturation > 1) {
+    p.saturation = 1;
+    defects.push('以中性区为准时不提高饱和度（提高会把已校正的偏色重新放大）');
+  }
   if (wantNatural && p.saturation > 1.15) p.saturation = 1.12;
   if (!defects.length) {
     defects.push('基础曝光均衡，执行轻度通透与细节微润');

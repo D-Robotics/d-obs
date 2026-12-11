@@ -23,7 +23,7 @@ const round = (value, digits = 2) => (Number.isFinite(value) ? Math.round(value 
  * Returns the parameters to use, every candidate that was measured, and whether the measured
  * result meets the two goals. Nothing is changed for a goal the caller did not ask for.
  */
-export function refineWithMeasurements({ data, width, height, stride = 3, params, regions, goal, thresholds }) {
+export function refineWithMeasurements({ data, width, height, stride = 3, params, regions, goal, thresholds, shading = undefined }) {
   const base = normalizeIspParams(params);
   const text = String(goal ?? '');
   const wantsNoise = /降噪|压噪|噪点|颗粒|更干净|denoise|noise|clean/i.test(text);
@@ -33,7 +33,7 @@ export function refineWithMeasurements({ data, width, height, stride = 3, params
   const source = { width, height };
   const flat = (regions?.snr ?? []).filter(item => item.roi);
   const edges = (regions?.edge ?? []).filter(item => item.roi);
-  const render = candidate => ({ width, height, data: applyIspPipeline(data, width, height, candidate, stride) });
+  const render = candidate => ({ width, height, data: applyIspPipeline(data, width, height, candidate, stride, shading) });
   const measure = (candidate, spec) => compareMeasurements(before, render(candidate), spec, { source }).items;
   const snrOf = items => mean(items.filter(item => item.kind === 'snr' && item.ok && !item.note).map(item => item.after.y.snrDb));
   const edgeOf = items => mean(items.filter(item => item.kind === 'edge' && item.ok && item.before.ok && item.after.ok &&

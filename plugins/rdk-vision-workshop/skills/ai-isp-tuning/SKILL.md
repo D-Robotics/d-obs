@@ -52,6 +52,8 @@ enabled: true
 - 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
 - 比较几组参数时用 `action:"measure"` 试算，选定后再应用，不要用多轮正式调参做扫描。校正指定中性区的偏色不需要扫描：直接用 `action:"auto"` 加该中性区。
+- 回执带 `colorShading` 且 `applied:true` 时说明：各中性区取自己的残余校正，按距离加权过渡，附各块的调前调后色差与校正幅度；`inherited:true` 表示沿用上一版。`applied:false` 时照原因转述（残余一致不需要、平坦中性区不足两块、加上后反而变差）。它按中性区插值，不是平场标定，中性区之外按最近的中性区延伸。
+- 回执带 `measuredTuning` 时说明降噪或锐度是按哪块区域的实测选的：`met:false` 表示没达到目标（噪声太重、刀口不够用或加大锐度提升不足），照实转述，不要说成已改善。
 - 回执带 `neutralAnchor` 且 `applied:true` 时，先报基准区色差的前后值与解得的色温、色调；`clamped:true` 表示偏色超出可调范围，取了边界值，仍有残余偏色，照实说明。
 - `objective.acceptance` 是各区域相对验收线的判定：先报 `verdict`（passed / failed / unjudged），再列未通过的行。`passed` 为 null 的行表示不可判（区域含文字或纹理、刀口不可用），不计入通过也不计入未通过。学员给出自己的验收标准时用 `thresholds` 传五条线（色差、信噪比、锐度、高光裁切、暗部裁切），不传用默认值并说明是默认线。
 - 要留档时传 `reportPath`（绝对路径，`.json`）：把本轮参数、区域、前后数值与验收判定写成报告，按 `savedReport` 说明写了哪个文件。

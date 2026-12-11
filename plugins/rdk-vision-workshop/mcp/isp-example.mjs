@@ -16,6 +16,8 @@ import {
   detectIspRegressions,
   formatIspParamSummary,
   formatIspRegressions,
+  buildColorShading,
+  normalizeColorShading,
   normalizeIspParams,
   parseRelativeGoalDelta,
   solveAutoIsp,
@@ -23,6 +25,7 @@ import {
 } from '../web/isp-engine.mjs';
 import {
   DEFAULT_ACCEPTANCE,
+  acceptSpatialCorrection,
   compareMeasurements,
   isFlatReference,
   judgeMeasurements,
@@ -264,6 +267,7 @@ export function findLatestChatAttachment(
   return newest;
 }
 
+const round3 = value => Math.round(value * 1000) / 1000;
 const formatSignedWb = value => (value > 0 ? '+' : '') + (Number.isInteger(value) ? value : value.toFixed(1));
 
 function coerceFiniteNumber(val) {
@@ -847,15 +851,95 @@ export function ispExample(args = {}, context = {}) {
   }
 
   // Noise reduction and sharpness follow what the marked regions measure, not fixed strengths.
+  // Neutral patches also carry where the cast differs over the frame: each patch keeps its own
+  // residual correction, blended by distance in between. It is accepted only when measuring the
+  // corrected picture shows no patch worse off than with the global correction alone.
+  let shading = shouldInheritParams ? normalizeColorShading(wbState.shading) : null;
+  let colorShading = shading ? { applied: true, inherited: true, basis: '沿用上一版的空间色偏校正' } : null;
+  if (neutralAnchor && anchorRegions.length >= 2) {
+    const samples = [];
+    for (const { id, roi } of scaledSpec.neutral) {
+      if (!roi || !neutralAnchor.regions.includes(id)) continue;
+      let region;
+      try {
+        region = measureNeutral({ width: decoded.width, height: decoded.height, data: afterRgb }, { roi });
+      } catch {
+        continue;
+      }
+      if (!isFlatReference(region)) continue;
+      const centre = (start, size, total) => (size >= total * 0.98 ? 0 : (start + size / 2) / total - 0.5);
+      samples.push({ id, roi, globalCast: region.castDeltaE2000,
+        u: centre(roi.x, roi.width, decoded.width), v: centre(roi.y, roi.height, decoded.height),
+        logR: -Math.log2(region.rgRatio), logB: -Math.log2(region.bgRatio) });
+    }
+    const ids = samples.map(item => item.id);
+    let built = samples.length >= 2 ? buildColorShading(samples) : null;
+    if (!built) colorShading = { applied: false, reason: 'fewer_than_two_flat_patches', patches: ids };
+    else if (Math.max(...Object.values(built.gainLog2).map(Math.abs)) < 0.03) colorShading = { applied: false, reason: 'spatial_cast_negligible', patches: ids };
+    else {
+      // The gain acts before the tone curve while the residual is read after it, so the correction
+      // is folded back from what the corrected picture still shows, twice at most.
+      const limitGain = value => Math.max(-0.32, Math.min(0.32, value));
+      let shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      for (let pass = 0; pass < 2; pass += 1) {
+        let worst = 0;
+        built = { ...built, patches: built.patches.map(patch => ({ ...patch })) };
+        for (const item of samples) {
+          const patch = built.patches.find(entry => Math.hypot(entry.u - item.u, entry.v - item.v) < 0.02);
+          let reading;
+          try {
+            reading = measureNeutral({ width: decoded.width, height: decoded.height, data: shadedRgb }, { roi: item.roi });
+          } catch {
+            continue;
+          }
+          const leftR = -Math.log2(reading.rgRatio);
+          const leftB = -Math.log2(reading.bgRatio);
+          worst = Math.max(worst, Math.abs(leftR), Math.abs(leftB));
+          patch.logR = limitGain(patch.logR + leftR);
+          patch.logB = limitGain(patch.logB + leftB);
+        }
+        const gains = built.patches.flatMap(item => [item.logR, item.logB]);
+        built = { patches: built.patches, gainLog2: { min: Math.min(...gains), max: Math.max(...gains) }, limited: gains.some(value => Math.abs(value) >= 0.32 - 1e-9) };
+        if (worst < 0.005) break;
+        shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      }
+      shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      const measured = samples.map(item => {
+        let cast = null;
+        try {
+          cast = measureNeutral({ width: decoded.width, height: decoded.height, data: shadedRgb }, { roi: item.roi }).castDeltaE2000;
+        } catch {}
+        return { id: item.id, before: round3(item.globalCast), after: cast === null ? null : round3(cast) };
+      });
+      if (!acceptSpatialCorrection(measured)) {
+        colorShading = { applied: false, reason: 'spatial_correction_worsens_patches', patches: ids, patchesMeasured: measured };
+      } else {
+        shading = built;
+        colorShading = {
+          applied: true,
+          patches: ids,
+          patchesMeasured: measured,
+          gainPct: [Math.round((Math.pow(2, built.gainLog2.min) - 1) * 1000) / 10, Math.round((Math.pow(2, built.gainLog2.max) - 1) * 1000) / 10],
+          limited: built.limited,
+          basis: '各中性区取自己的残余校正，按距离加权过渡；不是平场标定，中性区之外按最近的中性区延伸',
+        };
+      }
+    }
+  }
+  if (shading) {
+    afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
+    afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+  }
+
   let measuredTuning = null;
   if (wantAutoSolve && scaledSpec && ((scaledSpec.snr ?? []).some(item => item.roi) || (scaledSpec.edge ?? []).some(item => item.roi))) {
     const refined = refineWithMeasurements({
-      data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance,
+      data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance, shading,
     });
     measuredTuning = refined.trials;
     if (ISP_PARAM_KEYS.some(key => refined.params[key] !== params[key])) {
       params = refined.params;
-      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
+      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
       afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
     }
     for (const [goalId, met] of Object.entries(refined.checks)) {
@@ -873,9 +957,13 @@ export function ispExample(args = {}, context = {}) {
     : null;
   let previousStats = null;
   let regressions = [];
-  if (previousParams && ISP_PARAM_KEYS.some(key => previousParams[key] !== params[key])) {
+  const previousShading = sameWorkbenchTarget && wbState.shading ? normalizeColorShading(wbState.shading) : null;
+  const shadingChanged = Boolean(shading) !== Boolean(previousShading && sameWorkbenchTarget) ||
+    (shading && previousShading && JSON.stringify(shading.red) !== JSON.stringify(previousShading.red)) ||
+    (shading && previousShading && JSON.stringify(shading.blue) !== JSON.stringify(previousShading.blue));
+  if (previousParams && (ISP_PARAM_KEYS.some(key => previousParams[key] !== params[key]) || shadingChanged)) {
     previousStats = analyzeIspImage(
-      applyIspPipeline(decoded.data, decoded.width, decoded.height, previousParams, 3),
+      applyIspPipeline(decoded.data, decoded.width, decoded.height, previousParams, 3, previousShading ?? undefined),
       decoded.width,
       decoded.height,
       3,
@@ -915,6 +1003,8 @@ export function ispExample(args = {}, context = {}) {
       schema: 'rdk.vision-iq-round-report.v1',
       generatedAt: new Date().toISOString(),
       source: resolvedSource,
+      ...(colorShading ? { colorShading } : {}),
+      ...(shading ? { shading } : {}),
       dimensions: status.dimensions,
       goal: goal || undefined,
       parameters: params,
@@ -957,6 +1047,17 @@ export function ispExample(args = {}, context = {}) {
   if (workbenchRegionsUsed) {
     const count = kind => scaledSpec[kind].length;
     wbNotes.push(`已使用工作台标注的测量区域：中性区 ${count('neutral')}、平坦区 ${count('snr')}、刀口 ${count('edge')}。`);
+  }
+  if (colorShading?.applied && !colorShading.inherited) {
+    wbNotes.push(`空间色偏校正：各中性区取自己的残余校正（${colorShading.patchesMeasured.map(item => `${item.id} ΔE2000 ${item.before} → ${item.after}`).join('，')}），校正强度 ${colorShading.gainPct[0]}% 到 ${colorShading.gainPct[1]}%${colorShading.limited ? '，已达限幅' : ''}。这不是平场标定；中性区之外按最近的中性区延伸。`);
+  } else if (colorShading?.inherited && !measuring) {
+    wbNotes.push('空间色偏校正：沿用上一版按中性区得到的校正，本轮未重新标定。');
+  } else if (colorShading?.applied === false && neutralAnchor) {
+    wbNotes.push(colorShading.reason === 'spatial_correction_worsens_patches'
+      ? `空间色偏校正未采用：加上后各中性区的最大色差没有下降，或有中性区反而变差（${(colorShading.patchesMeasured ?? []).map(item => `${item.id} ${item.before} → ${item.after ?? '不可测'}`).join('，')}），保留整幅校正。`
+      : colorShading.reason === 'fewer_than_two_flat_patches'
+        ? '空间色偏校正未做：可用的平坦中性区不足两块，只做整幅校正。'
+        : '各中性区的残余偏色一致，不需要空间色偏校正。');
   }
   if (neutralAnchor) {
     const cast = neutralAnchor.after === null ? '' : `；基准区色差 ΔE2000 ${neutralAnchor.before} → ${neutralAnchor.after}`;
@@ -1047,7 +1148,7 @@ export function ispExample(args = {}, context = {}) {
     savedCompare = describeExport('comparison', compareOutputPath, outBytes, cmp.width, cmp.height);
   }
 
-  const summary = formatIspParamSummary(params);
+  const summary = formatIspParamSummary(params) + (shading ? ' 空间色偏校正' : '');
   const deltaMetrics = computeDeltaMetrics(beforeStats, afterStats);
   const diagnostics = buildIspDiagnosisNotes(beforeStats, afterStats, params, autoMeta);
   const warnings = [];
@@ -1105,7 +1206,7 @@ export function ispExample(args = {}, context = {}) {
   }
 
   // A round that leaves the parameters as they are must not become a version of its own.
-  const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]);
+  const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]) && !shadingChanged;
   const status = {
     mode: measuring ? 'measure' : 'lab',
     engine: 'pure_js_linear_10param_isp_v2',
@@ -1139,6 +1240,8 @@ export function ispExample(args = {}, context = {}) {
     ...(objective ? { objective } : {}),
     ...(neutralAnchor ? { neutralAnchor } : {}),
     ...(measuredTuning ? { measuredTuning } : {}),
+    ...(colorShading ? { colorShading } : {}),
+    ...(shading ? { shading } : {}),
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
     ...(savedCompare ? { savedCompare } : {}),
@@ -1162,6 +1265,7 @@ export function ispExample(args = {}, context = {}) {
       source: 'chat',
       ...(scene ? { scene: scene.id } : { scene: 'custom' }),
       params,
+      shading: shading ?? null,
       ...(unchanged ? { pushHistory: false } : {}),
       ...(goal ? { goal } : {}),
       ...(customPreviewBase64 ? {

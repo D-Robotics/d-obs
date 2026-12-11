@@ -943,6 +943,20 @@ export function judgeMeasurements(items, thresholds = {}) {
   return rows;
 }
 
+/**
+ * Whether a spatial colour correction is worth keeping. `patches` carry each neutral patch's cast
+ * with the global correction alone (`before`) and with the spatial correction added (`after`); a
+ * patch that could not be measured counts against it. Kept when the worst patch improves and no
+ * patch ends clearly worse than it was.
+ */
+export function acceptSpatialCorrection(patches) {
+  if (!patches.length) return false;
+  const before = patches.map(item => item.before);
+  const after = patches.map(item => item.after);
+  if (after.some(value => !Number.isFinite(value))) return false;
+  return Math.max(...after) < Math.max(...before) && !patches.some(item => item.after > item.before + 0.5);
+}
+
 /** passed when every judgeable row passes, failed when one does not, unjudged when none can be judged. */
 export function verdictOf(rows) {
   const judgeable = rows.filter(row => row.passed !== null);

@@ -1604,6 +1604,19 @@ if(practiceReturnUrl) {
     clippedLowPct:value=>value.toFixed(2)+'%',
   };
   let measureRegions={neutral:[],snr:[],edge:[]};
+  // The spatial colour correction of the current version, as the chat tool fitted it from neutral patches.
+  let labShading=null;
+  const renderShadingState=()=>{
+    const tag=$('shading-state');
+    const clear=$('shading-clear');
+    if(!tag||!clear) return;
+    tag.hidden=!labShading;
+    clear.hidden=!labShading;
+    if(!labShading) return;
+    const gains=labShading.patches.flatMap(item=>[item.logR,item.logB]);
+    const percent=value=>(value>=0?'+':'')+Math.round((Math.pow(2,value)-1)*1000)/10+'%';
+    tag.textContent='空间色偏校正 · 按 '+labShading.patches.length+' 块中性区 · '+percent(Math.min(...gains))+' 到 '+percent(Math.max(...gains));
+  };
   let measureKind='';
   let measureTimer=null;
   let acceptance={...DEFAULT_ACCEPTANCE};
@@ -1729,6 +1742,11 @@ if(practiceReturnUrl) {
     measureTimer=setTimeout(renderMeasureResults,180);
   };
   for(const node of document.querySelectorAll('#measure-kind [data-kind]')) node.onclick=()=>setMeasureKind(node.dataset.kind);
+  $('shading-clear').onclick=()=>{
+    labShading=null;
+    renderLabFrame(true);
+    notify('已撤掉空间色偏校正，回到整幅白平衡。');
+  };
   $('measure-clear').onclick=()=>{
     measureRegions={neutral:[],snr:[],edge:[]};
     renderRegionOverlays();
@@ -1775,6 +1793,7 @@ if(practiceReturnUrl) {
           mode:practiceMode,
           scene:currentScene.id,
           ...(practiceMode==='gamma'?{gamma:Number(gamma.value)}:{params:labParams()}),
+          shading:labShading,
           ...pending,
         };
         const res=await fetch('/practice/sync',{
@@ -1846,10 +1865,11 @@ if(practiceReturnUrl) {
     const p=labParams();
     renderLabReadouts(p);
     if(!labSourceData||!labOutputData) return;
-    const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,p,4);
+    const processed=runLinearIsp(labSourceData.data,labSourceData.width,labSourceData.height,p,4,labShading??undefined);
     labOutputData.data.set(processed);
     labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
-    const summaryText=formatIspParamSummary(p);
+    const summaryText=formatIspParamSummary(p)+(labShading?' 空间色偏校正':'');
+    renderShadingState();
     scheduleMeasure();
     stage.setCanvases({
       beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
@@ -1943,7 +1963,7 @@ if(practiceReturnUrl) {
       if(data?.practice) void applyRemotePractice(data.practice);
     } catch { notify('撤销失败，请稍后重试。'); }
   };
-  $('practice-lab-reset').onclick=()=>{setLabParams({});renderLabFrame(true);};
+  $('practice-lab-reset').onclick=()=>{setLabParams({});labShading=null;renderLabFrame(true);};
   $('practice-upload-btn').onclick=()=>$('practice-upload').click();
   $('practice-upload').onchange=event=>{
     const file=event.target.files?.[0];
@@ -2133,6 +2153,7 @@ if(practiceReturnUrl) {
             if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
             customObjectUrl=URL.createObjectURL(blob);
             setLabParams(payload.params??{});
+            labShading=payload.shading??null;
             selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'',false);
             if(payload.source!=='restore') notify(payload.source==='undo'?'已撤销到上一版本地图 ISP 参数。':'已实时同步 AI 对话调参（本地图片）。');
             return;
@@ -2140,6 +2161,7 @@ if(practiceReturnUrl) {
         } catch {}
       }
       const target=payload.scene?scenes.find(s=>s.id===payload.scene):null;
+      labShading=payload.shading??null;
       if(target) selectScene(target,false);
       if(payload.mode==='gamma'&&Number.isFinite(payload.gamma)) {
         gamma.value=payload.gamma.toFixed(2);

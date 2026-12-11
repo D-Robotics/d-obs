@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { normalizeColorShading } from '../web/isp-engine.mjs';
 
 const SCHEMA = 'rdk.vision-practice-file.v1';
 const MAX_HISTORY = 20;
@@ -133,6 +134,7 @@ export async function syncFilePractice(directory, input) {
     ...(gamma !== undefined ? { gamma } : {}),
     ...(Object.keys(params).length ? { params } : {}),
     ...(goal ? { goal } : {}),
+    ...(normalizeColorShading(input.shading) ? { shading: normalizeColorShading(input.shading) } : {}),
     ...(customImage ? { hasCustomImage: true, customImageLabel: customImage.label } : {}),
   };
   // Regions belong to one picture: they follow an explicit list, and a new picture drops them.
