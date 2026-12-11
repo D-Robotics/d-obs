@@ -253,6 +253,9 @@ export interface NginxSecurityAnalysis {
     totalNonStatic: number;
     topIp: { key: string; count: number } | null;
     topIpPath: { key: string; count: number } | null;
+    /** 未被白名单豁免的外部 IP 收到的非静态 5xx 响应数，已从 topIp 峰值中剔除。 */
+    serverError5xx: number;
+    top5xxIp: { key: string; count: number } | null;
   };
   vulnScan: {
     total: number;
@@ -293,7 +296,9 @@ export function analyzeNginxSecurityAccessLog(
 
   let rateLimited429 = 0;
   let totalNonStatic = 0;
+  let serverError5xx = 0;
   const ccIpCounts = new Map<string, number>();
+  const ccIp5xxCounts = new Map<string, number>();
   const ccIpPathCounts = new Map<string, Map<string, number>>();
 
   let vulnTotal = 0;
@@ -338,13 +343,20 @@ export function analyzeNginxSecurityAccessLog(
       if (!STATIC_ASSET_PATH.test(cleanPath) && !LIGHTWEIGHT_HEARTBEAT_PATH.test(cleanPath)) {
         totalNonStatic += 1;
         if (ip && !isTrusted) {
-          increment(ccIpCounts, ip);
-          let perIpPaths = ccIpPathCounts.get(ip);
-          if (!perIpPaths) {
-            perIpPaths = new Map();
-            ccIpPathCounts.set(ip, perIpPaths);
+          // 服务端 5xx 引发的客户端重试（接口故障后按固定频率重试上报）不是 CC 攻击，不计入峰值；
+          // 否则任一接口故障都会被归为安全事件。单 IP 5xx 过量时仍按攻击过载告警，见观测构造处。
+          if (status >= 500) {
+            serverError5xx += 1;
+            increment(ccIp5xxCounts, ip);
+          } else {
+            increment(ccIpCounts, ip);
+            let perIpPaths = ccIpPathCounts.get(ip);
+            if (!perIpPaths) {
+              perIpPaths = new Map();
+              ccIpPathCounts.set(ip, perIpPaths);
+            }
+            increment(perIpPaths, cleanPath);
           }
-          increment(perIpPaths, cleanPath);
         }
       }
     }
@@ -379,6 +391,8 @@ export function analyzeNginxSecurityAccessLog(
       totalNonStatic,
       topIp: ccTopIp,
       topIpPath: ccTopIpPath,
+      serverError5xx,
+      top5xxIp: topEntry(ccIp5xxCounts),
     },
     vulnScan: {
       total: vulnTotal,
@@ -471,19 +485,32 @@ export async function collectNginxSecurityObservations(
     const peakCount = c.topIp?.count ?? 0;
     const hitRateLimitWarning = c.rateLimited429 >= NGINX_429_WARNING_THRESHOLD;
     const hitRateLimitCritical = c.rateLimited429 >= NGINX_429_CRITICAL_THRESHOLD;
-    const unhealthy = peakCount >= ccRule.threshold || hitRateLimitWarning;
+    // 单 IP 被服务端拒绝的量已达严重阈值：可能是攻击把上游打过载，不能因剔除 5xx 而失去可见性。
+    const hit5xxCritical = (c.top5xxIp?.count ?? 0) >= ccRule.criticalThreshold;
+    const unhealthy = peakCount >= ccRule.threshold || hitRateLimitWarning || hit5xxCritical;
     const severity: AlertSeverity =
-      peakCount >= ccRule.criticalThreshold || hitRateLimitCritical ? 'critical' : 'warning';
+      peakCount >= ccRule.criticalThreshold || hitRateLimitCritical || hit5xxCritical
+        ? 'critical'
+        : 'warning';
     const topIpNote = c.topIp
       ? `单 IP 峰值 ${c.topIp.count} 次（来源 ${c.topIp.key}${c.topIpPath ? `，路径 ${c.topIpPath.key}` : ''}）`
-      : '无外部高频 IP';
+      : c.top5xxIp
+        ? '无服务端 5xx 之外的外部高频 IP'
+        : '无外部高频 IP';
+    const excluded5xxNote = c.top5xxIp
+      ? `；已剔除服务端 5xx 响应 ${c.serverError5xx} 次（单来源最高 ${c.top5xxIp.key} ${c.top5xxIp.count} 次，${
+          hit5xxCritical
+            ? '已达单 IP 严重阈值，需判别是否为攻击导致过载'
+            : '多为接口故障后的客户端重试，不计入 CC 峰值，由 Nginx 5xx 规则覆盖'
+        }）`
+      : '';
     observations.push(
       ruleObservation(config, {
         key: 'nginx-cc-or-rate-limit',
         title: 'Nginx CC 洪泛或限流击穿',
         severity,
         unhealthy,
-        summary: `${ccRule.windowMinutes} 分钟内 ${topIpNote}，429 限流 ${c.rateLimited429} 次，非静态请求共 ${c.totalNonStatic} 次（单 IP 阈值 ≥${ccRule.threshold} / 严重 ≥${ccRule.criticalThreshold}；429 阈值 ≥${NGINX_429_WARNING_THRESHOLD} / 严重 ≥${NGINX_429_CRITICAL_THRESHOLD}）`,
+        summary: `${ccRule.windowMinutes} 分钟内 ${topIpNote}，429 限流 ${c.rateLimited429} 次，非静态请求共 ${c.totalNonStatic} 次（单 IP 阈值 ≥${ccRule.threshold} / 严重 ≥${ccRule.criticalThreshold}；429 阈值 ≥${NGINX_429_WARNING_THRESHOLD} / 严重 ≥${NGINX_429_CRITICAL_THRESHOLD}）${excluded5xxNote}`,
       }),
     );
   }
