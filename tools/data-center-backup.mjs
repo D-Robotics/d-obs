@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import { pathToFileURL } from 'node:url';
+import { isMainImport } from './entrypoint.mjs';
 import { DataCenterService } from '../server/monitoring/data-center-service.js';
 import { CollectionWorkspaceService, COLLECTION_WORKSPACE_CONTRACT } from '../server/monitoring/collection-workspace-service.js';
 
@@ -152,7 +152,7 @@ export async function backupDataCenter({ stateDir, backupDir, keep = 24, now = n
   finally { await collection?.dispose(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMainImport(import.meta.url)) {
   try {
     if (process.argv.length > 2) throw new Error('environment_configuration_required');
     const result = await backupDataCenter({ stateDir: process.env.RDK_DATA_CENTER_STATE_DIR,

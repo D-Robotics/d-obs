@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { mkdtemp, rm, mkdir, readFile, readdir, cp, symlink, writeFile, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { backupDataCenter, resolveExtraStateDirs } from './data-center-backup.mjs';
 import { DataCenterService } from '../server/monitoring/data-center-service.js';
@@ -122,4 +123,23 @@ test('resolveExtraStateDirs always lists the vision workshop directory and honou
   const configured = resolveExtraStateDirs({ RDK_VISION_STATE_DIR: '/srv/vision', RDK_DATA_CENTER_BACKUP_EXTRA_DIRS: 'assistant=/var/lib/assistant;bad name=/x;=y;nope' });
   assert.equal(configured[0].path, '/srv/vision');
   assert.deepEqual(configured.slice(1), [{ name: 'assistant', path: '/var/lib/assistant' }]);
+});
+
+test('backup script actually runs when started through a symlinked release path (production timer layout)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'data-center-backup-symlink-'));
+  try {
+    const state = join(dir, 'state'), backups = join(dir, 'backups');
+    const data = new DataCenterService({ dataDir: state }); await data.overview('fixture:alice');
+    const current = join(dir, 'current'); await symlink(resolve('.'), current);
+    const script = join(current, 'tools', 'data-center-backup.mjs');
+    const env = { ...process.env, RDK_DATA_CENTER_STATE_DIR: state, RDK_DATA_CENTER_BACKUP_DIR: backups,
+      RDK_DATA_CENTER_BACKUP_KEEP: '2', RDK_DATA_CENTER_BACKUP_EXTRA_DIRS: '', RDK_VISION_STATE_DIR: join(dir, 'no-vision-state') };
+    const run = spawnSync(process.execPath, ['--import', 'tsx', script], { encoding: 'utf8', env, timeout: 60_000 });
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(run.stdout.trim().split('\n').at(-1));
+    assert.match(result.snapshot, /^data-center-/);
+    assert.equal(result.extras[0].name, 'vision-workshop'); assert.equal(result.extras[0].status, 'absent');
+    const entries = await readdir(backups);
+    assert.ok(entries.includes(result.snapshot), '经软链路径启动时必须真正产出快照，而不是空转退出');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

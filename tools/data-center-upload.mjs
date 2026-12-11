@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Upload one real file using a collection task's scoped token. */
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -154,4 +154,4 @@ export async function dataCenterUploadMain(argv = process.argv.slice(2), depende
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await dataCenterUploadMain();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) process.exitCode = await dataCenterUploadMain();
