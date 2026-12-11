@@ -9,7 +9,7 @@ const MAX_HISTORY = 20;
 const PARAM_BOUNDS = [
   ['exposureEv', [-2, 2]], ['shadows', [-100, 100]], ['highlights', [-100, 100]],
   ['gamma', [0.55, 1.45]], ['brightness', [-60, 60]], ['contrast', [0.5, 1.8]],
-  ['saturation', [0, 2]], ['wbShift', [-50, 50]], ['denoise', [0, 1]], ['sharpness', [0, 2]],
+  ['saturation', [0, 2]], ['wbShift', [-50, 50]], ['wbTint', [-50, 50]], ['denoise', [0, 1]], ['sharpness', [0, 2]],
 ];
 
 const empty = () => ({ schema: SCHEMA, seq: 0, history: [], customImage: null });

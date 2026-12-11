@@ -341,7 +341,7 @@ function renderEntryChoice() {
   $('entry-title').textContent=practiceReturnUrl?'ISP 图像调试实验室':
     stationActive===false?'当前页面不是活跃实验':
     stationKind==='fresh'?'当前在新建实验':'已有其他实验记录';
-  $('entry-summary').textContent=practiceReturnUrl?'可在 7 套典型 ISP 病灶与标板场景（或导入本地图）间自由切换，支持 10 项线性 ISP 实时模拟、AI 自动诊断、卷帘对比、2.5× 放大镜与双向实时同步。':
+  $('entry-summary').textContent=practiceReturnUrl?'可在 7 套典型 ISP 病灶与标板场景（或导入本地图）间自由切换，支持 11 项线性 ISP 实时模拟、AI 自动诊断、卷帘对比、2.5× 放大镜与双向实时同步。':
     stationActive===false?'此页面仅用于查看历史记录。要继续操作设备或保存进度，请切回当前实验。':
     stationKind==='fresh'?'此实验从第一步独立记录，原有实验数据已保留。':
     '本机已有另一份新建实验，可直接切换，或继续当前实验。';
@@ -1543,7 +1543,7 @@ if(practiceReturnUrl) {
   const labInputs={
     exposureEv:$('lab-ev'),shadows:$('lab-shadows'),highlights:$('lab-highlights'),
     gamma:$('lab-gamma'),brightness:$('lab-bright'),contrast:$('lab-contrast'),
-    saturation:$('lab-sat'),wbShift:$('lab-wb'),denoise:$('lab-denoise'),
+    saturation:$('lab-sat'),wbShift:$('lab-wb'),wbTint:$('lab-tint'),denoise:$('lab-denoise'),
     sharpness:$('lab-sharp'),
   };
   const labCanvasBefore=document.createElement('canvas');
@@ -1564,6 +1564,7 @@ if(practiceReturnUrl) {
     contrast:Number(labInputs.contrast.value),
     saturation:Number(labInputs.saturation.value),
     wbShift:Number(labInputs.wbShift.value),
+    wbTint:Number(labInputs.wbTint.value),
     denoise:Number(labInputs.denoise.value),
     sharpness:Number(labInputs.sharpness.value),
   });
@@ -1577,6 +1578,7 @@ if(practiceReturnUrl) {
     labInputs.contrast.value=String(p.contrast);
     labInputs.saturation.value=String(p.saturation);
     labInputs.wbShift.value=String(p.wbShift);
+    labInputs.wbTint.value=String(p.wbTint);
     labInputs.denoise.value=String(p.denoise);
     labInputs.sharpness.value=String(p.sharpness);
   };
@@ -1654,6 +1656,7 @@ if(practiceReturnUrl) {
     $('lab-contrast-val').textContent=p.contrast.toFixed(2);
     $('lab-sat-val').textContent=p.saturation.toFixed(2);
     $('lab-wb-val').textContent=p.wbShift===0?'0 中性':(p.wbShift>0?'+'+p.wbShift+' 暖':String(p.wbShift)+' 冷');
+    $('lab-tint-val').textContent=p.wbTint===0?'0 中性':(p.wbTint>0?'+'+p.wbTint+' 偏绿':String(p.wbTint)+' 偏品红');
     $('lab-denoise-val').textContent=p.denoise.toFixed(2);
     $('lab-sharp-val').textContent=p.sharpness.toFixed(2);
     drawToneCurve($('practice-tone-curve'),p);
@@ -1672,7 +1675,7 @@ if(practiceReturnUrl) {
       beforeLabel:'基线 · 原始问题底图',
       afterLabel:'调优 · '+summaryText,
       beforeMeta:currentScene.shortTitle,
-      afterMeta:'线性 RGB 域 10 参数实时模拟 · 与对话同源',
+      afterMeta:'线性 RGB 域 11 参数实时模拟 · 与对话同源',
     });
     if(syncMode) pushPracticeUiState(syncMode==='drag'?{coalesce:true}:{});
   };
@@ -1702,10 +1705,10 @@ if(practiceReturnUrl) {
   let customObjectUrl=null;
   const selectCustomImage=(src,label,goalText='',uploadToBackend=false)=>{
     currentScene={
-      id:'custom',title:label||'本地图片 · 10 参数线性 ISP 实验室',shortTitle:label||'本地图片',
+      id:'custom',title:label||'本地图片 · 11 参数线性 ISP 实验室',shortTitle:label||'本地图片',
       source:'local_image_10param_browser_sim',badge:'本地图片 · 双向实时联动',
       diagnosis:goalText?'当前调优目标：'+goalText:'已载入本地图片，可点「AI 自动诊断调优」或直接在左侧 Studio 对话里让 AI 帮你调这张图。',
-      description:'本地图片采用纯 JS 线性 RGB 域 10 参数实时处理，不上传云端、不写板卡。',
+      description:'本地图片采用纯 JS 线性 RGB 域 11 参数实时处理，不上传云端、不写板卡。',
       recommendedNote:'提示：上传后可在左侧对话直接说「帮我自动优化右边这张图」或「暗部再提一点、别过曝」。',
       placeholder:'记录本张本地图片的 ISP 调优目标与最终参数取舍。',
       captureSummary:label||'本地导入图片',
@@ -1746,7 +1749,7 @@ if(practiceReturnUrl) {
     ].join(' · ');
     $('practice-diagnosis').hidden=false;
     $('practice-diagnosis').textContent=msg;
-    notify('已完成 2-Pass AI 自动诊断并应用 10 项线性 ISP 参数。');
+    notify('已完成 2-Pass AI 自动诊断并应用 11 项线性 ISP 参数。');
   };
   $('practice-lab-undo').onclick=async()=>{
     if(!key) return;
@@ -1774,7 +1777,7 @@ if(practiceReturnUrl) {
     labCanvasAfter.toBlob(blob=>{
       if(!blob) return;
       download(blob,'ISP-调优成图-'+currentScene.id+'.jpg');
-      notify('已下载当前 10 参数线性 ISP 调优成图。');
+      notify('已下载当前 11 参数线性 ISP 调优成图。');
     },'image/jpeg',0.92);
   };
   for(const input of Object.values(labInputs)) input.oninput=()=>renderLabFrame('drag');
@@ -1788,7 +1791,7 @@ if(practiceReturnUrl) {
     $('practice-mode-lab').setAttribute('aria-pressed',String(isLab));
     $('practice-gamma-controls').hidden=isLab;
     $('practice-lab-controls').hidden=!isLab;
-    $('practice-mode-tag').textContent=isLab?'前端 10 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
+    $('practice-mode-tag').textContent=isLab?'前端 11 参数实时像素模拟 · 不写板卡':'单参数 Gamma 实时渲染 · 与对话一致';
     if(isLab) {
       if(currentScene.id!=='custom'&&labSceneLoadedId!==currentScene.id) loadLabBase(currentScene);
       else renderLabFrame();

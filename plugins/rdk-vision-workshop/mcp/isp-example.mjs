@@ -10,6 +10,7 @@ import {
   analyzeIspImage,
   applyIspDelta,
   applyIspPipeline,
+  isNeutralWbGoal,
   buildIspDiagnosisNotes,
   demosaicBayerRaw,
   detectIspRegressions,
@@ -18,8 +19,9 @@ import {
   normalizeIspParams,
   parseRelativeGoalDelta,
   solveAutoIsp,
+  solveNeutralWb,
 } from '../web/isp-engine.mjs';
-import { compareMeasurements, normalizeMeasureSpec, scaleMeasureSpec } from '../web/iq-metrics.mjs';
+import { compareMeasurements, isFlatReference, measureNeutral, normalizeMeasureSpec, scaleMeasureSpec } from '../web/iq-metrics.mjs';
 import {
   applyGammaRgb,
   composeCompareRgb,
@@ -141,7 +143,7 @@ const LAB_TRIGGER_KEYS = [
   'preset', 'goal', 'outputPath', 'inheritCurrent', 'delta', 'measure', 'parameters',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   'exposureEv', 'shadows', 'highlights', 'brightness', 'contrast',
-  'saturation', 'wbShift', 'denoise', 'sharpness',
+  'saturation', 'wbShift', 'wbTint', 'denoise', 'sharpness',
 ];
 
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.raw', '.bin']);
@@ -249,6 +251,8 @@ export function findLatestChatAttachment(
   scan(root, 0);
   return newest;
 }
+
+const formatSignedWb = value => (value > 0 ? '+' : '') + (Number.isInteger(value) ? value : value.toFixed(1));
 
 function coerceFiniteNumber(val) {
   if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
@@ -426,6 +430,7 @@ function buildCompareAsciiLabels(params, isAuto) {
   if (Math.abs(params.contrast - 1) > 1e-6) parts.push(`C${params.contrast.toFixed(2)}`);
   if (Math.abs(params.saturation - 1) > 1e-6) parts.push(`S${params.saturation.toFixed(2)}`);
   if (Math.abs(params.wbShift) >= 1) parts.push(`WB${params.wbShift > 0 ? '+' : ''}${Math.round(params.wbShift)}`);
+  if (Math.abs(params.wbTint) >= 1) parts.push(`T${params.wbTint > 0 ? '+' : ''}${Math.round(params.wbTint)}`);
   if (params.denoise > 1e-6) parts.push(`NR${params.denoise.toFixed(2)}`);
   if (params.sharpness > 1e-6) parts.push(`EE${params.sharpness.toFixed(2)}`);
   const tag = parts.length ? parts.slice(0, 6).join(' ') : 'IDENTITY';
@@ -525,7 +530,7 @@ export function ispExample(args = {}, context = {}) {
   // ── Legacy single-Gamma exact mode (100% backward compatible with course & tests) ──
   if (!useLabMode) {
     if (args.view !== undefined || args.compareOutputPath !== undefined) {
-      throw withHint('invalid_arguments', 'view 与 compareOutputPath 用于 10 参数调参模式，请同时传 action、preset、goal 或任一 ISP 参数。');
+      throw withHint('invalid_arguments', 'view 与 compareOutputPath 用于 11 参数调参模式，请同时传 action、preset、goal 或任一 ISP 参数。');
     }
     const sceneId = args.scene ?? 'chart';
     const scene = sceneMap.get(sceneId);
@@ -678,7 +683,7 @@ export function ispExample(args = {}, context = {}) {
   // An explicit request to keep the previous round must not silently fall back to the defaults.
   if (args.inheritCurrent === true && !sameWorkbenchTarget && action !== 'auto' && !measuring &&
       (hasExplicitNumericParams || hasExplicitDelta || Boolean(goal))) {
-    throw withHint('nothing_to_inherit', '当前没有可沿用的上一版：本机没有同一图源的调参记录（或图源已更换）。请传完整的 10 项参数，或去掉 inheritCurrent 后重新自动调参；同一图源先调一轮，之后才能增量微调。');
+    throw withHint('nothing_to_inherit', '当前没有可沿用的上一版：本机没有同一图源的调参记录（或图源已更换）。请传完整的 11 项参数，或去掉 inheritCurrent 后重新自动调参；同一图源先调一轮，之后才能增量微调。');
   }
   const shouldInheritParams = Boolean(
     sameWorkbenchTarget &&
@@ -691,13 +696,42 @@ export function ispExample(args = {}, context = {}) {
     (args.inheritCurrent === true || hasExplicitDelta || (!preset && !hasExplicitNumericParams && Boolean(goal))),
   );
 
-  const wantAutoSolve = !measuring && (adviceOnly || (
+  const wantAutoSolve = (adviceOnly || (
     !shouldInheritParams && (
       action === 'auto' ||
       args.mode === 'auto' ||
       preset === 'auto' ||
       (!preset && !hasExplicitNumericParams && !hasExplicitDelta && Boolean(goal))
     )));
+
+  // A region declared neutral is the white-balance reference whenever this round solves, or when
+  // the goal asks for a white-balance correction; otherwise it is only measured.
+  const explicitWb = ['wbShift', 'wbTint'].some(key => args[key] !== undefined || (args.delta && args.delta[key] !== undefined));
+  const scaledSpec = measureSpec ? scaleMeasureSpec(measureSpec, decoded.width / decoded.origWidth, decoded.height / decoded.origHeight) : null;
+  const anchorRegions = [];
+  for (const { id, roi } of scaledSpec?.neutral ?? []) {
+    if (!roi) continue;
+    let region;
+    try {
+      region = measureNeutral(decoded, { roi });
+    } catch {
+      continue;
+    }
+    // A region carrying print or texture is no reference: it stays a measurement and is flagged there.
+    if (isFlatReference(region)) anchorRegions.push({ id, rgRatio: region.rgRatio, bgRatio: region.bgRatio, samples: region.samples });
+  }
+  let neutralAnchor = null;
+  if (anchorRegions.length && !explicitWb && !preset && (wantAutoSolve || isNeutralWbGoal(goal))) {
+    const weight = anchorRegions.reduce((sum, item) => sum + item.samples, 0);
+    const mean = pick => anchorRegions.reduce((sum, item) => sum + pick(item) * item.samples, 0) / Math.max(1, weight);
+    const solved = solveNeutralWb({ rgRatio: mean(item => item.rgRatio), bgRatio: mean(item => item.bgRatio) });
+    neutralAnchor = {
+      regions: anchorRegions.map(item => item.id),
+      ratios: { rgRatio: mean(item => item.rgRatio), bgRatio: mean(item => item.bgRatio) },
+      solved: { wbShift: solved.wbShift, wbTint: solved.wbTint },
+      clamped: solved.clamped,
+    };
+  }
 
   let params;
   let afterRgb;
@@ -708,12 +742,18 @@ export function ispExample(args = {}, context = {}) {
   let appliedDelta = null;
 
   if (wantAutoSolve) {
-    const solved = solveAutoIsp(decoded.data, decoded.width, decoded.height, goal, 3);
-    params = solved.params;
-    afterRgb = solved.outputBytes;
+    const solved = solveAutoIsp(decoded.data, decoded.width, decoded.height, goal, 3, neutralAnchor ? { neutral: neutralAnchor.ratios } : {});
+    // Parameters given explicitly are kept on top of the solved candidate rather than dropped.
+    params = normalizeIspParams(args, solved.params);
     beforeStats = solved.beforeStats;
-    afterStats = solved.afterStats;
     autoQuality = solved.quality;
+    if (ISP_PARAM_KEYS.some(key => params[key] !== solved.params[key])) {
+      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
+      afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+    } else {
+      afterRgb = solved.outputBytes;
+      afterStats = solved.afterStats;
+    }
     autoMeta = {
       iterations: solved.iterations,
       diagnosedDefects: solved.diagnosedDefects,
@@ -745,6 +785,8 @@ export function ispExample(args = {}, context = {}) {
         appliedDelta = parsedDelta;
       }
     }
+    // The reference white balance is solved in closed form, so it replaces whatever the base held.
+    if (neutralAnchor) params = normalizeIspParams({ ...params, ...neutralAnchor.solved });
 
     beforeStats = analyzeIspImage(decoded.data, decoded.width, decoded.height, 3);
     afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
@@ -776,10 +818,9 @@ export function ispExample(args = {}, context = {}) {
       : 'local_image_7param_isp_sim';
   let objective = null;
   if (measureSpec) {
-    const scaled = scaleMeasureSpec(measureSpec, decoded.width / decoded.origWidth, decoded.height / decoded.origHeight);
     const before = { width: decoded.width, height: decoded.height, data: decoded.data };
     const after = { width: decoded.width, height: decoded.height, data: afterRgb };
-    const compared = compareMeasurements(before, after, scaled, {
+    const compared = compareMeasurements(before, after, scaledSpec, {
       source: { width: decoded.origWidth, height: decoded.origHeight },
     });
     objective = {
@@ -790,9 +831,36 @@ export function ispExample(args = {}, context = {}) {
     };
   }
   const limitedNotes = objective ? objective.items.filter(entry => entry.note) : [];
+  if (neutralAnchor) {
+    // The solver cannot see the rendered region; the measured result settles whether the cast is gone.
+    const anchored = objective.items.filter(entry => entry.kind === 'neutral' && entry.ok && neutralAnchor.regions.includes(entry.id));
+    const castGone = anchored.length > 0 && anchored.every(entry => entry.after.castDeltaE2000 < entry.before.castDeltaE2000);
+    neutralAnchor = {
+      regions: neutralAnchor.regions,
+      solved: neutralAnchor.solved,
+      clamped: neutralAnchor.clamped,
+      applied: !measuring && !adviceOnly,
+      before: anchored.length ? Math.max(...anchored.map(entry => entry.before.castDeltaE2000)) : null,
+      after: anchored.length ? Math.max(...anchored.map(entry => entry.after.castDeltaE2000)) : null,
+    };
+    if (autoQuality) {
+      const check = autoQuality.checks.find(entry => entry.goal === 'reduce_color_cast');
+      if (check) check.met = castGone;
+      const unmet = autoQuality.checks.some(entry => !entry.met);
+      autoQuality.outcome = autoQuality.outcome === 'kept_original' ? 'kept_original'
+        : autoQuality.tradeoffs.length || unmet ? 'tradeoff' : autoQuality.checks.length ? 'checks_passed' : 'rendered';
+    }
+  }
 
   // Measuring without changing anything returns numbers only: no comparison of two identical frames,
   // and no write to the workbench, whose current version has to survive.
+  const wbNotes = [];
+  if (neutralAnchor) {
+    const cast = neutralAnchor.after === null ? '' : `；基准区色差 ΔE2000 ${neutralAnchor.before} → ${neutralAnchor.after}`;
+    wbNotes.push(`中性基准校正：按「${neutralAnchor.regions.join('、')}」解得白平衡 色温${formatSignedWb(neutralAnchor.solved.wbShift)}、色调${formatSignedWb(neutralAnchor.solved.wbTint)}${cast}${neutralAnchor.clamped ? '；已超出可调范围，取边界值，仍有残余偏色' : ''}。`);
+  } else if (scaledSpec?.neutral?.length && !measuring) {
+    wbNotes.push(`中性区「${scaledSpec.neutral.map(item => item.id).join('、')}」本轮只用于测量，没有用它校正白平衡。要按它校正，不要同时指定色温或色调，并用 action:"auto"，或在目标里写明校正白平衡；区域含文字或纹理时先换一块平坦区域。`);
+  }
   const measureOnly = Boolean(measureSpec) && !wantAutoSolve && !shouldInheritParams && !preset &&
     !hasExplicitNumericParams && !hasExplicitDelta && !outputPath && !compareOutputPath;
   if (measureOnly) {
@@ -836,6 +904,7 @@ export function ispExample(args = {}, context = {}) {
       },
       regressions,
       ...(objective ? { objective } : {}),
+      ...(neutralAnchor ? { neutralAnchor } : {}),
       note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
     } };
   }
@@ -883,6 +952,7 @@ export function ispExample(args = {}, context = {}) {
     warnings.push(`相对上一版变差：${formatIspRegressions(regressions)}。若非本轮目标，可用 action:"undo" 回到上一版，或回调对应参数后重试。`);
   }
   diagnostics.unshift(...warnings);
+  diagnostics.push(...wbNotes);
   if (limitedNotes.length) {
     diagnostics.push(`客观测量受限：${limitedNotes.map(item => `${item.id} ${item.note}`).join('；')}。`);
   }
@@ -958,6 +1028,7 @@ export function ispExample(args = {}, context = {}) {
     },
     regressions,
     ...(objective ? { objective } : {}),
+    ...(neutralAnchor ? { neutralAnchor } : {}),
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
     ...(savedCompare ? { savedCompare } : {}),

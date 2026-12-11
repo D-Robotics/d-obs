@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp } from '../web/isp-engine.mjs';
+import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp, solveNeutralWb } from '../web/isp-engine.mjs';
+import { measureNeutral } from '../web/iq-metrics.mjs';
 import { decodeJpeg, encodePng } from './isp-codec.mjs';
 import { ispExample } from './isp-example.mjs';
 
@@ -329,6 +330,86 @@ test('tuning carries objective before/after numbers and flags what got worse', a
   const quoted = ispExample({ imagePath: path, measure: { tone: true } }).status;
   assert.equal(quoted.objective.items[0].note, undefined);
   assert.ok(!quoted.diagnostics.some(msg => msg.startsWith('客观测量受限')), quoted.diagnostics.join('\n'));
+});
+
+test('a region declared neutral is the white-balance reference, solved in closed form', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'isp-anchor-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Paper with a blue and magenta cast on the left, a saturated blue patch on the right.
+  const width = 600;
+  const height = 200;
+  const paint = (paper, print = false) => {
+    const source = new Uint8Array(width * height * 3);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const onPaper = x < 360;
+        // Printed bars on a second copy: a region carrying print is no reference.
+        const printed = print && onPaper && x >= 60 && x < 220 && y >= 60 && y < 140 && (x % 10) < 4;
+        const [r, g, b] = printed ? [70, 74, 92] : onPaper ? paper : [20, 70, 200];
+        const o = (y * width + x) * 3;
+        source[o] = r;
+        source[o + 1] = g;
+        source[o + 2] = b;
+      }
+    }
+    return source;
+  };
+  const source = paint([150, 158, 196]);
+  const path = join(dir, 'cast-paper.png');
+  await writeFile(path, encodePng(width, height, source));
+  const card = { id: '纸', x: 40, y: 40, width: 200, height: 120 };
+
+  // The two axes reach a cast that one temperature axis cannot: blue with a red deficit.
+  const direct = solveNeutralWb(measureNeutral({ width, height, data: source }, { roi: card }));
+  assert.equal(direct.clamped, false);
+  assert.ok(direct.wbShift > 0 && direct.wbTint > 0, JSON.stringify(direct));
+  const balanced = applyIspPipeline(source, width, height, normalizeIspParams(direct), 3);
+  assert.ok(measureNeutral({ width, height, data: balanced }, { roi: card }).castDeltaE2000 < 0.5);
+  const oneAxis = applyIspPipeline(source, width, height, normalizeIspParams({ wbShift: direct.wbShift }), 3);
+  assert.ok(measureNeutral({ width, height, data: oneAxis }, { roi: card }).castDeltaE2000 > 3, 'the temperature axis alone leaves a magenta cast');
+
+  // Through the tool one call replaces the sweep of dry runs.
+  const tuned = ispExample({ imagePath: path, action: 'auto', goal: '纸面偏蓝，校正白平衡到中性', measure: { neutral: [card], snr: [card] } }).status;
+  assert.equal(tuned.neutralAnchor.applied, true);
+  assert.deepEqual([tuned.parameters.wbShift, tuned.parameters.wbTint], [direct.wbShift, direct.wbTint]);
+  const item = tuned.objective.items.find(entry => entry.kind === 'neutral');
+  assert.ok(item.before.castDeltaE2000 > 8 && item.after.castDeltaE2000 < 1, `${item.before.castDeltaE2000} → ${item.after.castDeltaE2000}`);
+  assert.deepEqual([tuned.neutralAnchor.before, tuned.neutralAnchor.after], [item.before.castDeltaE2000, item.after.castDeltaE2000]);
+  assert.equal(tuned.autoQuality.checks.find(entry => entry.goal === 'reduce_color_cast').met, true);
+  assert.ok(tuned.diagnostics.some(msg => msg.startsWith('中性基准校正：按「纸」')), tuned.diagnostics.join('\n'));
+  assert.match(tuned.parameterSummary, /色调\+?\d/);
+
+  // An explicit white balance wins: the region is then only measured, and the receipt says so.
+  const explicit = ispExample({ imagePath: path, action: 'auto', goal: '校正白平衡', wbShift: 10, measure: { neutral: [card] } }).status;
+  assert.equal(explicit.neutralAnchor, undefined);
+  assert.equal(explicit.parameters.wbShift, 10);
+  assert.ok(explicit.diagnostics.some(msg => msg.includes('本轮只用于测量')), explicit.diagnostics.join('\n'));
+
+  // A dry run shows the solved candidate without applying or recording it.
+  const dry = ispExample({ imagePath: path, action: 'measure', goal: '校正白平衡到中性', measure: { neutral: [card] } });
+  assert.equal(dry.status.mode, 'measure');
+  assert.deepEqual([dry.status.neutralAnchor.applied, dry.practiceSync], [false, null]);
+  assert.ok(dry.status.objective.items[0].after.castDeltaE2000 < 1);
+
+  // On the previous version the reference rebalances without dropping the other parameters.
+  const practice = { state: { scene: 'custom', params: { sharpness: 0.8, contrast: 1.3 }, hasCustomImage: true, customImageLabel: '本地图片 · cast-paper.png' }, historyCount: 1 };
+  const inherited = ispExample({ imagePath: path, inheritCurrent: true, goal: '以纸面为基准校正白平衡', measure: { neutral: [card] } }, { workbenchPractice: practice }).status;
+  assert.equal(inherited.inheritedPreviousParams, true);
+  assert.deepEqual([inherited.parameters.sharpness, inherited.parameters.contrast, inherited.parameters.wbShift, inherited.parameters.wbTint], [0.8, 1.3, direct.wbShift, direct.wbTint]);
+
+  // Print makes a region unusable as a reference; it stays a measurement with its note.
+  const printedPath = join(dir, 'printed-paper.png');
+  await writeFile(printedPath, encodePng(width, height, paint([150, 158, 196], true)));
+  const printed = ispExample({ imagePath: printedPath, action: 'auto', goal: '校正白平衡', measure: { neutral: [{ ...card, x: 60, y: 60, width: 160, height: 80 }] } }).status;
+  assert.equal(printed.neutralAnchor, undefined);
+  assert.match(printed.objective.items[0].note, /不是平坦区域/);
+
+  // A cast beyond the axes is reported as clamped instead of claimed as corrected.
+  const extremePath = join(dir, 'extreme-paper.png');
+  await writeFile(extremePath, encodePng(width, height, paint([40, 160, 255])));
+  const clamped = ispExample({ imagePath: extremePath, action: 'auto', goal: '校正白平衡', measure: { neutral: [card] } }).status;
+  assert.equal(clamped.neutralAnchor.clamped, true);
+  assert.ok(clamped.diagnostics.some(msg => msg.includes('取边界值')), clamped.diagnostics.join('\n'));
 });
 
 test('the server rejects a malformed measure with a hint that explains the accepted shape', async () => {

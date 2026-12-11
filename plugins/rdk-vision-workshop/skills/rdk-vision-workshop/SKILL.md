@@ -43,7 +43,7 @@ enabled: true
 | 用户意图 / 场景 | 首选插件与工具 | 禁止误调 / 边界说明 |
 | :--- | :--- | :--- |
 | 180 分钟课堂引导、打开可视化工作台、查阶段要求与同步回执 | `rdk-vision-workshop`：`vision_course_next` / `vision_course_stage` / `vision_course_view` / `vision_course_sync` | 仅打开课堂或规划时严禁连接设备或改动板端 ISP |
-| 离线自然语言调图、本地 JPG/PNG/10-bit Bayer RAW 调参、示例图 10 参数模拟与撤销 | `rdk-vision-workshop`：`vision_course_isp_example`（纯 JS 零 Python，支持 `action:"auto"` / `inheritCurrent` / `undo` / `inspect`） | 不连接相机，严禁把离线模拟表述为真机硬件回读 |
+| 离线自然语言调图、本地 JPG/PNG/10-bit Bayer RAW 调参、示例图 11 参数模拟与撤销 | `rdk-vision-workshop`：`vision_course_isp_example`（纯 JS 零 Python，支持 `action:"auto"` / `inheritCurrent` / `undo` / `inspect`） | 不连接相机，严禁把离线模拟表述为真机硬件回读 |
 | 课堂拍照、三张基线图（RAW/ISP/重渲染）、三层预检、板端检测归档帧 | `rdk-vision-workshop`：`vision_course_camera` / `vision_course_camera_status` / `vision_course_preflight` / `vision_course_detection_status` | 查看已归档图保持只读，禁止擅自改 AE/AWB 或烧录 |
 | 课堂真机 X5 ISP（保存期初快照、自动规划、多参数联调、两轮 Gamma、单项练习、恢复停流） | `rdk-vision-workshop`：`vision_course_isp`（`save` → `auto_plan`/`multi_apply`/`gamma_prepare`/`gamma_apply`/`gamma_discard`/`decision`/`revert`/`restore`）+ `vision_course_isp_status` | 任何写入前必须先 `save`；若恢复未确认严禁叠加新写入 |
 | 本组离线标定（BLC / LSC / CCM / AWB 创建、运行、查图表与 `apply_plan`） | `rdk-vision-workshop`：`vision_course_calibration_status` / `vision_course_calibration` | 本工具永不直接写板卡；上板须核对 `apply_plan` 后切 `rdk-camera-workshop` 的 `vision_calibration_apply`（AWB 必带 `options:{illuminantId}`） |
@@ -58,7 +58,7 @@ enabled: true
 
 学员要接回板卡或确认相机可用时，先打开原实验，用 `vision_course_camera_status` 读取 `cameraBinding` 和 `latestPreflight`。旧版可用 `vision_course_sync` 的 `resume.camera` 和 `vision_course_preflight({})`。实验关联以实际实验记录为准，`device_boundary` 只表示聊天的通用设备工具范围。需要检查实时相机时调用 `vision_course_preflight({run:true})`，随后用空参数查询进度。工具逐项回报服务、板卡和两帧推进。实验未关联时打开实验关联，相机未开流时由学员在相机实验点亮后重试。`vision_device_archive_capacity` / `vision_device_history_capacity` 表示当前实验操作归档记录已满，先核对 ISP 恢复和停流，再用同设备的新实验继续并保留旧归档。预检通过后才报告实时画面有本轮证据；本机记录时间和 SDK 帧时间分别读取。
 
-学员用自然语言提出调图需求——无论说纯人话（如「帮我把这张暗光图救亮但别过曝」「去黄还原中性白」「把右侧刚上传的图去雾提清晰」「再冷一点、锐度降一点」「撤销上一步」）、拖入聊天图片附件、指定本地 JPEG/PNG/10-bit Bayer RAW（`imagePath`），还是在 7 套典型场景中练习——都优先调用 `vision_course_isp_example`（纯 JS 零 Python 依赖，线性 RGB 域 10 参数：`exposureEv / shadows / highlights / gamma / brightness / contrast / saturation / wbShift / denoise / sharpness`）：
+学员用自然语言提出调图需求——无论说纯人话（如「帮我把这张暗光图救亮但别过曝」「去黄还原中性白」「把右侧刚上传的图去雾提清晰」「再冷一点、锐度降一点」「撤销上一步」）、拖入聊天图片附件、指定本地 JPEG/PNG/10-bit Bayer RAW（`imagePath`），还是在 7 套典型场景中练习——都优先调用 `vision_course_isp_example`（纯 JS 零 Python 依赖，线性 RGB 域 11 参数：`exposureEv / shadows / highlights / gamma / brightness / contrast / saturation / wbShift / wbTint / denoise / sharpness`）：
 - **纯人话自动诊断求解**：不猜参数，直接传 `action:"auto"`（或 `preset:"auto"`）与用户原话 `goal`，工具会执行 2-Pass 像素闭环诊断与防过曝/白平衡阻尼校验并同步到工作台；
 - **多轮增量微调 & 撤销**：用户追问「再冷一点、锐度降一点」时传 `inheritCurrent:true`（加上要改的顶层参数，或直接传相对目标 `goal`；不要传 `action:"auto"`，`delta` 须为对象），不会冲掉上一轮已调好的其他参数；说「撤销/恢复上一版」时传 `action:"undo"`；想看右侧工作台当前图与参数时传 `action:"inspect"`；
 - **双向图源打通**：用户把图上传到了右侧工作台时传 `useWorkbenchImage:true`；用户把图片拖进聊天框发送时传 `useLatestAttachment:true`（或直接传附件绝对路径 `imagePath`）；支持直接读取 10/12-bit Bayer RAW（配 `rawWidth`/`rawHeight`/`bayerPattern`/`bitDepth`/`blackLevel`）。不要把离线模拟称为真机硬件回读。
