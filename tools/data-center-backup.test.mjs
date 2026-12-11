@@ -4,7 +4,7 @@ import { mkdtemp, rm, mkdir, readFile, readdir, cp, symlink, writeFile, lstat } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { backupDataCenter } from './data-center-backup.mjs';
+import { backupDataCenter, resolveExtraStateDirs } from './data-center-backup.mjs';
 import { DataCenterService } from '../server/monitoring/data-center-service.js';
 import { CollectionWorkspaceService } from '../server/monitoring/collection-workspace-service.js';
 
@@ -61,4 +61,65 @@ test('corrupt collection state aborts combined backup before publishing a snapsh
     const collectionDir = join(state, 'collection-workspace'); collection = new CollectionWorkspaceService({ stateDir: collectionDir, drivers: [], archive: async () => ({ assetIds: [] }), pollIntervalMs: 0 }); await collection.listPipelines('sso:alice'); await writeFile(join(collectionDir, 'manifest.json'), '{broken');
     await assert.rejects(backupDataCenter({ stateDir: state, backupDir: backups })); assert.deepEqual(await readdir(backups), []);
   } finally { await collection?.dispose(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('extra state directories: absent is reported, present is copied with hashes and restores byte-identical', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'data-center-extra-backup-'));
+  try {
+    const state = join(dir, 'state'), backups = join(dir, 'backups');
+    const data = new DataCenterService({ dataDir: state }); await data.overview('fixture:alice');
+    const absent = await backupDataCenter({ stateDir: state, backupDir: backups, extraDirs: [{ name: 'vision-workshop', path: join(dir, 'missing') }] });
+    assert.equal(absent.extras[0].status, 'absent');
+    assert.equal(absent.extras[0].name, 'vision-workshop');
+
+    const vision = join(dir, 'vision-workshop');
+    await mkdir(join(vision, 'assets'), { recursive: true }); await mkdir(join(vision, 'calibration', 'owner', 'exp'), { recursive: true });
+    const bytes = Buffer.from('manifest with experiments and hashes'); const asset = Buffer.alloc(200_000, 7);
+    await writeFile(join(vision, 'manifest.json'), bytes); await writeFile(join(vision, 'assets', 'a.png'), asset);
+    await writeFile(join(vision, 'calibration', 'owner', 'exp', 'ledger.json'), '{"jobs":1}');
+    await writeFile(join(vision, 'store.lock'), 'pid'); await symlink('/etc/hostname', join(vision, 'assets', 'escape'));
+    const copied = await backupDataCenter({ stateDir: state, backupDir: backups, extraDirs: [{ name: 'vision-workshop', path: vision }] });
+    assert.equal(copied.extras[0].status, 'copied'); assert.equal(copied.extras[0].files, 3);
+    assert.equal(copied.extras[0].skippedLinks, 2, '锁文件与符号链接不纳入快照'); assert.equal(copied.extras[0].unstable, 0);
+    assert.equal(copied.extras[0].bytes, bytes.length + asset.length + '{"jobs":1}'.length);
+
+    // 恢复演练：按 extras.json 逐文件校验哈希后，数据与源目录逐字节一致。
+    const snapshot = join(backups, copied.snapshot);
+    const inventory = JSON.parse(await readFile(join(snapshot, 'extras.json'), 'utf8'));
+    assert.equal(inventory.directories[0].files.length, 3);
+    const restoredDir = join(dir, 'restored-vision'); await cp(join(snapshot, 'extras', 'vision-workshop'), restoredDir, { recursive: true });
+    for (const file of inventory.directories[0].files) {
+      const content = await readFile(join(restoredDir, file.path));
+      assert.equal(createHash('sha256').update(content).digest('hex'), file.sha256, file.path);
+    }
+    assert.deepEqual(await readFile(join(restoredDir, 'assets', 'a.png')), asset);
+    await assert.rejects(lstat(join(restoredDir, 'store.lock')));
+    // 数据中心本身的快照与恢复不受附加目录影响。
+    const restoredData = new DataCenterService({ dataDir: await (async () => { const target = join(dir, 'restored-data'); await cp(snapshot, target, { recursive: true }); return target; })() });
+    assert.ok(await restoredData.overview('fixture:alice'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('extra state directories: size cap and unsafe paths skip the directory without failing the data-center snapshot', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'data-center-extra-limits-'));
+  try {
+    const state = join(dir, 'state'), backups = join(dir, 'backups');
+    const data = new DataCenterService({ dataDir: state }); await data.overview('fixture:alice');
+    const vision = join(dir, 'vision-workshop'); await mkdir(vision); await writeFile(join(vision, 'big.bin'), Buffer.alloc(5_000));
+    const capped = await backupDataCenter({ stateDir: state, backupDir: backups, extraDirs: [{ name: 'vision-workshop', path: vision }], extraLimits: { maxBytes: 4_096 } });
+    assert.equal(capped.extras[0].status, 'skipped'); assert.equal(capped.extras[0].reason, 'extra_state_too_large');
+    await assert.rejects(lstat(join(backups, capped.snapshot, 'extras', 'vision-workshop')));
+    await symlink(vision, join(dir, 'linked'));
+    const unsafe = await backupDataCenter({ stateDir: state, backupDir: backups, extraDirs: [{ name: 'inside', path: join(state, 'blobs') }, { name: 'linked', path: join(dir, 'linked') }] });
+    assert.ok(unsafe.extras.every((item) => item.status === 'skipped' && item.reason === 'unsafe_directory'));
+    assert.ok(unsafe.snapshot);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('resolveExtraStateDirs always lists the vision workshop directory and honours RDK_VISION_STATE_DIR / extra pairs', () => {
+  const defaults = resolveExtraStateDirs({});
+  assert.equal(defaults[0].name, 'vision-workshop'); assert.match(defaults[0].path, /state-d-obs\/vision-workshop$/);
+  const configured = resolveExtraStateDirs({ RDK_VISION_STATE_DIR: '/srv/vision', RDK_DATA_CENTER_BACKUP_EXTRA_DIRS: 'assistant=/var/lib/assistant;bad name=/x;=y;nope' });
+  assert.equal(configured[0].path, '/srv/vision');
+  assert.deepEqual(configured.slice(1), [{ name: 'assistant', path: '/var/lib/assistant' }]);
 });

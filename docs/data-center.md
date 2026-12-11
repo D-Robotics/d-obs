@@ -110,3 +110,7 @@ body = 原始文件 bytes
 本机客户端回归：`node --test tools/data-center-upload.test.mjs`。使用本机 HTTP 服务和临时文件 fixture 验证真实字节、哈希、凭据范围、大小边界、HTTP 失败、重定向和未知结果；这些测试不会向生产上传，也不能代替生产健康、权限及公网接线验收。
 
 生产为文件状态设置独立的 `d-obs-data-center-backup.timer`，每小时调用 `tools/data-center-backup.mjs` 在服务同一跨进程锁下备份；默认目录 `/var/backups/d-obs-data-center`，保留最近 24 份一致快照。`RDK_DATA_CENTER_BACKUP_DIR` 和 `RDK_DATA_CENTER_BACKUP_KEEP` 可设置专用备份策略。此文件备份独立于已有 PostgreSQL 备份；本机快照不能代替异机灾备。恢复演练须核对真实文件、固定数据集和 token 全部失效。
+
+同一份快照还纳入只存在于主机磁盘的额外状态目录。视觉工作台的实验与标定台账（`RDK_VISION_STATE_DIR`，默认 `~/.local/state/d-obs/vision-workshop`）恒在清单内，其他目录经 `RDK_DATA_CENTER_BACKUP_EXTRA_DIRS`（`name=path;name=path`）追加。这些目录由在线服务直接写盘，没有可供备份进程复用的锁，快照以流式复制加逐文件哈希代替加锁：复制期间被改写的文件重试一次，仍在变化则标记 `unstable`；锁文件与符号链接不纳入。每个目录默认上限 1 GiB（`RDK_DATA_CENTER_BACKUP_EXTRA_MAX_BYTES`），超出时该目录整体记为跳过并在输出中给出原因，不会留下看似完整的半份备份，也不影响数据中心快照。
+
+逐文件哈希清单位于快照内的 `extras.json`。恢复步骤：停止对应服务，把 `extras/<name>/` 复制回原路径，按清单逐文件核对哈希后再启动。恢复数据中心时无需剔除 `extras/` 与 `extras.json`，服务不读取它们。该备份只在主机本地，异机留存仍依赖既有的数据库备份通道。
