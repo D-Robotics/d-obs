@@ -13,7 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { pathToFileURL } from 'node:url';
+import { isMainImport } from './entrypoint.mjs';
 
 const ROOT = '/api/ops/observability';
 const API = ROOT + '/assistant';
@@ -462,7 +462,7 @@ async function main() {
   if (!(await runModuleSmoke({ origin, headers: credentials(), caseNames, account }))) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((error) => {
+if (isMainImport(import.meta.url)) main().catch((error) => {
   process.stdout.write(JSON.stringify(transportRecord('runner', error)) + '\n');
   process.exitCode = 1;
 });
