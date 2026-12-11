@@ -305,6 +305,27 @@ test('网关引用不存在的事实时，原 Webhook 卡照常发送并标明�
   assert.doesNotMatch(webhookCard ?? '', /无根据的结论/);
 });
 
+test('默认时限的研判对网关 5xx 重试一次，告警的紧凑时限内不重试', async (t) => {
+  env(t, modelEnv);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls > 1
+      ? Response.json({ choices: [{ message: { content: JSON.stringify({
+        assessment: '告警仍在持续', uncertainty: '根因待核实', nextCheck: '查看最近巡检', evidenceIds: [1],
+      }) } }] })
+      : new Response('bad gateway', { status: 502 });
+  });
+  assert.equal((await analyzeFeishuOps({ facts: ['1 起事故'] })).status, 'available');
+  assert.equal(calls, 2);
+  calls = 0;
+  assert.deepEqual(
+    await analyzeFeishuOps({ facts: ['1 起事故'], timeoutMs: 8_000 }),
+    { status: 'unavailable', reason: '模型请求失败或超时' },
+  );
+  assert.equal(calls, 1);
+});
+
 test('网关未启用时，AI 研判明确降级且不发模型请求', async (t) => {
   env(t, { RDK_COPILOT_MODEL_ENABLED: undefined });
   const fetch = t.mock.method(globalThis, 'fetch');

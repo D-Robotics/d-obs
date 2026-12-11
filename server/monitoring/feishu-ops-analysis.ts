@@ -94,7 +94,10 @@ export async function analyzeFeishuOps(input: {
     question: sanitizeOpsSummary(input.previous.question, 480),
     answer: sanitizeOpsSummary(input.previous.answer, 320),
   };
+  const timeoutMs = input.timeoutMs ?? 16_000;
   try {
+    // 告警投递时限以秒计，推理模型的隐藏思考会耗尽时限与输出预算；此时限下不重试，避免同轮多条告警的等待叠加。
+    // 日报、周报与群内问答使用默认时限，对网关 429/5xx 重试一次。
     const raw = await callGatewayChat(target, [
       {
         role: 'system',
@@ -106,8 +109,7 @@ export async function analyzeFeishuOps(input: {
         ].join('\n'),
       },
       { role: 'user', content: JSON.stringify({ facts, question: sanitizeOpsSummary(input.question, 600), previous }) },
-    // 告警投递时限以秒计，推理模型的隐藏思考会耗尽时限与输出预算。
-    ], input.timeoutMs ?? 16_000, { maxTokens: 1_200, thinking: false });
+    ], timeoutMs, { maxTokens: 1_200, thinking: false, retryTransient: input.timeoutMs === undefined });
     const parsed = extractJson(raw);
     const ids = parsed?.evidenceIds;
     const fields = [parsed?.assessment, parsed?.uncertainty, parsed?.nextCheck];
