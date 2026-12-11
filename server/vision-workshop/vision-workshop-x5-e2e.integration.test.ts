@@ -8,13 +8,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import express from 'express';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
-import { configuredVisionDevices, type VisionDeviceOperation } from './vision-workshop-device.js';
-import { VisionWorkshopService, type VisionExperiment } from './vision-workshop-service.js';
+import type { VisionDeviceOperation, VisionExperiment, VisionAiDebugDecision } from './vision-workshop-domain-types.js';
+import { configuredVisionDevices } from './vision-workshop-device.js';
+import { VisionWorkshopService } from './vision-workshop-service.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';
 import { visionCrc32 } from './vision-workshop-export.js';
 import type { VisionIspCandidate } from './vision-workshop-model.js';
 import type { VisionAiDebugPlanner } from './vision-workshop-ai-debug.js';
-import type { VisionAiDebugDecision, VisionAiDebugInput } from './vision-workshop-ai-model.js';
+import type { VisionAiDebugInput } from './vision-workshop-ai-model.js';
 
 type Json = Record<string, any>;
 const TOKEN = 'x5-http-sdk-protocol-fixture-token-0123456789';

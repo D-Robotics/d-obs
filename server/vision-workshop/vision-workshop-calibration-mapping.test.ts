@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { visionCalibrationMapping, visionCalibrationApplyOptions, VISION_CALIBRATION_KINDS } from './vision-workshop-calibration-mapping.js';
-import type { VisionDeviceProfile } from './vision-workshop-device.js';
-import type { VisionExperiment, VisionDeviceRun } from './vision-workshop-service.js';
+import type { VisionDeviceProfile, VisionExperiment, VisionDeviceRun } from './vision-workshop-domain-types.js';
 
 const profile: VisionDeviceProfile = {id:'fixture',label:'binding-declaration-only',board:'Fixture board',sensorModel:'Fixture sensor',sdkVersion:'fixture-sdk',operations:['probe','calibration_apply']};
 function experiment(...runs: VisionDeviceRun[]): VisionExperiment {

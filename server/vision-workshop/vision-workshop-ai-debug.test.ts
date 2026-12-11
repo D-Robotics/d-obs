@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { VisionAiDebugManager, type VisionAiDebugPlanner } from './vision-workshop-ai-debug.js';
-import { VisionDeviceExecutionError, VisionDeviceRegistry, type VisionCameraControls, type VisionDeviceProfile } from './vision-workshop-device.js';
+import type { VisionCameraControls, VisionDeviceProfile, VisionAiDebugDecision } from './vision-workshop-domain-types.js';
+import { VisionDeviceExecutionError, VisionDeviceRegistry } from './vision-workshop-device.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 import { visionCrc32 } from './vision-workshop-export.js';
-import type { VisionAiDebugDecision } from './vision-workshop-ai-model.js';
 import { gammaBandCurve } from './vision-workshop-gamma-transform.js';
 import { visionRuleCurrent } from './vision-workshop-model.js';
 

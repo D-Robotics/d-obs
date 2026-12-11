@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createVisionArchive, visionCrc32, renderVisionHandbook, buildVisionAiDebugExport, buildVisionWorkshopDeliveryExport, VISION_WORKSHOP2_AGENDA } from './vision-workshop-export.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
-import type { VisionAiDebugRun } from './vision-workshop-ai-debug.js';
+import type { VisionAiDebugRun } from './vision-workshop-domain-types.js';
 import { analyzeVisionProcessedPng } from './vision-workshop-quality.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -267,7 +267,7 @@ test('vendor handoff guide renders a completed saved evidence chain and downgrad
     const receipt = { status: 'target_reload_recorded', candidateSha256: h(1), bindingHash: h(2), sourceReadbackHash: h(3), actualReloadReadbackHash: h(7), actualReloadModulesSha256: h(4),
       source: 'x5-hbn-sdk', streamVerification: stream, exportSessionId: 'a'.repeat(32), reloadSessionId: 'b'.repeat(32), sessionBoundary: 'native_sdk_pipeline_open', freshSessionObserved: true,
       modeQualifications: { exposure: 'private_evidence_configured', awb: 'private_evidence_configured' }, validationScope: 'public_sdk_modules_normalized_selected_mode_configuration' };
-    const run = (operation: typeof saved.deviceRuns[number]['operation'], second: number, result: Record<string, unknown>) => ({ ...identity, id: randomUUID(), adapterId: 'fixture-adapter', operation, status: 'completed' as const, evidence: { result: result as import('./vision-workshop-service.js').VisionJsonObject }, createdAt: at(second) });
+    const run = (operation: typeof saved.deviceRuns[number]['operation'], second: number, result: Record<string, unknown>) => ({ ...identity, id: randomUUID(), adapterId: 'fixture-adapter', operation, status: 'completed' as const, evidence: { result: result as import('./vision-workshop-domain-types.js').VisionJsonObject }, createdAt: at(second) });
     saved.deliveryTargetId = 'vendor:' + h(1);
     saved.baselineHistory = [{ id: randomUUID(), hash: h(0), tuning: { kind: 'x5-hbn-isp-v2', snapshotId: 'private-fixture-snapshot' }, rules: [], createdAt: at(0) }];
     saved.deviceRuns = [run('bringup', 1, { passed: true }), run('tuning_get', 2, { readbackHash: h(0) }), run('tuning_export', 3, { vendorCandidate: {

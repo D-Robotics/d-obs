@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { createHash, webcrypto } from 'node:crypto';
 import { renderVisionWorkshopPage, VISION_WORKSHOP_SCRIPT } from './vision-workshop-page.js';
-import { evaluateVisionAcceptance, visionAcceptancePlanInput, visionAcceptanceRecordInput } from './vision-workshop-delivery.js';
+import { visionAcceptancePlanInput, visionAcceptanceRecordInput } from './vision-workshop-domain-types.js';
+import { evaluateVisionAcceptance } from './vision-workshop-delivery.js';
 
 type Event = { preventDefault(): void; target?: Node; key?: string; shiftKey?: boolean };
 class Node {

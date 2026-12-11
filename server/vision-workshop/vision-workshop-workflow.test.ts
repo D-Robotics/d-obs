@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { VisionExperiment, VisionDeviceRun, VisionCameraFrame } from './vision-workshop-service.js';
-import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
-import type { VisionAiDebugRun } from './vision-workshop-ai-debug.js';
+import type { VisionExperiment, VisionDeviceRun, VisionCameraFrame, VisionDeviceProfile, VisionDeviceOperation, VisionAiDebugRun } from './vision-workshop-domain-types.js';
 import { analyzeVisionCameraStreamEvidence, buildVisionCameraWorkflow } from './vision-workshop-workflow.js';
 import { buildVisionWorkshopMcpTools } from './vision-workshop-routes.js';
 

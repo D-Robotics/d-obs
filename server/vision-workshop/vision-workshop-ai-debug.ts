@@ -1,40 +1,18 @@
 /** Bounded, request-authorized camera orchestration over the existing atomic SDK contract. */
 import { createHash, randomUUID } from 'node:crypto';
-import { VisionDeviceExecutionError, VisionDeviceRegistry, validateVisionCameraControls, validateVisionControlValues, type VisionCameraControls, type VisionDeviceContext, type VisionDeviceOperation } from './vision-workshop-device.js';
-import { VisionWorkshopService, VisionWorkshopError, imageDimensions, type VisionCameraFrame, type VisionCameraIdentity, type VisionJsonObject } from './vision-workshop-service.js';
-import { analyzeVisionDebugPng, prepareVisionModelPng, type VisionDebugRegionStatistics, type VisionOutputStatistics } from './vision-workshop-quality.js';
-import { planVisionCameraDebug, qualifiedVisionNativeModes, VISION_NATIVE_MODE_CONTROLS, type VisionAiDebugDecision, type VisionAiDebugInput, type VisionAiDebugImage } from './vision-workshop-ai-model.js';
+import type { VisionDeviceOperation, VisionCameraFrame, VisionCameraIdentity, VisionJsonObject, VisionAiDebugDecision, VisionAiDebugImage, VisionIspPatch, VisionAiDebugIteration, VisionAiDebugObservation, VisionAiDebugRun, VisionAiDebugSnapshot } from './vision-workshop-domain-types.js';
+import { VisionDeviceExecutionError, VisionDeviceRegistry, validateVisionCameraControls, validateVisionControlValues, type VisionDeviceContext } from './vision-workshop-device.js';
+import { VisionWorkshopService, VisionWorkshopError, imageDimensions } from './vision-workshop-service.js';
+import { analyzeVisionDebugPng, prepareVisionModelPng } from './vision-workshop-quality.js';
+import { planVisionCameraDebug, qualifiedVisionNativeModes, VISION_NATIVE_MODE_CONTROLS, type VisionAiDebugInput } from './vision-workshop-ai-model.js';
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
 import { VISION_AI_DEBUG_REQUIRED_OPERATIONS } from './vision-workshop-experience.js';
 import { visionRecoveryStatus } from './vision-workshop-readiness.js';
-import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, visionRuleCurrent, type VisionNumericRule, type VisionIspPatch } from './vision-workshop-model.js';
+import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, visionRuleCurrent, type VisionNumericRule } from './vision-workshop-model.js';
 import { gammaBandCurve } from './vision-workshop-gamma-transform.js';
 import { visionDeviceLedgerReceipt as receipt } from './vision-workshop-device-receipt.js';
 
-export interface VisionAiDebugObservation {
-  frameId: string; frameHash: string; controls: VisionCameraControls; statistics: VisionOutputStatistics; tuningHash: string; modelPreview?: VisionAiDebugImage['provenance'];
-  regions?: VisionDebugRegionStatistics[];
-}
 type NativeAdjustmentDirection = { path: string; lastValue: number; direction: 'increase' | 'decrease' };
-export interface VisionAiDebugSnapshot {
-  controls: VisionCameraControls; tuning: VisionJsonObject; rules?: VisionNumericRule[]; hash: string; frameId?: string; frameHash?: string; iteration?: number; reason?: string; assessment?: VisionAiDebugDecision['assessment'];
-}
-export interface VisionAiDebugIteration {
-  index: number; source: 'model'; model: string; modelInput: 'camera_images_controls_and_history'; tool: 'camera_debug_decision'; validationWarnings?: string[]; action: VisionAiDebugDecision['action']; notes: string;
-  assessment: VisionAiDebugDecision['assessment']; before: VisionAiDebugObservation;
-  requestedValues?: Record<string, number | boolean>; requestedPatches?: VisionIspPatch[]; readback?: VisionCameraControls; readbackHash?: string; after?: VisionAiDebugObservation; createdAt: string;
-  blockedRepeatedAdjustments?: VisionIspPatch[];
-}
-export interface VisionAiDebugRun {
-  id: string; source: 'model'; tool: 'camera_debug_decision'; status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled' | 'interrupted';
-  goal: string; maxRounds: number; adjustmentCount: number; iterations: VisionAiDebugIteration[];
-  operations: Array<{ operationId: string; jobId?: string; status: 'completed' | 'failed'; receipt?: Record<string, unknown>; error?: string; createdAt: string }>;
-  original?: VisionAiDebugSnapshot; best?: VisionAiDebugSnapshot;
-  final?: { controls: VisionCameraControls; frameId?: string; frameHash?: string; restored: boolean; reason: string; hash?: string; imageError?: string; streamVerification?: 'verified' | 'unverified' | 'failed'; visualVerification: 'unverified' };
-  cancelRequested: boolean; stopReason?: string; error?: string; restorationError?: string; goalSatisfied?: boolean;
-  failurePhase?: 'snapshot' | 'capture' | 'model' | 'apply' | 'restore';
-  createdAt: string; updatedAt: string; completedAt?: string;
-}
 export type VisionAiDebugPlanner = (input: VisionAiDebugInput) => Promise<VisionAiDebugDecision>;
 const running = new Map<string, AbortController>();
 const requiredOperations: readonly VisionDeviceOperation[] = VISION_AI_DEBUG_REQUIRED_OPERATIONS;

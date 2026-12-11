@@ -5,74 +5,9 @@ import { resolve, join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, VISION_BASELINE_MAX_NODES, VISION_BASELINE_MAX_BYTES } from './vision-workshop-model.js';
 import { validateVisionRaw } from './vision-workshop-raw.js';
-import type { VisionCameraControls, VisionDeviceOperation } from './vision-workshop-device.js';
-import type { VisionGammaBandTransform } from './vision-workshop-gamma-transform.js';
-import type { VisionAiDebugRun } from './vision-workshop-ai-debug.js';
-import { visionAcceptancePlanInput, visionAcceptanceRecordInput, evaluateVisionAcceptance, visionDeliveryTargets, type VisionAcceptancePlan, type VisionAcceptanceRecord, type VisionAcceptanceImage } from './vision-workshop-delivery.js';
+import { visionAcceptancePlanInput, visionAcceptanceRecordInput, type VisionCameraControls, type VisionDeviceOperation, type VisionAcceptancePlan, type VisionAcceptanceRecord, type VisionAcceptanceImage, type VisionAiDebugRun, type VisionArchivedEffectLibrary, type VisionBaseline, type VisionCameraFrame, type VisionCameraIdentity, type VisionCandidate, type VisionComparison, type VisionDeviceRun, type VisionDeviceRunInput, type VisionEffectLibraryFile, type VisionEvaluation, type VisionExperiment, type VisionExperimentIndexEntry, type VisionExperimentInput, type VisionJsonObject, type VisionJsonValue, type VisionNumericRule, type VisionParameterPatch, type VisionProcessedImage, type VisionRawMetadata, type VisionRawSample, type VisionVendorArtifact } from './vision-workshop-domain-types.js';
+import { evaluateVisionAcceptance, visionDeliveryTargets } from './vision-workshop-delivery.js';
 
-export type VisionJsonValue = null | boolean | number | string | VisionJsonValue[] | VisionJsonObject;
-export interface VisionJsonObject { [key: string]: VisionJsonValue }
-export interface VisionNumericRule { path: string; label: string; min: number; max: number; step?: number; precision?: 'float32' | 'seconds-float32-us'; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; transform?: VisionGammaBandTransform }
-export interface VisionParameterPatch { path: string; value: number; reason: string }
-export interface VisionRawMetadata {
-  scene: string;
-  width: number;
-  height: number;
-  bitDepth: 8 | 10 | 12 | 14 | 16;
-  bayer: 'RGGB' | 'BGGR' | 'GRBG' | 'GBRG';
-  packing: 'unpacked16le' | 'mipi-raw10' | 'mipi-raw12';
-  stride: number;
-  blackLevel: number;
-  whiteLevel: number;
-  exposureUs?: number;
-  gain?: number;
-}
-export interface VisionCameraIdentity { board?: string; sensorVendor?: string; sensorModel?: string; sdkVersion?: string; cameraInterface?: string; cameraMode?: string }
-export interface VisionExperimentInput extends VisionCameraIdentity { title: string; goal: string; targetId?: string }
-export interface VisionBaseline { id: string; hash: string; tuning: VisionJsonObject; rules: VisionNumericRule[]; createdAt: string }
-export interface VisionRawSample { id: string; filename: string; hash: string; byteLength: number; metadata: VisionRawMetadata; source: 'uploaded' | 'runner'; adapterId?: string; createdAt: string }
-export interface VisionCameraFrame extends VisionCameraIdentity {
-  id: string; filename: string; mimeType: 'image/png' | 'image/jpeg'; hash: string; byteLength: number;
-  width: number; height: number; adapterId: string; source: 'runner'; scene?: string;
-  controls?: VisionCameraControls; tuningHash?: string; candidateId?: string; capturedAt?: string;
-  verification: 'unverified'; createdAt: string;
-}
-export interface VisionCandidate {
-  id: string; title: string; hash: string; tuning: VisionJsonObject; patches: VisionParameterPatch[];
-  baselineId: string; baselineHash: string; sampleIds: string[]; sampleHashes: string[]; frameIds: string[]; frameHashes: string[]; modelInput?: string;
-  source: 'model' | 'manual' | 'diagnostic'; model?: string; diagnosticSource?: string; verification: 'unverified'; createdAt: string;
-}
-export interface VisionProcessedImage {
-  id: string; sampleId: string; candidateId?: string; filename: string; mimeType: 'image/png' | 'image/jpeg';
-  hash: string; byteLength: number; width: number; height: number; tuningHash?: string; source: 'uploaded' | 'runner'; adapterId?: string; verification: 'unverified'; createdAt: string;
-}
-export interface VisionEvaluation { id: string; imageId: string; rating: 1 | 2 | 3 | 4 | 5; notes: string; source: 'manual'; createdAt: string }
-export interface VisionComparison {
-  id: string; baselineImageId: string; candidateImageId: string; sampleId: string; candidateId: string;
-  baselineImageHash: string; candidateImageHash: string; baselineTuningHash: string; candidateTuningHash: string;
-  source: 'computed'; method: 'png-output-comparison'; metrics: VisionJsonObject; createdAt: string;
-}
-export interface VisionDeviceRunInput extends VisionCameraIdentity {
-  operation: VisionDeviceOperation;
-  adapterId: string; sensorModel: string; sdkVersion?: string; status: 'completed' | 'failed';
-  candidateId?: string; sampleId?: string; evidence: VisionJsonObject;
-}
-export interface VisionDeviceRun extends VisionDeviceRunInput { id: string; createdAt: string }
-export interface VisionExperiment extends VisionCameraIdentity {
-  id: string; title: string; goal: string;
-  targetId?: string; baseline: VisionBaseline | null; baselineHistory: VisionBaseline[];
-  samples: VisionRawSample[]; candidates: VisionCandidate[]; processedImages: VisionProcessedImage[]; cameraFrames: VisionCameraFrame[];
-  evaluations: VisionEvaluation[]; comparisons: VisionComparison[]; deviceRuns: VisionDeviceRun[]; aiDebugRuns: VisionAiDebugRun[]; selectedCandidateId: string | null; bytesStored: number; createdAt: string; updatedAt: string;
-  acceptancePlan?: VisionAcceptancePlan; acceptancePlans?: VisionAcceptancePlan[]; acceptanceRecords?: VisionAcceptanceRecord[];
-  deliveryTargetId?: string; vendorArtifacts?: VisionVendorArtifact[];
-  archivedEffectLibraries?: VisionArchivedEffectLibrary[];
-}
-interface VisionEffectLibraryFile { id: string; filename: string; hash: string; byteLength: number; createdAt: string }
-export interface VisionVendorArtifact extends VisionEffectLibraryFile { bindingHash: string; sourceReadbackHash: string; artifactRole: 'vendor_effect_library_candidate' }
-interface VisionArchivedEffectLibrary extends VisionEffectLibraryFile { artifactRole: 'sdk_archived_effect_library' }
-export type VisionExperimentIndexEntry = Pick<VisionExperiment, 'id' | 'title' | 'targetId' | 'sensorModel' | 'createdAt' | 'updatedAt' | 'selectedCandidateId'> & {
-  counts: { samples: number; cameraFrames: number; candidates: number };
-};
 export interface VisionCapabilities {
   bringup: VisionDeviceCapability; capture: VisionDeviceCapability; apply: VisionDeviceCapability;
   rawCapture?: VisionDeviceCapability;

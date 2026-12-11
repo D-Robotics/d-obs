@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import express, { type ErrorRequestHandler } from 'express';
 import { createAiEcosystemRouter } from '../observability/ai-ecosystem-routes.js';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
-import { VisionWorkshopService, type VisionRawMetadata, type VisionRawSample } from './vision-workshop-service.js';
+import type { VisionRawMetadata, VisionRawSample } from './vision-workshop-domain-types.js';
+import { VisionWorkshopService } from './vision-workshop-service.js';
 import { VisionDeviceRegistry } from './vision-workshop-device.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API } from './vision-workshop-routes.js';
 

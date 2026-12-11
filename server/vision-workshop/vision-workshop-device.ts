@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { VisionWorkshopError, type VisionJsonObject, type VisionRawMetadata } from './vision-workshop-service.js';
-import { quantizeVisionNumericValue, type VisionNumericPrecision } from './vision-workshop-model.js';
+import { VISION_DEVICE_OPERATIONS, type VisionJsonObject, type VisionRawMetadata, type VisionCameraControl, type VisionCameraControls, type VisionDeviceOperation, type VisionDeviceProfile } from './vision-workshop-domain-types.js';
+import { VisionWorkshopError } from './vision-workshop-service.js';
+import { quantizeVisionNumericValue } from './vision-workshop-model.js';
 
-export const VISION_DEVICE_OPERATIONS = ['probe', 'pipeline_validate', 'bringup', 'capture_raw', 'process_raw', 'apply_tuning', 'preview_start', 'preview_stop', 'preview_frame', 'capture_frame', 'controls_get', 'controls_set', 'restore_tuning', 'tuning_get', 'tuning_load', 'tuning_export', 'calibration_apply'] as const;
-export type VisionDeviceOperation = typeof VISION_DEVICE_OPERATIONS[number];
 /** Match the native replay prerequisites before handing immutable evidence to an SDK. */
 export function visionRawReplayPreflight(tuning: VisionJsonObject, metadata: VisionRawMetadata): { code: string; message: string } | null {
   if (tuning.kind !== 'x5-hbn-isp-v2') return null;
@@ -20,8 +19,6 @@ export function visionRawReplayPreflight(tuning: VisionJsonObject, metadata: Vis
   }
   return null;
 }
-export type VisionCameraControl = { value: number; min: number; max: number; step?: number; writable: boolean; active?: boolean; nativeName?: string; unit?: string; nativePrecision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; qualificationRequired?: string; boundsSource?: 'operator-policy'; evidenceRef?: string } | { value: boolean; writable: boolean; active?: boolean; nativeName?: string; unit?: string; qualificationRequired?: string };
-export type VisionCameraControls = Record<string, VisionCameraControl>;
 const CONTROL_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const unsafeControl = (): never => { throw new VisionWorkshopError('vision_camera_controls_invalid', 'Camera controls must contain actual bounded values and supported ranges', 502); };
 /** SDK names are data; only operator-configured SDK commands may interpret them. */
@@ -108,11 +105,6 @@ export function validateVisionControlValues(input: unknown, controls?: VisionCam
     values[key] = value as number | boolean;
   }
   return values;
-}
-export interface VisionDeviceProfile {
-  id: string; label: string; board: string; sensorModel: string; sdkVersion: string; operations: VisionDeviceOperation[];
-  sensorVendor?: string; cameraInterface?: string; cameraMode?: string;
-  previewModes?: Array<'camera' | 'bpu-detection'>;
 }
 export interface VisionDeviceContext {
   jobId: string; experimentId: string; board: string; sensorModel: string; sdkVersion?: string;

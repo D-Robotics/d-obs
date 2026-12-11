@@ -1,30 +1,8 @@
 /** Objective observations of saved ISP output bytes; these are not image-quality scores. */
 import { deflateSync, inflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import type { VisionDebugRegionStatistics, VisionOutputRoi, VisionOutputStatistics } from './vision-workshop-domain-types.js';
 
-export interface VisionOutputRoi { x: number; y: number; width: number; height: number }
-export interface VisionOutputStatistics {
-  pixelCount: number;
-  sampledPixels: number;
-  meanLuma: number;
-  stdLuma: number;
-  nearBlackRatio: number;
-  nearWhiteRatio: number;
-  edgeGradientMean?: number;
-  flatPatchNoiseProxy?: number;
-  channelMeans: { r: number; g: number; b: number };
-  lumaHistogram: number[];
-  channelHistograms: { r: number[]; g: number[]; b: number[] };
-  roi: VisionOutputRoi;
-  method: 'png-output-statistics';
-  limitations: string[];
-}
-export interface VisionDebugRegionStatistics extends Pick<VisionOutputStatistics,
-  'roi' | 'sampledPixels' | 'meanLuma' | 'nearBlackRatio' | 'nearWhiteRatio' | 'edgeGradientMean' | 'flatPatchNoiseProxy'> {
-  /** Zero-based row and column from the top-left of the encoded image. */
-  row: number;
-  column: number;
-}
 export interface VisionOutputDelta {
   meanLuma: number; stdLuma: number; nearBlackRatio: number; nearWhiteRatio: number;
   edgeGradientMean?: number; flatPatchNoiseProxy?: number;
