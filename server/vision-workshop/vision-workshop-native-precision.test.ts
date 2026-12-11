@@ -133,8 +133,8 @@ test('the four native ISP tuning/calibration operations are registered', () => {
 });
 
 test('the model sees operator precision while candidates cannot override it', async () => {
-  const rawStatistics = analyzeVisionRaw(Buffer.alloc(8), { scene: 'protocol fixture', width: 2, height: 2, stride: 4,
-    bitDepth: 10, bayer: 'RGGB', packing: 'unpacked16le', blackLevel: 0, whiteLevel: 1023 }).statistics;
+  const rawStatistics = (await analyzeVisionRaw(Buffer.alloc(8), { scene: 'protocol fixture', width: 2, height: 2, stride: 4,
+    bitDepth: 10, bayer: 'RGGB', packing: 'unpacked16le', blackLevel: 0, whiteLevel: 1023 })).statistics;
   const input = { baseline: { gain: 1 }, rules: [{ path: '/gain', label: 'SDK gain', min: 0, max: 2, precision: 'float32' }], rawStatistics, goal: 'Precision protocol fixture' };
   const result = await generateVisionIspCandidate(input, async messages => {
     const body = JSON.parse(messages[1]!.content);

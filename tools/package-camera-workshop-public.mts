@@ -91,7 +91,7 @@ export async function buildPublicSubmissions(output: string, base: string, listi
       await cp(path.join(source, 'PUBLIC-RELEASE.md'), path.join(plugin, 'PUBLIC-RELEASE.md'));
       const entries = (await readDistributionFiles(plugin)).filter(entry => entry.name !== 'SOURCE-MANIFEST.json');
       await writeFile(path.join(plugin, 'SOURCE-MANIFEST.json'), json({ version: listing.version, files: entries.map(entry => ({ path: entry.name, bytes: entry.data.length, sha256: sha(entry.data) })) }));
-      const data = createVisionArchive(await readDistributionFiles(plugin));
+      const data = await createVisionArchive(await readDistributionFiles(plugin));
       const archiveName = name + '-' + host + '-' + listing.version + '-submission.zip';
       await writeFile(path.join(output, archiveName), data, { flag: 'wx' });
       artifacts.push({ host, filename: archiveName, bytes: data.length, sha256: sha(data), validation: 'local_structure_only', publication: 'not_submitted' });

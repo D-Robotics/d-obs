@@ -95,7 +95,7 @@ export async function buildHostPackages(output: string) {
         if (/\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9_-]{24,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|\/Users\/d-robotics\//.test(entry.data.toString('utf8'))) throw new Error('Private data in distribution');
       }
       const prefix = name + '-' + host + '-' + HOST_VERSION;
-      const marketZip = createVisionArchive(packageFiles); const pluginZip = createVisionArchive(await files(plugin));
+      const pluginFiles = await files(plugin); const marketZip = await createVisionArchive(packageFiles); const pluginZip = await createVisionArchive(pluginFiles);
       const directory = path.join(output, prefix);
       await mkdir(directory); // Existing releases must be inspected, never silently merged or overwritten.
       for (const entry of packageFiles) { const dest = path.join(directory, entry.name); await mkdir(path.dirname(dest), { recursive: true }); await writeFile(dest, entry.data, { flag: 'wx' }); }

@@ -38,8 +38,8 @@ test('sRGB to Lab conversions match published D65 reference values and ΔE76 is 
   assert.ok(Math.abs(deltaE76(white, red) - Math.sqrt((100 - 53.24) ** 2 + 80.09 ** 2 + 67.20 ** 2)) < 0.01);
 });
 
-test('exact reference chart roundtrips with near-zero error on every patch and summary', () => {
-  const analysis = analyzeVisionTargetChart(buildVisionTargetChartPng());
+test('exact reference chart roundtrips with near-zero error on every patch and summary', async () => {
+  const analysis = await analyzeVisionTargetChart(await buildVisionTargetChartPng());
   assert.equal(analysis.patches.length, 24); assert.equal(analysis.method, 'target-chart-v1');
   for (const patch of analysis.patches) assert.ok(patch.deltaE < 0.01, patch.name + ' deltaE ' + patch.deltaE);
   assert.ok(analysis.meanDeltaE < 0.01 && analysis.maxDeltaE < 0.01);
@@ -50,8 +50,8 @@ test('exact reference chart roundtrips with near-zero error on every patch and s
   assert.match(analysis.limitations.join(' '), /不构成画质总分/);
 });
 
-test('a single drifted patch surfaces as a targeted delta while every other patch stays exact', () => {
-  const dimmed = analyzeVisionTargetChart(chartPng((r, g, b) => r === 255 && g === 0 && b === 0 ? [204, 0, 0] : [r, g, b]));
+test('a single drifted patch surfaces as a targeted delta while every other patch stays exact', async () => {
+  const dimmed = await analyzeVisionTargetChart(chartPng((r, g, b) => r === 255 && g === 0 && b === 0 ? [204, 0, 0] : [r, g, b]));
   const red = dimmed.patches.find(patch => patch.name === '纯红')!;
   const plantGreen = dimmed.patches.find(patch => patch.name === '植物绿')!;
   assert.ok(red.deltaE > 5, '纯红 deltaE ' + red.deltaE);
@@ -62,7 +62,7 @@ test('a single drifted patch surfaces as a targeted delta while every other patc
   assert.ok(dimmed.maxDeltaE > dimmed.meanDeltaE);
 });
 
-test('undersized images and broken PNG fail with explicit errors instead of fabricated scores', () => {
-  assert.throws(() => analyzeVisionTargetChart(rgbPng(120, 40, Buffer.alloc((1 + 120 * 3) * 40))), (error: unknown) => error instanceof VisionQualityError && error.code === 'vision_quality_invalid_png');
-  assert.throws(() => analyzeVisionTargetChart(Buffer.from([255, 216, 255, 217])), (error: unknown) => error instanceof VisionQualityError && error.code === 'vision_quality_unavailable');
+test('undersized images and broken PNG fail with explicit errors instead of fabricated scores', async () => {
+  await assert.rejects(analyzeVisionTargetChart(rgbPng(120, 40, Buffer.alloc((1 + 120 * 3) * 40))), (error: unknown) => error instanceof VisionQualityError && error.code === 'vision_quality_invalid_png');
+  await assert.rejects(analyzeVisionTargetChart(Buffer.from([255, 216, 255, 217])), (error: unknown) => error instanceof VisionQualityError && error.code === 'vision_quality_unavailable');
 });

@@ -23,8 +23,8 @@ function gray(width: number, height: number, pixels: number[]): Buffer {
 const approx = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
 const fails = (code: VisionQualityErrorCode, status?: number) => (error: unknown) => error instanceof VisionQualityError && error.code === code && (status === undefined || error.status === status);
 
-test('actual grayscale output uses normalized code values and fixed endpoint thresholds', () => {
-  const result = analyzeVisionProcessedPng(gray(3, 2, [0, 1, 2, 253, 254, 255]));
+test('actual grayscale output uses normalized code values and fixed endpoint thresholds', async () => {
+  const result = await analyzeVisionProcessedPng(gray(3, 2, [0, 1, 2, 253, 254, 255]));
   assert.equal(result.pixelCount, 6); assert.equal(result.sampledPixels, 6);
   approx(result.meanLuma, 0.5);
   approx(result.nearBlackRatio, 2 / 6); approx(result.nearWhiteRatio, 2 / 6);
@@ -36,14 +36,14 @@ test('actual grayscale output uses normalized code values and fixed endpoint thr
   assert.match(result.limitations.join(' '), /不代表 Sensor 饱和/);
 });
 
-test('AI debug identifies local shadows and highlights in stable frame locations', () => {
+test('AI debug identifies local shadows and highlights in stable frame locations', async () => {
   const image = gray(6, 3, [
     0, 1, 128, 128, 254, 255,
     20, 20, 30, 30, 40, 40,
     70, 70, 80, 80, 90, 90,
   ]);
-  const result = analyzeVisionDebugPng(image);
-  assert.deepEqual(result.statistics, analyzeVisionProcessedPng(image));
+  const result = await analyzeVisionDebugPng(image);
+  assert.deepEqual(result.statistics, await analyzeVisionProcessedPng(image));
   assert.equal(result.regions.length, 9);
   const [shadow, middle, highlight] = result.regions;
   assert.ok(shadow && middle && highlight);
@@ -57,19 +57,19 @@ test('AI debug identifies local shadows and highlights in stable frame locations
   approx(highlight.meanLuma, 254.5 / 255);
 });
 
-test('AI debug keeps nonempty frame regions and bounds their combined sample count', () => {
-  const tiny = analyzeVisionDebugPng(gray(2, 1, [0, 255]));
+test('AI debug keeps nonempty frame regions and bounds their combined sample count', async () => {
+  const tiny = await analyzeVisionDebugPng(gray(2, 1, [0, 255]));
   assert.deepEqual(tiny.regions.map(({ row, column }) => [row, column]), [[1, 0], [1, 2]]);
   const size = 512;
-  const large = analyzeVisionDebugPng(gray(size, size, new Array<number>(size * size).fill(128)));
+  const large = await analyzeVisionDebugPng(gray(size, size, new Array<number>(size * size).fill(128)));
   assert.equal(large.regions.length, 9);
   assert.ok(large.regions.reduce((sum, region) => sum + region.sampledPixels, 0) <= large.statistics.sampledPixels);
   assert.equal(large.regions.reduce((sum, region) => sum + region.roi.width * region.roi.height, 0), size * size);
   for (const region of large.regions) approx(region.meanLuma, 128 / 255);
 });
 
-test('histograms distribute sampled code values across 32 bounded bins', () => {
-  const result = analyzeVisionProcessedPng(gray(3, 2, [0, 1, 2, 253, 254, 255]));
+test('histograms distribute sampled code values across 32 bounded bins', async () => {
+  const result = await analyzeVisionProcessedPng(gray(3, 2, [0, 1, 2, 253, 254, 255]));
   assert.equal(result.lumaHistogram.length, 32);
   approx(result.lumaHistogram.reduce((sum, value) => sum + value, 0), 1);
   approx(result.lumaHistogram[0]!, 0.5); approx(result.lumaHistogram[31]!, 0.5);
@@ -79,24 +79,24 @@ test('histograms distribute sampled code values across 32 bounded bins', () => {
   assert.match(result.limitations.join(' '), /直方图/);
 });
 
-test('uniform mid-gray output concentrates every histogram in a single bin and comparison carries both', () => {
-  const result = analyzeVisionProcessedPng(gray(2, 2, [128, 128, 128, 128]));
+test('uniform mid-gray output concentrates every histogram in a single bin and comparison carries both', async () => {
+  const result = await analyzeVisionProcessedPng(gray(2, 2, [128, 128, 128, 128]));
   result.lumaHistogram.forEach((value, index) => approx(value, index === 16 ? 1 : 0));
   approx(result.channelHistograms.g[16]!, 1);
-  const comparison = compareVisionProcessedPng(gray(1, 1, [128]), gray(1, 1, [10]));
+  const comparison = await compareVisionProcessedPng(gray(1, 1, [128]), gray(1, 1, [10]));
   assert.equal(comparison.baseline.lumaHistogram.length, 32);
   assert.equal(comparison.candidate.channelHistograms.b.length, 32);
 });
 
-test('RGB observations use the declared luma weights without pretending to be calibrated color', () => {
-  const result = analyzeVisionProcessedPng(png(3, 1, 2, Buffer.from([0, 255, 0, 0, 0, 255, 0, 0, 0, 255])));
+test('RGB observations use the declared luma weights without pretending to be calibrated color', async () => {
+  const result = await analyzeVisionProcessedPng(png(3, 1, 2, Buffer.from([0, 255, 0, 0, 0, 255, 0, 0, 0, 255])));
   approx(result.meanLuma, 1 / 3);
   approx(result.channelMeans.r, 1 / 3); approx(result.channelMeans.g, 1 / 3); approx(result.channelMeans.b, 1 / 3);
   assert.equal(result.nearBlackRatio, 0); assert.equal(result.nearWhiteRatio, 0);
   assert.match(result.limitations.join(' '), /未做线性化、ICC 或 Gamma 校正/);
 });
 
-test('all five PNG filters reconstruct the same known RGB pixel values', () => {
+test('all five PNG filters reconstruct the same known RGB pixel values', async () => {
   // Five precomputed scanlines exercise None/Sub/Up/Average/Paeth. Each pixel's
   // G and B code values are respectively R+10 and R+20.
   const lines = Buffer.from([
@@ -106,100 +106,100 @@ test('all five PNG filters reconstruct the same known RGB pixel values', () => {
     3, 25, 30, 35, 20, 20, 20,
     4, 10, 10, 10, 10, 10, 10,
   ]);
-  const result = analyzeVisionProcessedPng(png(2, 5, 2, lines));
+  const result = await analyzeVisionProcessedPng(png(2, 5, 2, lines));
   approx(result.channelMeans.r, 45 / 255); approx(result.channelMeans.g, 55 / 255); approx(result.channelMeans.b, 65 / 255);
   approx(result.meanLuma, (2126 * 45 + 7152 * 55 + 722 * 65) / (10000 * 255));
   approx(result.stdLuma, Math.sqrt(425) / 255);
 });
 
 for (const [color, scanline] of [[4, [0, 0, 255, 255, 255]], [6, [0, 0, 0, 0, 255, 255, 255, 255, 255]]] as const) {
-  test(`opaque PNG color type ${color} retains its actual color-code observations`, () => {
-    const result = analyzeVisionProcessedPng(png(2, 1, color, Buffer.from(scanline)));
+  test(`opaque PNG color type ${color} retains its actual color-code observations`, async () => {
+    const result = await analyzeVisionProcessedPng(png(2, 1, color, Buffer.from(scanline)));
     approx(result.meanLuma, 0.5); approx(result.stdLuma, 0.5);
     assert.match(result.limitations.join(' '), /全图 Alpha 均为 255/);
   });
 }
 
-test('transparent and semitransparent color values cannot masquerade as visible output statistics', () => {
+test('transparent and semitransparent color values cannot masquerade as visible output statistics', async () => {
   const grayAlpha = png(2, 1, 4, Buffer.from([0, 0, 0, 255, 255]));
   const rgba = png(2, 1, 6, Buffer.from([0, 0, 0, 0, 127, 255, 255, 255, 255]));
   const transparentRed = png(2, 1, 2, Buffer.from([0, 255, 0, 0, 0, 255, 0]), { beforeData: [chunk('tRNS', Buffer.from([0, 255, 0, 0, 0, 0]))] });
-  [grayAlpha, rgba, transparentRed].forEach(image => assert.throws(() => analyzeVisionProcessedPng(image), fails('vision_quality_unavailable', 415)));
-  assert.throws(() => analyzeVisionProcessedPng(rgba, { x: 1, y: 0, width: 1, height: 1 }), fails('vision_quality_unavailable', 415), 'an opaque ROI must not hide transparency elsewhere in the output');
+  for (const image of [grayAlpha, rgba, transparentRed]) await assert.rejects(analyzeVisionProcessedPng(image), fails('vision_quality_unavailable', 415));
+  await assert.rejects(analyzeVisionProcessedPng(rgba, { x: 1, y: 0, width: 1, height: 1 }), fails('vision_quality_unavailable', 415), 'an opaque ROI must not hide transparency elsewhere in the output');
 });
 
-test('ROI statistics and candidate deltas describe the selected rectangle only', () => {
+test('ROI statistics and candidate deltas describe the selected rectangle only', async () => {
   const before = gray(4, 2, [0, 0, 200, 200, 0, 0, 200, 200]);
   const after = gray(4, 2, [10, 10, 210, 210, 10, 10, 210, 210]);
   const roi = { x: 2, y: 0, width: 2, height: 2 };
-  const result = compareVisionProcessedPng(before, after, roi);
+  const result = await compareVisionProcessedPng(before, after, roi);
   assert.equal(result.method, 'png-output-comparison');
   assert.equal(result.baseline.pixelCount, 4); assert.equal(result.candidate.sampledPixels, 4);
   approx(result.baseline.meanLuma, 200 / 255); approx(result.candidate.meanLuma, 210 / 255);
   approx(result.delta.meanLuma, 10 / 255); approx(result.delta.channelMeans.r, 10 / 255);
   assert.equal(result.delta.stdLuma, 0); assert.equal(result.baseline.nearBlackRatio, 0);
-  approx(analyzeVisionProcessedPng(before).meanLuma, 100 / 255);
-  assert.equal(analyzeVisionProcessedPng(before).nearBlackRatio, 0.5);
+  approx((await analyzeVisionProcessedPng(before)).meanLuma, 100 / 255);
+  assert.equal((await analyzeVisionProcessedPng(before)).nearBlackRatio, 0.5);
   assert.match(result.limitations.join(' '), /不表示好坏或达标/);
   roi.x = 0;
   assert.equal(result.baseline.roi.x, 2, 'saved ROI must not alias the caller mutable input');
 });
 
-test('comparison rejects different full-frame dimensions even if the requested ROI fits both', () => {
-  assert.throws(() => compareVisionProcessedPng(gray(2, 2, [0, 0, 0, 0]), gray(3, 2, [0, 0, 0, 0, 0, 0]), { x: 0, y: 0, width: 1, height: 1 }), fails('vision_quality_dimension_mismatch', 409));
+test('comparison rejects different full-frame dimensions even if the requested ROI fits both', async () => {
+  await assert.rejects(compareVisionProcessedPng(gray(2, 2, [0, 0, 0, 0]), gray(3, 2, [0, 0, 0, 0, 0, 0]), { x: 0, y: 0, width: 1, height: 1 }), fails('vision_quality_dimension_mismatch', 409));
 });
 
-test('ROI must be a bounded, nonempty integer rectangle', () => {
+test('ROI must be a bounded, nonempty integer rectangle', async () => {
   const image = gray(2, 2, [0, 1, 2, 3]);
-  for (const roi of [{ x: -1, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: 0, height: 1 }, { x: 1, y: 0, width: 2, height: 1 }, { x: 0.5, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: Number.NaN, height: 1 }]) assert.throws(() => analyzeVisionProcessedPng(image, roi), fails('vision_quality_invalid_roi', 400));
+  for (const roi of [{ x: -1, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: 0, height: 1 }, { x: 1, y: 0, width: 2, height: 1 }, { x: 0.5, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: Number.NaN, height: 1 }]) await assert.rejects(analyzeVisionProcessedPng(image, roi), fails('vision_quality_invalid_roi', 400));
 });
 
-test('large output remains bounded at 65,536 observed pixels with an explicit sampling limitation', () => {
+test('large output remains bounded at 65,536 observed pixels with an explicit sampling limitation', async () => {
   const size = 512; const lines = Buffer.alloc((size + 1) * size, 128);
   for (let y = 0; y < size; y++) lines[y * (size + 1)] = 0;
-  const result = analyzeVisionProcessedPng(png(size, size, 0, lines));
+  const result = await analyzeVisionProcessedPng(png(size, size, 0, lines));
   assert.equal(result.pixelCount, 262144); assert.equal(result.sampledPixels, 65536);
   approx(result.meanLuma, 128 / 255); assert.equal(result.stdLuma, 0);
   assert.match(result.limitations.join(' '), /可能遗漏局部细节/);
 });
 
-test('JPEG, indexed-color, 16-bit and interlaced inputs explicitly report unsupported statistics', () => {
+test('JPEG, indexed-color, 16-bit and interlaced inputs explicitly report unsupported statistics', async () => {
   const inputs = [
     Buffer.from([255, 216, 255, 217]),
     png(2, 1, 3, Buffer.from([0, 0, 1]), { beforeData: [chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255]))] }),
     png(1, 1, 0, Buffer.from([0, 0, 0]), { depth: 16 }),
     png(1, 1, 0, Buffer.from([0, 0]), { interlace: 1 }),
   ];
-  inputs.forEach(image => assert.throws(() => analyzeVisionProcessedPng(image), fails('vision_quality_unavailable', 415)));
+  for (const image of inputs) await assert.rejects(analyzeVisionProcessedPng(image), fails('vision_quality_unavailable', 415));
 });
 
-test('CRC errors, truncated chunks, invalid filters and incorrect scanline lengths cannot produce metrics', () => {
+test('CRC errors, truncated chunks, invalid filters and incorrect scanline lengths cannot produce metrics', async () => {
   const valid = gray(2, 1, [1, 2]); const badCrc = Buffer.from(valid); badCrc[16] ^= 1;
   const cases = [badCrc, valid.subarray(0, valid.length - 1), png(2, 1, 0, Buffer.from([5, 1, 2])), png(2, 1, 0, Buffer.from([0, 1])), Buffer.concat([valid, Buffer.from([0])])];
-  cases.forEach(image => assert.throws(() => analyzeVisionProcessedPng(image), fails('vision_quality_invalid_png', 400)));
+  for (const image of cases) await assert.rejects(analyzeVisionProcessedPng(image), fails('vision_quality_invalid_png', 400));
 });
 
-test('compressed trailing data and a compressed pixel bomb are rejected inside the declared decode budget', () => {
+test('compressed trailing data and a compressed pixel bomb are rejected inside the declared decode budget', async () => {
   const stream = deflateSync(Buffer.from([0, 1, 2]));
   const trailing = png(2, 1, 0, Buffer.alloc(0), { compressed: Buffer.concat([stream, Buffer.from('trailing')]) });
   const bomb = png(2, 1, 0, Buffer.alloc(0), { compressed: deflateSync(Buffer.alloc(1024 * 1024)) });
-  [trailing, bomb].forEach(image => assert.throws(() => analyzeVisionProcessedPng(image), fails('vision_quality_invalid_png', 400)));
+  for (const image of [trailing, bomb]) await assert.rejects(analyzeVisionProcessedPng(image), fails('vision_quality_invalid_png', 400));
 });
 
-test('PNG dimensions cannot bypass the decoded-pixel memory budget by declaring a small compressed stream', () => {
+test('PNG dimensions cannot bypass the decoded-pixel memory budget by declaring a small compressed stream', async () => {
   const tooLarge = png(8192, 3000, 2, Buffer.from([0]));
-  assert.throws(() => analyzeVisionProcessedPng(tooLarge), fails('vision_quality_limit_exceeded', 413));
-  assert.throws(() => analyzeVisionProcessedPng(png(8193, 1, 0, Buffer.from([0]))), fails('vision_quality_limit_exceeded', 413));
+  await assert.rejects(analyzeVisionProcessedPng(tooLarge), fails('vision_quality_limit_exceeded', 413));
+  await assert.rejects(analyzeVisionProcessedPng(png(8193, 1, 0, Buffer.from([0]))), fails('vision_quality_limit_exceeded', 413));
 });
 
-test('PNG IDAT must remain consecutive and unsupported animation does not silently become a still-image score', () => {
+test('PNG IDAT must remain consecutive and unsupported animation does not silently become a still-image score', async () => {
   const split = png(2, 1, 0, Buffer.from([0, 1, 2]), { afterData: [chunk('tEXt', Buffer.from('key\0value')), chunk('IDAT', Buffer.alloc(0))] });
-  assert.throws(() => analyzeVisionProcessedPng(split), fails('vision_quality_invalid_png', 400));
+  await assert.rejects(analyzeVisionProcessedPng(split), fails('vision_quality_invalid_png', 400));
   const animation = png(2, 1, 0, Buffer.from([0, 1, 2]), { beforeData: [chunk('acTL', Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]))] });
-  assert.throws(() => analyzeVisionProcessedPng(animation), fails('vision_quality_unavailable', 415));
+  await assert.rejects(analyzeVisionProcessedPng(animation), fails('vision_quality_unavailable', 415));
 });
 
-test('full-resolution edgeGradientMean and flatPatchNoiseProxy separate smooth ramps, sharp edges, and high-frequency grain', () => {
+test('full-resolution edgeGradientMean and flatPatchNoiseProxy separate smooth ramps, sharp edges, and high-frequency grain', async () => {
   const w = 16, h = 16;
   const flatPixels = new Array<number>(w * h).fill(128);
   const rampPixels = Array.from({ length: w * h }, (_, i) => Math.floor(((i % w) / (w - 1)) * 200));
@@ -209,10 +209,10 @@ test('full-resolution edgeGradientMean and flatPatchNoiseProxy separate smooth r
     return ((x + y) & 1) === 0 ? 150 : 106;
   });
 
-  const flat = analyzeVisionProcessedPng(gray(w, h, flatPixels));
-  const ramp = analyzeVisionProcessedPng(gray(w, h, rampPixels));
-  const sharp = analyzeVisionProcessedPng(gray(w, h, sharpEdgePixels));
-  const noisy = analyzeVisionProcessedPng(gray(w, h, noisyPixels));
+  const flat = await analyzeVisionProcessedPng(gray(w, h, flatPixels));
+  const ramp = await analyzeVisionProcessedPng(gray(w, h, rampPixels));
+  const sharp = await analyzeVisionProcessedPng(gray(w, h, sharpEdgePixels));
+  const noisy = await analyzeVisionProcessedPng(gray(w, h, noisyPixels));
 
   assert.equal(flat.edgeGradientMean, 0);
   assert.equal(flat.flatPatchNoiseProxy, 0);
@@ -222,10 +222,10 @@ test('full-resolution edgeGradientMean and flatPatchNoiseProxy separate smooth r
   assert.ok((sharp.flatPatchNoiseProxy ?? 1) < 1e-6, 'clean flat halves around a step edge must stay noise-free');
   assert.ok((noisy.flatPatchNoiseProxy ?? 0) > 0.05, 'checkerboard grain must register clearly on flatPatchNoiseProxy');
 
-  const cmp = compareVisionProcessedPng(gray(w, h, flatPixels), gray(w, h, noisyPixels));
+  const cmp = await compareVisionProcessedPng(gray(w, h, flatPixels), gray(w, h, noisyPixels));
   assert.ok((cmp.delta.flatPatchNoiseProxy ?? 0) > 0.05);
   assert.match(flat.limitations.join(' '), /edgeGradientMean.*flatPatchNoiseProxy/);
 
-  const dbg = analyzeVisionDebugPng(gray(w, h, noisyPixels));
+  const dbg = await analyzeVisionDebugPng(gray(w, h, noisyPixels));
   assert.ok(dbg.regions.every(r => (r.flatPatchNoiseProxy ?? 0) > 0.05));
 });

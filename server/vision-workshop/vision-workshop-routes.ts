@@ -397,11 +397,11 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     res.status(201).json({ ok: true, sample: await service().addRawSample(visionWorkshopOwner(req), String(req.params.id), { filename, metadata: metadata as VisionRawMetadata }, bytes) });
   }, '64mb');
   get('/experiments/:id/samples/:sampleId', async (req, res) => {
-    const stored = await service().readRawSample(visionWorkshopOwner(req), String(req.params.id), String(req.params.sampleId)); const analysis = analyzeVisionRaw(stored.data, stored.sample.metadata);
+    const stored = await service().readRawSample(visionWorkshopOwner(req), String(req.params.id), String(req.params.sampleId)); const analysis = await analyzeVisionRaw(stored.data, stored.sample.metadata);
     const base = VISION_WORKSHOP_API + '/experiments/' + req.params.id + '/samples/' + req.params.sampleId;
     res.json({ ok: true, sample: stored.sample, statistics: analysis.statistics, warnings: analysis.warnings, preview: { ...analysis.preview, path: base + '/preview.png' }, downloadPath: base + '/download' });
   });
-  get('/experiments/:id/samples/:sampleId/preview.png', async (req, res) => { const stored = await service().readRawSample(visionWorkshopOwner(req), String(req.params.id), String(req.params.sampleId)); res.type('png').send(analyzeVisionRaw(stored.data, stored.sample.metadata).previewPng); });
+  get('/experiments/:id/samples/:sampleId/preview.png', async (req, res) => { const stored = await service().readRawSample(visionWorkshopOwner(req), String(req.params.id), String(req.params.sampleId)); res.type('png').send((await analyzeVisionRaw(stored.data, stored.sample.metadata)).previewPng); });
   get('/experiments/:id/samples/:sampleId/download', async (req, res) => { const stored = await service().readRawSample(visionWorkshopOwner(req), String(req.params.id), String(req.params.sampleId)); res.attachment(stored.sample.id + '.raw').type('application/octet-stream').send(stored.data); });
   post('/experiments/:id/classroom-sharpness-candidate', async (req, res) => {
     const input = classroomSharpnessInput.parse(req.body);
@@ -440,7 +440,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
       if (!frame || frame.source !== 'runner' || frame.adapterId !== experiment.targetId || frame.tuningHash !== baseline.hash || frame.mimeType !== 'image/png')
         throw new VisionWorkshopError('vision_matching_frame_required', 'Use a current PNG camera frame of this baseline', 409);
       const stored = await service().readCameraFrame(owner, experiment.id, frame.id);
-      const statistics = analyzeVisionProcessedPng(stored.data);
+      const statistics = await analyzeVisionProcessedPng(stored.data);
       const step = gammaRule.step;
       const minStrength = step;
       const maxStrength = gammaRule.max;
@@ -481,16 +481,16 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     generating++;
     try {
       const statistics = [];
-      if (useRaw) for (const sample of experiment.samples) { const stored = await service().readRawSample(owner, experimentId, sample.id); statistics.push(analyzeVisionRaw(stored.data, stored.sample.metadata).statistics); }
+      if (useRaw) for (const sample of experiment.samples) { const stored = await service().readRawSample(owner, experimentId, sample.id); statistics.push((await analyzeVisionRaw(stored.data, stored.sample.metadata)).statistics); }
       const cameraContext = Object.fromEntries(cameraIdentityFields.filter((field) => experiment[field] !== undefined).map((field) => [field, experiment[field]]));
       const frameStatistics = [];
-      if (!useRaw) for (const frame of evidenceFrames) { const stored = await service().readCameraFrame(owner, experimentId, frame.id); frameStatistics.push(analyzeVisionProcessedPng(stored.data)); }
+      if (!useRaw) for (const frame of evidenceFrames) { const stored = await service().readCameraFrame(owner, experimentId, frame.id); frameStatistics.push(await analyzeVisionProcessedPng(stored.data)); }
       let targetAnalysis;
       if (input.targetAnalysisFrameId) {
         const chartFrame = experiment.cameraFrames.find(frame => frame.id === input.targetAnalysisFrameId);
         if (!chartFrame || chartFrame.mimeType !== 'image/png') throw new VisionWorkshopError('vision_target_frame_required', 'The target chart evidence must be an actual archived PNG camera frame of this experiment', 404);
         const stored = await service().readCameraFrame(owner, experimentId, chartFrame.id);
-        const analysis = analyzeVisionTargetChart(stored.data);
+        const analysis = await analyzeVisionTargetChart(stored.data);
         targetAnalysis = { method: analysis.method, meanDeltaE: analysis.meanDeltaE, maxDeltaE: analysis.maxDeltaE, grayMaxLumaDelta: analysis.grayMaxLumaDelta, whiteBalanceOffset: analysis.whiteBalanceOffset, patchDeltaE: analysis.patches.map(patch => ({ name: patch.name, deltaE: patch.deltaE })) };
       }
       const modelInput = { baseline: experiment.baseline.tuning, rules: experiment.baseline.rules, ...(useRaw ? { rawStatistics: statistics } : { frameStatistics }), ...(targetAnalysis ? { targetAnalysis } : {}), goal: input.goal ?? experiment.goal, cameraContext };
@@ -521,7 +521,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
       let input: unknown; try { input = JSON.parse(req.query.roi); } catch { throw new VisionWorkshopError('vision_invalid_request', 'Invalid frame ROI'); }
       roi = z.object({ x: z.number().int().min(0), y: z.number().int().min(0), width: z.number().int().min(1), height: z.number().int().min(1) }).strict().parse(input);
     }
-    res.json({ ok: true, frame: stored.frame, frameId: stored.frame.id, hash: stored.frame.hash, statistics: analyzeVisionProcessedPng(stored.data, roi), inputKind: 'processed-camera-frame', verification: 'unverified' });
+    res.json({ ok: true, frame: stored.frame, frameId: stored.frame.id, hash: stored.frame.hash, statistics: await analyzeVisionProcessedPng(stored.data, roi), inputKind: 'processed-camera-frame', verification: 'unverified' });
   });
   get('/experiments/:id/results/:imageId', async (req, res) => { const stored = await service().readProcessedImage(visionWorkshopOwner(req), String(req.params.id), String(req.params.imageId)); res.type(stored.image.mimeType).send(stored.data); });
   post('/experiments/:id/evaluations', async (req, res) => { const input = z.object({ imageId: id, rating: z.number().int().min(1).max(5), notes: z.string().max(2000) }).strict().parse(req.body); res.status(201).json({ ok: true, evaluation: await service().addEvaluation(visionWorkshopOwner(req), String(req.params.id), { ...input, rating: input.rating as 1 | 2 | 3 | 4 | 5 }) }); });
@@ -536,7 +536,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     if (!candidate || baselineImage.tuningHash !== candidate.baselineHash || candidateImage.tuningHash !== candidate.hash) throw new VisionWorkshopError('comparison_tuning_mismatch', 'Output tuning versions differ from the candidate baseline', 409);
     if (baselineImage.mimeType !== 'image/png' || candidateImage.mimeType !== 'image/png') throw new VisionWorkshopError('vision_quality_unavailable', 'Only supported PNG outputs can be compared', 415);
     const before = await service().readProcessedImage(owner, experimentId, baselineImage.id); const after = await service().readProcessedImage(owner, experimentId, candidateImage.id);
-    const metrics = compareVisionProcessedPng(before.data, after.data, input.roi);
+    const metrics = await compareVisionProcessedPng(before.data, after.data, input.roi);
     const comparison = await service().recordComparison(owner, experimentId, { baselineImageId: baselineImage.id, candidateImageId: candidateImage.id, metrics: metrics as unknown as VisionJsonObject });
     res.status(201).json({ ok: true, comparison, method: metrics.method });
   });
@@ -547,7 +547,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
   });
   post('/experiments/:id/frames/:frameId/target-analysis', async (req, res) => {
     const stored = await service().readCameraFrame(visionWorkshopOwner(req), String(req.params.id), String(req.params.frameId));
-    res.json({ ok: true, frameId: stored.frame.id, analysis: analyzeVisionTargetChart(stored.data) });
+    res.json({ ok: true, frameId: stored.frame.id, analysis: await analyzeVisionTargetChart(stored.data) });
   });
   post('/experiments/:id/target-trend', async (req, res) => {
     const input = z.object({ frameIds: z.array(id).min(2).max(16).refine(values => new Set(values).size === values.length) }).strict().parse(req.body);
@@ -557,7 +557,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
       const frame = experiment.cameraFrames.find(entry => entry.id === frameId);
       if (!frame || frame.mimeType !== 'image/png') throw new VisionWorkshopError('vision_target_frame_required', 'Target trend frames must be actual archived PNG camera frames of this experiment', 404);
       const stored = await service().readCameraFrame(owner, experimentId, frameId);
-      const analysis = analyzeVisionTargetChart(stored.data);
+      const analysis = await analyzeVisionTargetChart(stored.data);
       series.push({ frameId, scene: frame.scene, capturedAt: frame.capturedAt ?? frame.createdAt, meanDeltaE: analysis.meanDeltaE, maxDeltaE: analysis.maxDeltaE, grayMaxLumaDelta: analysis.grayMaxLumaDelta, whiteBalanceOffset: analysis.whiteBalanceOffset, sampledPixels: analysis.sampledPixels });
     }
     series.sort((first, second) => String(first.capturedAt).localeCompare(String(second.capturedAt)));
@@ -587,7 +587,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     for (const frame of manifest.experiment.cameraFrames) { const stored = await service().readCameraFrame(owner, experimentId, frame.id); entries.push({ name: 'frames/' + frame.id + (frame.mimeType === 'image/png' ? '.png' : '.jpg'), data: stored.data }); }
     for (const image of manifest.experiment.processedImages) { const stored = await service().readProcessedImage(owner, experimentId, image.id); entries.push({ name: 'images/' + image.id + (image.mimeType === 'image/png' ? '.png' : '.jpg'), data: stored.data }); }
     if (req.query.includeRaw === '1') for (const sample of manifest.experiment.samples) { const stored = await service().readRawSample(owner, experimentId, sample.id); entries.push({ name: 'raw/' + sample.id + '.raw', data: stored.data }); }
-    res.attachment('vision-workshop-' + experimentId + '.zip').type('application/zip').send(createVisionArchive(entries));
+    res.attachment('vision-workshop-' + experimentId + '.zip').type('application/zip').send(await createVisionArchive(entries));
   });
   for (const operation of VISION_DEVICE_OPERATIONS) post('/experiments/:id/device/' + operation, async (req, res) => {
     const input = (operation === 'preview_frame' ? z.object({ afterSdkTimestampNs: z.string().regex(/^[1-9][0-9]{0,19}$/).optional(), receiptOnly: z.boolean().optional() }).strict() : operation === 'preview_start' ? z.object({ mode: z.enum(['camera', 'bpu-detection']).optional() }).strict() : operation === 'capture_raw' ? z.object({ scene: z.string().trim().min(1).max(120) }).strict() : operation === 'capture_frame' ? z.object({ scene: z.string().trim().min(1).max(120).optional(), candidateId: id.optional() }).strict() : operation === 'process_raw' ? z.object({ sampleId: id, candidateId: id.optional() }).strict() : operation === 'apply_tuning' ? z.object({ candidateId: id }).strict() : operation === 'restore_tuning' ? z.object({ baselineId: id.optional(), candidateId: id.optional() }).strict().refine(value => !(value.baselineId && value.candidateId)) : operation === 'controls_set' ? z.object({ values: z.record(z.string(), z.union([z.number().finite(), z.boolean()])) }).strict() : operation === 'tuning_load' ? tuningLoadInput : operation === 'tuning_export' ? z.object({ receiptOnly: z.boolean().optional() }).strict() : operation === 'calibration_apply' ? z.object({ taskId: z.string().uuid(), options: z.object({ illuminantId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(), pipelinePreparationSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().optional() }).strict() : z.object({}).strict()).parse(req.body ?? {}) as { afterSdkTimestampNs?: string; receiptOnly?: boolean; mode?: 'camera' | 'bpu-detection'; scene?: string; sampleId?: string; candidateId?: string; baselineId?: string; values?: Record<string, number | boolean>; contentBase64?:string;sha256?:string;artifactId?:string;artifactRole?:'vendor_effect_library_candidate';taskId?:string;options?:{illuminantId?:string;pipelinePreparationSha256?:string} };
@@ -670,7 +670,7 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
       else if (operation === 'capture_frame' || operation === 'preview_frame') {
         const bytes = resultBytes(run.result, service().capabilities().limits.maxImageBytes); const mimeType = binaryResultType(bytes);
         if (run.result.mimeType !== mimeType) throw new VisionWorkshopError('vision_device_image_type_mismatch', 'Camera frame type does not match actual bytes', 502);
-        const dimensions = imageDimensions(bytes, mimeType);
+        const dimensions = await imageDimensions(bytes, mimeType);
         if (operation === 'preview_frame') { res.json({ ok: true, operation, frame: { ...safeReceipt(run.result), ...dimensions,
           receivedAt: new Date().toISOString(), receivedAtSource: 'platform_receipt_after_sdk_frame_validation',
           ...(input.receiptOnly ? { pixels: 'native_studio_preview_only' } : { contentBase64: bytes.toString('base64') }) } }); return; }
