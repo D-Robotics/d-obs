@@ -16,6 +16,8 @@ export const DEFAULT_ISP_PARAMS = Object.freeze({
   contrast: 1,
   saturation: 1,
   wbShift: 0,
+  // Second white-balance axis next to the colour temperature: magenta (negative) to green (positive).
+  wbTint: 0,
   denoise: 0,
   sharpness: 0,
 });
@@ -29,6 +31,7 @@ export const ISP_PARAM_BOUNDS = Object.freeze({
   contrast: [0.5, 1.8],
   saturation: [0, 2],
   wbShift: [-50, 50],
+  wbTint: [-50, 50],
   denoise: [0, 1],
   sharpness: [0, 2],
 });
@@ -41,7 +44,9 @@ export const ISP_PARAM_STEPS = Object.freeze({
   brightness: 1,
   contrast: 0.05,
   saturation: 0.05,
-  wbShift: 1,
+  // Half steps: with integer steps a solved neutral region keeps a cast of about ΔE2000 0.5.
+  wbShift: 0.5,
+  wbTint: 0.5,
   denoise: 0.05,
   sharpness: 0.05,
 });
@@ -106,6 +111,28 @@ export function applyIspDelta(baseParams, delta = {}) {
   return out;
 }
 
+const formatSigned = value => (value > 0 ? '+' : '') + (Number.isInteger(value) ? value : value.toFixed(1));
+
+/** Whether a goal asks for a white-balance or colour-cast correction. */
+export const isNeutralWbGoal = goal => /白平衡|偏色|偏黄|偏暖|偏冷|偏蓝|还原白|中性白|white balance|wb|cast|yellow|warm|cool/i.test(String(goal ?? ''));
+
+/**
+ * White balance that makes a region neutral. `rgRatio` and `bgRatio` are the region's linear
+ * R/G and B/G. The two axes are solved in closed form, so no search is needed; a cast beyond
+ * an axis' range is clamped and reported as such.
+ */
+export function solveNeutralWb({ rgRatio, bgRatio }) {
+  const needR = -Math.log2(Math.max(1e-6, rgRatio));
+  const needB = -Math.log2(Math.max(1e-6, bgRatio));
+  const temperature = (needR - needB) / 2.06;
+  const tint = 0.88 * temperature - needR;
+  return {
+    wbShift: clamp(Math.round(temperature * 100) / 2, -50, 50),
+    wbTint: clamp(Math.round(tint * 100) / 2, -50, 50),
+    clamped: Math.abs(temperature) > 1 || Math.abs(tint) > 1,
+  };
+}
+
 export function formatIspParamSummary(p) {
   const n = normalizeIspParams(p);
   const parts = [];
@@ -116,7 +143,8 @@ export function formatIspParamSummary(p) {
   if (Math.abs(n.brightness) >= 1) parts.push('亮' + (n.brightness > 0 ? '+' : '') + Math.round(n.brightness));
   if (Math.abs(n.contrast - 1) > 1e-6) parts.push('对比' + n.contrast.toFixed(2));
   if (Math.abs(n.saturation - 1) > 1e-6) parts.push('饱和' + n.saturation.toFixed(2));
-  if (Math.abs(n.wbShift) >= 1) parts.push('色温' + (n.wbShift > 0 ? '+' : '') + Math.round(n.wbShift));
+  if (Math.abs(n.wbShift) >= 0.5) parts.push('色温' + formatSigned(n.wbShift));
+  if (Math.abs(n.wbTint) >= 0.5) parts.push('色调' + formatSigned(n.wbTint));
   if (n.denoise > 1e-6) parts.push('降噪' + n.denoise.toFixed(2));
   if (n.sharpness > 1e-6) parts.push('锐度' + n.sharpness.toFixed(2));
   return parts.length ? parts.join(' ') : '原始未调';
@@ -184,6 +212,7 @@ export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride
     Math.abs(p.contrast - 1) < 1e-6 &&
     Math.abs(p.saturation - 1) < 1e-6 &&
     Math.abs(p.wbShift) < 1e-6 &&
+    Math.abs(p.wbTint) < 1e-6 &&
     p.denoise < 1e-6 &&
     p.sharpness < 1e-6;
 
@@ -196,8 +225,10 @@ export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride
   const evGain = Math.pow(2, p.exposureEv);
   // Physical color temperature shift in linear light (spans full 2800K tungsten <-> 6500K daylight AWB!)
   const wbRatio = p.wbShift / 50; // -1..+1
-  const rWbRaw = Math.pow(2, wbRatio * 0.88);
-  const bWbRaw = Math.pow(2, -wbRatio * 1.18);
+  // The tint axis moves red and blue together against green, so the two axes reach any cast.
+  const wbTintRatio = p.wbTint / 50; // -1..+1
+  const rWbRaw = Math.pow(2, wbRatio * 0.88 - wbTintRatio);
+  const bWbRaw = Math.pow(2, -wbRatio * 1.18 - wbTintRatio);
   const lumaNorm = 1 / (0.2126 * rWbRaw + 0.7152 + 0.0722 * bWbRaw);
   const rGain = evGain * rWbRaw * lumaNorm;
   const gGain = evGain * lumaNorm;
@@ -627,6 +658,9 @@ export function parseRelativeGoalDelta(goalText = '') {
   // White balance
   if (/再冷|更冷|冷一点|去黄|少点黄|偏冷|cooler|less yellow|less warm/i.test(g)) add('wbShift', -12);
   if (/再暖|更暖|暖一点|去蓝|少点蓝|偏暖|warmer|less blue|less cool/i.test(g)) add('wbShift', 12);
+  // A magenta cast is corrected towards green, and the other way round.
+  if (/品红|洋红|magenta/i.test(g)) add('wbTint', 12);
+  if (/偏绿|太绿|发绿|去绿|压绿|减少绿|green cast|less green/i.test(g)) add('wbTint', -12);
   // Contrast / haze
   if (/去雾|去灰|更通透|反差大|对比度高|加对比|more contrast|dehaze|punchier/i.test(g)) {
     add('contrast', 0.15);
@@ -652,7 +686,7 @@ export function parseRelativeGoalDelta(goalText = '') {
  * Pass 1: Diagnoses physical image faults from real pixel statistics + honors natural-language goal.
  * Pass 2: Re-measures the rendered candidate, refines it, and checks the actual returned pixels.
  */
-export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3) {
+export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3, { neutral = null } = {}) {
   const goal = String(goalText || '').trim();
   const before = analyzeIspImage(srcBytes, width, height, stride);
   const p = { ...DEFAULT_ISP_PARAMS };
@@ -662,7 +696,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   const wantProtectHighlights = wantNoExtraClipping ||
     /不过曝|别过曝|防过曝|保高光|逆光|高光|highlight|hdr|wdr/i.test(goal);
   const wantLiftDarks = /提亮|抬升?(?:暗部|阴影)|救(?:亮|暗部)|欠曝|暗部太暗|压黑|看不清|lowlight|lift (?:the )?(?:shadows|darks)|brighten/i.test(goal);
-  const wantNeutralWb = /白平衡|偏色|偏黄|偏暖|偏冷|偏蓝|还原白|中性白|white balance|wb|cast|yellow|warm|cool/i.test(goal);
+  const wantNeutralWb = isNeutralWbGoal(goal);
   const wantDehaze = /去雾|去灰|雾感|画面发灰|dehaze|hazy|\bhaze\b/i.test(goal);
   const wantSharp = /更清晰|提高清晰|锐化|加锐|提锐|增强细节|sharpen|sharper|crisper/i.test(goal);
   const wantDenoise = /降噪|压噪|噪点|颗粒|干净|denoise|noise|clean/i.test(goal);
@@ -729,13 +763,20 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   }
 
   // 3. Diagnose White Balance Color Cast (Warm / Cool) in linear ratio domain
+  // A region declared neutral is the reference: white balance is solved from it instead of guessed.
+  const anchored = neutral ? solveNeutralWb(neutral) : null;
+  if (anchored) {
+    p.wbShift = anchored.wbShift;
+    p.wbTint = anchored.wbTint;
+    defects.push(`以指定中性区为白平衡基准（色温 ${formatSigned(anchored.wbShift)}、色调 ${formatSigned(anchored.wbTint)}）${anchored.clamped ? '，超出可调范围，已取边界值' : ''}`);
+  }
   const [wbR, wbG, wbB] = before.wbSampleMeans;
   const rbDiff = wbR - wbB;
   const rgRatio = wbR / Math.max(12, wbG);
   const bgRatio = wbB / Math.max(12, wbG);
   const strongWarm = rbDiff > 22 && rgRatio > 1.05 && bgRatio < 0.95;
   const strongCool = rbDiff < -22 && bgRatio > 1.05 && rgRatio < 0.95;
-  if (strongWarm || (wantNeutralWb && rbDiff > 10)) {
+  if (!anchored && (strongWarm || (wantNeutralWb && rbDiff > 10))) {
     defects.push(`暖黄白平衡偏色（R-B=${rbDiff.toFixed(1)}）`);
     // Linear ratio ≈ (wbR/wbB)^2.2; wbShift linear span is 2^(2.06 * wbRatio)
     const linLog2 = 2.2 * Math.log2(Math.max(1.02, wbR / Math.max(12, wbB)));
@@ -745,7 +786,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
       p.contrast = Math.max(p.contrast, 1.05);
       p.saturation = wantNatural ? 1.02 : 1.08;
     }
-  } else if (strongCool || (wantNeutralWb && rbDiff < -10)) {
+  } else if (!anchored && (strongCool || (wantNeutralWb && rbDiff < -10))) {
     defects.push(`偏冷蓝白平衡偏色（R-B=${rbDiff.toFixed(1)}）`);
     const linLog2 = 2.2 * Math.log2(Math.max(1.02, wbB / Math.max(12, wbR)));
     p.wbShift = clamp(Math.round((linLog2 / 2.06) * 50), 10, 46);
@@ -804,7 +845,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3)
   }
 
   // Guard 2: White balance overshoot damping
-  if (Math.abs(pass1Params.wbShift) >= 8) {
+  if (!anchored && Math.abs(pass1Params.wbShift) >= 8) {
     const flippedSign = (before.wbCastIndex > 10 && pass1Stats.wbCastIndex < -12) ||
       (before.wbCastIndex < -10 && pass1Stats.wbCastIndex > 12);
     if (flippedSign) {
@@ -975,7 +1016,7 @@ export function buildIspDiagnosisNotes(before, after, params, autoMeta = null) {
     notes.push(`降噪无可见变化：原图平滑区噪点估计 ${before.noiseEstimate} 已低于可见阈值 ${NOISE_VISIBLE_THRESHOLD}。`);
   }
   if (!notes.length) {
-    notes.push(`线性域 10 参数已更新（${formatIspParamSummary(params)}），均亮 ${before.meanLuma} → ${after.meanLuma}，动态范围 ${before.dynamicRange} → ${after.dynamicRange}。`);
+    notes.push(`线性域 11 参数已更新（${formatIspParamSummary(params)}），均亮 ${before.meanLuma} → ${after.meanLuma}，动态范围 ${before.dynamicRange} → ${after.dynamicRange}。`);
   }
   return notes;
 }

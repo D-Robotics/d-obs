@@ -15,6 +15,8 @@ import { createBoardLauncher } from './board-launcher.mjs';
 import { createRoboGo, trainingProfile } from './robogo.mjs';
 import { readWorkbenchState, writeWorkbenchState } from './workbench-state.mjs';
 import { renderIspExampleAsset } from './isp-example.mjs';
+import { normalizePracticeRegions } from './practice-file.mjs';
+import { validDeviceMeasure, validDeviceThresholds } from './camera-objective.mjs';
 
 const buildFiles=['../plugin.json','../skills/rdk-vision-workshop/assets/course-plan.json',
   ...['./','../web/'].flatMap(directory=>readdirSync(new URL(directory,import.meta.url),{withFileTypes:true})
@@ -78,6 +80,7 @@ const routes = new Map([
   ['/isp-demo.mjs', ['text/javascript', '../web/isp-demo.mjs']],
   ['/isp-engine.mjs', ['text/javascript', '../web/isp-engine.mjs']],
   ['/image-compare.mjs', ['text/javascript', '../web/image-compare.mjs']],
+  ['/iq-metrics.mjs', ['text/javascript', '../web/iq-metrics.mjs']],
   ['/isp-demo/manifest.json', ['application/json', '../web/isp-demo/manifest.json']],
   ['/board-panel.mjs', ['text/javascript', '../web/board-panel.mjs']],
   ['/zip.mjs', ['text/javascript', '../web/zip.mjs']],
@@ -195,6 +198,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;
   let practiceSyncSeq=0, practiceSyncState=null, practiceSyncPayload=null, practiceCustomImage=null;
+  let practiceRegions=[], practiceRegionsSize=null;
   const practiceHistory=[];
   const maxPracticeHistory=20;
   // Undo returns to an earlier version of the same picture or scene; another one is not a version of it.
@@ -231,7 +235,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   const PRACTICE_PARAM_BOUNDS=[
     ['exposureEv',[-2,2]],['shadows',[-100,100]],['highlights',[-100,100]],
     ['gamma',[0.55,1.45]],['brightness',[-60,60]],['contrast',[0.5,1.8]],
-    ['saturation',[0,2]],['wbShift',[-50,50]],['denoise',[0,1]],['sharpness',[0,2]],
+    ['saturation',[0,2]],['wbShift',[-50,50]],['wbTint',[-50,50]],['denoise',[0,1]],['sharpness',[0,2]],
   ];
   function practiceSnapshotPublic(includeImage=false) {
     return {
@@ -245,6 +249,8 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
         ...(h.goal?{goal:h.goal}:{}),
         ...(h.params?{params:h.params}:{}),
       })),
+      regions:practiceRegions,
+      regionsSize:practiceRegionsSize,
       ...(includeImage&&practiceCustomImage?{
         customImageBase64:practiceCustomImage.bytes.toString('base64'),
         customImageMimeType:practiceCustomImage.mimeType,
@@ -282,6 +288,16 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       hasCustomImage=false;
       customImageLabel=undefined;
     }
+    // Regions belong to one picture: they follow an explicit list, and a new picture drops them.
+    const target=`${scene??'custom'}|${customImageLabel??''}`;
+    if(Array.isArray(input.regions)) {
+      practiceRegions=normalizePracticeRegions(input.regions);
+      practiceRegionsSize=Array.isArray(input.regionsSize)&&input.regionsSize.length===2&&input.regionsSize.every(v=>Number.isFinite(v)&&v>0)?
+        input.regionsSize.map(Math.round):null;
+    } else if(practiceSyncState&&practiceTarget(practiceSyncState)!==target) {
+      practiceRegions=[];
+      practiceRegionsSize=null;
+    }
     practiceSyncSeq++;
     const nextState={
       seq:practiceSyncSeq,mode,source,at:new Date().toISOString(),
@@ -304,9 +320,12 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       }
     }
     const enriched={...nextState,historyCount:practiceHistory.length,canUndo:undoableIndex()>=0};
+    // Every sync answers with the regions that are now on record, so a picture change that cleared
+    // them on the server is seen by the page that caused it.
+    Object.assign(enriched,{regions:practiceRegions,regionsSize:practiceRegionsSize});
     practiceSyncState=enriched;
     if(source!=='ui'||input._broadcastUi===true) {
-      emitEvent('practice',{practice:enriched});
+      emitEvent('practice',{practice:{...enriched,regions:practiceRegions,regionsSize:practiceRegionsSize}});
     }
     if(!input._mirrored) {
       const mirrorPayload={...input,_mirrored:true};
@@ -318,8 +337,13 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   function undoPracticeSync(input={}) {
     const index=undoableIndex();
     if(index<0) throw new Error('practice_undo_unavailable');
+    const current=practiceHistory.at(-1);
     practiceHistory.length=index+1;
     const prev=practiceHistory.at(-1);
+    if(practiceTarget(prev)!==practiceTarget(current)) {
+      practiceRegions=[];
+      practiceRegionsSize=null;
+    }
     practiceSyncSeq++;
     const restored={
       ...prev,
@@ -329,7 +353,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       historyCount:practiceHistory.length,
       canUndo:undoableIndex()>=0,
     };
-    practiceSyncState=restored;
+    practiceSyncState={...restored,regions:practiceRegions,regionsSize:practiceRegionsSize};
     practiceSyncPayload={
       mode:restored.mode,scene:restored.scene,gamma:restored.gamma,params:restored.params,goal:restored.goal,
       ...(practiceCustomImage&&restored.hasCustomImage?{
@@ -338,7 +362,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
         customImageLabel:practiceCustomImage.label,
       }:{}),
     };
-    emitEvent('practice',{practice:restored});
+    emitEvent('practice',{practice:{...restored,regions:practiceRegions,regionsSize:practiceRegionsSize}});
     if(!input._mirrored) {
       if(practice) void practice.then(view=>{try{view.undoPractice({_mirrored:true});}catch{}},()=>{});
       if(onPracticeMirror) {try{onPracticeMirror({...practiceSyncPayload,pushHistory:false,_mirrored:true});}catch{}}
@@ -609,7 +633,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
     try {persist();emitEvent('isp');}
     catch(error) {cameraIsp=previous;throw error;}
   }
-  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId,values}={}) {
+  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId,values,measure,thresholds}={}) {
     const validText=(input,max)=>typeof input==='string'&&input.trim().length>0&&input.trim().length<=max&&!/[\u0000-\u001f\u007f]/u.test(input);
     const isChoice=['keep','restore'].includes(choice)&&validText(reason,180);
     const validMultiValues=values&&typeof values==='object'&&!Array.isArray(values)&&
@@ -622,6 +646,8 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       (action==='decision'&&(![1,2].includes(round)||!isChoice))||
       (action==='learner_apply'&&(!/^[a-zA-Z]{1,40}$/.test(field??'')||typeof field!=='string'||!Number.isFinite(expected)||!Number.isFinite(value)))||
       (action==='multi_apply'&&!validMultiValues)||
+      (measure!==undefined&&(action!=='multi_apply'||!validDeviceMeasure(measure)))||
+      (thresholds!==undefined&&(action!=='multi_apply'||!validDeviceThresholds(thresholds)))||
       (action==='learner_decision'&&(!Number.isSafeInteger(trial)||!isChoice))) {
       throw new Error('camera_isp_action_invalid');
     }
@@ -696,7 +722,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
           const number=(adjustments.at(-1)?.number??0)+1;
           let record={number,kind:'multi',entry:'ai_multi_tune',
             ...(goal?{goal:goal.trim()}:{}),...(reason?{reason:reason.trim()}:{})};
-          await cameraSource.multiHardwareTrial(binding,status.original,{values,goal:goal?.trim(),reason:reason?.trim()},(stage,progress,writing)=>{
+          await cameraSource.multiHardwareTrial(binding,status.original,{values,goal:goal?.trim(),reason:reason?.trim(),measure,thresholds},(stage,progress,writing)=>{
             status.stage=stage;
             if(progress) {
               record={...record,...progress};
@@ -1381,7 +1407,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
           chunks.push(chunk);
         }
         const body=JSON.parse(Buffer.concat(chunks));
-        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId','values'].includes(k))) throw new Error('camera_isp_action_invalid');
+        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId','values','measure','thresholds'].includes(k))) throw new Error('camera_isp_action_invalid');
         const result=queueIsp(body.action,body.goal,body);
         res.writeHead(202).end(JSON.stringify({isp:result}));
       } catch(error) {

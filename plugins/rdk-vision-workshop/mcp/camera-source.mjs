@@ -10,6 +10,7 @@ import {
 } from './learner-isp.mjs';
 import { analyzeIspImage } from '../web/isp-engine.mjs';
 import { decodeImageAuto, resizeRgb } from './isp-codec.mjs';
+import { compareCapturedFrames } from './camera-objective.mjs';
 
 const mcpSuffix='/api/ops/vision-workshop/mcp';
 const restSuffix='/api/ops/observability/vision-workshop';
@@ -638,6 +639,15 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
       return null;
     }
   }
+  // The same objective measurement as the offline path, on the two archived frames of a trial.
+  async function objectiveFramePair(binding, before, after, measure, thresholds) {
+    try {
+      const [beforeFile, afterFile] = await Promise.all([captureFile(binding, 'isp', before), captureFile(binding, 'isp', after)]);
+      return compareCapturedFrames(beforeFile.bytes, afterFile.bytes, measure, thresholds);
+    } catch {
+      return { unavailable: 'camera_objective_unavailable' };
+    }
+  }
   async function autoPlanHardwareIsp(binding, original, goal = '') {
     const experiment = await experimentArchive(binding);
     if (experiment.targetId !== original.adapterId || experiment.baseline?.id !== original.baselineId ||
@@ -669,7 +679,7 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
       plannedAt: new Date().toISOString(),
     };
   }
-  async function multiHardwareTrial(binding, original, { values, goal, reason }, onPhase) {
+  async function multiHardwareTrial(binding, original, { values, goal, reason, measure, thresholds }, onPhase) {
     if (!values || typeof values !== 'object' || Array.isArray(values)) {
       throw new Error('camera_isp_action_invalid');
     }
@@ -757,8 +767,10 @@ export function createCameraSource(configFile=process.env.RDK_CAMERA_WORKSHOP_CO
       throw new Error('camera_learner_freshness_failed');
     }
     const afterMetrics = await analyzeArchivedFrame(binding, after);
+    const objective = measure ? await objectiveFramePair(binding, before, after, measure, thresholds) : null;
     onPhase('multi_saved', {
       after,
+      ...(objective ? { objective } : {}),
       ...(afterMetrics ? { afterMetrics } : {}),
       ...(beforeMetrics && afterMetrics ? {
         metricsDelta: {

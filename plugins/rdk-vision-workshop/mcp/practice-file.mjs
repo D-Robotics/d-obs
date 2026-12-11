@@ -9,10 +9,32 @@ const MAX_HISTORY = 20;
 const PARAM_BOUNDS = [
   ['exposureEv', [-2, 2]], ['shadows', [-100, 100]], ['highlights', [-100, 100]],
   ['gamma', [0.55, 1.45]], ['brightness', [-60, 60]], ['contrast', [0.5, 1.8]],
-  ['saturation', [0, 2]], ['wbShift', [-50, 50]], ['denoise', [0, 1]], ['sharpness', [0, 2]],
+  ['saturation', [0, 2]], ['wbShift', [-50, 50]], ['wbTint', [-50, 50]], ['denoise', [0, 1]], ['sharpness', [0, 2]],
 ];
 
-const empty = () => ({ schema: SCHEMA, seq: 0, history: [], customImage: null });
+const empty = () => ({ schema: SCHEMA, seq: 0, history: [], customImage: null, regions: [], regionsSize: null });
+
+const REGION_KINDS = ['neutral', 'snr', 'edge'];
+const pictureSize = size => Array.isArray(size) && size.length === 2 && size.every(value => Number.isFinite(value) && value > 0)
+  ? [Math.round(size[0]), Math.round(size[1])]
+  : null;
+
+/** Regions marked on the picture, in that picture's pixels. Anything malformed is dropped, not trusted. */
+export function normalizePracticeRegions(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  for (const item of input.slice(0, 24)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !REGION_KINDS.includes(item.kind)) continue;
+    const { x, y, width, height } = item;
+    if (![x, y, width, height].every(value => Number.isFinite(value) && value >= 0) || width < 8 || height < 8) continue;
+    out.push({
+      kind: item.kind,
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : `${item.kind}-${out.filter(entry => entry.kind === item.kind).length + 1}`,
+      x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height),
+    });
+  }
+  return out;
+}
 
 // Undo returns to an earlier version of the same picture or scene; another one is not a version of it.
 const targetOf = round => `${round.scene ?? 'custom'}|${round.hasCustomImage ? round.customImageLabel ?? '' : ''}`;
@@ -31,7 +53,7 @@ async function load(file) {
   } catch {
     return empty();
   }
-  return data?.schema === SCHEMA && Array.isArray(data.history) ? data : empty();
+  return data?.schema === SCHEMA && Array.isArray(data.history) ? { ...empty(), ...data } : empty();
 }
 
 async function save(file, data) {
@@ -56,6 +78,8 @@ function snapshot(data, includeImage = false) {
       ...(hasCustomImage ? { hasCustomImage, customImageLabel } : {}),
       ...(params ? { params } : {}),
     })),
+    regions: data.regions ?? [],
+    regionsSize: data.regionsSize ?? null,
     ...(includeImage && data.customImage ? {
       customImageBase64: data.customImage.base64,
       customImageMimeType: data.customImage.mimeType,
@@ -103,7 +127,7 @@ export async function syncFilePractice(directory, input) {
   const next = {
     seq: data.seq,
     mode: input.mode === 'gamma' ? 'gamma' : 'lab',
-    source: 'chat',
+    source: input.source === 'ui' ? 'ui' : 'chat',
     at: new Date().toISOString(),
     ...(scene ? { scene } : {}),
     ...(gamma !== undefined ? { gamma } : {}),
@@ -111,6 +135,14 @@ export async function syncFilePractice(directory, input) {
     ...(goal ? { goal } : {}),
     ...(customImage ? { hasCustomImage: true, customImageLabel: customImage.label } : {}),
   };
+  // Regions belong to one picture: they follow an explicit list, and a new picture drops them.
+  if (Array.isArray(input.regions)) {
+    data.regions = normalizePracticeRegions(input.regions);
+    data.regionsSize = pictureSize(input.regionsSize);
+  } else if (data.history.length && targetOf(data.history.at(-1)) !== targetOf(next)) {
+    data.regions = [];
+    data.regionsSize = null;
+  }
   data.history.push(next);
   while (data.history.length > MAX_HISTORY) data.history.shift();
   data.customImage = customImage;
@@ -135,6 +167,7 @@ export function practicePayloadFrom(snapshot) {
       customImageMimeType: snapshot.customImageMimeType,
       customImageLabel: snapshot.customImageLabel,
     } : {}),
+    ...(snapshot.regions?.length ? { regions: snapshot.regions, regionsSize: snapshot.regionsSize } : {}),
   };
 }
 
@@ -143,7 +176,12 @@ export async function undoFilePractice(directory) {
   const data = await load(file);
   const index = undoableIndex(data);
   if (index < 0) throw new Error('practice_undo_unavailable');
+  const current = data.history.at(-1);
   data.history.length = index + 1;
+  if (targetOf(data.history.at(-1)) !== targetOf(current)) {
+    data.regions = [];
+    data.regionsSize = null;
+  }
   data.seq += 1;
   const restored = {
     ...data.history.at(-1),

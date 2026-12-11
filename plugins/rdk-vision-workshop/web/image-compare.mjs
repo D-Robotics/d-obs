@@ -416,7 +416,82 @@ export function createCompareStage({
   const loupeLabel = el('span', '2.5× · 基线 | 候选', 'isp-loupe-label');
   loupeEl.append(loupeCanvas, loupeLabel);
 
-  splitStage.append(afterLayer, beforeLayer, badgeBefore, badgeAfter, divider, loupeEl);
+  // Shows the measurement regions marked on the picture. While a kind is armed, a drag on the
+  // stage draws a region instead of moving the curtain.
+  const regionLayer = el('div', '', 'isp-region-layer');
+  splitStage.append(afterLayer, beforeLayer, badgeBefore, badgeAfter, divider, regionLayer, loupeEl);
+  let regions = [];
+  let armedKind = '';
+  let regionCallback = null;
+  let draft = null;
+  const regionPoint = event => {
+    const rect = splitStage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return [0, 0];
+    return [
+      Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    ];
+  };
+  const regionBox = (kind, box, extra = '') => {
+    const node = el('div', '', `isp-region isp-region-${kind}${extra}`);
+    node.style.left = box.x * 100 + '%';
+    node.style.top = box.y * 100 + '%';
+    node.style.width = box.width * 100 + '%';
+    node.style.height = box.height * 100 + '%';
+    return node;
+  };
+  const renderRegions = () => {
+    const nodes = regions.filter(region => region && region.kind).map(region => {
+      const box = regionBox(region.kind, region);
+      box.append(el('span', region.label || region.kind, 'isp-region-tag'));
+      return box;
+    });
+    if (draft) nodes.push(regionBox(draft.kind, draft, ' isp-region-draft'));
+    regionLayer.replaceChildren(...nodes);
+  };
+  regionLayer.addEventListener('pointerdown', event => {
+    if (!armedKind || (event.button !== 0 && event.pointerType === 'mouse')) return;
+    event.stopPropagation();
+    event.preventDefault();
+    regionLayer.setPointerCapture?.(event.pointerId);
+    const [x, y] = regionPoint(event);
+    draft = { kind: armedKind, x0: x, y0: y, x, y, width: 0, height: 0 };
+    renderRegions();
+  });
+  regionLayer.addEventListener('pointermove', event => {
+    if (!draft) return;
+    event.stopPropagation();
+    const [x, y] = regionPoint(event);
+    draft = { kind: draft.kind, x0: draft.x0, y0: draft.y0, x: Math.min(draft.x0, x), y: Math.min(draft.y0, y), width: Math.abs(x - draft.x0), height: Math.abs(y - draft.y0) };
+    renderRegions();
+  });
+  const finishRegion = event => {
+    if (!draft) return;
+    event.stopPropagation();
+    const finished = draft;
+    draft = null;
+    renderRegions();
+    // Too small to mean a region: a click, not a drag.
+    if (finished.width >= 0.02 && finished.height >= 0.02) regionCallback?.({ kind: finished.kind, x: finished.x, y: finished.y, width: finished.width, height: finished.height });
+  };
+  regionLayer.addEventListener('pointerup', finishRegion);
+  regionLayer.addEventListener('pointercancel', () => {
+    draft = null;
+    renderRegions();
+  });
+  function setRegions(next) {
+    regions = Array.isArray(next) ? next : [];
+    renderRegions();
+  }
+  function armRegion(kind, onRegion) {
+    armedKind = kind || '';
+    regionCallback = typeof onRegion === 'function' ? onRegion : null;
+    regionLayer.classList.toggle('isp-region-armed', Boolean(armedKind));
+    if (!armedKind) {
+      draft = null;
+      renderRegions();
+    }
+  }
 
   // Split receipt strip below curtain
   const splitMetaBar = el('div', '', 'isp-split-meta');
@@ -706,6 +781,8 @@ export function createCompareStage({
     refreshScope,
     setPosition,
     setMode,
+    setRegions,
+    armRegion,
     getStats: () => lastStats,
   };
 }
