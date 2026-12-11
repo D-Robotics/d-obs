@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 import { VisionDeviceRegistry, type VisionDeviceAdapter } from './vision-workshop-device.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';

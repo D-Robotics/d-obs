@@ -1,7 +1,7 @@
 # 相机原子能力与 AI 决策契约
 
 此表是工具选择边界，不是固定调参流程。以本次 capabilities、真实 profile 和
-[设备操作定义](../../../../server/monitoring/vision-workshop-device.ts)决定实际可用能力。
+[设备操作定义](../../../../server/vision-workshop/vision-workshop-device.ts)决定实际可用能力。
 API 前缀与请求形状见 [接口文档](../../../../docs/vision-workshop-atomics.md)。
 
 | 原子能力 | 输入与作用 | 必须核对的输出/条件 |
@@ -60,8 +60,8 @@ ZIP 中央目录/CRC、SOURCE-MANIFEST 逐文件哈希和凭据扫描；另用�
 
 ## 模型自主选择，后端执行
 
-模型入口见 [vision-workshop-ai-model.ts](../../../../server/monitoring/vision-workshop-ai-model.ts)，
-执行和恢复见 [vision-workshop-ai-debug.ts](../../../../server/monitoring/vision-workshop-ai-debug.ts)。
+模型入口见 [vision-workshop-ai-model.ts](../../../../server/vision-workshop/vision-workshop-ai-model.ts)，
+执行和恢复见 [vision-workshop-ai-debug.ts](../../../../server/vision-workshop/vision-workshop-ai-debug.ts)。
 只提供已注册、当前账号可操作的 profile；固定命令由私有 SDK runner 管理，
 模型不能发送 shell、任意路径、主机、URL、token 或未声明 ISP 字段。
 

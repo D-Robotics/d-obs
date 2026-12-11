@@ -10,7 +10,7 @@ import { analyzeVisionCameraResponse, visionCameraResponseInput, type VisionCame
 import { VisionWorkshopService, type VisionCameraFrame } from './vision-workshop-service.js';
 import { visionCrc32 } from './vision-workshop-export.js';
 import { VisionDeviceRegistry } from './vision-workshop-device.js';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';
 
 function png(pixel: number): Buffer {

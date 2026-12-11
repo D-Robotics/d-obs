@@ -1,6 +1,6 @@
 import type { JsonSchema, PluginPackage } from './plugin-types.js';
 import { validatePluginPackage } from './plugin-runtime.js';
-import { VISION_WORKSHOP_API } from '../monitoring/vision-workshop-operations.js';
+import { VISION_WORKSHOP_API } from '../vision-workshop/vision-workshop-operations.js';
 
 const object = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: 'object', properties, required, additionalProperties: false });
 const resourceId: JsonSchema = { type: 'string', minLength: 1, maxLength: 100 };

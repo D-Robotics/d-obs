@@ -8,9 +8,9 @@ import type { AddressInfo } from 'node:net';
 import { PluginRuntime } from '../plugins/plugin-runtime.js';
 import { CAMERA_WORKSHOP_PLUGIN_TEMPLATE } from '../plugins/plugin-camera-workshop.js';
 import { registerPluginRoutes } from './plugin-routes.js';
-import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API, VISION_WORKSHOP_MCP } from './vision-workshop-routes.js';
-import { VisionWorkshopService } from './vision-workshop-service.js';
-import { VisionDeviceRegistry } from './vision-workshop-device.js';
+import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API, VISION_WORKSHOP_MCP } from '../vision-workshop/vision-workshop-routes.js';
+import { VisionWorkshopService } from '../vision-workshop/vision-workshop-service.js';
+import { VisionDeviceRegistry } from '../vision-workshop/vision-workshop-device.js';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
 import { loadPluginAssistantContext } from './plugin-assistant-context.js';
 

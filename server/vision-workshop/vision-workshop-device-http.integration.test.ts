@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
 import express from 'express';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
 import { configuredVisionDevices, VISION_DEVICE_CONTRACT, type VisionDeviceOperation, type VisionDeviceContext } from './vision-workshop-device.js';
 import { analyzeVisionRaw, type VisionRawMetadata } from './vision-workshop-raw.js';
 import { VisionWorkshopError, VisionWorkshopService } from './vision-workshop-service.js';

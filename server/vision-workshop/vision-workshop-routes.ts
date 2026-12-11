@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { requireVisionWorkshopAccess, requireVisionWorkshopUploadAccess, visionWorkshopOwner, visionWorkshopDevices } from './vision-workshop-access.js';
-import { requireOpsMutationGuard } from './observability-route-kit.js';
+import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.js';
 import { gammaCanonicalStrength } from './vision-workshop-gamma-transform.js';
 import { VisionWorkshopService, VisionWorkshopError, buildVisionHandbook, imageDimensions, visionWorkshopLimitsFromEnv, type VisionExperiment, type VisionJsonObject, type VisionRawMetadata, type VisionRawSample, type VisionProcessedImage, type VisionCameraFrame, type VisionDeviceCapability, type VisionCapabilities } from './vision-workshop-service.js';
 import { generateVisionIspCandidate, visionModelEnabled, type VisionModelInput, type VisionIspCandidate } from './vision-workshop-model.js';
@@ -21,7 +21,7 @@ import { analyzeVisionCameraResponse, visionCameraResponseInput, visionCameraRes
 import { buildVisionWorkshopDelivery, visionAcceptancePlanInput, visionAcceptanceRecordInput } from './vision-workshop-delivery.js';
 import { registerVisionPluginPackageRoutes } from './vision-workshop-packages.js';
 import { VISION_KNOWLEDGE_CONTRACT, VISION_KNOWLEDGE_SECTIONS, getVisionCameraKnowledge, searchVisionCameraKnowledge, summarizeVisionCameraKnowledge, visionKnowledgeReadiness } from './vision-workshop-knowledge.js';
-import { registerPlatformOperations, buildPlatformMcpTools, executePlatformOperation, type PlatformOperationArguments } from './platform-operations.js';
+import { registerPlatformOperations, buildPlatformMcpTools, executePlatformOperation, type PlatformOperationArguments } from '../monitoring/platform-operations.js';
 import { registerVisionCalibrationRoutes, buildVisionCalibrationMcpTools, VISION_CALIBRATION_OPERATIONS } from './vision-workshop-calibration.js';
 import { handleMcpJsonRpc, type McpTool } from '../observability/agent-mcp.js';
 import { visionCalibrationApplyOptions } from './vision-workshop-calibration-mapping.js';

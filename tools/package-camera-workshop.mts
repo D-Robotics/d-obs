@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAMERA_WORKSHOP_PLUGIN_TEMPLATE } from '../server/plugins/plugin-camera-workshop.js';
-import { VISION_CAMERA_FIELD_EXPERIENCE } from '../server/monitoring/vision-workshop-field-experience.js';
-import { VISION_X5_IMX415_KNOWLEDGE } from '../server/monitoring/vision-workshop-x5-imx415-knowledge.js';
-import { VISION_S100_IMX219_KNOWLEDGE } from '../server/monitoring/vision-workshop-s100-imx219-knowledge.js';
-import { createVisionArchive, type VisionArchiveEntry } from '../server/monitoring/vision-workshop-export.js';
+import { VISION_CAMERA_FIELD_EXPERIENCE } from '../server/vision-workshop/vision-workshop-field-experience.js';
+import { VISION_X5_IMX415_KNOWLEDGE } from '../server/vision-workshop/vision-workshop-x5-imx415-knowledge.js';
+import { VISION_S100_IMX219_KNOWLEDGE } from '../server/vision-workshop/vision-workshop-s100-imx219-knowledge.js';
+import { createVisionArchive, type VisionArchiveEntry } from '../server/vision-workshop/vision-workshop-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(process.argv[2] ?? path.join(root, 'output', 'plugins'));
