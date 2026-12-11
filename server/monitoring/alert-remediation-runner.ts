@@ -24,6 +24,7 @@ import {
   type RemediationTrigger,
 } from './alert-remediation.js';
 import { recordOpsEvent, sanitizeOpsSummary } from './ops-event-store.js';
+import { sharedPool } from '../pg-shared-pool.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -36,10 +37,7 @@ type Pool = {
 async function createPool(): Promise<Pool> {
   const connectionString = String(process.env.RDK_CHAT_CREDITS_DB_URL ?? '').trim();
   if (!connectionString) throw new Error('RDK_CHAT_CREDITS_DB_URL 未配置');
-  const pgMod = (await import('pg' as string)) as {
-    default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-  };
-  return new pgMod.default.Pool({ connectionString, max: 2 });
+  return sharedPool(connectionString);
 }
 
 async function runFixed(

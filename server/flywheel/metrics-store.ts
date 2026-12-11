@@ -9,6 +9,7 @@ import type {
   FlywheelSkillOverview,
 } from './flywheel-metrics-types.js';
 import { readConversationAggregate, readDailyActiveUsers } from './conversation-aggregate-store.js';
+import { sharedPool } from '../pg-shared-pool.js';
 export type { FlywheelDailyPoint, FlywheelOverview } from './flywheel-metrics-types.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
@@ -31,10 +32,7 @@ async function pool(): Promise<Pool> {
   }
   if (!_poolReady) {
     _poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString: centralDbUrl(), max: 2 });
+      return sharedPool(centralDbUrl());
     })().catch((err) => {
       _poolReady = null;
       throw err;

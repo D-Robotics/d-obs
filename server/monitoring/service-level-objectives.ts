@@ -6,6 +6,7 @@
  */
 
 import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
+import { sharedPool } from '../pg-shared-pool.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 export type ServiceLevelPool = {
@@ -19,12 +20,7 @@ async function centralPool(): Promise<ServiceLevelPool> {
   if (!connectionString) throw new Error('RDK_CHAT_CREDITS_DB_URL 未配置');
   if (!centralPoolReady) {
     centralPoolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: {
-          Pool: new (config: { connectionString: string; max?: number }) => ServiceLevelPool;
-        };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       centralPoolReady = null;
       throw error;

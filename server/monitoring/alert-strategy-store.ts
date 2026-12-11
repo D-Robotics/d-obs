@@ -10,6 +10,7 @@
  * 读写侧的租户过滤由路由层 resolveTenantScope 决定 scope 后传入。
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { sharedPool } from '../pg-shared-pool.js';
 
 export const STRATEGY_COMPARATORS = ['gt', 'gte', 'lt', 'lte', 'eq', 'ne'] as const;
 export type StrategyComparator = (typeof STRATEGY_COMPARATORS)[number];
@@ -66,10 +67,7 @@ async function pool(): Promise<Pool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!strategyPool) {
     strategyPool = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       strategyPool = null;
       throw error;

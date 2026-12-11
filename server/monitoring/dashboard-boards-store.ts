@@ -6,6 +6,8 @@
  * 一次性迁入每人一个「默认看板」）。
  */
 
+
+import { sharedPool } from '../pg-shared-pool.js';
 export const BOARD_PANEL_CHARTS = ['line', 'bar', 'stat', 'table'] as const;
 export type BoardPanelChart = (typeof BOARD_PANEL_CHARTS)[number];
 export type BoardPanelQuery = { refId: string; expr: string; legendFormat?: string; instant?: boolean };
@@ -245,10 +247,7 @@ async function pool(): Promise<Pool> {
   if (!connectionString) throw new Error('central database is not configured');
   if (!poolReady) {
     poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString, max: 2 });
+      return sharedPool(connectionString);
     })().catch((error) => {
       poolReady = null;
       throw error;

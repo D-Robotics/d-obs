@@ -4,6 +4,7 @@ import {
   isPostgresTableSecretColumn,
   postgresTableDescription,
 } from './postgres-dashboard-catalog.js';
+import { sharedPool } from '../pg-shared-pool.js';
 
 /**
  * Central PostgreSQL dashboard data. Catalog identifiers are validated and quoted before use;
@@ -91,12 +92,7 @@ export async function getPostgresDashboardPool(): Promise<PostgresDashboardPool>
   if (!centralDbUrl()) throw new Error('RDK_CHAT_CREDITS_DB_URL 未配置');
   if (!poolReady) {
     poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: {
-          Pool: new (config: { connectionString: string; max?: number }) => PostgresDashboardPool;
-        };
-      };
-      return new pgMod.default.Pool({ connectionString: centralDbUrl(), max: 2 });
+      return sharedPool(centralDbUrl());
     })().catch((error) => {
       poolReady = null;
       throw error;
