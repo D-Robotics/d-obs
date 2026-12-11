@@ -317,6 +317,9 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         if (def.key === 'nginx-cc-or-rate-limit') {
           return rule.windowMinutes + ' 分钟单外部 IP 非静态请求（不含服务端 5xx 响应）≥ ' + rule.threshold + ' 次（或 429 ≥ 20 次）';
         }
+        if (def.key === 'access-5xx-rate') {
+          return rule.windowMinutes + ' 分钟内单一「方法·类别·状态码」签名的入库访问日志 5xx ≥ ' + rule.threshold + ' 次';
+        }
         if (def.key === 'host-ssh-unexpected-login') {
           return rule.windowMinutes + ' 分钟内出现 ≥ ' + rule.threshold + ' 次非白名单 SSH 登录';
         }
@@ -401,6 +404,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
           return 'Nginx access.log';
         }
         if (def.key === 'host-ssh-bruteforce' || def.key === 'host-ssh-unexpected-login') return 'systemd / sshd';
+        if (def.key === 'access-5xx-rate') return '中心库访问日志';
         if (def.key === 'postgres-error-log' || def.key === 'central-database') return 'PostgreSQL';
         if ([
           'node-memory-pressure', 'node-cpu-load', 'disk-space',

@@ -67,7 +67,7 @@ export const OPS_OBSERVABILITY_ALERT_EVIDENCE_SCRIPT = `
           !(typeof opsTenantToken!=='undefined'&&opsTenantToken);
       }
       function alertEvidenceHasScopedInvestigation(key){
-        return alertEvidenceCanOpenEvent()&&['llm-token-budget','north-star-skill-hit-rate','tool-failure-repeat','nginx-5xx-log','api-5xx-spike','gateway-request-quality'].includes(key);
+        return alertEvidenceCanOpenEvent()&&['llm-token-budget','north-star-skill-hit-rate','tool-failure-repeat','nginx-5xx-log','access-5xx-rate','api-5xx-spike','gateway-request-quality'].includes(key);
       }
       function renderInvalidAlertEvidenceTime(root){
         root.replaceChildren();add(root,'h3','','本次告警证据');

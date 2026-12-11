@@ -5,6 +5,7 @@ import {
   HOST_NETWORK_EGRESS_PROMQL,
   HOST_TCP_SYN_FLOOD_PROMQL,
 } from './security-alert-collectors.js';
+import { ACCESS_LOG_5XX_BODY_PATTERN } from '../observability/ai-ecosystem-logs-store.js';
 import type {
   AlertMetricPoint,
   AlertMetricSnapshot,
@@ -1025,6 +1026,45 @@ export async function collectAlertMetricSnapshot(
           criticalThreshold: rule?.criticalThreshold,
         });
       }
+      case 'access-5xx-rate': {
+        // 与规则同口径：每个 10 分钟桶内「单一方法·类别·状态码签名」的最高次数，不是全站 5xx 总数。
+        const points = await queryDbPoints(
+          pool,
+          `with buckets as (
+             select generate_series(
+               to_timestamp(floor(extract(epoch from $1::timestamptz) / 600) * 600) - interval '110 minutes',
+               to_timestamp(floor(extract(epoch from $1::timestamptz) / 600) * 600),
+               interval '10 minutes'
+             ) as bucket
+           ), per_signature as (
+             select to_timestamp(floor(extract(epoch from received_at) / 600) * 600) as bucket,
+                    count(*)::int as cnt
+               from public.studio_observability_logs
+              where received_at >= $1::timestamptz - interval '2 hours'
+                and received_at <= $1::timestamptz
+                and service = 'rdstudio-access'
+                and severity_number >= 17
+                and body ~ $2::text
+              group by 1, regexp_match(body, $2::text)
+           ), peak as (
+             select bucket, max(cnt)::int as cnt from per_signature group by bucket
+           )
+           select b.bucket as t, coalesce(p.cnt, 0) as v
+             from buckets b
+             left join peak p on p.bucket = b.bucket
+            order by b.bucket asc`,
+          [atIso, ACCESS_LOG_5XX_BODY_PATTERN],
+        );
+        return sanitizeAlertMetricSnapshot({
+          title: '访问日志 5xx · 单一签名最高次数（每 10 分钟）',
+          unit: '次',
+          windowLabel: '近 2 小时',
+          source: 'access-logs',
+          points,
+          threshold: rule?.threshold,
+          criticalThreshold: rule?.criticalThreshold,
+        });
+      }
       default:
         return null;
     }
@@ -1092,7 +1132,8 @@ export function resolveAlertMonitoringTarget(input: {
     }
     case 'otlp-metrics-freshness':
       return { label: '查看指标趋势', hash: 'signals/metrics' };
-    case 'nginx-5xx-log': {
+    case 'nginx-5xx-log':
+    case 'access-5xx-rate': {
       const params = new URLSearchParams({
         service: 'rdstudio-access',
         severity: '17',

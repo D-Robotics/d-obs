@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
 
 /** Execute the real collection and append statements without any probe IO. */
 async function collectWithStubs(source: string, ttftDue: boolean) {
@@ -23,6 +24,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     && append.expression.expression.getText(tree) === 'observations.push');
   const singleProbes = [
     ['collectDiskObservation', 'disk-space'],
+    ['collectBackupFreshnessObservation', 'backup-freshness'],
     ['collectNodeMemoryObservation', 'node-memory-pressure'],
     ['collectNodeLoadObservation', 'node-cpu-load'],
     ['collectHostTcpSynFloodObservation', 'host-tcp-syn-flood'],
@@ -78,6 +80,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     'internal-health',
     'public-health',
     'disk-space',
+    'backup-freshness',
     'node-memory-pressure',
     'node-cpu-load',
     'host-tcp-syn-flood',
@@ -161,4 +164,146 @@ test('metric-anomaly emits healthy and disabled observations so incidents recove
   assert.equal(triggeredObs.length, 1);
   assert.equal(triggeredObs[0]?.unhealthy, true);
   assert.equal(triggeredObs[0]?.severity, 'critical');
+});
+
+async function workerTree() {
+  const source = await readFile(new URL('./studio-alert-worker.ts', import.meta.url), 'utf8');
+  return ts.createSourceFile('studio-alert-worker.ts', source, ts.ScriptTarget.Latest, true);
+}
+
+const run = (js: string, context: Record<string, unknown>) =>
+  vm.runInNewContext(`(async () => { ${js} })()`, context);
+
+test('access-5xx-rate is appended once by the database observation pass, after the pool exists, and degrades to unknown without the database', async () => {
+  const tree = await workerTree();
+  const databasePass = tree.statements.find((node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'collectDatabaseObservations');
+  assert(databasePass?.body, 'database observation pass must exist');
+  const cycle = tree.statements.find((node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'runWorkerCycle');
+  assert(cycle?.body, 'worker cycle must exist');
+  // Flatten statements in source order: the pool and the database pass live inside the same try block.
+  const statements: ts.Statement[] = [];
+  const collectStatements = (node: ts.Node): void => {
+    if (ts.isStatement(node)) statements.push(node);
+    ts.forEachChild(node, collectStatements);
+  };
+  collectStatements(cycle.body);
+  const poolCreation = statements.findIndex((node) =>
+    ts.isExpressionStatement(node) && node.getText(tree).startsWith('p = await createPool()'));
+  const passCall = statements.findIndex((node) =>
+    ts.isVariableStatement(node) && node.getText(tree).startsWith('const databaseObservations = await collectDatabaseObservations(p, config)'));
+  assert.ok(poolCreation >= 0 && poolCreation < passCall, 'the database pass runs on the cycle pool created before it');
+  const imported = tree.statements.some((node) =>
+    ts.isImportDeclaration(node) && node.importClause?.getText(tree).includes('collectAccessLog5xxRateObservation'));
+  assert.ok(imported, 'the worker imports the access log collector');
+
+  // Execute the real database pass: every query is stubbed, the access log collector is a stub.
+  const config = structuredClone(DEFAULT_ALERT_CONFIG);
+  config.rules['metric-anomaly'].enabled = false;
+  const accessLogObservation = { key: 'access-5xx-rate', summary: 'stub' };
+  const pool = { query: async () => ({ rows: [] }) };
+  const seenPools: unknown[] = [];
+  const js = ts.transpile(databasePass.getText(tree), { target: ts.ScriptTarget.ES2022 });
+  const result = await run(`${js}; return collectDatabaseObservations(p, config);`, {
+    p: pool,
+    config,
+    process: { env: {} },
+    console,
+    ensureOpsEventSchema: async () => undefined,
+    SSO_AUTH_EVENT_CODE_SQL: 'false',
+    AI_RUN_OBSERVATION_QUERY: 'select 1',
+    TOOL_FAILURE_OBSERVATION_QUERY: 'select 1',
+    CLIENT_ERROR_NON_ACTIONABLE_API_CODES: [],
+    number: (value: unknown) => Number(value) || 0,
+    ruleObservation: (_config: unknown, observation: Record<string, unknown>) => observation,
+    ruleSeverity: () => 'warning',
+    toolFailureObservation: () => ({ key: 'tool-failure-repeat' }),
+    buildLlmTokenBurstObservation: () => ({ key: 'llm-token-burst' }),
+    scanRecentMetricAnomalies: async () => [],
+    queryMetricSeries: async () => [],
+    collectAccessLog5xxRateObservation: async (receivedPool: unknown, receivedConfig: unknown) => {
+      seenPools.push(receivedPool);
+      assert.equal(receivedConfig, config);
+      return accessLogObservation;
+    },
+  });
+  // Array.from copies the vm-realm array into this realm so strict comparison holds.
+  const returned = Array.from(result as Array<{ key: string }>);
+  assert.deepEqual(returned.map((row) => row.key), [
+    'ai-run-degraded-rate',
+    'metric-anomaly',
+    'llm-token-budget',
+    'llm-token-burst',
+    'ai-auth-or-quota',
+    'tool-failure-repeat',
+    'sso-infrastructure-failure',
+    'api-5xx-spike',
+    'process-unhandled-error',
+    'evolution-worker-health',
+    'access-5xx-rate',
+  ], 'every database-backed observation, including the access log rule, must be returned to the cycle exactly once');
+  assert.equal(returned.filter((row) => row.key === 'access-5xx-rate').length, 1);
+  assert.equal(returned.at(-1), accessLogObservation);
+  assert.deepEqual(seenPools, [pool], 'the access log collector reuses the cycle pool');
+
+  // Without the database the rule must still report an unknown observation from the cycle's fallback list.
+  const fallbackKeys: string[] = [];
+  const visit = (node: ts.Node): void => {
+    // `for (const key of [...] as const)`: the literal is wrapped in an as-const assertion.
+    const list = ts.isForOfStatement(node)
+      ? (ts.isAsExpression(node.expression) ? node.expression.expression : node.expression)
+      : undefined;
+    if (list && ts.isArrayLiteralExpression(list)) {
+      for (const element of list.elements) {
+        if (ts.isStringLiteral(element)) fallbackKeys.push(element.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(cycle.body);
+  assert.ok(fallbackKeys.includes('api-5xx-spike'), 'the fallback list must be the one covering the sibling database rules');
+  assert.ok(fallbackKeys.includes('access-5xx-rate'), 'an open incident must neither be closed nor left stale when the database is down');
+});
+
+test('nginx-5xx-log summary states how many in-window access log lines were inspected', async () => {
+  const tree = await workerTree();
+  const names = new Set(['NGINX_MONTHS', 'parseNginxTimestamp', 'NGINX_DEVICE_VISIBILITY_503', 'collectNginxObservation']);
+  const declarations = tree.statements.filter((node) =>
+    (ts.isFunctionDeclaration(node) && names.has(node.name?.text ?? ''))
+    || (ts.isVariableStatement(node) && node.declarationList.declarations.some((declaration) =>
+      ts.isIdentifier(declaration.name) && names.has(declaration.name.text))));
+  assert.equal(declarations.length, names.size, 'every helper the nginx collector depends on must be extracted from the real source');
+  // Evaluation at 22:26:37 (+08:00); the rule window is five minutes.
+  const now = Date.parse('2026-12-11T22:26:37+08:00');
+  class FixedDate extends Date {
+    static now(): number { return now; }
+  }
+  const line = (minute: number, second: number, status: number, path = '/rdkstudio/api/telemetry/run') =>
+    `192.0.2.1 - - [11/Dec/2026:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}:00 +0800] "POST ${path} HTTP/1.1" ${status} 64 "-" "-"`;
+  const stdout = [
+    // Inside the window: 18 × 503 and 2 × 200.
+    ...Array.from({ length: 18 }, (_value, index) => line(25, 21 + (index % 4), 503)),
+    line(26, 10, 200), line(23, 5, 200),
+    // Before the window, or unparseable: neither evaluated nor counted as inspected.
+    line(21, 30, 503), line(14, 20, 503), 'malformed line without timestamp',
+  ].join('\n');
+  const config = { rules: { 'nginx-5xx-log': { enabled: true, windowMinutes: 5, threshold: 3, criticalThreshold: 8 } } };
+  const js = ts.transpile(declarations.map((node) => node.getText(tree)).join('\n'), { target: ts.ScriptTarget.ES2022 });
+  const observation = await run(`${js}; return collectNginxObservation(config);`, {
+    Date: FixedDate,
+    process: { env: {} },
+    config,
+    execFileAsync: async () => ({ stdout }),
+    disabledObservation: () => assert.fail('the rule is enabled'),
+    ruleObservation: (_config: unknown, input: unknown) => input,
+    ruleSeverity: () => 'warning',
+    sanitizeOpsSummary: (value: unknown) => String(value),
+  }) as { key: string; unhealthy: boolean; summary: string };
+  assert.equal(observation.key, 'nginx-5xx-log');
+  assert.equal(observation.unhealthy, true);
+  assert.equal(
+    observation.summary,
+    '5 分钟内 Nginx 5xx 18 次（502/503/504 共 18 次，主要路径 /rdkstudio/api/telemetry/run 18 次），窗口内共检查访问日志 20 行',
+  );
 });

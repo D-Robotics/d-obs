@@ -38,6 +38,15 @@ test('buildAlertSignalHygiene separates actionable, chronic drift, and retired s
   assert.ok(report.items.some((i) => i.key === 'moss-model-target-degraded' && i.bucket === 'retiredStale'));
 });
 
+test('chronic access-5xx-rate incidents are classified as drift and point at the top signature, not a request path', () => {
+  const report = buildAlertSignalHygiene({
+    checks: [{ key: 'access-5xx-rate', status: 'critical', summary: '最高签名 POST api 503' }],
+    incidents: [{ key: 'access-5xx-rate', status: 'open', severity: 'critical', occurrences: 1_560 }],
+  });
+  assert.equal(report.chronicDriftCount, 1);
+  assert.match(report.items[0]?.recommendation ?? '', /已连续触发 1560 次持续 5xx 洪峰；建议按摘要中的最高「方法·类别·状态码」签名并对照访问日志定位/);
+});
+
 test('collectTelemetryGovernanceHealthObservation maps live /readyz governance status accurately', async () => {
   const healthy = await collectTelemetryGovernanceHealthObservation(
     'http://127.0.0.1:18093/healthz',

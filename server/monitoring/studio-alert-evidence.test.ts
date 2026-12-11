@@ -22,12 +22,18 @@ test('tool observation distinguishes two runs from six failed calls without weak
 });
 
 test('infrastructure evidence declares account dimensions inapplicable and performs no business query', async () => {
-  const evidence = await collectAlertEvidence({ query: async () => { throw new Error('must not query'); } }, 'disk-space', 10, AT);
+  const noQuery = { query: async () => { throw new Error('must not query'); } };
+  const evidence = await collectAlertEvidence(noQuery, 'disk-space', 10, AT);
   assert.equal(evidence.applicability, 'infrastructure');
   assert.equal(evidence.windowStart, '2026-10-15T09:33:57.000Z');
   assert.equal(evidence.windowEnd, AT);
   assert.deepEqual(evidence.groups, []);
   assert.deepEqual(evidence.samples, []);
+  // The access log rate rule only has a method·category·status signature, no account dimension:
+  // it is infrastructure evidence exactly like nginx-5xx-log.
+  const accessLog = await collectAlertEvidence(noQuery, 'access-5xx-rate', 10, AT);
+  assert.equal(accessLog.applicability, 'infrastructure');
+  assert.equal(accessLog.windowEnd, AT);
 });
 
 test('unsupported business and unknown/custom rules declare missing evidence rather than account dimensions inapplicable', async () => {

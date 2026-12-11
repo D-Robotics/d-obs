@@ -65,6 +65,8 @@ function recommendationForChronicKey(key: string, occurrences: number): string {
     case 'nginx-5xx-log':
     case 'api-5xx-spike':
       return `已连续触发 ${occurrences} 次持续 5xx 洪峰；建议优先按摘要中的主路径定位上游服务异常，再恢复基线`;
+    case 'access-5xx-rate':
+      return `已连续触发 ${occurrences} 次持续 5xx 洪峰；建议按摘要中的最高「方法·类别·状态码」签名并对照访问日志定位上游服务异常，再恢复基线`;
     case 'slo-error-budget-burn':
       return `已连续触发 ${occurrences} 次 TTFT 预算燃烧；建议检查主模型通道延迟或调整 SLO 目标窗口`;
     case 'agent-model-target-degraded':

@@ -27,6 +27,8 @@ import { collectServiceLevelBurnObservation } from './studio-alert-slo.js';
 import { scanRecentMetricAnomalies } from '../observability/metric-anomalies.js';
 import { queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
+import { collectAccessLog5xxRateObservation } from './access-log-5xx-rate.js';
+import { collectBackupFreshnessObservation } from './backup-freshness.js';
 import {
   collectTelemetryGovernanceHealthObservation,
   resolveDobsReadyzUrl,
@@ -958,6 +960,9 @@ async function collectDatabaseObservations(
               .join('；'),
     }),
   );
+  // 访问日志 5xx 速率：数据源是已入库的访问日志而非本机文件，与 nginx-5xx-log 相互独立。
+  // 规则停用、查询失败、样本为空都由采集器自行给出对应观测，不会阻断其余中心库规则。
+  observations.push(await collectAccessLog5xxRateObservation(p, config));
   return observations;
 }
 
@@ -1165,6 +1170,8 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
     });
     const cutoff = Date.now() - config.rules[key].windowMinutes * 60_000;
     let count = 0;
+    // 窗口内实际参与判定的访问日志行数（全部状态码）：为 0 说明本轮该规则什么都没有看到。
+    let inspected = 0;
     let badGateway = 0;
     let deviceOfflineSkipped = 0;
     const pathCounts = new Map<string, number>();
@@ -1173,6 +1180,7 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
       const status = Number(line.match(/"\s+(\d{3})\s+/)?.[1]);
       if (!timestamp || !Number.isFinite(status) || parseNginxTimestamp(timestamp) < cutoff)
         continue;
+      inspected += 1;
       if (status >= 500 && status <= 599) {
         const requestLine = line.match(/"([^"]*)"/)?.[1] ?? '';
         if (status === 503 && NGINX_DEVICE_VISIBILITY_503.test(requestLine)) {
@@ -1203,7 +1211,7 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
       title: 'Nginx 5xx 日志异常',
       severity: ruleSeverity(config, key, count),
       unhealthy: count >= config.rules[key].threshold,
-      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topPathNote}）`,
+      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topPathNote}），窗口内共检查访问日志 ${inspected} 行`,
     });
   } catch (error) {
     return ruleObservation(config, {
@@ -1364,6 +1372,7 @@ async function runWorkerCycle(): Promise<void> {
     gatewayHealth,
     gatewayTtft,
     disk,
+    backupFreshness,
     memory,
     load,
     tcpSynFlood,
@@ -1390,6 +1399,7 @@ async function runWorkerCycle(): Promise<void> {
           errorCategory: 'disabled' as const,
         }),
     collectDiskObservation(config),
+    collectBackupFreshnessObservation(config),
     collectNodeMemoryObservation(config),
     collectNodeLoadObservation(config),
     collectHostTcpSynFloodObservation(config, promInstantQuery),
@@ -1430,6 +1440,7 @@ async function runWorkerCycle(): Promise<void> {
       },
     }),
     disk,
+    backupFreshness,
     memory,
     load,
     tcpSynFlood,
@@ -1552,6 +1563,7 @@ async function runWorkerCycle(): Promise<void> {
       'api-5xx-spike',
       'process-unhandled-error',
       'slo-error-budget-burn',
+      'access-5xx-rate',
       ...NORTH_STAR_RULE_KEYS,
     ] as const) {
       observations.push(
@@ -1895,9 +1907,12 @@ if (invokedAsScript) {
   if (command === '--check-config') {
     loadAlertConfig()
       .then((config) => {
+        // 评估器只评估自己产物里认识的规则：列出规则键，便于部署后核对新规则是否已包含在产物中。
+        const ruleKeys = Object.keys(config.rules).sort();
         console.log(
-          `[alert-worker] config ok: enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel}`,
+          `[alert-worker] config ok: enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
         );
+        console.log(`[alert-worker] rules: ${ruleKeys.join(', ')}`);
       })
       .catch((error) => {
         console.error('[alert-worker] config invalid:', sanitizeOpsSummary(error, 500));
