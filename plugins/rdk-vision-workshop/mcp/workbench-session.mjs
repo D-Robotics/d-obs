@@ -439,8 +439,9 @@ export function workbenchSession(root=join(homedir(),'.rdk-vision-workshop')) {
     }
   },async syncPractice(payload) {
     if(!payload) return {synced:false};
-    // Only a 10-parameter round from the chat is kept on disk; the Gamma chart example stays stateless.
-    const recordable=payload.mode==='lab'&&payload.source==='chat';
+    // Chat rounds are kept on disk, and so are the two rare workbench actions that define a picture:
+    // importing it and marking regions on it. Slider drags are not. The Gamma chart example stays stateless.
+    const recordable=payload.mode==='lab'&&(payload.source==='chat'||typeof payload.customImageBase64==='string'||Array.isArray(payload.regions));
     try {
       const current=existsSync(directory)?await currentStation():null;
       if(!current) return recordable?await syncFilePractice(directory,payload):{synced:false};

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import { encodePng } from './isp-codec.mjs';
 import { workbenchSession } from './workbench-session.mjs';
 
 const entry = fileURLToPath(new URL('./server.mjs', import.meta.url));
+const scopeOf = root => createHash('sha256').update(fileURLToPath(new URL('./workbench-session.mjs', import.meta.url)) + '|persistent-workbench').digest('hex').slice(0, 32);
 
 async function call(root, args) {
   const child = promisify(execFile)(process.execPath, [entry], { env: { ...process.env, RDK_VISION_COURSE_SESSION_DIR: root, RDK_VISION_COURSE_STUDIO_MEDIA_DIR: '' } });
@@ -183,6 +185,42 @@ test('rounds synced to an open workbench are mirrored, so they outlive it', asyn
   const next = await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { exposureEv: 0.7 } });
   assert.equal(next.recorded, true);
   assert.deepEqual(await session.undoPractice().then(result => [result.ok, result.practice.params.exposureEv]), [true, 0.5]);
+});
+
+test('regions marked in the workbench outlive it without a chat round', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-regions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = workbenchSession(root);
+  const url = new URL(await session.open());
+  const retire = () => fetch(new URL('/session/retire', url), { method: 'POST', headers: { 'X-Workshop-Session': url.hash.slice(1), 'Content-Type': 'application/json' }, body: '{}' });
+  t.after(() => retire().catch(() => null));
+  // Importing a picture and marking a region on it are the two workbench actions that reach the
+  // disk record; a slider drag does not.
+  const rgb = new Uint8Array(600 * 200 * 3);
+  for (let i = 0; i < 600 * 200; i += 1) { rgb[i * 3] = 150; rgb[i * 3 + 1] = 158; rgb[i * 3 + 2] = 196; }
+  const imported = await session.syncPractice({ mode: 'lab', source: 'ui', scene: 'custom', params: { sharpness: 0.5 },
+    customImageBase64: Buffer.from(encodePng(600, 200, rgb)).toString('base64'), customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png' });
+  assert.equal(imported.synced, true);
+  const marked = await session.syncPractice({ mode: 'lab', source: 'ui', scene: 'custom', params: { sharpness: 0.5 },
+    regions: [{ kind: 'neutral', id: '纸', x: 40, y: 40, width: 200, height: 120 }], regionsSize: [600, 200] });
+  assert.equal(marked.synced, true);
+  await session.syncPractice({ mode: 'lab', source: 'ui', scene: 'custom', params: { sharpness: 0.9 } });
+  const onDiskNow = JSON.parse(await readFile(join(root, scopeOf(root), 'chat-practice.json'), 'utf8'));
+  assert.deepEqual([onDiskNow.history.length, onDiskNow.history.map(round => round.source), onDiskNow.history.at(-1).params.sharpness, onDiskNow.regions.length], [2, ['ui', 'ui'], 0.5, 1]);
+  // Once the workbench is gone the marked picture is still there for the chat.
+  assert.equal((await retire()).status, 200);
+  let fromDisk = null;
+  for (let attempt = 0; attempt < 40 && !fromDisk; attempt += 1) {
+    const read = await session.readPractice(true);
+    if (read?.onDisk) fromDisk = read;
+    else await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.deepEqual([fromDisk?.state?.hasCustomImage, fromDisk?.regions?.map(region => [region.kind, region.id, region.x]), fromDisk?.regionsSize],
+    [true, [['neutral', '纸', 40]], [600, 200]]);
+  const measuredCall = await call(root, { useWorkbenchImage: true, action: 'measure', measure: 'workbench' });
+  const measured = measuredCall.receipt;
+  assert.equal(measuredCall.isError, false, JSON.stringify(measured));
+  assert.deepEqual([measured.mode, measured.objective.coordinates, measured.objective.items[0].id], ['measure', 'workbench', '纸']);
 });
 
 test('a workbench opened after chat-only rounds starts from the last round on disk', async t => {

@@ -127,7 +127,7 @@ export async function syncFilePractice(directory, input) {
   const next = {
     seq: data.seq,
     mode: input.mode === 'gamma' ? 'gamma' : 'lab',
-    source: 'chat',
+    source: input.source === 'ui' ? 'ui' : 'chat',
     at: new Date().toISOString(),
     ...(scene ? { scene } : {}),
     ...(gamma !== undefined ? { gamma } : {}),
