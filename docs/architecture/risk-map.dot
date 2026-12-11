@@ -1,9 +1,7 @@
 // d-obs 风险关系图（当前状态，2026-12-11，第六轮评审）
 // 场景技能：risk-quality-reviewer；图源格式：Graphviz DOT
-// 节点 = 在役风险（F13-F19）、按触发条件暂缓的事项（D1-D3）与其影响的资产/质量属性；边 = 影响/放大关系
-// 已关闭的历史发现（F1-F12、F20）不画为在役风险，状态见 architecture-review.md 第六轮发现清单
-// 例外：F10 的跨域 6 组环已关闭，视觉工作台内部 1 组 11 文件 SCC 以棘轮基线钉住（只减不增），
-// 因已由 CI 断言约束、不会静默恶化，故不单列为在役风险节点，整改单独立项
+// 节点 = 在役风险（F13-F19）、按触发条件暂缓的事项（D1-D2）与其影响的资产/质量属性；边 = 影响/放大关系
+// 已关闭的历史发现（F1-F12、F20-F21）不画为在役风险，状态见 architecture-review.md 第六轮发现清单
 // 再生成：dot -Tsvg risk-map.dot -o risk-map.svg
 digraph risk_map {
   rankdir=TB;
@@ -34,7 +32,6 @@ digraph risk_map {
   // 按触发条件暂缓
   D1 [label="跨主机双活\n触发：>1 外部生产租户\n或年可用性低于 SLO", fillcolor="#e6e6e6"];
   D2 [label="列式存储\n触发：指标日增 >2000 万\n实测日增约 6 万", fillcolor="#e6e6e6"];
-  D3 [label="连接池收敛\n实测占用 8/820\n触发：过半或排队超时", fillcolor="#e6e6e6"];
 
   // 外因
   imageLoad [label="课堂 / 标定高峰\n多用户并发上传", shape=hexagon, fillcolor="#f8cecc"];
@@ -56,5 +53,4 @@ digraph risk_map {
   F19 -> signalIntegrity [label="故障只经间接指标暴露"];
   hostFail -> D1 [label="仍为单点"];
   D1 -> hostAvailability [label="未承接", style=dotted];
-  F13 -> D3 [label="当前规模下不处理", style=dotted];
 }
