@@ -8,7 +8,10 @@
  *   3. Zero unguarded `event.target.closest(...)` calls (Document/Text node safety)
  *   4. Zero forbidden `document.write(...)` or bare `eval(...)` calls
  *   5. Valid V3 Source Map linked by `//# sourceMappingURL=`
+ *   6. Zero unresolved identifiers and zero const reassignment (compiler semantic check;
+ *      the two incident classes behind the 2026-09-24 workbench freeze)
  */
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -21,9 +24,72 @@ export interface ClientJsIssue {
     | 'unguarded-target-closest'
     | 'forbidden-api'
     | 'source-map'
-    | 'inline-event-handler';
+    | 'inline-event-handler'
+    | 'unresolved-identifier'
+    | 'const-reassignment';
   line: number;
   message: string;
+}
+
+export interface WorkbenchSemanticIssue {
+  code: number;
+  line: number;
+  message: string;
+}
+
+const SEMANTIC_RULE_CODES = new Map<number, ClientJsIssue['rule']>([
+  [2304, 'unresolved-identifier'],
+  [2552, 'unresolved-identifier'],
+  [2588, 'const-reassignment'],
+]);
+
+const VIRTUAL_WORKBENCH_FILE = path.join(os.tmpdir(), 'd-obs-workbench-audit', 'workbench.js');
+
+/**
+ * Type-checks the bundle as one classic script with the DOM lib only (no Node types):
+ * the closest static approximation of how the browser resolves it.
+ * Only diagnostics that denote a certain defect are reported; property-access and
+ * call-signature noise from untyped DOM interaction is deliberately out of scope.
+ */
+export function collectWorkbenchSemanticIssues(jsSource: string): WorkbenchSemanticIssue[] {
+  const options: ts.CompilerOptions = {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    lib: ['lib.es2023.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+    skipLibCheck: true,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options, true);
+  const baseGetSourceFile = host.getSourceFile.bind(host);
+  const baseFileExists = host.fileExists.bind(host);
+  const baseReadFile = host.readFile.bind(host);
+  const isVirtual = (fileName: string): boolean => path.resolve(fileName) === VIRTUAL_WORKBENCH_FILE;
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    if (isVirtual(fileName)) {
+      return ts.createSourceFile(fileName, jsSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    }
+    return baseGetSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+  };
+  host.fileExists = (fileName) => isVirtual(fileName) || baseFileExists(fileName);
+  host.readFile = (fileName) => (isVirtual(fileName) ? jsSource : baseReadFile(fileName));
+
+  const program = ts.createProgram({ rootNames: [VIRTUAL_WORKBENCH_FILE], options, host });
+  const sourceFile = program.getSourceFile(VIRTUAL_WORKBENCH_FILE);
+  if (!sourceFile) throw new Error('workbench semantic audit: virtual source file was not loaded');
+  const issues: WorkbenchSemanticIssue[] = [];
+  for (const diagnostic of ts.getPreEmitDiagnostics(program)) {
+    const rule = SEMANTIC_RULE_CODES.get(diagnostic.code);
+    if (!rule || diagnostic.file !== sourceFile || typeof diagnostic.start !== 'number') continue;
+    issues.push({
+      code: diagnostic.code,
+      line: sourceFile.getLineAndCharacterOfPosition(diagnostic.start).line + 1,
+      message: `${rule}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`,
+    });
+  }
+  return issues;
 }
 
 export interface ClientJsAuditResult {
@@ -64,6 +130,7 @@ export function analyzeWorkbenchClientJs(
   sourceMapJsonText?: string,
   expectedMapFilename?: string,
   servedHtmlShell?: string,
+  options: { semantic?: boolean } = {},
 ): ClientJsAuditResult {
   const issues: ClientJsIssue[] = [];
   const sourceFile = ts.createSourceFile(
@@ -209,6 +276,17 @@ export function analyzeWorkbenchClientJs(
           message: `Inline HTML event attribute '${m[1]}=' violates strict hash-based script-src CSP`,
         });
       }
+    }
+  }
+
+  // 6. Compiler semantic check: names resolved nowhere, assignment to a const binding
+  if (options.semantic !== false) {
+    for (const semantic of collectWorkbenchSemanticIssues(jsSource)) {
+      issues.push({
+        rule: SEMANTIC_RULE_CODES.get(semantic.code) as ClientJsIssue['rule'],
+        line: semantic.line,
+        message: semantic.message,
+      });
     }
   }
 

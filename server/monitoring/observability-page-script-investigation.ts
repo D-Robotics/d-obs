@@ -229,10 +229,6 @@ export const OPS_OBSERVABILITY_SCRIPT_INVESTIGATION = `
         if(state.investigationLoading)return;const previous=state.investigationOverview||state.overview;state.investigationRetryHours=hours;state.investigationLoading=true;state.investigationError='';renderInvestigation(previous);
         try{const data=await request('/api/ops/observability/overview?hours='+hours);state.investigationHours=hours;state.investigationOverview=data.overview;state.investigationEvidenceLimit=20;state.investigationLoading=false;renderInvestigation(data.overview);toast('调查窗口已切换为最近 '+(hours===168?'7 天':hours+' 小时'))}catch(error){state.investigationLoading=false;state.investigationError=friendlyError(error.message);renderInvestigation(previous);toast('切换调查窗口失败：'+state.investigationError,false)}
       }
-      function renderInvestigationBridge(o){
-        const events=investigationEvents(o);const failures=events.filter(isInvestigationProblem);const detailed=events.filter(event=>event.context&&event.context.detailsAvailable).length;
-        const panel=make('section','panel investigation-bridge');add(panel,'div','investigation-bridge-icon','⌕');const copy=make('div','investigation-bridge-copy');add(copy,'strong','','跨信号调查工作台');add(copy,'span','',failures.reduce((sum,event)=>sum+occurrenceCount(event),0)+' 个失败样本 · '+(events.length?Math.round(detailed/events.length*100):0)+'% 事件可下钻上下文 · 趋势、聚类与影响面已对齐');panel.appendChild(copy);overviewActionButton(panel,'一键开始调查 →','investigate',{outcome:'problem'},Boolean(failures.length));return panel;
-      }
       // 上下文 GET（事件详情 / 链路详情 / 行动列表）既要 ops 会话鉴权，又要
       // observability-context 守卫头。必须复用 apiHeaders：自带 headers 会把主站
       // 会话、运营令牌、租户令牌整个替换掉，服务端只认守卫头随后就 403。
