@@ -31,6 +31,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     ['collectNginxObservation', 'nginx-5xx-log'],
     ['collectPostgresLogObservation', 'postgres-error-log'],
     ['collectGatewayTargetObservation', 'agent-model-target-degraded'],
+    ['collectTelemetryGovernanceHealthObservation', 'telemetry-governance-health'],
   ] as const;
   const multiProbes = [
     ['collectNginxSecurityObservations', ['nginx-auth-abuse', 'nginx-cc-or-rate-limit', 'nginx-vuln-scan']],
@@ -52,6 +53,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     promInstantQuery: async () => 0,
     probeHttp: async (url: string) => ({ ok: true, elapsedMs: 1, summary: url }),
     probeManagedAgentGateway: async () => gatewayHealth,
+    resolveDobsReadyzUrl: (url: string) => url + '/readyz',
     ttftProbeDue: () => ttftDue,
     probeManagedAgentGatewayTtft: async () => { calls.push('ttft'); return gatewayTtft; },
     ruleSeverity: () => 'warning',
@@ -89,7 +91,8 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     'host-ssh-unexpected-login',
     'postgres-error-log',
     'agent-model-target-degraded',
-  ], 'every local observation, including security, PostgreSQL and target health, must reach snapshot/reconcile input once');
+    'telemetry-governance-health',
+  ], 'every local observation, including security, PostgreSQL, target health and telemetry governance, must reach snapshot/reconcile input once');
   for (const [name, result] of singleResults) {
     assert.equal(context.observations.filter(row => row === result).length, 1, name);
     assert.equal(calls.filter(call => call === name).length, 1, name);
