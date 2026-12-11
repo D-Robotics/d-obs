@@ -32,6 +32,7 @@ import {
   scaleMeasureSpec,
   verdictOf,
 } from '../web/iq-metrics.mjs';
+import { refineWithMeasurements } from '../web/isp-measured-tuning.mjs';
 import {
   applyGammaRgb,
   composeCompareRgb,
@@ -845,6 +846,26 @@ export function ispExample(args = {}, context = {}) {
     afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
   }
 
+  // Noise reduction and sharpness follow what the marked regions measure, not fixed strengths.
+  let measuredTuning = null;
+  if (wantAutoSolve && scaledSpec && ((scaledSpec.snr ?? []).some(item => item.roi) || (scaledSpec.edge ?? []).some(item => item.roi))) {
+    const refined = refineWithMeasurements({
+      data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance,
+    });
+    measuredTuning = refined.trials;
+    if (ISP_PARAM_KEYS.some(key => refined.params[key] !== params[key])) {
+      params = refined.params;
+      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3);
+      afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+    }
+    for (const [goalId, met] of Object.entries(refined.checks)) {
+      if (met === null) continue;
+      const check = autoQuality.checks.find(entry => entry.goal === goalId);
+      if (check) check.met = met;
+      else autoQuality.checks.push({ goal: goalId, met });
+    }
+  }
+
   // `before` is always the original frame; also measure against the parameters currently
   // applied in the workbench so that a round that is worse than the previous one is reported.
   const previousParams = sameWorkbenchTarget && wbState?.params && preset !== 'reset'
@@ -922,10 +943,12 @@ export function ispExample(args = {}, context = {}) {
     if (autoQuality) {
       const check = autoQuality.checks.find(entry => entry.goal === 'reduce_color_cast');
       if (check) check.met = castGone;
-      const unmet = autoQuality.checks.some(entry => !entry.met);
-      autoQuality.outcome = autoQuality.outcome === 'kept_original' ? 'kept_original'
-        : autoQuality.tradeoffs.length || unmet ? 'tradeoff' : autoQuality.checks.length ? 'checks_passed' : 'rendered';
     }
+  }
+  if (autoQuality) {
+    const unmet = autoQuality.checks.some(entry => !entry.met);
+    autoQuality.outcome = autoQuality.outcome === 'kept_original' ? 'kept_original'
+      : autoQuality.tradeoffs.length || unmet ? 'tradeoff' : autoQuality.checks.length ? 'checks_passed' : 'rendered';
   }
 
   // Measuring without changing anything returns numbers only: no comparison of two identical frames,
@@ -987,6 +1010,7 @@ export function ispExample(args = {}, context = {}) {
       regressions,
       ...(objective ? { objective } : {}),
       ...(neutralAnchor ? { neutralAnchor } : {}),
+      ...(measuredTuning ? { measuredTuning } : {}),
       note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
     } };
   }
@@ -1035,6 +1059,9 @@ export function ispExample(args = {}, context = {}) {
   }
   diagnostics.unshift(...warnings);
   diagnostics.push(...wbNotes);
+  for (const [kind, trial] of Object.entries(measuredTuning ?? {})) {
+    diagnostics.push(`${kind === 'denoise' ? '降噪' : '锐度'}按实测选参：${trial.note}。`);
+  }
   if (limitedNotes.length) {
     diagnostics.push(`客观测量受限：${limitedNotes.map(item => `${item.id} ${item.note}`).join('；')}。`);
   }
@@ -1111,6 +1138,7 @@ export function ispExample(args = {}, context = {}) {
     regressions,
     ...(objective ? { objective } : {}),
     ...(neutralAnchor ? { neutralAnchor } : {}),
+    ...(measuredTuning ? { measuredTuning } : {}),
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
     ...(savedCompare ? { savedCompare } : {}),
