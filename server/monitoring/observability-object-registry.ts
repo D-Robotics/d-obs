@@ -10,7 +10,7 @@ import os from 'node:os';
  * 规则↔对象绑定（studio_obs_object_bindings）：ALERT_RULE_OBJECT_TARGETS 的代码映射
  * 是默认兜底，数据库里的自定义绑定优先生效——绑定从此可在工作台编辑，不需要发版。
  */
-import { getOpsObservabilityPool } from './observability-store.js';
+import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import { ALERT_RULE_OBJECT_TARGETS, alertRuleObjectTarget } from './alert-config.js';
 
 export type RegisteredObject = {

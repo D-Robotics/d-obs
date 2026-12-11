@@ -32,109 +32,19 @@ import {
   type PublicObservabilityRepository,
   type PublicObservabilitySnapshot,
   type PublicObservabilitySnapshotImportResult,
-  type PublicObservabilitySnapshotRun,
 } from './public-observability-repository.js';
-
-export const PUBLIC_OBSERVABILITY_SPAN_SCHEMA = 'rdk.public.observability.span.v1' as const;
-
-export type PublicObservabilityRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type PublicObservabilitySpanKind = 'agent' | 'generation' | 'tool' | 'retrieval' | 'http' | 'approval' | 'custom';
-export type PublicObservabilityScalar = string | number | boolean;
-
-export interface PublicObservabilityRunRecord {
-  runId: string;
-  traceId: string;
-  owner: string;
-  keyId: string;
-  team?: string;
-  objectType?: string;
-  objectId?: string;
-  objectName?: string;
-  objectVersion?: string;
-  projectId: string;
-  environment: string;
-  service: string;
-  release?: string;
-  name?: string;
-  sessionRef?: string;
-  metadata: Record<string, PublicObservabilityScalar>;
-  status: PublicObservabilityRunStatus;
-  createdAt: number;
-  updatedAt: number;
-  completedAt?: number;
-  firstSpanAt?: number;
-  lastSpanAt?: number;
-  spanCount: number;
-  errorSpanCount: number;
-  scoreCount: number;
-  feedbackCount: number;
-  evaluationCount: number;
-  idempotencyKey?: string;
-}
-
-export interface PublicObservabilitySpanRecord {
-  schema: typeof PUBLIC_OBSERVABILITY_SPAN_SCHEMA;
-  runId: string;
-  traceId: string;
-  spanId: string;
-  parentSpanId?: string;
-  source: StudioTraceSource;
-  kind: PublicObservabilitySpanKind;
-  name: string;
-  startTime: number;
-  endTime: number;
-  status: 'ok' | 'error';
-  statusMessage?: string;
-  attributes: Record<string, PublicObservabilityScalar>;
-}
-
-export interface PublicObservabilityScoreRecord {
-  scoreId: string;
-  runId: string;
-  owner: string;
-  name: string;
-  value: number;
-  dataType: string;
-  source: string;
-  comment?: string;
-  evaluator?: string;
-  dataset?: string;
-  modelVersion?: string;
-  promptVersion?: string;
-  threshold?: number;
-  status?: 'passed' | 'failed' | 'unrated';
-  metadata?: Record<string, PublicObservabilityScalar>;
-  createdAt: number;
-}
-
-export interface PublicObservabilityEvaluationRecord {
-  evaluationId: string;
-  runId: string;
-  owner: string;
-  name: string;
-  value: number;
-  evaluator: string;
-  dataset?: string;
-  modelVersion?: string;
-  promptVersion?: string;
-  threshold?: number;
-  status: 'passed' | 'failed' | 'unrated';
-  metadata: Record<string, PublicObservabilityScalar>;
-  createdAt: number;
-}
-
-export interface PublicObservabilityFeedbackRecord {
-  feedbackId: string;
-  runId: string;
-  owner: string;
-  kind: 'up' | 'down';
-  messageId?: string;
-  comment?: string;
-  userMessage?: string;
-  assistantMessage?: string;
-  timeline?: string;
-  createdAt: number;
-}
+import {
+  PUBLIC_OBSERVABILITY_SPAN_SCHEMA,
+  type PublicObservabilityEvaluationRecord,
+  type PublicObservabilityFeedbackRecord,
+  type PublicObservabilityRunRecord,
+  type PublicObservabilityRunStatus,
+  type PublicObservabilityScalar,
+  type PublicObservabilityScoreRecord,
+  type PublicObservabilitySnapshotRun,
+  type PublicObservabilitySpanKind,
+  type PublicObservabilitySpanRecord,
+} from './public-observability-types.js';
 
 export interface PublicObservabilityRunCreateInput {
   runId?: string;

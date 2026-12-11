@@ -1,10 +1,4 @@
-import type {
-  PublicObservabilityEvaluationRecord,
-  PublicObservabilityFeedbackRecord,
-  PublicObservabilityRunRecord,
-  PublicObservabilityScoreRecord,
-  PublicObservabilitySpanRecord,
-} from './public-observability-store.js';
+import type { PublicObservabilitySnapshotRun } from './public-observability-types.js';
 import type { PublicObservabilityObjectProfile } from '../../shared/public-observability-client.js';
 import type { TelemetryDeletionTombstone } from '../observability/governance-deletion.js';
 
@@ -41,14 +35,6 @@ export interface PublicObservabilityPersistenceStatus {
   };
   limits: PublicObservabilityPersistenceLimits;
   generatedAt: number;
-}
-
-export interface PublicObservabilitySnapshotRun {
-  run: PublicObservabilityRunRecord;
-  spans: PublicObservabilitySpanRecord[];
-  scores: PublicObservabilityScoreRecord[];
-  feedback: PublicObservabilityFeedbackRecord[];
-  evaluations: PublicObservabilityEvaluationRecord[];
 }
 
 export interface PublicObservabilitySnapshot {

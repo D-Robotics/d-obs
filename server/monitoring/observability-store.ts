@@ -35,11 +35,10 @@ import {
 import { getEvolutionOverview, type EvolutionOverview } from '../evolution/evolution-store.js';
 import { opaqueObservabilityRef } from './observability-opaque-ref.js';
 import { clientReportedStudioVersion } from '../telemetry-identity.js';
+import { getOpsObservabilityPool, setOpsObservabilityTestPool } from './ops-observability-pool.js';
+import type { OpsObservabilityPool as Pool } from './ops-observability-pool.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
-type Pool = {
-  query: (text: string, params?: unknown[]) => Promise<PgQueryResult>;
-};
 
 function centralDbUrl(): string {
   return String(process.env.RDK_CHAT_CREDITS_DB_URL ?? '').trim();
@@ -49,38 +48,10 @@ export function isOpsObservabilityConfigured(): boolean {
   return centralDbUrl().length > 0;
 }
 
-let poolReady: Promise<Pool> | null = null;
-let testPool: Pool | null = null;
-
 /** 回归测试注入点：整体替换默认池解析并重置事故/审计 schema 缓存。 */
 export function configureOpsObservabilityPoolForTest(p: Pool | null): void {
-  testPool = p;
+  setOpsObservabilityTestPool(p);
   incidentSchemaReady = null;
-}
-
-async function pool(): Promise<Pool> {
-  if (testPool) return testPool;
-  if (!centralDbUrl()) throw new Error('RDK_CHAT_CREDITS_DB_URL 未配置');
-  if (!poolReady) {
-    poolReady = (async () => {
-      const pgMod = (await import('pg' as string)) as {
-        default: { Pool: new (cfg: { connectionString: string; max?: number }) => Pool };
-      };
-      return new pgMod.default.Pool({ connectionString: centralDbUrl(), max: 3 });
-    })().catch((error) => {
-      poolReady = null;
-      throw error;
-    });
-  }
-  return poolReady;
-}
-
-/**
- * 维护窗口路由等平台运营面板入口共享的池访问器：
- * 与 store 内部同一份池（含测试注入语义），调用方拿到后只做有界 SQL。
- */
-export async function getOpsObservabilityPool(): Promise<Pool> {
-  return pool();
 }
 
 function number(value: unknown): number {
@@ -563,7 +534,7 @@ export async function recordOpsConfigurationAudit(input: {
    *  callers store a fingerprint instead. */
   details?: unknown;
 }): Promise<void> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const details =
     input.details === undefined || input.details === null ? null : JSON.stringify(input.details);
@@ -581,7 +552,7 @@ export async function getLatestOpsConfigurationAuditDetails(
   action: string,
   frontendModel: string,
 ): Promise<{ details: Record<string, unknown> | null; occurredAt: string | null } | null> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const result = await p.query(
     `select details, occurred_at
@@ -616,7 +587,7 @@ export async function updateOpsIncident(
   tenantScope: OpsTenantScope = null,
 ): Promise<void> {
   const key = incidentKey(keyInput);
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const actor = auditActor(input.actor);
   const action = input.action;
@@ -769,7 +740,7 @@ export async function getOpsIncidentOccurrence(
   if (beforeInput !== null && !/^[1-9]\d{0,17}$/.test(beforeInput)) {
     throw new Error('invalid_incident_activity_cursor');
   }
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const result = await p.query(
     `with occurrence as (
@@ -817,7 +788,7 @@ export async function getOpsIncidentOccurrence(
 }
 
 export async function getOpsAlertNoisePreview(tenantScope: string | null, bucketMinutes: 5 | 15 | 30) {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const result = await p.query(
     `with eligible as (
@@ -871,7 +842,7 @@ export async function listOpsIncidents(query: OpsIncidentListQuery = {}): Promis
   incidents: ReturnType<typeof mapIncidentRow>[];
   total: number;
 }> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -984,7 +955,7 @@ export async function getOpsIncidentSummary(
   windowDays: number;
   daily: Array<{ day: string; count: number }>;
 }> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const windowDays = Math.max(1, Math.min(90, Math.floor(Number(days) || 7)));
   // $1 在 select 列表（先于 FROM 出现），租户条件按文本序编为 $2。
@@ -1113,7 +1084,7 @@ export async function getOpsObservabilityOverview(
 ): Promise<OpsObservabilityOverview> {
   const hours = Math.max(1, Math.min(168, Math.floor(Number(hoursInput) || 24)));
   await ensureOpsEventSchema();
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   // 维护窗口表由维护模块自己的 ensure 幂等建（含约束），失败不阻塞总览。
   const { ensureMaintenanceWindowSchema } = await import('./alert-maintenance-windows.js');
@@ -1785,7 +1756,7 @@ ${OBSERVABILITY_SCOPED_RUN_JOIN_SQL}
 
 export async function getOpsEventDetail(eventId: string): Promise<OpsEventDetail | null> {
   await ensureOpsEventSchema();
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   const eventResult = await p.query(
     `select e.id, e.occurred_at, e.component, e.event_code, e.outcome, e.severity_hint,
             e.safe_summary, e.metadata, e.correlation,
@@ -1963,7 +1934,7 @@ export async function recordOpsNotificationTest(input: {
   channel: string;
   error?: string;
 }): Promise<void> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await p.query(
     `insert into public.studio_alert_notifications
        (alert_key, transition, severity, delivered, channel, error)
@@ -1987,7 +1958,7 @@ export async function getOpsIncident(alertKey: string): Promise<{
   lastSeenAt: string | null;
   resolvedAt: string | null;
 } | null> {
-  const p = await pool();
+  const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);
   const result = await p.query(
     `select alert_key, title, severity, status, coalesce(summary, '') summary,

@@ -10,8 +10,8 @@ import {
   buildWeeklyOpsDigestText,
   collectWeeklyOpsDigest,
   weeklyDigestStatus,
-  type WeeklyOpsDigest,
 } from './studio-weekly-digest.js';
+import type { WeeklyOpsDigest } from './ops-digest-types.js';
 import { DEFAULT_ALERT_CONFIG, mergeAndValidateAlertConfig, type AlertConfig } from './alert-config.js';
 import type { ErrorDigestPool } from './studio-error-digest.js';
 

@@ -10,7 +10,8 @@ import { telemetryGovernanceProtectedReadsReady } from '../observability/governa
 import { loadAlertConfig } from './alert-config.js';
 import { readGatewayAudit } from './gateway-audit-traffic.js';
 import { resolveGatewayTraceLinks } from './gateway-trace-links.js';
-import { getOpsIncidentOccurrence, getOpsObservabilityPool } from './observability-store.js';
+import { getOpsIncidentOccurrence } from './observability-store.js';
+import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import { alertEvidenceTimestamp, readAlertEvidenceSnapshot } from './studio-alert-evidence-store.js';
 import { InvalidTokenBudgetPointError, readTokenBudgetEvidence, TOKEN_BUDGET_RULE } from './studio-alert-token-budget-evidence.js';
 import { InvalidToolFailureGroup, readToolFailureEvidence } from './studio-alert-tool-failure-evidence.js';

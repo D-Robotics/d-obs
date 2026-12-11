@@ -7,7 +7,7 @@
  * catalog and the current connection's table privileges.  A missing or
  * partially-applied migration fails closed with one stable error code.
  */
-import type { ActionStorePool } from './observability-action-loop.js';
+import type { ActionStorePool } from './observability-action-pool.js';
 
 export const OBSERVABILITY_ACTION_SCHEMA_TABLE = 'public.studio_observability_actions';
 
