@@ -8,7 +8,7 @@ import {
   normalizeAcceptance,
   normalizeMeasureSpec,
   scaleMeasureSpec,
-  verdictOf,
+  summarizeAcceptance,
 } from '../web/iq-metrics.mjs';
 import { decodeImageAuto, resizeRgb } from './isp-codec.mjs';
 
@@ -69,7 +69,7 @@ export function compareCapturedFrames(beforeBytes, afterBytes, measure, threshol
     acceptance: {
       thresholds: { ...DEFAULT_ACCEPTANCE, ...normalizeAcceptance(thresholds) },
       rows,
-      verdict: verdictOf(rows),
+      ...summarizeAcceptance(rows),
     },
   };
 }

@@ -16,6 +16,7 @@ import { createRoboGo, trainingProfile } from './robogo.mjs';
 import { readWorkbenchState, writeWorkbenchState } from './workbench-state.mjs';
 import { renderIspExampleAsset } from './isp-example.mjs';
 import { normalizePracticeRegions } from './practice-file.mjs';
+import { normalizeColorShading } from '../web/isp-engine.mjs';
 import { validDeviceMeasure, validDeviceThresholds } from './camera-objective.mjs';
 
 const buildFiles=['../plugin.json','../skills/rdk-vision-workshop/assets/course-plan.json',
@@ -274,6 +275,8 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       }
       params=clean;
     }
+    // The spatial colour correction travels with the version: present in the payload, or absent.
+    const shading=input.shading===undefined||input.shading===null?undefined:normalizeColorShading(input.shading)??undefined;
     let hasCustomImage=Boolean(practiceCustomImage);
     let customImageLabel=practiceCustomImage?.label;
     if(typeof input.customImageBase64==='string'&&input.customImageBase64.length>0) {
@@ -305,6 +308,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       ...(gamma!==undefined?{gamma}:{}),
       ...(params?{params}:{}),
       ...(goal?{goal}:{}),
+      ...(shading?{shading}:{}),
       ...(hasCustomImage?{hasCustomImage:true,customImageLabel}:{}),
     };
     practiceSyncState=nextState;

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
@@ -16,6 +16,8 @@ import {
   detectIspRegressions,
   formatIspParamSummary,
   formatIspRegressions,
+  buildColorShading,
+  normalizeColorShading,
   normalizeIspParams,
   parseRelativeGoalDelta,
   solveAutoIsp,
@@ -23,6 +25,7 @@ import {
 } from '../web/isp-engine.mjs';
 import {
   DEFAULT_ACCEPTANCE,
+  acceptSpatialCorrection,
   compareMeasurements,
   isFlatReference,
   judgeMeasurements,
@@ -30,8 +33,9 @@ import {
   normalizeAcceptance,
   normalizeMeasureSpec,
   scaleMeasureSpec,
-  verdictOf,
+  summarizeAcceptance,
 } from '../web/iq-metrics.mjs';
+import { refineWithMeasurements } from '../web/isp-measured-tuning.mjs';
 import {
   applyGammaRgb,
   composeCompareRgb,
@@ -49,6 +53,15 @@ export const ISP_EXAMPLE_SCENES = sceneCatalog.map(item => item.id);
 
 const baselineCache = new Map();
 const renderedCache = new Map();
+
+function isSameFile(a, b) {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
 
 function sceneImageUrl(scene, name) {
   const rel = scene.id === 'chart'
@@ -263,6 +276,7 @@ export function findLatestChatAttachment(
   return newest;
 }
 
+const round3 = value => Math.round(value * 1000) / 1000;
 const formatSignedWb = value => (value > 0 ? '+' : '') + (Number.isInteger(value) ? value : value.toFixed(1));
 
 function coerceFiniteNumber(val) {
@@ -326,7 +340,23 @@ function coerceMeasureSpec(input) {
       return value;
     }
   };
+  const entry = value => {
+    const item = parse(value);
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const copy = { ...item };
+    for (const key of ['x', 'y', 'width', 'height']) {
+      if (typeof copy[key] === 'string') copy[key] = Number(copy[key]);
+    }
+    return copy;
+  };
   const source = parse(input);
+  if (Array.isArray(source)) {
+    // A bare list can only be tone entries, the one kind that is not named by a key of its own.
+    const entries = source.map(entry);
+    const isTone = item => item && typeof item === 'object' && !Array.isArray(item) && [true, 'true'].includes(item.tone);
+    if (!entries.every(isTone)) return source;
+    return { tone: entries.map(({ tone: _flag, ...rest }) => rest) };
+  }
   if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
   const out = {};
   for (const [kind, value] of Object.entries(source)) {
@@ -339,15 +369,7 @@ function coerceMeasureSpec(input) {
       out[kind] = list;
       continue;
     }
-    out[kind] = list.map(item => {
-      const entry = parse(item);
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-      const copy = { ...entry };
-      for (const key of ['x', 'y', 'width', 'height']) {
-        if (typeof copy[key] === 'string') copy[key] = Number(copy[key]);
-      }
-      return copy;
-    });
+    out[kind] = list.map(entry);
   }
   return out;
 }
@@ -406,8 +428,10 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
     return { ...resized, origWidth: demosaiced.width, origHeight: demosaiced.height, isRaw: true };
   }
   let decoded;
+  let format = null;
   try {
     decoded = decodeImageAuto(bytes);
+    format = decoded.format;
   } catch {
     if (filePath && existsSync(filePath)) {
       decoded = decodeWithPythonFallback(filePath);
@@ -416,7 +440,24 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
     }
   }
   const resized = resizeRgb(decoded.data, decoded.width, decoded.height, 840);
-  return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false };
+  return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false, format };
+}
+
+// The copy the workbench and every later round start from must carry exactly the pixels this round
+// measured, or the "before" of a later round drifts from the "before" of the first. The source file
+// does when it decodes here; a raw or a format decoded by the fallback keeps the rendered pixels as
+// PNG. The smaller of the two is taken; one too large to sync is the only case that stays lossy.
+const PRACTICE_IMAGE_LIMIT_BYTES = 6 * 1024 * 1024;
+function pictureCopy({ sourceBytes, sourceFormat, decoded }) {
+  const candidates = [];
+  if (sourceFormat === 'png' || sourceFormat === 'jpeg') {
+    candidates.push({ bytes: Buffer.from(sourceBytes), mimeType: sourceFormat === 'png' ? 'image/png' : 'image/jpeg' });
+  }
+  const png = Buffer.from(encodePng(decoded.width, decoded.height, decoded.data));
+  candidates.push({ bytes: png, mimeType: 'image/png' });
+  return candidates
+    .filter(item => item.bytes.length <= PRACTICE_IMAGE_LIMIT_BYTES)
+    .sort((a, b) => a.bytes.length - b.bytes.length)[0] ?? null;
 }
 
 function computeDeltaMetrics(before, after) {
@@ -518,7 +559,11 @@ export function ispExample(args = {}, context = {}) {
   const hasImagePath = args.imagePath !== undefined;
   const hasSceneArg = args.scene !== undefined;
   const useWbArg = args.useWorkbenchImage === true;
-  const useLatestAttArg = args.useLatestAttachment === true;
+  // The same picture named twice is one source: the latest attachment's own path, given next to the
+  // flag that asks for it, is how a later round of the same conversation refers to that picture.
+  const namedLatest = hasImagePath && args.useLatestAttachment === true && !hasSceneArg && !useWbArg ? findLatestChatAttachment() : null;
+  const sameAttachment = Boolean(namedLatest) && typeof args.imagePath === 'string' && isSameFile(args.imagePath, namedLatest.path);
+  const useLatestAttArg = args.useLatestAttachment === true && !sameAttachment;
   const explicitSourceCount = [hasSceneArg, hasImagePath, useWbArg, useLatestAttArg].filter(Boolean).length;
   if (explicitSourceCount > 1) {
     throw withHint('invalid_arguments', 'scene、imagePath、useWorkbenchImage 与 useLatestAttachment 请只传其中一个。');
@@ -845,6 +890,106 @@ export function ispExample(args = {}, context = {}) {
     afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
   }
 
+  // Noise reduction and sharpness follow what the marked regions measure, not fixed strengths.
+  // Neutral patches also carry where the cast differs over the frame: each patch keeps its own
+  // residual correction, blended by distance in between. It is accepted only when measuring the
+  // corrected picture shows no patch worse off than with the global correction alone.
+  let shading = shouldInheritParams ? normalizeColorShading(wbState.shading) : null;
+  let colorShading = shading ? { applied: true, inherited: true, basis: '沿用上一版的空间色偏校正' } : null;
+  if (neutralAnchor && anchorRegions.length >= 2) {
+    const samples = [];
+    for (const { id, roi } of scaledSpec.neutral) {
+      if (!roi || !neutralAnchor.regions.includes(id)) continue;
+      let region;
+      try {
+        region = measureNeutral({ width: decoded.width, height: decoded.height, data: afterRgb }, { roi });
+      } catch {
+        continue;
+      }
+      if (!isFlatReference(region)) continue;
+      const centre = (start, size, total) => (size >= total * 0.98 ? 0 : (start + size / 2) / total - 0.5);
+      samples.push({ id, roi, globalCast: region.castDeltaE2000,
+        u: centre(roi.x, roi.width, decoded.width), v: centre(roi.y, roi.height, decoded.height),
+        logR: -Math.log2(region.rgRatio), logB: -Math.log2(region.bgRatio) });
+    }
+    const ids = samples.map(item => item.id);
+    let built = samples.length >= 2 ? buildColorShading(samples) : null;
+    if (!built) colorShading = { applied: false, reason: 'fewer_than_two_flat_patches', patches: ids };
+    else if (Math.max(...Object.values(built.gainLog2).map(Math.abs)) < 0.03) colorShading = { applied: false, reason: 'spatial_cast_negligible', patches: ids };
+    else {
+      // The gain acts before the tone curve while the residual is read after it, so the correction
+      // is folded back from what the corrected picture still shows, twice at most.
+      const limitGain = value => Math.max(-0.32, Math.min(0.32, value));
+      let shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      for (let pass = 0; pass < 2; pass += 1) {
+        let worst = 0;
+        built = { ...built, patches: built.patches.map(patch => ({ ...patch })) };
+        for (const item of samples) {
+          const patch = built.patches.find(entry => Math.hypot(entry.u - item.u, entry.v - item.v) < 0.02);
+          let reading;
+          try {
+            reading = measureNeutral({ width: decoded.width, height: decoded.height, data: shadedRgb }, { roi: item.roi });
+          } catch {
+            continue;
+          }
+          const leftR = -Math.log2(reading.rgRatio);
+          const leftB = -Math.log2(reading.bgRatio);
+          worst = Math.max(worst, Math.abs(leftR), Math.abs(leftB));
+          patch.logR = limitGain(patch.logR + leftR);
+          patch.logB = limitGain(patch.logB + leftB);
+        }
+        const gains = built.patches.flatMap(item => [item.logR, item.logB]);
+        built = { patches: built.patches, gainLog2: { min: Math.min(...gains), max: Math.max(...gains) }, limited: gains.some(value => Math.abs(value) >= 0.32 - 1e-9) };
+        if (worst < 0.005) break;
+        shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      }
+      shadedRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, built);
+      const measured = samples.map(item => {
+        let cast = null;
+        try {
+          cast = measureNeutral({ width: decoded.width, height: decoded.height, data: shadedRgb }, { roi: item.roi }).castDeltaE2000;
+        } catch {}
+        return { id: item.id, before: round3(item.globalCast), after: cast === null ? null : round3(cast) };
+      });
+      if (!acceptSpatialCorrection(measured)) {
+        colorShading = { applied: false, reason: 'spatial_correction_worsens_patches', patches: ids, patchesMeasured: measured };
+      } else {
+        shading = built;
+        colorShading = {
+          applied: true,
+          patches: ids,
+          patchesMeasured: measured,
+          gainPct: [Math.round((Math.pow(2, built.gainLog2.min) - 1) * 1000) / 10, Math.round((Math.pow(2, built.gainLog2.max) - 1) * 1000) / 10],
+          limited: built.limited,
+          basis: '各中性区取自己的残余校正，按距离加权过渡；不是平场标定，中性区之外按最近的中性区延伸',
+        };
+      }
+    }
+  }
+  if (shading) {
+    afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
+    afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+  }
+
+  let measuredTuning = null;
+  if (wantAutoSolve && scaledSpec && ((scaledSpec.snr ?? []).some(item => item.roi) || (scaledSpec.edge ?? []).some(item => item.roi))) {
+    const refined = refineWithMeasurements({
+      data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance, shading,
+    });
+    measuredTuning = Object.keys(refined.trials).length ? refined.trials : null;
+    if (ISP_PARAM_KEYS.some(key => refined.params[key] !== params[key])) {
+      params = refined.params;
+      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
+      afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+    }
+    for (const [goalId, met] of Object.entries(refined.checks)) {
+      if (met === null) continue;
+      const check = autoQuality.checks.find(entry => entry.goal === goalId);
+      if (check) check.met = met;
+      else autoQuality.checks.push({ goal: goalId, met });
+    }
+  }
+
   // `before` is always the original frame; also measure against the parameters currently
   // applied in the workbench so that a round that is worse than the previous one is reported.
   const previousParams = sameWorkbenchTarget && wbState?.params && preset !== 'reset'
@@ -852,15 +997,24 @@ export function ispExample(args = {}, context = {}) {
     : null;
   let previousStats = null;
   let regressions = [];
-  if (previousParams && ISP_PARAM_KEYS.some(key => previousParams[key] !== params[key])) {
+  const previousShading = sameWorkbenchTarget && wbState.shading ? normalizeColorShading(wbState.shading) : null;
+  const shadingChanged = Boolean(shading) !== Boolean(previousShading && sameWorkbenchTarget) ||
+    (shading && previousShading && JSON.stringify(shading.red) !== JSON.stringify(previousShading.red)) ||
+    (shading && previousShading && JSON.stringify(shading.blue) !== JSON.stringify(previousShading.blue));
+  if (previousParams && (ISP_PARAM_KEYS.some(key => previousParams[key] !== params[key]) || shadingChanged)) {
     previousStats = analyzeIspImage(
-      applyIspPipeline(decoded.data, decoded.width, decoded.height, previousParams, 3),
+      applyIspPipeline(decoded.data, decoded.width, decoded.height, previousParams, 3, previousShading ?? undefined),
       decoded.width,
       decoded.height,
       3,
     );
     regressions = detectIspRegressions(previousStats, afterStats);
   }
+  // What this round changes on top of the version it was built on, value by value, so that the
+  // previous values are read from here and not recalled from earlier messages.
+  const changedFromPrevious = previousParams
+    ? Object.fromEntries(ISP_PARAM_KEYS.filter(key => params[key] !== previousParams[key]).map(key => [key, [previousParams[key], params[key]]]))
+    : null;
 
   // Subjective tuning carries its own evidence: the same regions measured before and after.
   const resolvedSource = decoded.isRaw
@@ -881,7 +1035,7 @@ export function ispExample(args = {}, context = {}) {
       coordinates: workbenchRegionsUsed ? 'workbench' : 'source',
       items: compared.items,
       regressions: compared.regressions,
-      acceptance: { thresholds: { ...DEFAULT_ACCEPTANCE, ...acceptance }, rows, verdict: verdictOf(rows) },
+      acceptance: { thresholds: { ...DEFAULT_ACCEPTANCE, ...acceptance }, rows, ...summarizeAcceptance(rows) },
     };
   }
   const reportRegions = workbenchRegionsUsed
@@ -894,6 +1048,8 @@ export function ispExample(args = {}, context = {}) {
       schema: 'rdk.vision-iq-round-report.v1',
       generatedAt: new Date().toISOString(),
       source: resolvedSource,
+      ...(colorShading ? { colorShading } : {}),
+      ...(shading ? { shading } : {}),
       dimensions: status.dimensions,
       goal: goal || undefined,
       parameters: params,
@@ -922,18 +1078,40 @@ export function ispExample(args = {}, context = {}) {
     if (autoQuality) {
       const check = autoQuality.checks.find(entry => entry.goal === 'reduce_color_cast');
       if (check) check.met = castGone;
-      const unmet = autoQuality.checks.some(entry => !entry.met);
-      autoQuality.outcome = autoQuality.outcome === 'kept_original' ? 'kept_original'
-        : autoQuality.tradeoffs.length || unmet ? 'tradeoff' : autoQuality.checks.length ? 'checks_passed' : 'rendered';
     }
+  }
+  if (autoQuality) {
+    const unmet = autoQuality.checks.some(entry => !entry.met);
+    autoQuality.outcome = autoQuality.outcome === 'kept_original' ? 'kept_original'
+      : autoQuality.tradeoffs.length || unmet ? 'tradeoff' : autoQuality.checks.length ? 'checks_passed' : 'rendered';
   }
 
   // Measuring without changing anything returns numbers only: no comparison of two identical frames,
   // and no write to the workbench, whose current version has to survive.
   const wbNotes = [];
+  let practiceCopy;
+  // Encoded once, and only for a round that hands the picture to the workbench or a later round.
+  const copyForPractice = () => {
+    if (practiceCopy === undefined) practiceCopy = sourceKind === 'scene' ? null : pictureCopy({ sourceBytes, sourceFormat: decoded.format, decoded });
+    return practiceCopy;
+  };
+  if (sourceKind !== 'scene' && !measuring && !adviceOnly && !copyForPractice()) {
+    wbNotes.push('原图过大，无法无损同步：工作台与后续轮次使用的副本是有损压缩（JPEG），后续轮次的调前数值以那份副本为准，与本轮略有出入。');
+  }
   if (workbenchRegionsUsed) {
     const count = kind => scaledSpec[kind].length;
     wbNotes.push(`已使用工作台标注的测量区域：中性区 ${count('neutral')}、平坦区 ${count('snr')}、刀口 ${count('edge')}。`);
+  }
+  if (colorShading?.applied && !colorShading.inherited) {
+    wbNotes.push(`空间色偏校正：各中性区取自己的残余校正（${colorShading.patchesMeasured.map(item => `${item.id} ΔE2000 ${item.before} → ${item.after}`).join('，')}），校正强度 ${colorShading.gainPct[0]}% 到 ${colorShading.gainPct[1]}%${colorShading.limited ? '，已达限幅' : ''}。这不是平场标定；中性区之外按最近的中性区延伸。`);
+  } else if (colorShading?.inherited && !measuring) {
+    wbNotes.push('空间色偏校正：沿用上一版按中性区得到的校正，本轮未重新标定。');
+  } else if (colorShading?.applied === false && neutralAnchor) {
+    wbNotes.push(colorShading.reason === 'spatial_correction_worsens_patches'
+      ? `空间色偏校正未采用：加上后各中性区的最大色差没有下降，或有中性区反而变差（${(colorShading.patchesMeasured ?? []).map(item => `${item.id} ${item.before} → ${item.after ?? '不可测'}`).join('，')}），保留整幅校正。`
+      : colorShading.reason === 'fewer_than_two_flat_patches'
+        ? '空间色偏校正未做：可用的平坦中性区不足两块，只做整幅校正。'
+        : '各中性区的残余偏色一致，不需要空间色偏校正。');
   }
   if (neutralAnchor) {
     const cast = neutralAnchor.after === null ? '' : `；基准区色差 ΔE2000 ${neutralAnchor.before} → ${neutralAnchor.after}`;
@@ -987,6 +1165,7 @@ export function ispExample(args = {}, context = {}) {
       regressions,
       ...(objective ? { objective } : {}),
       ...(neutralAnchor ? { neutralAnchor } : {}),
+      ...(measuredTuning ? { measuredTuning } : {}),
       note: '候选值和指标来自离线试算。学员要看效果时，用同一图源和这组参数调用 tune。',
     } };
   }
@@ -1023,7 +1202,7 @@ export function ispExample(args = {}, context = {}) {
     savedCompare = describeExport('comparison', compareOutputPath, outBytes, cmp.width, cmp.height);
   }
 
-  const summary = formatIspParamSummary(params);
+  const summary = formatIspParamSummary(params) + (shading ? ' 空间色偏校正' : '');
   const deltaMetrics = computeDeltaMetrics(beforeStats, afterStats);
   const diagnostics = buildIspDiagnosisNotes(beforeStats, afterStats, params, autoMeta);
   const warnings = [];
@@ -1035,6 +1214,9 @@ export function ispExample(args = {}, context = {}) {
   }
   diagnostics.unshift(...warnings);
   diagnostics.push(...wbNotes);
+  for (const [kind, trial] of Object.entries(measuredTuning ?? {})) {
+    diagnostics.push(`${kind === 'denoise' ? '降噪' : '锐度'}按实测选参：${trial.note}。`);
+  }
   if (limitedNotes.length) {
     diagnostics.push(`客观测量受限：${limitedNotes.map(item => `${item.id} ${item.note}`).join('；')}。`);
   }
@@ -1070,15 +1252,22 @@ export function ispExample(args = {}, context = {}) {
     : null;
   const previewAsset = view === 'tuned' ? tunedAsset : view === 'before' ? beforeAsset : compareAsset;
 
-  // Encode custom source preview JPEG for workbench SSE sync when using local/attachment/RAW image
+  // The custom source copy for workbench sync when using local/attachment/RAW image
   let customPreviewBase64;
+  let customPreviewMime;
   if (sourceKind !== 'scene') {
-    const baseJpeg = encodeJpeg(decoded.width, decoded.height, decoded.data, 88);
-    customPreviewBase64 = baseJpeg.toString('base64');
+    const copy = copyForPractice();
+    if (copy) {
+      customPreviewBase64 = copy.bytes.toString('base64');
+      customPreviewMime = copy.mimeType;
+    } else {
+      customPreviewBase64 = encodeJpeg(decoded.width, decoded.height, decoded.data, 88).toString('base64');
+      customPreviewMime = 'image/jpeg';
+    }
   }
 
   // A round that leaves the parameters as they are must not become a version of its own.
-  const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]);
+  const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]) && !shadingChanged;
   const status = {
     mode: measuring ? 'measure' : 'lab',
     engine: 'pure_js_linear_10param_isp_v2',
@@ -1091,6 +1280,7 @@ export function ispExample(args = {}, context = {}) {
     ...(decoded.isRaw ? { bayerRaw: rawMeta } : {}),
     deviceUsed: false,
     inheritedPreviousParams: shouldInheritParams,
+    ...(changedFromPrevious ? { changedFromPrevious } : {}),
     ...(appliedDelta ? { appliedDelta } : {}),
     ...(autoMeta ? { autoSolver: autoMeta, autoQuality } : {}),
     ...(preset ? { preset } : {}),
@@ -1111,6 +1301,9 @@ export function ispExample(args = {}, context = {}) {
     regressions,
     ...(objective ? { objective } : {}),
     ...(neutralAnchor ? { neutralAnchor } : {}),
+    ...(measuredTuning ? { measuredTuning } : {}),
+    ...(colorShading ? { colorShading } : {}),
+    ...(shading ? { shading } : {}),
     diagnostics,
     ...(savedOutput ? { savedOutput } : {}),
     ...(savedCompare ? { savedCompare } : {}),
@@ -1134,11 +1327,12 @@ export function ispExample(args = {}, context = {}) {
       source: 'chat',
       ...(scene ? { scene: scene.id } : { scene: 'custom' }),
       params,
+      shading: shading ?? null,
       ...(unchanged ? { pushHistory: false } : {}),
       ...(goal ? { goal } : {}),
       ...(customPreviewBase64 ? {
         customImageBase64: customPreviewBase64,
-        customImageMimeType: 'image/jpeg',
+        customImageMimeType: customPreviewMime,
         customImageLabel: customLabel,
       } : {}),
     },

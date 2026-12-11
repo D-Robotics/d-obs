@@ -338,6 +338,7 @@ dialog.frame-dialog{width:min(960px,calc(100% - 20px));padding:16px;max-height:c
 .isp-measure-verdict{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#e8eef7;color:#1f2d44}
 .isp-measure-verdict.is-pass{background:#e3f6e8;color:#14622c}
 .isp-measure-verdict.is-fail{background:#fde8e8;color:#8c1c1c}
+.isp-measure-counts{font-size:12px;color:#5b6b84;font-variant-numeric:tabular-nums}
 .isp-measure-table{width:100%;border-collapse:collapse;font-size:13px}
 .isp-measure-table th,.isp-measure-table td{padding:6px 8px;border-bottom:1px solid #e3e9f2;text-align:left;white-space:nowrap}
 .isp-measure-table th{color:#5b6b84;font-weight:600}

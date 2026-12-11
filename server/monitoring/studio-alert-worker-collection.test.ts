@@ -46,7 +46,6 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const gatewayTtft = { source: 'gateway-ttft' };
   const context = {
     internalUrl: 'internal', publicUrl: 'public',
-    resolveDobsReadyzUrl: (url: string) => url,
     config: { rules: {
       'internal-health': { threshold: 1000 }, 'public-health': { threshold: 1000 },
     } },
@@ -54,6 +53,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     promInstantQuery: async () => 0,
     probeHttp: async (url: string) => ({ ok: true, elapsedMs: 1, summary: url }),
     probeManagedAgentGateway: async () => gatewayHealth,
+    resolveDobsReadyzUrl: (url: string) => url + '/readyz',
     ttftProbeDue: () => ttftDue,
     probeManagedAgentGatewayTtft: async () => { calls.push('ttft'); return gatewayTtft; },
     ruleSeverity: () => 'warning',
