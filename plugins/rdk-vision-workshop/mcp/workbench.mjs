@@ -16,6 +16,7 @@ import { createRoboGo, trainingProfile } from './robogo.mjs';
 import { readWorkbenchState, writeWorkbenchState } from './workbench-state.mjs';
 import { renderIspExampleAsset } from './isp-example.mjs';
 import { normalizePracticeRegions } from './practice-file.mjs';
+import { validDeviceMeasure, validDeviceThresholds } from './camera-objective.mjs';
 
 const buildFiles=['../plugin.json','../skills/rdk-vision-workshop/assets/course-plan.json',
   ...['./','../web/'].flatMap(directory=>readdirSync(new URL(directory,import.meta.url),{withFileTypes:true})
@@ -629,7 +630,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
     try {persist();emitEvent('isp');}
     catch(error) {cameraIsp=previous;throw error;}
   }
-  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId,values}={}) {
+  function queueIsp(action,goal,{round,choice,reason,field,expected,value,trial,candidateId,values,measure,thresholds}={}) {
     const validText=(input,max)=>typeof input==='string'&&input.trim().length>0&&input.trim().length<=max&&!/[\u0000-\u001f\u007f]/u.test(input);
     const isChoice=['keep','restore'].includes(choice)&&validText(reason,180);
     const validMultiValues=values&&typeof values==='object'&&!Array.isArray(values)&&
@@ -642,6 +643,8 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       (action==='decision'&&(![1,2].includes(round)||!isChoice))||
       (action==='learner_apply'&&(!/^[a-zA-Z]{1,40}$/.test(field??'')||typeof field!=='string'||!Number.isFinite(expected)||!Number.isFinite(value)))||
       (action==='multi_apply'&&!validMultiValues)||
+      (measure!==undefined&&(action!=='multi_apply'||!validDeviceMeasure(measure)))||
+      (thresholds!==undefined&&(action!=='multi_apply'||!validDeviceThresholds(thresholds)))||
       (action==='learner_decision'&&(!Number.isSafeInteger(trial)||!isChoice))) {
       throw new Error('camera_isp_action_invalid');
     }
@@ -716,7 +719,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
           const number=(adjustments.at(-1)?.number??0)+1;
           let record={number,kind:'multi',entry:'ai_multi_tune',
             ...(goal?{goal:goal.trim()}:{}),...(reason?{reason:reason.trim()}:{})};
-          await cameraSource.multiHardwareTrial(binding,status.original,{values,goal:goal?.trim(),reason:reason?.trim()},(stage,progress,writing)=>{
+          await cameraSource.multiHardwareTrial(binding,status.original,{values,goal:goal?.trim(),reason:reason?.trim(),measure,thresholds},(stage,progress,writing)=>{
             status.stage=stage;
             if(progress) {
               record={...record,...progress};
@@ -1401,7 +1404,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
           chunks.push(chunk);
         }
         const body=JSON.parse(Buffer.concat(chunks));
-        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId','values'].includes(k))) throw new Error('camera_isp_action_invalid');
+        if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['action','goal','round','choice','reason','field','expected','value','trial','candidateId','values','measure','thresholds'].includes(k))) throw new Error('camera_isp_action_invalid');
         const result=queueIsp(body.action,body.goal,body);
         res.writeHead(202).end(JSON.stringify({isp:result}));
       } catch(error) {

@@ -555,8 +555,9 @@ export function measureEdge(image, { roi, oversampling = 4 } = {}) {
   const high = median(esf.slice(span - tail));
   const contrast = Math.abs(high - low) / maxLum;
   if (contrast < 0.02) return fail('low_contrast');
+  // Normalised as rising whichever side is bright: the sign of the spread function then carries no meaning.
   const rising = high >= low;
-  const normal = esf.map(v => (v - Math.min(low, high)) / Math.abs(high - low));
+  const normal = esf.map(v => (rising ? v - low : low - v) / Math.abs(high - low));
   const lsf = new Float64Array(span - 1);
   let peak = 0;
   for (let i = 0; i < lsf.length; i += 1) {
@@ -577,8 +578,13 @@ export function measureEdge(image, { roi, oversampling = 4 } = {}) {
     const taper = Math.abs(i) <= flat ? 1 : 0.5 * (1 + Math.cos((Math.PI * (Math.abs(i) - flat)) / (half - flat)));
     re[i + half] = lsf[peak + i] * taper;
   }
+  // The edge is present when the windowed line spread function carries energy at all. It is judged
+  // on the total and not on the first sample (a crisp edge has none there), and on its magnitude:
+  // the sign only tells which side of the edge is bright.
+  let windowed = 0;
+  for (let i = 0; i < length; i += 1) windowed += re[i];
+  if (!(Math.abs(windowed) > 0)) return fail('edge_not_found');
   fft(re, im);
-  if (re[0] <= 0) return fail('edge_not_found');
   const mtfAt = k => Math.hypot(re[k], im[k]) / re[0];
   let f50 = null;
   for (let k = 1; k < fftLength / 2; k += 1) {
@@ -807,7 +813,11 @@ export function detectMeasureRegressions(items) {
     } else if (item.kind === 'neutral') {
       if (after.castDeltaE2000 - before.castDeltaE2000 > 2 && after.castDeltaE2000 > 3) worse(item, 'castDeltaE2000', '中性灰偏色 ΔE2000', before.castDeltaE2000, after.castDeltaE2000);
     } else if (item.kind === 'snr') {
-      if (Number.isFinite(before.y.snrDb) && Number.isFinite(after.y.snrDb) && before.y.snrDb - after.y.snrDb > 3) worse(item, 'snrDb', '信噪比 dB', before.y.snrDb, after.y.snrDb);
+      // A loss only counts where noise is visible: above 40 dB a patch is clean by a wide margin,
+      // and a drop there (codec jitter on a noiseless patch) changes nothing on screen.
+      if (Number.isFinite(before.y.snrDb) && Number.isFinite(after.y.snrDb) && before.y.snrDb - after.y.snrDb > 3 && after.y.snrDb < 40) {
+        worse(item, 'snrDb', '信噪比 dB', before.y.snrDb, after.y.snrDb);
+      }
     } else if (item.kind === 'edge' && before.ok && after.ok && before.confidence === 'usable' && after.confidence === 'usable' && before.cyclesPerPixel > 0) {
       if ((before.cyclesPerPixel - after.cyclesPerPixel) / before.cyclesPerPixel > 0.2) worse(item, 'cyclesPerPixel', '锐度 MTF50 周期/像素', before.cyclesPerPixel, after.cyclesPerPixel);
     }
