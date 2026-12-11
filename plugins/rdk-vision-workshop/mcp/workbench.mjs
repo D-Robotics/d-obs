@@ -320,7 +320,10 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       }
     }
     const enriched={...nextState,historyCount:practiceHistory.length,canUndo:undoableIndex()>=0};
-    practiceSyncState={...enriched,regions:practiceRegions,regionsSize:practiceRegionsSize};
+    // Every sync answers with the regions that are now on record, so a picture change that cleared
+    // them on the server is seen by the page that caused it.
+    Object.assign(enriched,{regions:practiceRegions,regionsSize:practiceRegionsSize});
+    practiceSyncState=enriched;
     if(source!=='ui'||input._broadcastUi===true) {
       emitEvent('practice',{practice:{...enriched,regions:practiceRegions,regionsSize:practiceRegionsSize}});
     }
