@@ -277,7 +277,7 @@ ping/set-interval/update-agent，不做任意 exec）、指标统计异常检测
 | F13 | 视觉工作台在 Web 进程事件循环内同步解压与逐像素校验多 MiB 图像，期间阻塞全部 HTTP 与 OTLP 接入 | `vision-workshop-service.ts:1128`、`vision-workshop-quality.ts:142`、`:321`、`:388`、`vision-workshop-raw.ts:162` | 高 | 未关闭 | 中 / 高 | 视觉工作台 | 课堂并发上传时事件循环延迟 P99 低于既定预算；解码迁入工作线程或子进程 |
 | F14 | 进程内可变状态（设备租约、AI 调试登记、限流桶）在多实例同时服务时不一致 | `vision-workshop-device.ts`、`vision-workshop-ai-debug.ts`、`observability/ingest-guard.ts` | 高 | 当前形态下不触发 | — / 高 | 本轮记录 | 现部署为单活主备，切换窗口为秒级；启用真正的双活负载均衡前必须先迁出进程内状态 |
 | F15 | 视觉工作台状态目录与标定台账位于本地磁盘，未纳入任何备份单元 | 状态目录默认 `~/.local/state/d-obs/vision-workshop`（`vision-workshop-routes.ts:35`）；数据中心备份单元 `tools/data-center-backup.mjs` 此前仅覆盖数据中心与采集工作区 | 高 | **已关闭（本轮）** | 低 / 高 | 本轮 | 每小时快照单元已覆盖该目录（目录尚不存在时如实记为 `absent`），逐文件哈希写入快照内的 `extras.json`；恢复演练按清单校验哈希并与源目录逐字节一致（`tools/data-center-backup.test.mjs`）。超出容量上限时整体记为跳过并给出原因，不产生半份备份。残余：快照仅存于主机本地，异机留存仍依赖数据库备份通道 |
-| F16 | （原 F3）定位符与审计引用由上游密钥派生，密钥无版本标识，轮换即失效 | `run-locator.ts:50-60` 的回落链；`README.md:424`、`:454` 的告示 | 高 | 未关闭 | 低 / 中 | 本轮记录 | 密钥带 key id 并保留密钥环；轮换后既有定位符与审计引用仍可解析 |
+| F16 | （原 F3）定位符与审计引用由上游密钥派生，密钥无版本标识，轮换即失效 | 关闭前：`run-locator.ts` 的回落链与只用一把密钥的 `unseal`。关闭依据：叶子模块 `server/secret-ring.ts` 统一解析「当前密钥 + `<专用变量>_PREVIOUS` / `_PREVIOUS_2`」；Run / 事件 locator、范围游标、治理游标改为 `v1.<kid>.<iv>.<cipher>.<tag>`（`kid` 为密钥 sha256 前 8 位，按标识选钥），旧四段格式在宽限期内逐把试解、次数以环大小为上界；证据证明、Grafana 门禁、合成拨测签名、平台助手确认令牌格式不变、逐把常量时间校验；审计引用写入格式与 schema 不变，检索经 `auditReferenceCandidates` 生成候选集。运行手册：README「密钥轮换（密钥环）」 | 高 | **已关闭（本轮）** | 低 / 中 | 本轮 | 以主线 a7b8380 代码产出的固定向量证明：未配置 `_PREVIOUS` 时各派生输出逐字节一致、旧四段令牌仍可校验；`_PREVIOUS` 设为旧密钥时轮换前的令牌 / 引用仍可解析且新签发改用新密钥；旧密钥配错 fail closed。验收用例 34 项全过：`server/secret-ring.test.ts`（8）、`server/observability/run-locator.test.ts`（9）、`server/observability/governance-key-ring.test.ts`（6）、`server/monitoring/derived-key-ring.test.ts`（11）。残留：① 工作台页面内「告警证据 → 运行详情」下钻以展示引用做同会话一致性比对，轮换后已打开的页面在告警证据刷新前显示冲突（刷新即恢复，不涉及持久化数据）；② `x-admin-token` 是直接比较、不设 `_PREVIOUS`（不在本条范围）；③ Grafana 门禁回落到运营 token 派生时环内只有一把 |
 | F17 | 没有全局 Express 错误处理中间件，异步路由抛错时请求挂起至超时而非返回 500 | `server/main.ts` 此前无四参数错误中间件；全仓仅 `data-center-routes.ts:87` 一处局部处理 | 高 | **已关闭（本轮）** | 低 / 中 | 本轮 | `server/async-route-guard.ts` 在全部路由挂载之后包裹处理器（生产应用启动日志 `wrapped=997`），拒绝进入错误链，栈尾兜底回 JSON：5xx 统一为 `internal_error` / `service_unavailable` 且不回显内部信息，带状态码的错误保留状态码；响应已开始则中断连接。`server/async-route-guard.test.ts` 6 例覆盖拒绝、状态码、嵌套路由与幂等安装、响应完成后拒绝、流式中断、同步抛错 |
 | F18 | 平台助手执行变更只需单人确认；进程内分派将租户上下文置空，隔离依赖操作目录过滤与各路由守卫 | `platform-assistant-authorization.ts`、`platform-operations.ts` | 高 | 接受并跟踪 | 低 / 高 | 平台助手 | 高危变更纳入双人审批 |
 | F19 | 访问日志维度的 5xx 风暴没有直接告警，故障只经间接指标暴露 | 12-10 12:00～12-11 14:26 `POST /rdkstudio/api/telemetry/run` 持续返回 503 约 77.5 万次（10 分钟峰值 12,691 次）。既有的 `nginx-5xx-log` 规则全程启用，按逻辑重放当时应数到约 6,000 次（阈值 8），却整整 26 小时没有留下事故记录；风暴只以 `nginx-cc-or-rate-limit` 反复开关（19 次）的形式出现，读起来像攻击。历史原因未能查清：当时的证据快照已过保留期 | 高 | **已关闭（本轮）** | 已发生 / 中 | 告警域 | 新增独立规则 `access-5xx-rate`：从已入库的访问日志按「方法·类别·状态码」签名统计 10 分钟内的 5xx（入库日志不含请求路径，粒度止于该签名），预警 150 / 严重 1500、连续 2 轮开事故、3 轮恢复，阈值按风暴与平静期实测校准；摘要固定给出最高签名与样本量。回放证明：逐分钟回放该风暴，第 2 轮评估即以严重级别开事故；平静期（10 分钟峰值 68 次）70 轮评估不开事故；在真实 PostgreSQL 上的集成测试结论一致。既有 `nginx-5xx-log` 的摘要补充「窗口内共检查访问日志行数」，使再次失明可被诊断 |
@@ -298,7 +298,7 @@ ping/set-interval/update-agent，不做任意 exec）、指标统计异常检测
 
 ### 评审产物
 
-- 本文（第六轮）与 `risk-map.dot`（在役风险 F13–F19，已关闭项不再画为在役）
+- 本文（第六轮）与 `risk-map.dot`（在役风险 F13–F15、F17–F19，已关闭项不再画为在役；F16 关闭后已从图中移除）
 - 适应度函数：`server/architecture-imports.test.ts`（零循环依赖、视觉工作台边界白名单）、
   `server/architecture-schema.test.ts`（表结构差集基线）、`tools/check-workbench-client-js.mts`
   （工作台脚本语义规则）

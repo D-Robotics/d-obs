@@ -3,9 +3,29 @@ import {
   type TelemetryAuditEvent,
   type TelemetryAuditSink,
 } from './governance-audit.js';
+import { resolveSecretRing } from '../secret-ring.js';
 
 export interface TelemetryAuditQueryExecutor {
   query(text: string, params?: unknown[]): Promise<unknown>;
+}
+
+/**
+ * 审计引用的密钥环：当前密钥（`RDK_TELEMETRY_AUDIT_REFERENCE_SECRET` → `SSO_CLIENT_SECRET`
+ * 的第一个非空值）在前，其后为宽限期旧密钥（`…_PREVIOUS`、`…_PREVIOUS_2`，各放一个值）。
+ * 写入永远只用当前密钥；按引用匹配历史审计行时对环内每把密钥各算一个候选（见
+ * `auditReferenceCandidates`）。未配置当前密钥时为空数组（审计视为未配置）。
+ */
+export function telemetryAuditReferenceSecrets(): readonly string[] {
+  const ring = resolveSecretRing({
+    primaryEnv: 'RDK_TELEMETRY_AUDIT_REFERENCE_SECRET',
+    fallbacks: ['SSO_CLIENT_SECRET'],
+    accepts: (value) => value.length >= 16,
+  });
+  return ring.current ? ring.all : [];
+}
+
+function auditReferenceSecret(): string {
+  return telemetryAuditReferenceSecrets()[0] ?? '';
 }
 
 /**
@@ -62,13 +82,6 @@ let centralPoolPromise: Promise<Pool> | null = null;
 
 function centralDatabaseUrl(): string {
   return String(process.env.RDK_CHAT_CREDITS_DB_URL ?? '').trim();
-}
-
-function auditReferenceSecret(): string {
-  return (
-    String(process.env.RDK_TELEMETRY_AUDIT_REFERENCE_SECRET ?? '').trim() ||
-    String(process.env.SSO_CLIENT_SECRET ?? '').trim()
-  );
 }
 
 async function centralPool(): Promise<Pool> {

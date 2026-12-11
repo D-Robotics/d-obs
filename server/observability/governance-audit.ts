@@ -85,6 +85,20 @@ function ref(secret: string, domain: string, value: unknown): string {
     .digest('base64url')}`;
 }
 
+/**
+ * 同一标识在密钥环内可能对应的全部引用（当前密钥在前，已去重）。
+ * 审计表只追加、写入方永远只用当前密钥，所以轮换前的行保留旧密钥下的引用；
+ * 按引用匹配或检索跨轮换边界的审计行时，用本函数对环内每把密钥各算一个候选，
+ * 再以参数化查询（例如 `actor_ref = any($1)`）匹配，不得把密钥材料拼进语句。
+ */
+export function auditReferenceCandidates(
+  secrets: readonly string[],
+  domain: string,
+  value: unknown,
+): string[] {
+  return [...new Set(secrets.map((secret) => ref(secret, domain, value)))];
+}
+
 export function createContentFreeAuditEvent(
   input: TelemetryAuditInput,
   secret: string,
@@ -153,6 +167,8 @@ export function assertContentFreeAuditEvent(event: TelemetryAuditEvent): void {
 /**
  * All protected work is invoked only after its content-free authorization event
  * has been durably appended. An append failure leaves the callback untouched.
+ * `referenceSecret` 必须是密钥环的当前密钥（`telemetryAuditReferenceSecrets()[0]`）：
+ * 引用格式不变、不写 schema，轮换由校验/检索方的候选集承担。
  */
 export class TelemetryAuditGuard {
   constructor(

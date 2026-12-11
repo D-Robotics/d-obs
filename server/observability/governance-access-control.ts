@@ -1,4 +1,10 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import {
+  openRingToken,
+  sealRingToken,
+  secretKeyId,
+  type RingKey,
+} from '../secret-ring.js';
 import type { TelemetryPermission, TelemetryRole } from '../../shared/telemetry-data-governance.js';
 
 export interface TelemetryActor {
@@ -128,44 +134,54 @@ interface GovernanceCursorPayload {
   expiresAt: number;
 }
 
+const CURSOR_AAD = 'governance-cursor-v1';
+const CURSOR_SECRET_MIN_LENGTH = 16;
+const MAX_CURSOR_CIPHERTEXT_BYTES = 4_096;
+
 function digest(secret: string, domain: string, value: string): string {
   return createHmac('sha256', secret).update(`${domain}\0${value}`).digest('base64url');
 }
 
 function cursorKey(secret: string): Buffer {
-  return createHash('sha256').update(`governance-cursor-v1\0${secret}`).digest();
+  return createHash('sha256').update(`${CURSOR_AAD}\0${secret}`).digest();
 }
 
-function sealCursor(secret: string, payload: GovernanceCursorPayload): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', cursorKey(secret), iv);
-  cipher.setAAD(Buffer.from('governance-cursor-v1'));
-  const ciphertext = Buffer.concat([
-    cipher.update(JSON.stringify(payload), 'utf8'),
-    cipher.final(),
-  ]);
-  return `v1.${iv.toString('base64url')}.${ciphertext.toString('base64url')}.${cipher
-    .getAuthTag()
-    .toString('base64url')}`;
-}
-
-function unsealCursor(secret: string, token: unknown): Partial<GovernanceCursorPayload> | null {
-  const [version, encodedIv, encodedCiphertext, encodedTag, ...rest] = String(token ?? '').split(
-    '.',
+/** 签发与校验共用的密钥环：当前密钥在前，其后为已清洗、去重、足够长的宽限期旧密钥。 */
+function cursorSecrets(secret: string, previousSecrets: readonly string[] = []): string[] {
+  return [...new Set([secret, ...previousSecrets].map((value) => clean(value, 1_024)))].filter(
+    (value) => value.length >= CURSOR_SECRET_MIN_LENGTH,
   );
-  if (version !== 'v1' || !encodedIv || !encodedCiphertext || !encodedTag || rest.length)
-    return null;
+}
+
+function cursorRing(secrets: readonly string[]): RingKey[] {
+  return secrets.map((value) => ({ id: secretKeyId(value), key: cursorKey(value) }));
+}
+
+/** 密封永远只用当前密钥：`v1.<kid>.<iv>.<cipher>.<tag>`，`kid` 用于校验时选钥。 */
+function sealCursor(secret: string, payload: GovernanceCursorPayload): string {
+  return sealRingToken(cursorRing([secret]), CURSOR_AAD, JSON.stringify(payload));
+}
+
+/**
+ * 校验接受带密钥标识的新格式（按标识选钥，只解密一次），以及引入密钥环之前的
+ * `v1.<iv>.<cipher>.<tag>`（无标识，依次尝试环内每把密钥，次数以环大小为上界），
+ * 并返回打开令牌的那把密钥——作用域与授权摘要都与它绑定。
+ */
+function unsealCursor(
+  secrets: readonly string[],
+  token: unknown,
+): { secret: string; payload: Partial<GovernanceCursorPayload> } | null {
+  const opened = openRingToken(
+    cursorRing(secrets),
+    CURSOR_AAD,
+    token,
+    MAX_CURSOR_CIPHERTEXT_BYTES,
+  );
+  if (!opened) return null;
+  const secret = secrets.find((value) => secretKeyId(value) === opened.id);
+  if (!secret) return null;
   try {
-    const iv = Buffer.from(encodedIv, 'base64url');
-    const ciphertext = Buffer.from(encodedCiphertext, 'base64url');
-    const tag = Buffer.from(encodedTag, 'base64url');
-    if (iv.length !== 12 || tag.length !== 16 || ciphertext.length > 4_096) return null;
-    const decipher = createDecipheriv('aes-256-gcm', cursorKey(secret), iv);
-    decipher.setAAD(Buffer.from('governance-cursor-v1'));
-    decipher.setAuthTag(tag);
-    return JSON.parse(
-      Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8'),
-    ) as Partial<GovernanceCursorPayload>;
+    return { secret, payload: JSON.parse(opened.plaintext) as Partial<GovernanceCursorPayload> };
   } catch {
     return null;
   }
@@ -202,22 +218,26 @@ export function verifyGovernanceCursor(input: {
   token: unknown;
   decision: TelemetryAccessDecision;
   secret: string;
+  /** 轮换宽限期旧密钥（由近到远）；只参与校验，不签发。 */
+  previousSecrets?: readonly string[];
   now?: number;
 }): { position: string } | null {
   if (!input.decision.allowed) return null;
-  const secret = clean(input.secret, 1_024);
-  if (secret.length < 16) return null;
+  const current = clean(input.secret, 1_024);
+  if (current.length < 16) return null;
+  const secrets = cursorSecrets(current, input.previousSecrets);
   try {
-    const parsed = unsealCursor(secret, input.token);
-    if (!parsed) return null;
+    const opened = unsealCursor(secrets, input.token);
+    if (!opened) return null;
+    const parsed = opened.payload;
     const now = Number.isFinite(input.now) ? Number(input.now) : Date.now();
     if (
       parsed.version !== 1 ||
       parsed.permission !== input.decision.permission ||
-      parsed.scopeDigest !== digest(secret, 'scope', input.decision.accountScopeId) ||
+      parsed.scopeDigest !== digest(opened.secret, 'scope', input.decision.accountScopeId) ||
       parsed.authorizationDigest !==
         digest(
-          secret,
+          opened.secret,
           'authorization',
           `${input.decision.actorId}\0${input.decision.authorizationRevision}`,
         ) ||

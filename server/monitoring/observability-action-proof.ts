@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { sanitizeOpsSummary } from './ops-event-store.js';
-import { resolveObservabilityLocatorSecret } from '../observability/run-locator.js';
+import { resolveObservabilityLocatorSecrets } from '../observability/run-locator.js';
 import { resolveStudioTraceStoreEnvironment } from '../observability/studio-trace-store.js';
 import type { StudioDeploymentEnvironment } from '../../shared/studio-observability.js';
 
@@ -43,10 +43,27 @@ function scopeDigest(scope: string): string {
   return createHash('sha256').update(`rdk-observability-action-scope\0${scope}`).digest('hex');
 }
 
+/** 签发永远只用当前密钥（环内第一把）。 */
 function proofSignature(encodedPayload: string): string {
-  return createHmac('sha256', resolveObservabilityLocatorSecret())
+  return signProof(encodedPayload, resolveObservabilityLocatorSecrets()[0]);
+}
+
+function signProof(encodedPayload: string, secret: string): string {
+  return createHmac('sha256', secret)
     .update(`rdk-observability-evidence-v1\0${encodedPayload}`)
     .digest('base64url');
+}
+
+/** 证明格式不变（`<payload>.<signature>`）；宽限期内环内任一密钥的签名都接受，尝试次数以环大小为上界。 */
+function proofSignatureMatches(encodedPayload: string, signature: string): boolean {
+  const actualBytes = Buffer.from(signature);
+  for (const secret of resolveObservabilityLocatorSecrets()) {
+    const expectedBytes = Buffer.from(signProof(encodedPayload, secret));
+    if (actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Issue a bounded, account-scoped proof for the exact refs shown by copilot. */
@@ -128,11 +145,7 @@ export function verifyObservabilityEvidenceProof(
   } catch {
     return false;
   }
-  const expectedSignature = proofSignature(parts[0]);
-  const actualBytes = Buffer.from(parts[1]);
-  const expectedBytes = Buffer.from(expectedSignature);
-  if (actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes))
-    return false;
+  if (!proofSignatureMatches(parts[0], parts[1])) return false;
   const now = Number.isFinite(input.now) ? Number(input.now) : Date.now();
   if (
     !Number.isFinite(payload.issuedAt) ||

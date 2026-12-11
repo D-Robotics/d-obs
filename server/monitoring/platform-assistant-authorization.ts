@@ -3,17 +3,25 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import type { Request } from 'express';
 import { getSessionSsoUser } from './observability-access-adapter.js';
 import { resolveOpsActorId } from './observability-access.js';
+import { resolveSecretRing } from '../secret-ring.js';
 import type { PlatformAssistantArgs, PlatformAssistantOperation, PlatformAssistantProposal } from '../observability/platform-assistant.js';
 import { redactPlatformAssistantText } from '../observability/platform-assistant-redaction.js';
 
 const TTL_MS = 5 * 60_000;
 const MAX_TOKEN_BYTES = 32_000;
 type Authorization = { version: 1; nonce: string; expiresAt: number; principal: string; operationId: string; args: PlatformAssistantArgs };
-function key(): Buffer {
-  const secret = [process.env.RDK_PLATFORM_ASSISTANT_AUTHORIZATION_SECRET, process.env.RDK_OBSERVABILITY_LOCATOR_SECRET, process.env.RDK_CREDITS_ADMIN_TOKEN]
-    .map((value) => String(value ?? '').trim()).find(Boolean);
-  if (!secret) throw new Error('platform_assistant_authorization_unconfigured');
-  return createHash('sha256').update('d-obs:assistant-exact-mutation:v1\0').update(secret).digest();
+/** 密钥环：当前密钥（回落链第一个非空值）在前，其后为宽限期旧密钥（`…_PREVIOUS`、`…_PREVIOUS_2`）。 */
+function keys(): Buffer[] {
+  const ring = resolveSecretRing({ primaryEnv: 'RDK_PLATFORM_ASSISTANT_AUTHORIZATION_SECRET', fallbacks: ['RDK_OBSERVABILITY_LOCATOR_SECRET', 'RDK_CREDITS_ADMIN_TOKEN'] });
+  if (!ring.current) throw new Error('platform_assistant_authorization_unconfigured');
+  return ring.all.map((secret) => createHash('sha256').update('d-obs:assistant-exact-mutation:v1\0').update(secret).digest());
+}
+function decrypt(key: Buffer, iv: Buffer, tag: Buffer, body: Buffer): [Authorization] | [] {
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from('d-obs:assistant-mutation:v1')); decipher.setAuthTag(tag);
+    return [JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')) as Authorization];
+  } catch { return []; }
 }
 function principal(req: Request): string {
   const credential = req.header('x-admin-token') || req.header('x-rdk-sso-session') || req.header('cookie') || req.header('x-tenant-token') || '';
@@ -34,7 +42,8 @@ export function proposePlatformMutation(req: Request, operation: PlatformAssista
   if (!operation.mutating) throw new Error('platform_assistant_invalid_authorization');
   if (!process.env.RDK_CHAT_CREDITS_DB_URL?.trim()) throw new Error('platform_assistant_authorization_store_unavailable');
   const authorization: Authorization = { version: 1, nonce: randomBytes(24).toString('hex'), expiresAt: now + TTL_MS, principal: principal(req), operationId: operation.id, args };
-  const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', key(), iv);
+  // 签发永远只用当前密钥（环内第一把）。
+  const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', keys()[0], iv);
   cipher.setAAD(Buffer.from('d-obs:assistant-mutation:v1'));
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(authorization), 'utf8'), cipher.final()]);
   const token = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
@@ -46,9 +55,9 @@ export function inspectPlatformMutation(req: Request, token: unknown, now = Date
     if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_BYTES || !/^[A-Za-z0-9_-]+$/.test(token)) throw new Error();
     const encrypted = Buffer.from(token, 'base64url');
     if (encrypted.length < 29) throw new Error();
-    const decipher = createDecipheriv('aes-256-gcm', key(), encrypted.subarray(0, 12));
-    decipher.setAAD(Buffer.from('d-obs:assistant-mutation:v1')); decipher.setAuthTag(encrypted.subarray(12, 28));
-    const value = JSON.parse(Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]).toString('utf8')) as Authorization;
+    // 令牌格式不变（不带密钥标识）：依次用环内每把密钥解封，次数以环大小为上界。
+    const value = keys().flatMap((key) => decrypt(key, encrypted.subarray(0, 12), encrypted.subarray(12, 28), encrypted.subarray(28)))[0];
+    if (!value) throw new Error();
     if (value.version !== 1 || !/^[0-9a-f]{48}$/.test(value.nonce) || !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= now || value.expiresAt > now + TTL_MS || typeof value.operationId !== 'string' || !value.args || typeof value.args !== 'object' || Array.isArray(value.args)) throw new Error();
     const expected = Buffer.from(principal(req)); const actual = Buffer.from(value.principal);
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new Error();

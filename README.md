@@ -388,7 +388,7 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | --- | --- | --- |
 | `RDK_CHAT_CREDITS_DB_URL` | ✅ | 中心 PostgreSQL 连接串（数据面真源） |
 | `RDK_CREDITS_ADMIN_TOKEN` | ✅ | 运营 token（`x-admin-token` 头） |
-| `RDK_GRAFANA_GATE_SECRET` |  | Grafana 浏览器门禁的独立 HMAC 密钥；不配置时从运营 token 派生，建议生产单独配置并轮换 |
+| `RDK_GRAFANA_GATE_SECRET` |  | Grafana 浏览器门禁的独立 HMAC 密钥；不配置时从运营 token 派生，建议生产单独配置并轮换。支持 `_PREVIOUS` / `_PREVIOUS_2` 宽限期旧密钥（见「密钥轮换」） |
 | `RDK_TENANT_REGISTRATION_TOKEN` |  | 租户自助注册 token（`x-registration-token` 头；不配 = 注册端点关闭，fail-closed） |
 | `RDK_SSO_RELAY_BASE_URL` |  | 主站 SSO 中继地址（生产 `http://127.0.0.1:18090`）。配了才有账号登录与**同源 Cookie 免登**；不配 = 登录端点 503 fail-closed，token 入口不受影响 |
 | `RDK_SSO_RELAY_LOGIN_RATE_MAX` |  | 登录端点**按客户端地址**的限流上限（默认 20 次/15 分钟） |
@@ -420,9 +420,10 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | `RDK_HEALTH_REQUIRE_DATABASE` |  | `/readyz` 是否必须连通 PostgreSQL（生产默认开启；开发环境可保持降级可用） |
 | `RDK_ALERT_DISK_PATH` / `RDK_ALERT_SYSTEMD_SERVICE` / `RDK_ALERT_NGINX_ACCESS_LOG` / `RDK_ALERT_POSTGRES_CONTAINER` / `RDK_ALERT_PUBLIC_HEALTH_URL` / `RDK_ALERT_GATEWAY_TARGET_HEALTH_FILES` |  | 告警 worker 各内置检查的目标与日志路径（磁盘、systemd 服务、nginx 日志、PG 容器、公网健康、网关目标健康文件） |
 | `RDK_ALERT_LOG_ERRORS` |  | `1` = 把告警/事件写入失败打到日志（默认静默） |
-| `RDK_SYNTHETIC_PROBE_HMAC_SECRET` |  | 合成探针签名密钥（≥16 字节）。不配则回落到 `SSO_DIRECT_AES_KEY`；两者都没有时**拒绝执行**未签名探针 |
-| `RDK_OBSERVABILITY_LOCATOR_SECRET` |  | Run locator 的 AEAD 密钥材料。不配则回落 `RDK_CREDITS_ADMIN_TOKEN` → `SSO_CLIENT_SECRET`；生产环境无可用材料会**直接抛错**。轮换上游密钥会让既有 locator 失效 |
-| `RDK_TELEMETRY_AUDIT_REFERENCE_SECRET` |  | 遥测审计引用密钥（≥16 字节）。不配则回落 `SSO_CLIENT_SECRET`；都没有时审计视为未配置，受保护的 Trace 读操作**按 fail-closed 拒绝** |
+| `RDK_SYNTHETIC_PROBE_HMAC_SECRET` |  | 合成探针签名密钥（≥16 字节）。不配则回落到 `SSO_DIRECT_AES_KEY`；两者都没有时**拒绝执行**未签名探针。支持 `_PREVIOUS` / `_PREVIOUS_2` |
+| `RDK_OBSERVABILITY_LOCATOR_SECRET` |  | Run locator（含范围游标、证据证明）的 AEAD 密钥材料。不配则回落 `RDK_CREDITS_ADMIN_TOKEN` → `SSO_CLIENT_SECRET`；生产环境无可用材料会**直接抛错**。轮换经 `_PREVIOUS` / `_PREVIOUS_2` 宽限期旧密钥平滑过渡，既有令牌不失效（见「密钥轮换」） |
+| `RDK_TELEMETRY_AUDIT_REFERENCE_SECRET` |  | 遥测审计引用密钥（≥16 字节）。不配则回落 `SSO_CLIENT_SECRET`；都没有时审计视为未配置，受保护的 Trace 读操作**按 fail-closed 拒绝**。支持 `_PREVIOUS` / `_PREVIOUS_2` |
+| `RDK_PLATFORM_ASSISTANT_AUTHORIZATION_SECRET` |  | 平台助手变更确认令牌（AES-256-GCM，5 分钟）的密钥。不配则回落 `RDK_OBSERVABILITY_LOCATOR_SECRET` → `RDK_CREDITS_ADMIN_TOKEN`；全部没有时确认与执行变更 fail-closed。支持 `_PREVIOUS` / `_PREVIOUS_2` |
 | `STUDIO_LANGFUSE_PUBLIC_DASHBOARD_URL` 之外的 `STUDIO_LANGFUSE_PROJECT_REF` / `STUDIO_LANGFUSE_TRACE_ORIGIN` / `STUDIO_LANGFUSE_ALLOWED_ORIGINS` |  | Langfuse 看板嵌入的项目标识、Trace 跳转 origin 与允许的 iframe 来源 |
 | `STUDIO_OTEL_COLLECTOR_MODE` / `STUDIO_TRACE_COLLECTOR_EXPORT` |  | Trace 采集/导出模式开关 |
 | `RDK_CENTRAL_TELEMETRY_LOG_ERRORS` |  | `1` = 中央遥测上报失败打日志 |
@@ -449,10 +450,31 @@ d-obs 会把真实客户端地址用 `X-Forwarded-For` / `X-Real-IP` 转发给�
 | 用途 | 专用变量 | 回落顺序 | 都没有时 |
 | --- | --- | --- | --- |
 | 合成探针签名 | `RDK_SYNTHETIC_PROBE_HMAC_SECRET` | → `SSO_DIRECT_AES_KEY` | 拒绝执行未签名探针（fail-closed） |
-| Run locator 密封 | `RDK_OBSERVABILITY_LOCATOR_SECRET` | → `RDK_CREDITS_ADMIN_TOKEN` → `SSO_CLIENT_SECRET` | 生产环境抛错；非生产用进程内随机值（重启即失效） |
+| Run locator 密封（含范围游标、证据证明） | `RDK_OBSERVABILITY_LOCATOR_SECRET` | → `RDK_CREDITS_ADMIN_TOKEN` → `SSO_CLIENT_SECRET` | 生产环境抛错；非生产用进程内随机值（重启即失效） |
+| 平台助手变更确认令牌 | `RDK_PLATFORM_ASSISTANT_AUTHORIZATION_SECRET` | → `RDK_OBSERVABILITY_LOCATOR_SECRET` → `RDK_CREDITS_ADMIN_TOKEN` | 确认与执行变更 fail-closed |
 | 遥测审计引用 | `RDK_TELEMETRY_AUDIT_REFERENCE_SECRET` | → `SSO_CLIENT_SECRET` | 审计视为未配置，受保护的 Trace 读操作 fail-closed 拒绝 |
+| Grafana 门禁 | `RDK_GRAFANA_GATE_SECRET` | → 由运营 token 派生 | 门禁握手返回 503 |
 
-注意两点：复用上游密钥意味着**轮换上游密钥会连带失效**既有 locator / 审计引用；`SSO_DIRECT_AES_KEY` 与 `SSO_CLIENT_SECRET` 虽属主站，但 d-obs 确实会读取它们作为上述兜底，排查时不要误以为「d-obs 完全不碰主站密钥」。
+`SSO_DIRECT_AES_KEY` 与 `SSO_CLIENT_SECRET` 虽属主站，但 d-obs 确实会读取它们作为上述兜底，排查时不要误以为「d-obs 完全不碰主站密钥」。
+
+### 密钥轮换（密钥环）
+
+上表各用途都走密钥环：**签发 / 密封 / 写入永远只用当前密钥，校验同时接受宽限期旧密钥** `<专用变量>_PREVIOUS`、`<专用变量>_PREVIOUS_2`（各放一个值，由近到远，最多两把）。旧密钥变量一律挂在**专用变量**名下，与当前密钥取自专用变量还是回落链无关——轮换的是上游密钥时，同样把上游旧值写进 `<专用变量>_PREVIOUS`。未配置任何 `_PREVIOUS` 时环内只有一把，派生结果与单密钥时代逐字节一致。
+
+轮换步骤：
+
+1. 把当前生效的旧值写进 `<专用变量>_PREVIOUS`，重启（或重载环境）使其生效。此步不改变任何签发结果。
+2. 把专用变量（或上游回落变量）换成新值，再重启。此后新签发的令牌用新密钥（带密钥标识的令牌标识随之变化）；轮换前签发的仍在自身有效期内可校验。
+3. 宽限期至少覆盖最长的派生存活期，之后移除 `_PREVIOUS`：locator / 范围游标 / 证据证明 ≤ 30 分钟，平台助手确认令牌 5 分钟，Grafana 门禁默认 10 分钟（上限 60 分钟），合成拨测签名按 2 分钟时钟窗。宽限期内再轮换一次时用 `_PREVIOUS_2` 保留更早一把。
+
+各形态说明：
+
+- **带密钥标识的 AEAD 令牌**（Run / 事件 locator、范围游标、治理游标）：新格式 `v1.<kid>.<iv>.<cipher>.<tag>`，`kid` 为密钥 sha256 的前 8 位十六进制，校验按标识选钥、只解密一次；引入密钥环之前的 `v1.<iv>.<cipher>.<tag>` 没有标识，宽限期内逐把试解，次数以环大小为上界。AAD 域分离不变。
+- **不带标识的签名 / 密封**（证据证明、Grafana 门禁、合成拨测签名、平台助手确认令牌）：格式不变，宽限期内逐把校验，次数以环大小为上界，比较仍是常量时间。
+- **HMAC 引用**（审计引用 `ref_…`、展示引用 `run-…` / `session-…` / `device-…`）：写入方始终用当前密钥，格式与 schema 不变。审计表只追加、服务端不按引用反查；跨轮换边界按引用关联审计行时，用 `auditReferenceCandidates(密钥环, 域, 标识)` 对环内每把密钥各算一个候选，再以参数化查询（如 `actor_ref = any($1)`）匹配，不得把密钥材料拼进语句。展示引用每次响应现算、不落库，无需处理。
+- Grafana 门禁回落到运营 token 派生时环内只有一把；`x-admin-token` 本身是直接比较，不设 `_PREVIOUS`（轮换后客户端换新 token 重新握手）。
+
+仍随轮换失效、需刷新的：工作台页面内「告警证据 → 运行详情」下钻用展示引用做同会话一致性比对，轮换后已打开的页面在该次告警证据刷新前会显示冲突（刷新页面即恢复，不涉及持久化数据）。
 
 ### 鉴权语义（与上游同源，独立部署可用）
 
