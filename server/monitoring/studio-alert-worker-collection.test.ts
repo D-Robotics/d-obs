@@ -31,6 +31,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     ['collectNginxObservation', 'nginx-5xx-log'],
     ['collectPostgresLogObservation', 'postgres-error-log'],
     ['collectGatewayTargetObservation', 'agent-model-target-degraded'],
+    ['collectTelemetryGovernanceHealthObservation', 'telemetry-governance-health'],
   ] as const;
   const multiProbes = [
     ['collectNginxSecurityObservations', ['nginx-auth-abuse', 'nginx-cc-or-rate-limit', 'nginx-vuln-scan']],
@@ -46,6 +47,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const telemetryGovernance = { key: 'telemetry-governance-health', summary: 'governance' };
   const context = {
     internalUrl: 'internal', publicUrl: 'public',
+    resolveDobsReadyzUrl: (url: string) => url,
     config: { rules: {
       'internal-health': { threshold: 1000 }, 'public-health': { threshold: 1000 },
     } },
