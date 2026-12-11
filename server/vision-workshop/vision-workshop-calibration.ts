@@ -15,7 +15,8 @@ import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.j
 import { executePlatformOperation, registerPlatformOperations } from '../monitoring/platform-operations.js';
 import type { PlatformOperationMetadata } from '../monitoring/platform-operation-types.js';
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
-import { VisionWorkshopError, type VisionExperiment, type VisionRawMetadata, type VisionWorkshopService } from './vision-workshop-service.js';
+import { calibrationEngines, finite, label, roi, taskInput, uuid, type CalibrationExecutor, type TaskInput, type VisionCalibrationInput, type VisionCalibrationTask, type VisionExperiment } from './vision-workshop-domain-types.js';
+import { VisionWorkshopError, type VisionWorkshopService } from './vision-workshop-service.js';
 import type { VisionDeviceRegistry } from './vision-workshop-device.js';
 import { visionCalibrationMapping } from './vision-workshop-calibration-mapping.js';
 import { projectVisionMcpPayload } from './vision-workshop-mcp-projection.js';
@@ -29,11 +30,8 @@ const MAX_JSON = MIB;
 const MAX_OUTPUT = 2 * MIB;
 const MAX_STATE = 8 * MIB;
 const MAX_DATASET = 256 * MIB;
-const calibrationEngines = ['numpy', 'ispstudio', 'ispcal-lsc'] as const;
 const verifiedSourceAdapters = { ispstudio: 'rdk.ispstudio-kernels.v1', 'ispcal-lsc': 'rdk.ispcal-lsc.v1' } as const;
 const pinnedIspcalCommit = '889d1a02e8a4eaca16b4df44cc54b24ab7a100f0';
-type CalibrationEngine = typeof calibrationEngines[number];
-type CalibrationExecutor = `cpu-offline-${CalibrationEngine}`;
 type CalibrationSource = {
   id: keyof typeof verifiedSourceAdapters; adapter: string; sourceSha256: string; sourceCommit?: string;
   entrypoint: string; runtime: string; scope: string;
@@ -51,30 +49,7 @@ const ALGORITHM_ERRORS = new Set([
   'local_artifact_map_invalid', 'local_artifact_missing', 'measurement_json_invalid', 'mixed_capture_modes_or_exposure', 'mixed_flat_field_illuminants', 'nonfinite_json', 'one_ccm_measurement_artifact_required',
   'raw_exact_byte_count_required', 'raw_layout_invalid', 'raw_metadata_invalid', 'raw_packing_invalid', 'raw_pixel_exceeds_bit_depth', 'recorded_capture_conditions_required', 'recorded_roi_required', 'reference_rgb_invalid', 'roi_bounds_or_bayer_alignment_invalid', 'task_manifest_invalid', 'task_manifest_limit', 'task_operation_or_inputs_invalid',
 ].map(code => 'calibration_' + code));
-const uuid = z.string().uuid();
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const label = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
-const finite = z.number().finite();
-const roi = z.object({ x: z.number().int().min(0), y: z.number().int().min(0), width: z.number().int().min(1), height: z.number().int().min(1) }).strict();
-const captureSchema = z.object({
-  target: z.enum(['lens_covered_dark', 'neutral_uniform_flat_field', 'neutral_gray_card']),
-  source: z.enum(['recorded-camera-artifact', 'synthetic-fixture']),
-  preprocessing: z.literal('sensor_raw_unprocessed'), sensorMode: label,
-  exposureUs: finite.min(1).max(60_000_000), analogGain: finite.min(.0001).max(65_536),
-  lightBlocked: z.boolean().optional(), illuminantId: label.optional(), colorTemperatureK: finite.min(1000).max(25000).optional(), roi: roi.optional(),
-  illuminationUniformity: z.object({ method: z.literal('independent_meter_grid'), luxSamples: z.array(finite.positive()).min(5).max(256) }).strict().optional(),
-}).strict();
-const blackLevels = z.object({ R: finite.min(0).max(65534), Gr: finite.min(0).max(65534), Gb: finite.min(0).max(65534), B: finite.min(0).max(65534) }).strict();
-const optionsSchema = z.object({
-  blackLevels: blackLevels.optional(), grid: z.object({ rows: z.number().int().min(2).max(33), cols: z.number().int().min(2).max(33) }).strict().optional(),
-  maxDarkFraction: finite.min(.001).max(.5).optional(), maxFrameDriftCodes: finite.min(0).max(65535).optional(),
-  maxIlluminationRelativeSpread: finite.min(.001).max(.5).optional(), maxGain: finite.min(1).max(32).optional(),
-  maxCellRelativeMad: finite.min(.001).max(.5).optional(), maxFrameRelativeSpread: finite.min(.001).max(.5).optional(),
-  maxCondition: finite.min(1).max(10000).optional(), maxRmse: finite.min(.000001).max(.5).optional(),
-}).strict();
-const inputSchema = z.object({ sampleId: uuid.optional(), artifactId: uuid.optional(), capture: captureSchema.optional() }).strict()
-  .refine(row => Boolean(row.sampleId) !== Boolean(row.artifactId), 'Supply exactly one owned artifact/sample ID');
-const taskInput = z.object({ operation: z.enum(['blc', 'lsc', 'ccm', 'awb']), engine: z.enum(calibrationEngines).optional(), inputs: z.array(inputSchema).min(1).max(32), options: optionsSchema.optional() }).strict();
 const measurementSchema = z.object({
   target: z.literal('recorded_color_chart'), measurementSpace: z.literal('camera-linear-rgb'), preprocessing: z.string().trim().min(1).max(300),
   referenceEncoding: z.enum(['srgb', 'linear-srgb']), referenceWhitePoint: z.literal('D65'), referenceIlluminantId: label,
@@ -83,9 +58,6 @@ const measurementSchema = z.object({
   patches: z.array(z.object({ patchId: label, sourceArtifactId: uuid, roi, measuredLinearRgb: z.tuple([finite.min(0).lt(.995), finite.min(0).lt(.995), finite.min(0).lt(.995)]), referenceRgb: z.tuple([finite.min(0).max(1), finite.min(0).max(1), finite.min(0).max(1)]), split: z.enum(['train', 'heldout']) }).strict()).min(9).max(256),
 }).strict();
 const assetInput = z.object({ measurement: measurementSchema }).strict();
-type Capture = z.infer<typeof captureSchema>;
-type TaskInput = z.infer<typeof taskInput>;
-export type VisionCalibrationInput = { artifactId: string; sha256: string; bytes: number; kind: 'raw-sample' | 'measurement'; metadata?: VisionRawMetadata; capture?: Capture; source: string };
 export type VisionCalibrationAsset = { id: string; kind: 'ccm-measurement'; sha256: string; bytes: number; createdAt: string; source: 'recorded-measurements'; verification: 'unverified'; sourceArtifacts: Array<{ id: string; sha256: string; kind: string }> };
 export type VisionCalibrationResult = {
   schema: typeof RESULT_SCHEMA; datasetId: string; operation: TaskInput['operation']; executor: CalibrationExecutor; format: 'sdk-neutral-calibration-values-v1'; status: 'computed';
@@ -95,14 +67,6 @@ export type VisionCalibrationResult = {
   /** Optional only for archived legacy results; newly executed jobs require it. */
   inputProfile?: { schema: 'rdk.calibration-input-profile.v1'; inputs: Array<Record<string, unknown>> };
   parameters: { method: string; values: unknown; constraints: string[]; [key: string]: unknown }; provenanceLimitation: string;
-};
-export type VisionCalibrationTask = {
-  id: string; operation: TaskInput['operation']; status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
-  engine?: CalibrationEngine; engineSourceSha256?: string;
-  inputs: VisionCalibrationInput[]; options: z.infer<typeof optionsSchema>; createdAt: string; updatedAt: string;
-  attempt: number; hardwareVerification: 'unverified'; qualityVerification: 'unverified';
-  result?: { sha256: string; outputSha256: string; bytes: number }; error?: string;
-  execution?: { executor: CalibrationExecutor; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }; submittedManifestSha256?: string;
 };
 type StoredTask = VisionCalibrationTask & { coordinatorPid?: number };
 type Store = { schema: typeof VISION_CALIBRATION_CONTRACT; assets: VisionCalibrationAsset[]; tasks: StoredTask[] };

@@ -1,7 +1,8 @@
 /** Read-only A1/B/A2 observations from owned, hash-checked camera archives. */
 import { z } from 'zod';
 import { analyzeVisionProcessedPng } from './vision-workshop-quality.js';
-import { VisionWorkshopError, type VisionCameraFrame, type VisionWorkshopService } from './vision-workshop-service.js';
+import type { VisionCameraFrame } from './vision-workshop-domain-types.js';
+import { VisionWorkshopError, type VisionWorkshopService } from './vision-workshop-service.js';
 
 const frameIds = z.array(z.string().min(1).max(100)).min(3).max(8);
 export const visionCameraResponseInput = z.object({

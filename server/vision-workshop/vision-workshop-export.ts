@@ -1,6 +1,6 @@
-import type { VisionExportManifest, VisionHandbookData, VisionExperiment } from './vision-workshop-service.js';
-import type { VisionAiDebugRun, VisionAiDebugSnapshot, VisionAiDebugObservation } from './vision-workshop-ai-debug.js';
-import { buildVisionWorkshopDelivery, evaluateVisionAcceptance, type VisionWorkshopDelivery, type VisionAcceptanceRecord } from './vision-workshop-delivery.js';
+import type { VisionExperiment, VisionAiDebugRun, VisionAiDebugSnapshot, VisionAiDebugObservation, VisionAcceptanceRecord } from './vision-workshop-domain-types.js';
+import type { VisionExportManifest, VisionHandbookData } from './vision-workshop-service.js';
+import { buildVisionWorkshopDelivery, evaluateVisionAcceptance, type VisionWorkshopDelivery } from './vision-workshop-delivery.js';
 
 export interface VisionArchiveEntry { name: string; data: Buffer }
 

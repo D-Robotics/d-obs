@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { analyzeVisionRaw } from './vision-workshop-raw.js';
-import { generateVisionIspCandidate, resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, visionModelEnabled,
-  type VisionCameraContext, type VisionModelInput, type VisionNumericRule } from './vision-workshop-model.js';
+import type { VisionCameraContext } from './vision-workshop-domain-types.js';
+import { generateVisionIspCandidate, resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, visionModelEnabled, type VisionModelInput, type VisionNumericRule } from './vision-workshop-model.js';
 
 const tuning = { isp: { gamma: { strength: 1 }, noise: 2 }, 'a/b': { '~gain': [3] }, api_key: 'UNRELATED_SECRET' };
 const rules: VisionNumericRule[] = [{ path: '/isp/gamma/strength', label: 'Gamma 强度', min: 0.5, max: 2 }, { path: '/a~1b/~0gain/0', label: '已有数值', min: 0, max: 5 }];

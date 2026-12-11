@@ -12,8 +12,9 @@ import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '.
 import { requireSshLogAccess } from '../monitoring/ssh-log-routes.js';
 import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.js';
 import { handleMcpJsonRpc } from '../observability/agent-mcp.js';
-import { VisionWorkshopService, type VisionExperiment, type VisionRawMetadata } from './vision-workshop-service.js';
-import { VisionDeviceRegistry, configuredVisionDevices, VISION_DEVICE_CONTRACT, type VisionDeviceOperation } from './vision-workshop-device.js';
+import type { VisionExperiment, VisionRawMetadata, VisionDeviceOperation } from './vision-workshop-domain-types.js';
+import { VisionWorkshopService } from './vision-workshop-service.js';
+import { VisionDeviceRegistry, configuredVisionDevices, VISION_DEVICE_CONTRACT } from './vision-workshop-device.js';
 import { VISION_WORKSHOP_API as API } from './vision-workshop-operations.js';
 import { listPlatformOperations } from '../monitoring/platform-operations.js';
 import { registerVisionCalibrationRoutes, buildVisionCalibrationMcpTools, VisionCalibrationService, VISION_CALIBRATION_OPERATIONS, type VisionCalibrationOptions } from './vision-workshop-calibration.js';

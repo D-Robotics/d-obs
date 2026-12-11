@@ -1,43 +1,9 @@
 /** Project acceptance records, never an implicit hardware or calibrated-quality certificate. */
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import type { VisionExperiment, VisionJsonObject, VisionDeviceRun, VisionCameraFrame } from './vision-workshop-service.js';
+import type { visionAcceptanceRecordInput, VisionExperiment, VisionJsonObject, VisionDeviceRun, VisionCameraFrame, VisionAcceptancePlan, VisionAcceptanceRecord } from './vision-workshop-domain-types.js';
 import { visionRecoveryStatus } from './vision-workshop-readiness.js';
 
-const text = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value), 'Control characters are not allowed');
-export const visionAcceptanceCriterionInput = z.object({
-  id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/), label: text(160),
-  kind: z.enum(['visual', 'measurement']), required: z.boolean(), unit: text(80).optional(),
-  operator: z.enum(['lte', 'gte', 'between']).optional(), minimum: z.number().finite().optional(), maximum: z.number().finite().optional(), method: text(1000).optional(),
-}).strict().superRefine((criterion, ctx) => {
-  const bad = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, message });
-  if (criterion.kind === 'visual') {
-    if (criterion.operator || criterion.minimum !== undefined || criterion.maximum !== undefined || criterion.unit) bad('Visual criteria cannot claim numerical measurements');
-  } else {
-    if (!criterion.operator || !criterion.unit || !criterion.method) bad('Measurements require an explicit operator, unit and method');
-    if (criterion.operator === 'lte' && (criterion.maximum === undefined || criterion.minimum !== undefined)) bad('lte requires only maximum');
-    if (criterion.operator === 'gte' && (criterion.minimum === undefined || criterion.maximum !== undefined)) bad('gte requires only minimum');
-    if (criterion.operator === 'between' && (criterion.minimum === undefined || criterion.maximum === undefined || criterion.minimum > criterion.maximum)) bad('between requires ordered minimum and maximum');
-  }
-});
-export const visionAcceptancePlanInput = z.object({ scene: text(120), lighting: text(1000), criteria: z.array(visionAcceptanceCriterionInput).min(1).max(32) }).strict().superRefine((plan, ctx) => {
-  if (!plan.criteria.some(item => item.required) || new Set(plan.criteria.map(item => item.id)).size !== plan.criteria.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'At least one required criterion and unique criterion IDs are required' });
-});
-export const visionAcceptanceRecordInput = z.object({
-  planId: z.string().uuid(), candidateId: text(80), imageIds: z.array(z.string().uuid()).min(1).max(8),
-  observations: z.array(z.object({ criterionId: text(64), value: z.number().finite().optional(), verdict: z.enum(['pass', 'fail']).optional(), notes: text(2000).optional() }).strict()).min(1).max(32),
-  report: text(16000).optional(), notes: text(2000).optional(),
-}).strict().superRefine((record, ctx) => {
-  if (new Set(record.imageIds).size !== record.imageIds.length || new Set(record.observations.map(item => item.criterionId)).size !== record.observations.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Duplicate evidence or criteria are not allowed' });
-});
-export type VisionAcceptanceCriterion = z.infer<typeof visionAcceptanceCriterionInput>;
-export type VisionAcceptancePlan = z.infer<typeof visionAcceptancePlanInput> & { id: string; createdAt: string };
-export interface VisionAcceptanceImage { id: string; hash: string; tuningHash?: string; scene?: string; source: 'uploaded' | 'runner'; createdAt: string }
-export interface VisionAcceptanceRecord extends z.infer<typeof visionAcceptanceRecordInput> {
-  id: string; createdAt: string; tuningHash: string; evidenceImages: VisionAcceptanceImage[];
-  recordedBy: string; source: 'operator_recorded'; measurementAuthenticity: 'unverified'; reportSha256?: string; hash: string;
-  outcomes: Array<{ criterionId: string; met: boolean | null; value?: number; verdict?: 'pass' | 'fail' }>;
-}
 interface VisionVendorTarget {
   candidateSha256: string; bindingHash: string; sourceReadbackHash: string; sourceModulesSha256: string;
   templateSha256: string; baselineModulesSha256: string; exportRunId: string; exportCreatedAt: string;

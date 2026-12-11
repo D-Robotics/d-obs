@@ -5,8 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { buildVisionWorkshopDelivery, visionDeliveryTargets, type VisionAcceptanceRecord } from './vision-workshop-delivery.js';
-import type { VisionDeviceRun, VisionExperiment, VisionJsonObject } from './vision-workshop-service.js';
+import type { VisionAcceptanceRecord, VisionDeviceRun, VisionExperiment, VisionJsonObject } from './vision-workshop-domain-types.js';
+import { buildVisionWorkshopDelivery, visionDeliveryTargets } from './vision-workshop-delivery.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
 
 const h = (n: number) => n.toString(16).repeat(64);

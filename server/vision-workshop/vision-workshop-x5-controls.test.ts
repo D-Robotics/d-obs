@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateVisionIspPatches } from './vision-workshop-model.js';
-import { validateVisionControlValues, type VisionCameraControls } from './vision-workshop-device.js';
+import type { VisionCameraControls } from './vision-workshop-domain-types.js';
+import { validateVisionControlValues } from './vision-workshop-device.js';
 
 test('X5 native CPROC candidates retain the actual SDK float32 value before hashing', () => {
   const tuning = { kind: 'x5-hbn-isp-controls-v1', controls: { contrast: 1, brightness: 0 } };

@@ -1,4 +1,4 @@
-import type { VisionDeviceOperation, VisionDeviceProfile } from './vision-workshop-device.js';
+import type { VisionDeviceOperation, VisionDeviceProfile } from './vision-workshop-domain-types.js';
 import { VISION_X5_IMX415_KNOWLEDGE } from './vision-workshop-x5-imx415-knowledge.js';
 import { VISION_S100_IMX219_KNOWLEDGE } from './vision-workshop-s100-imx219-knowledge.js';
 

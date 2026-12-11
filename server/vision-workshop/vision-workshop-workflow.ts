@@ -1,8 +1,6 @@
 import type { VisionAiArchiveCapacity } from './vision-workshop-capacity.js';
 /** Pure projections of persisted receipts. This module never executes tools or SDK calls. */
-import type { VisionExperiment, VisionDeviceRun } from './vision-workshop-service.js';
-import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
-import type { VisionCalibrationTask } from './vision-workshop-calibration.js';
+import type { VisionExperiment, VisionDeviceRun, VisionDeviceProfile, VisionDeviceOperation, VisionCalibrationTask } from './vision-workshop-domain-types.js';
 import { buildVisionWorkshopReadiness } from './vision-workshop-readiness.js';
 
 export type VisionWorkflowSideEffect = 'knowledge' | 'read' | 'device' | 'model' | 'write';

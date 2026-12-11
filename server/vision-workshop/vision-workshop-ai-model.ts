@@ -2,14 +2,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { redactRdkModelText } from '../monitoring/rdk-log-evidence.js';
-import { resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, visionRuleCurrent, visionModelEnabled, type VisionCameraContext, type VisionNumericRule, type VisionIspPatch } from './vision-workshop-model.js';
-import { validateVisionCameraControls, validateVisionControlValues, type VisionCameraControls } from './vision-workshop-device.js';
-import type { VisionDebugRegionStatistics, VisionOutputStatistics } from './vision-workshop-quality.js';
+import type { VisionCameraContext, VisionCameraControls, VisionDebugRegionStatistics, VisionOutputStatistics, VisionAiDebugDecision, VisionAiDebugImage } from './vision-workshop-domain-types.js';
+import { resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, visionRuleCurrent, visionModelEnabled, type VisionNumericRule } from './vision-workshop-model.js';
+import { validateVisionCameraControls, validateVisionControlValues } from './vision-workshop-device.js';
 
-export interface VisionAiDebugImage {
-  mimeType: 'image/png' | 'image/jpeg'; contentBase64: string;
-  provenance?: { width: number; height: number; sourceWidth: number; sourceHeight: number; sourceSha256: string; sha256: string; method: 'area-average-png-preview' };
-}
 /** Server-supplied native snapshot. Only qualified numeric leaves and separately admitted modes reach the model. */
 export interface VisionAiDebugTuning { config: Record<string, unknown>; rules: VisionNumericRule[] }
 export interface VisionAiDebugInput {
@@ -36,13 +32,6 @@ export function qualifiedVisionNativeModes(tuning: Record<string, unknown>, cont
     const mode = (module as Record<string, unknown>).mode;
     return (mode === 0 || mode === 1) && row.value === (mode === 0) ? [[key, row]] : [];
   }));
-}
-export interface VisionAiDebugDecision {
-  source: 'model'; model: string; modelInput: 'camera_images_controls_and_history';
-  action: 'adjust' | 'keep' | 'restore' | 'stop'; values?: Record<string, number | boolean>; patches?: VisionIspPatch[]; notes: string;
-  assessment: { improved: boolean; sceneUsable: boolean; goalSatisfied: boolean; issue: 'exposure' | 'color' | 'blur' | 'noise' | 'scene' | 'acceptable' | 'unknown'; reason: string; regressions?: Array<'noise' | 'detail' | 'color' | 'exposure'> };
-  done: boolean;
-  validationWarnings?: string[];
 }
 type VisionMessage = { role: 'system' | 'user'; content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> };
 export type VisionDebugModelCaller = (request: { messages: VisionMessage[]; tools: unknown[]; tool_choice: unknown; signal?: AbortSignal }) => Promise<{ model: string; toolCalls: Array<{ name: string; arguments: string }> }>;

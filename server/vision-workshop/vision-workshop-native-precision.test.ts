@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { VISION_DEVICE_OPERATIONS, validateVisionCameraControls, validateVisionControlValues } from './vision-workshop-device.js';
+import { VISION_DEVICE_OPERATIONS } from './vision-workshop-domain-types.js';
+import { validateVisionCameraControls, validateVisionControlValues } from './vision-workshop-device.js';
 import { generateVisionIspCandidate, validateVisionBaseline, validateVisionIspPatches } from './vision-workshop-model.js';
 import { analyzeVisionRaw } from './vision-workshop-raw.js';
 

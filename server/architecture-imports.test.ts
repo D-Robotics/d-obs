@@ -102,29 +102,15 @@ const relative = (file: string): string => path.relative(serverRoot, file).split
 /**
  * 已登记在案、尚未消除的循环依赖（棘轮基线）。
  *
- * 视觉工作台的 11 个文件里有一组真实的值级环：access → service（VisionWorkshopError）
- * → delivery（验收求值）→ readiness（visionRecoveryStatus）→ calibration
- * （visionCalibrationMapping）→ access。拆解要把错误类型、验收求值与恢复状态下沉为叶子模块，
- * 并把 11 个文件互相引用的类型集中进一份 types 模块；改动面覆盖该模块全部文件，
- * 单独一次提交风险偏高，故先按现状登记，稳定后逐组消账。
+ * 视觉工作台最后一组源码级环（access → service → delivery → readiness → calibration → access 等 11 个文件）已随
+ * `vision-workshop/vision-workshop-domain-types.ts` 叶子模块的抽出而消除：共享领域模型与纯数据 schema 下沉到该叶子，
+ * 运行时类/函数留在原模块并单向引用它。当前基线为空，即 server/ 源码静态导入图必须完全无环。
  *
  * 规则：只允许减少，不允许新增；新增环会被断言直接打回，消除后必须同步删除条目。
  */
-const KNOWN_CYCLES: string[][] = [[
-  'vision-workshop/vision-workshop-access.ts',
-  'vision-workshop/vision-workshop-ai-debug.ts',
-  'vision-workshop/vision-workshop-ai-model.ts',
-  'vision-workshop/vision-workshop-calibration-mapping.ts',
-  'vision-workshop/vision-workshop-calibration.ts',
-  'vision-workshop/vision-workshop-capacity.ts',
-  'vision-workshop/vision-workshop-delivery.ts',
-  'vision-workshop/vision-workshop-device.ts',
-  'vision-workshop/vision-workshop-mcp-projection.ts',
-  'vision-workshop/vision-workshop-readiness.ts',
-  'vision-workshop/vision-workshop-service.ts',
-]];
+const KNOWN_CYCLES: string[][] = [];
 
-test('server 源码导入图无新增循环依赖', () => {
+test('server 源码导入图无循环依赖', () => {
   assert.ok(sourceFiles.length > 300, `源文件数量异常：${sourceFiles.length}`);
   const cycles = findCycles(importGraph);
   const key = (members: string[]): string => members.map(relative).sort().join('|');

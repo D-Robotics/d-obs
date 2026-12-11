@@ -1,6 +1,6 @@
 /** Classroom navigation is a read-only projection of the existing workflow. */
 import type { buildVisionCameraWorkflow } from './vision-workshop-workflow.js';
-import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
+import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-domain-types.js';
 
 export function buildVisionWorkshopClassroom(workflow: ReturnType<typeof buildVisionCameraWorkflow>, profile?: VisionDeviceProfile) {
   const definitions: Array<[string, string, string, VisionDeviceOperation, Record<string, unknown>?]> = [

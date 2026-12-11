@@ -10,14 +10,15 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import express, { type Router } from 'express';
 import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
-import { VisionWorkshopService, type VisionCandidate, type VisionExperiment, type VisionRawMetadata, type VisionRawSample } from './vision-workshop-service.js';
-import { VisionDeviceRegistry, VisionDeviceExecutionError, VISION_DEVICE_OPERATIONS, type VisionDeviceAdapter, type VisionDeviceOperation, type VisionDeviceContext, type VisionDeviceProfile } from './vision-workshop-device.js';
+import { VISION_DEVICE_OPERATIONS, type VisionCandidate, type VisionExperiment, type VisionRawMetadata, type VisionRawSample, type VisionDeviceOperation, type VisionDeviceProfile, type VisionAiDebugDecision } from './vision-workshop-domain-types.js';
+import { VisionWorkshopService } from './vision-workshop-service.js';
+import { VisionDeviceRegistry, VisionDeviceExecutionError, type VisionDeviceAdapter, type VisionDeviceContext } from './vision-workshop-device.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP, VISION_WORKSHOP_OPERATIONS } from './vision-workshop-routes.js';
 import { listPlatformOperations } from '../monitoring/platform-operations.js';
 import { visionCrc32 } from './vision-workshop-export.js';
 import { VISION_CALIBRATION_OPERATIONS } from './vision-workshop-calibration.js';
 import type { VisionModelInput, VisionIspCandidate } from './vision-workshop-model.js';
-import type { VisionAiDebugDecision, VisionAiDebugInput } from './vision-workshop-ai-model.js';
+import type { VisionAiDebugInput } from './vision-workshop-ai-model.js';
 
 const metadata: VisionRawMetadata = { scene: '逆光', width: 4, height: 2, bitDepth: 10, bayer: 'RGGB', packing: 'unpacked16le', stride: 8, blackLevel: 0, whiteLevel: 1023 };
 const raw = Buffer.alloc(16);

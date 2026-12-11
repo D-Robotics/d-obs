@@ -1,8 +1,6 @@
 import type { VisionAiArchiveCapacity } from './vision-workshop-capacity.js';
 /** Read-only projections of saved evidence. No SDK execution or hardware certification. */
-import type { VisionExperiment, VisionDeviceRun } from './vision-workshop-service.js';
-import type { VisionDeviceProfile, VisionDeviceOperation } from './vision-workshop-device.js';
-import type { VisionCalibrationTask } from './vision-workshop-calibration.js';
+import type { VisionExperiment, VisionDeviceRun, VisionDeviceProfile, VisionDeviceOperation, VisionCalibrationTask } from './vision-workshop-domain-types.js';
 import { VISION_AI_DEBUG_REQUIRED_OPERATIONS } from './vision-workshop-experience.js';
 import { VISION_CALIBRATION_KINDS, visionCalibrationMapping } from './vision-workshop-calibration-mapping.js';
 

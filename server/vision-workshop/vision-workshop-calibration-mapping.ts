@@ -1,6 +1,5 @@
 /** Read-only interpretation of saved binding declarations, never SDK qualification. */
-import type { VisionDeviceProfile } from './vision-workshop-device.js';
-import type { VisionExperiment } from './vision-workshop-service.js';
+import type { VisionDeviceProfile, VisionExperiment } from './vision-workshop-domain-types.js';
 
 export const VISION_CALIBRATION_KINDS = ['blc', 'lsc', 'ccm', 'awb'] as const;
 export type VisionCalibrationKind = typeof VISION_CALIBRATION_KINDS[number];

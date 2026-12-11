@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configuredVisionDevices, VisionDeviceRegistry, VisionDeviceExecutionError, VISION_DEVICE_CONTRACT, validateVisionCameraControls, validateVisionControlValues, type VisionDeviceProfile } from './vision-workshop-device.js';
+import type { VisionDeviceProfile } from './vision-workshop-domain-types.js';
+import { configuredVisionDevices, VisionDeviceRegistry, VisionDeviceExecutionError, VISION_DEVICE_CONTRACT, validateVisionCameraControls, validateVisionControlValues } from './vision-workshop-device.js';
 
 const profile: VisionDeviceProfile = { id: 'x5-imx415', label: 'X5 Sony IMX415', board: 'RDK X5', sensorModel: 'IMX415', sdkVersion: 'sdk-test', operations: ['probe', 'capture_raw', 'apply_tuning'] };
 const context = { experimentId: 'experiment', board: 'RDK X5' as const, sensorModel: 'IMX415', sdkVersion: 'sdk-test' };

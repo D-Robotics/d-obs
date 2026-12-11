@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { VisionWorkshopService } from './vision-workshop-service.js';
-import type { VisionDeviceProfile } from './vision-workshop-device.js';
-import type { VisionAiDebugRun } from './vision-workshop-ai-debug.js';
+import type { VisionDeviceProfile, VisionAiDebugRun } from './vision-workshop-domain-types.js';
 import { buildVisionWorkshopReadiness, visionRecoveryStatus } from './vision-workshop-readiness.js';
 
 const profile: VisionDeviceProfile = { id: 'explicit-fixture', label: 'Software fixture', board: 'fixture', sensorModel: 'fixture', sdkVersion: 'fixture', operations: ['probe','bringup','pipeline_validate','controls_get','controls_set','capture_frame','restore_tuning'] };

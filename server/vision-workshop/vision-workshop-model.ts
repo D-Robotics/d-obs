@@ -2,13 +2,12 @@
 import { extractJson } from '../observability/copilot-model.js';
 import { callRdkLogGatewayCompletion, redactRdkModelText, type RdkModelCaller } from '../monitoring/rdk-log-evidence.js';
 import type { VisionRawStatistics } from './vision-workshop-raw.js';
-import type { VisionOutputStatistics } from './vision-workshop-quality.js';
-import { validateVisionGammaTransform, gammaTransformValue, gammaTransformTable, gammaCanonicalStrength, type VisionGammaBandTransform } from './vision-workshop-gamma-transform.js';
+import type { VisionOutputStatistics, VisionGammaBandTransform, VisionCameraContext, VisionIspPatch, VisionNumericPrecision } from './vision-workshop-domain-types.js';
+import { validateVisionGammaTransform, gammaTransformValue, gammaTransformTable, gammaCanonicalStrength } from './vision-workshop-gamma-transform.js';
 
 export const VISION_BASELINE_MAX_NODES = 100_000;
 export const VISION_BASELINE_MAX_BYTES = 1024 * 1024;
 
-export type VisionNumericPrecision = 'float32' | 'seconds-float32-us';
 export type VisionNumericRule = { path: string; label: string; min: number; max: number; step?: number; precision?: VisionNumericPrecision; nativeLinePeriodUs?: number; nativeFixedScale?: number; nativeLog2GainSteps?: number; transform?: VisionGammaBandTransform };
 /** SDK precision is evidence supplied by the adapter/operator, never the model. */
 export function quantizeVisionNumericValue(
@@ -23,15 +22,10 @@ export function quantizeVisionNumericValue(
   else if (nativeLog2GainSteps !== undefined && value > 0) value = 2 ** (Math.round(Math.log2(value) * nativeLog2GainSteps) / nativeLog2GainSteps);
   return precision === 'float32' ? Math.fround(value) : precision === 'seconds-float32-us' ? Math.fround(value / 1e6) * 1e6 : value;
 }
-export type VisionIspPatch = { path: string; value: number; reason: string };
 export type VisionIspCandidate = {
   source: 'model'; model: string; modelInput: 'raw_statistics_and_baseline' | 'processed_frame_statistics_and_baseline'; patches: VisionIspPatch[]; text: string;
 } | {
   source: 'diagnostic'; diagnosticSource: string; modelInput: 'raw_statistics_and_baseline' | 'processed_frame_statistics_and_baseline'; patches: VisionIspPatch[]; text: string;
-};
-export type VisionCameraContext = {
-  board?: string; sensorVendor?: string; sensorModel?: string; sdkVersion?: string;
-  cameraInterface?: string; cameraMode?: string;
 };
 /** Camera context is supplied by the server from the saved experiment/profile, never inferred. */
 export type VisionModelInput = { baseline: unknown; rules: unknown; rawStatistics?: unknown; frameStatistics?: unknown; targetAnalysis?: unknown; goal: string; cameraContext?: VisionCameraContext };

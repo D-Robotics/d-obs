@@ -1,4 +1,4 @@
-import type { VisionDeviceOperation } from './vision-workshop-device.js';
+import type { VisionDeviceOperation } from './vision-workshop-domain-types.js';
 
 export const VISION_DEVICE_EVIDENCE_MAX_BYTES = 64 * 1024;
 // Include the receipt envelope and the UTF-8 encoding of its bounded identity.

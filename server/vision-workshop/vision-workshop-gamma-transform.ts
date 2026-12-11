@@ -1,10 +1,4 @@
-/** An explicitly declared numeric actuator over a qualified common AUTO table.
- * Strength is a derived control, never an SDK scalar or an optical sharpness metric.
- */
-export type VisionGammaBandTransform = {
-  kind: 'x5-common-auto-gamma-band-v1'; lower: number; upper: number; activeRows: number;
-  sourceCurve: number[]; gainGrid: number[]; snapshotId: string; layoutHash: string;
-};
+import type { VisionGammaBandTransform } from './vision-workshop-domain-types.js';
 export type GammaNumericRule = { path: string; min: number; max: number; step?: number; precision?: string; transform?: VisionGammaBandTransform };
 const FIELD = '/modules/gamma/auto_attr.curve';
 const bad = (): never => { throw new Error('vision_gamma_transform_invalid'); };
