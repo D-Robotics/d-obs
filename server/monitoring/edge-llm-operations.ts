@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 export const EDGE_LLM_API = '/api/ops/observability/edge-llm';
 export const EDGE_LLM_CONTRACT = 'rdk.edge-llm.v1';

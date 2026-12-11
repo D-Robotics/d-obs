@@ -16,15 +16,7 @@ import { EDGE_LLM_OPERATIONS } from './edge-llm-operations.js';
 import { DATA_CENTER_OPERATIONS } from './data-center-operations.js';
 import { DATA_CENTER_VISION_OPERATIONS } from './data-center-vision-operations.js';
 import { GRAFANA_ASSISTANT_OPERATIONS } from './grafana-assistant-operations.js';
-
-export type PlatformOperationMetadata = {
-  /** Capability visibility only; the HTTP handler still enforces tenant authorization. */
-  tenantAccessible: boolean;
-  group: string;
-  description: string;
-  query?: Record<string, string>;
-  body?: Record<string, string>;
-};
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 const tenantView = '可选管理员数据视角：已存在的租户 ID；platform 或省略为平台视角。租户身份仍由原路由限定。';
 const days30 = '可选回看天数，1–90，默认 30。';

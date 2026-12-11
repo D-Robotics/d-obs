@@ -16,3 +16,17 @@ export type PlatformOperation = {
   parameters: { params: Record<string, string>; query: Record<string, string>; body: Record<string, string> };
 };
 export type PlatformOperationResult = { ok: boolean; status: number; data: unknown };
+
+/**
+ * Reviewed capability declaration attached to each published HTTP operation.
+ * Lives here so every domain's `*-operations.ts` can type its declarations
+ * without importing the aggregate catalog that imports them back.
+ */
+export type PlatformOperationMetadata = {
+  /** Capability visibility only; the HTTP handler still enforces tenant authorization. */
+  tenantAccessible: boolean;
+  group: string;
+  description: string;
+  query?: Record<string, string>;
+  body?: Record<string, string>;
+};

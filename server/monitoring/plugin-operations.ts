@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 export const PLUGIN_API = '/api/ops/observability/plugins';
 const operation = (description: string, fields: Partial<PlatformOperationMetadata> = {}): PlatformOperationMetadata => ({ tenantAccessible: false, group: '插件与诊断', description, ...fields });

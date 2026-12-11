@@ -2,7 +2,8 @@
 import { ServerResponse } from 'node:http';
 import type { Request, Response, Router } from 'express';
 import type { McpTool } from '../observability/agent-mcp.js';
-import { PLATFORM_OPERATION_EXCLUSIONS, type PlatformOperationMetadata } from './platform-operation-metadata.js';
+import { PLATFORM_OPERATION_EXCLUSIONS } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 import { observeRsiPlatformFailure } from './rsi-failure-observer.js';
 import type { PlatformOperation, PlatformOperationResult } from './platform-operation-types.js';
 export type PlatformOperationArguments = {

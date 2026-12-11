@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 export const ASSISTANT_EVOLUTION_API = '/api/ops/observability/evolution/playbooks';
 export const ASSISTANT_EVOLUTION_CONTRACT = 'rdk.assistant-evolution.v1';

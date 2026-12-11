@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 export const COLLECTION_WORKSPACE_API = '/api/ops/observability/collection-workspace';
 const meta=(description:string,body?:Record<string,string>):PlatformOperationMetadata=>({group:'统一采集工作区',tenantAccessible:false,description,...(body?{body}:{})});
 export const COLLECTION_WORKSPACE_OPERATIONS:Record<string,PlatformOperationMetadata>={

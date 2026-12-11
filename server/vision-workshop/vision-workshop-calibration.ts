@@ -13,7 +13,7 @@ import type { McpTool } from '../observability/agent-mcp.js';
 import { requireVisionWorkshopAccess, visionWorkshopOwner } from './vision-workshop-access.js';
 import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.js';
 import { executePlatformOperation, registerPlatformOperations } from '../monitoring/platform-operations.js';
-import type { PlatformOperationMetadata } from '../monitoring/platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from '../monitoring/platform-operation-types.js';
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
 import { VisionWorkshopError, type VisionExperiment, type VisionRawMetadata, type VisionWorkshopService } from './vision-workshop-service.js';
 import type { VisionDeviceRegistry } from './vision-workshop-device.js';

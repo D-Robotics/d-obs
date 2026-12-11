@@ -1,4 +1,4 @@
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from './platform-operation-types.js';
 
 export const RSI_LEARNING_API = '/api/ops/observability/evolution/learning';
 export const RSI_LEARNING_CONTRACT = 'rdk.rsi-learning.v1';

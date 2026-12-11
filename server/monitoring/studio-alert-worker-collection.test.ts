@@ -44,7 +44,6 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const calls: string[] = [];
   const gatewayHealth = { source: 'gateway-health' };
   const gatewayTtft = { source: 'gateway-ttft' };
-  const telemetryGovernance = { key: 'telemetry-governance-health', summary: 'governance' };
   const context = {
     internalUrl: 'internal', publicUrl: 'public',
     resolveDobsReadyzUrl: (url: string) => url,
@@ -57,11 +56,6 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     probeManagedAgentGateway: async () => gatewayHealth,
     ttftProbeDue: () => ttftDue,
     probeManagedAgentGatewayTtft: async () => { calls.push('ttft'); return gatewayTtft; },
-    resolveDobsReadyzUrl: (url: string) => url,
-    collectTelemetryGovernanceHealthObservation: async () => {
-      calls.push('collectTelemetryGovernanceHealthObservation');
-      return telemetryGovernance;
-    },
     ruleSeverity: () => 'warning',
     ruleObservation: (_config: unknown, observation: unknown) => observation,
     ...Object.fromEntries(singleProbes.map(([name]) => [name, async () => {
@@ -98,7 +92,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     'postgres-error-log',
     'agent-model-target-degraded',
     'telemetry-governance-health',
-  ], 'every local observation, including security, PostgreSQL, target health and governance health, must reach snapshot/reconcile input once');
+  ], 'every local observation, including security, PostgreSQL, target health and telemetry governance, must reach snapshot/reconcile input once');
   for (const [name, result] of singleResults) {
     assert.equal(context.observations.filter(row => row === result).length, 1, name);
     assert.equal(calls.filter(call => call === name).length, 1, name);
@@ -109,8 +103,6 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     }
     assert.equal(calls.filter(call => call === name).length, 1, name);
   }
-  assert.equal(context.observations.filter(row => row === telemetryGovernance).length, 1, 'telemetry-governance');
-  assert.equal(calls.filter(call => call === 'collectTelemetryGovernanceHealthObservation').length, 1);
   assert.equal(captured.gatewayHealth, gatewayHealth);
   if (ttftDue) assert.equal(captured.gatewayTtft, gatewayTtft);
   else assert.equal(captured.gatewayTtft.configured, false);
