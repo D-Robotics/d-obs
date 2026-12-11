@@ -9,8 +9,8 @@ import { registerPlatformOperations } from './platform-operations.js';
 import { DATA_CENTER_VISION_OPERATIONS } from './data-center-vision-operations.js';
 import { getConfiguredDataCenterService } from './data-center-routes.js';
 import { type DataCenterService, DataCenterError } from './data-center-service.js';
-import { getConfiguredVisionWorkshopService } from './vision-workshop-routes.js';
-import { VisionWorkshopError, type VisionWorkshopService } from './vision-workshop-service.js';
+import { getConfiguredVisionWorkshopService } from '../vision-workshop/vision-workshop-routes.js';
+import { VisionWorkshopError, type VisionWorkshopService } from '../vision-workshop/vision-workshop-service.js';
 
 const API = '/api/ops/observability/data-center';
 const importInput = z.object({ project: z.string().trim().min(1).max(120) }).strict();

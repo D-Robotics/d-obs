@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { createVisionArchive, type VisionArchiveEntry } from '../server/monitoring/vision-workshop-export.js';
+import { createVisionArchive, type VisionArchiveEntry } from '../server/vision-workshop/vision-workshop-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'plugins/rdk-camera-workshop/distribution');

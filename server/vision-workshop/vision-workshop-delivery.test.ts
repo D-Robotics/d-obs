@@ -13,7 +13,7 @@ import { VisionWorkshopService } from './vision-workshop-service.js';
 import { buildVisionWorkshopDelivery, visionAcceptancePlanInput } from './vision-workshop-delivery.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_API as API, VISION_WORKSHOP_MCP as MCP } from './vision-workshop-routes.js';
 import { VisionDeviceRegistry } from './vision-workshop-device.js';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 function png(): Buffer {

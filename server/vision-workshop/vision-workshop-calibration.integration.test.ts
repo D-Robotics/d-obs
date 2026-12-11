@@ -8,14 +8,14 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express, { type Router } from 'express';
-import { configureObservabilityAccess, resetObservabilityAccessAdapter } from './observability-access-adapter.js';
-import { requireSshLogAccess } from './ssh-log-routes.js';
-import { requireOpsMutationGuard } from './observability-route-kit.js';
+import { configureObservabilityAccess, resetObservabilityAccessAdapter } from '../monitoring/observability-access-adapter.js';
+import { requireSshLogAccess } from '../monitoring/ssh-log-routes.js';
+import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.js';
 import { handleMcpJsonRpc } from '../observability/agent-mcp.js';
 import { VisionWorkshopService, type VisionExperiment, type VisionRawMetadata } from './vision-workshop-service.js';
 import { VisionDeviceRegistry, configuredVisionDevices, VISION_DEVICE_CONTRACT, type VisionDeviceOperation } from './vision-workshop-device.js';
 import { VISION_WORKSHOP_API as API } from './vision-workshop-operations.js';
-import { listPlatformOperations } from './platform-operations.js';
+import { listPlatformOperations } from '../monitoring/platform-operations.js';
 import { registerVisionCalibrationRoutes, buildVisionCalibrationMcpTools, VisionCalibrationService, VISION_CALIBRATION_OPERATIONS, type VisionCalibrationOptions } from './vision-workshop-calibration.js';
 import { registerVisionWorkshopRoutes, VISION_WORKSHOP_MCP } from './vision-workshop-routes.js';
 

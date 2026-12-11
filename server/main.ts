@@ -16,7 +16,7 @@ import { disposeConfiguredCollectionWorkspaceService } from './monitoring/collec
  *    RDK_TENANT_REGISTRATION_TOKEN (x-registration-token, timing-safe,
  *    fail-closed: unset means the endpoint is disabled).
  */
-import { visionWorkshopJsonIngress } from './monitoring/vision-workshop-json-ingress.js';
+import { visionWorkshopJsonIngress } from './vision-workshop/vision-workshop-json-ingress.js';
 import { disposeConfiguredPlugins } from './monitoring/plugin-routes.js';
 import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';

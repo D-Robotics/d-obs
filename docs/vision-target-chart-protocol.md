@@ -1,6 +1,6 @@
 # d-obs 目标卡 v1 · 制作与拍摄评估协议
 
-目标：给相机点亮与 ISP 调优一个**可测量的客观目标**，让「AI 调参是否有效」从主观描述变为可量化、可复验的数值对比（ΔE 从 X 降到 Y）。参考色值由 `server/monitoring/vision-workshop-quality.ts` 单源定义，资产由 `tools/generate-vision-target-chart.mts` 生成，可随时重建并核对哈希。
+目标：给相机点亮与 ISP 调优一个**可测量的客观目标**，让「AI 调参是否有效」从主观描述变为可量化、可复验的数值对比（ΔE 从 X 降到 Y）。参考色值由 `server/vision-workshop/vision-workshop-quality.ts` 单源定义，资产由 `tools/generate-vision-target-chart.mts` 生成，可随时重建并核对哈希。
 
 ## 1. 卡片资产
 

@@ -6,7 +6,7 @@
 ## 将经验同步到用户插件
 
 需要让插件用户复用经验时，同时更新产品技能与其包内引用、平台知识的 `teamExperience`、插件中心的数据源/面板和助手指引。
-结构化内容源为 `server/monitoring/vision-workshop-field-experience.ts`；保留 `user_reported` 和未独立复核标识，
+结构化内容源为 `server/vision-workshop/vision-workshop-field-experience.ts`；保留 `user_reported` 和未独立复核标识，
 不要将经验放入已核对的官方 facts，或修改设备 operations、admission 与画质状态。
 产品技能的现场指引位于 `plugins/rdk-camera-workshop/skills/rdk-camera-workshop/references/bringup-and-isp-field-playbook.md`。
 

@@ -1,7 +1,7 @@
 /** Multimodal tool decisions: model observes actual frames; executor owns device authority. */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { redactRdkModelText } from './rdk-log-evidence.js';
+import { redactRdkModelText } from '../monitoring/rdk-log-evidence.js';
 import { resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, visionRuleCurrent, visionModelEnabled, type VisionCameraContext, type VisionNumericRule, type VisionIspPatch } from './vision-workshop-model.js';
 import { validateVisionCameraControls, validateVisionControlValues, type VisionCameraControls } from './vision-workshop-device.js';
 import type { VisionDebugRegionStatistics, VisionOutputStatistics } from './vision-workshop-quality.js';

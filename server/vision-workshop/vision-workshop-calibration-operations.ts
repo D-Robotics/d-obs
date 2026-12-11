@@ -1,5 +1,5 @@
 /** Pure reviewed calibration declarations; no handler/store/process imports. */
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from '../monitoring/platform-operation-metadata.js';
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
 const VISION_CALIBRATION_API = VISION_WORKSHOP_API + '/experiments/:id/calibration';
 const meta = (description: string, body?: Record<string, string>): PlatformOperationMetadata => ({ tenantAccessible: false, group: '视觉 Workshop', description, ...(body ? { body } : {}) });

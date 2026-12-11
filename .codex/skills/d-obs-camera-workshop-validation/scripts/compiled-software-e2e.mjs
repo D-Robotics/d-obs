@@ -22,7 +22,7 @@ const compiledRoot = (root, subdirs, file) => { for (const sub of subdirs) {
         return dir;
 } throw new Error('Compiled camera module missing: ' + file); };
 const STUDIO = compiledRoot(candidateRoots.studio, ['dist-server', ''], 'server/vision-workshop/bridge.js');
-const DOBS = compiledRoot(candidateRoots.platform, ['dist', ''], 'server/monitoring/vision-workshop-routes.js');
+const DOBS = compiledRoot(candidateRoots.platform, ['dist', ''], 'server/vision-workshop/vision-workshop-routes.js');
 const PYTHON = resolve(values.python);
 // Keep the venv entry point: dereferencing its symlink changes Python's sys.prefix.
 const { access, stat } = await import('node:fs/promises');
@@ -39,7 +39,7 @@ const hash = (v) => createHash('sha256').update(v).digest('hex');
 const runnerSha256AtStart = hash(await readFile(fileURLToPath(import.meta.url)));
 const initialRuntimeFiles = [
   [STUDIO,'server/vision-workshop/bridge.js'],[STUDIO,'server/vision-workshop/account-assertion.js'],[STUDIO,'server/routes/vision-workshop-routes.js'],
-  [DOBS,'server/monitoring/vision-workshop-access.js'],[DOBS,'server/monitoring/vision-workshop-routes.js'],[DOBS,'server/monitoring/vision-workshop-calibration.js'],
+  [DOBS,'server/vision-workshop/vision-workshop-access.js'],[DOBS,'server/vision-workshop/vision-workshop-routes.js'],[DOBS,'server/vision-workshop/vision-workshop-calibration.js'],
 ].map(([root,file])=>join(root,file)).concat(CALIBRATION_SCRIPT);
 const initialRuntimeHashes = new Map(await Promise.all(initialRuntimeFiles.map(async file=>[file,hash(await readFile(file))])));
 const sourcePath = (root, filename) => join(root, filename.replace(/\.ts$/, '.js'));
@@ -109,12 +109,12 @@ export async function startSoftwareBackend() {
     };
     emergencyCleanup = close;
     const express = createRequire(pathToFileURL(join(DOBS, 'package.json')))('express');
-    const { VisionWorkshopService } = await source(DOBS, 'server/monitoring/vision-workshop-service.ts');
-    const { VisionDeviceRegistry } = await source(DOBS, 'server/monitoring/vision-workshop-device.ts');
+    const { VisionWorkshopService } = await source(DOBS, 'server/vision-workshop/vision-workshop-service.ts');
+    const { VisionDeviceRegistry } = await source(DOBS, 'server/vision-workshop/vision-workshop-device.ts');
     const { configureObservabilityAccess, resetObservabilityAccessAdapter } = await source(DOBS, 'server/monitoring/observability-access-adapter.ts');
     resetAccess = resetObservabilityAccessAdapter;
-    const { requireVisionWorkshopAccess } = await source(DOBS, 'server/monitoring/vision-workshop-access.ts');
-    const { registerVisionWorkshopRoutes, VISION_WORKSHOP_API: API } = await source(DOBS, 'server/monitoring/vision-workshop-routes.ts');
+    const { requireVisionWorkshopAccess } = await source(DOBS, 'server/vision-workshop/vision-workshop-access.ts');
+    const { registerVisionWorkshopRoutes, VISION_WORKSHOP_API: API } = await source(DOBS, 'server/vision-workshop/vision-workshop-routes.ts');
     const { createVisionWorkshopBridge, VisionWorkshopBridgeError } = await source(STUDIO, 'server/vision-workshop/bridge.ts');
     const { cameraAccountAssertion } = await source(STUDIO, 'server/vision-workshop/account-assertion.ts');
     const { createVisionWorkshopRouter } = await source(STUDIO, 'server/routes/vision-workshop-routes.ts');
@@ -226,7 +226,7 @@ export async function runHttpProof() {
         await env.scopeDenied();
         assert.equal(env.counters().forbiddenNetworkAttempts, 0);
         const hashes = [];
-        for (const [root, filename] of [[STUDIO, 'server/vision-workshop/bridge.ts'], [STUDIO, 'server/vision-workshop/account-assertion.ts'], [STUDIO, 'server/routes/vision-workshop-routes.ts'], [DOBS, 'server/monitoring/vision-workshop-access.ts'], [DOBS, 'server/monitoring/vision-workshop-routes.ts'], [DOBS, 'server/monitoring/vision-workshop-calibration.ts']]) {
+        for (const [root, filename] of [[STUDIO, 'server/vision-workshop/bridge.ts'], [STUDIO, 'server/vision-workshop/account-assertion.ts'], [STUDIO, 'server/routes/vision-workshop-routes.ts'], [DOBS, 'server/vision-workshop/vision-workshop-access.ts'], [DOBS, 'server/vision-workshop/vision-workshop-routes.ts'], [DOBS, 'server/vision-workshop/vision-workshop-calibration.ts']]) {
             const path = sourcePath(root, filename);
             hashes.push({ path, sha256: hash(await readFile(path)) });
         }

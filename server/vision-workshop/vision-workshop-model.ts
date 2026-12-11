@@ -1,6 +1,6 @@
 /** Numeric candidates only: baseline paths/ranges are supplied by the operator. */
 import { extractJson } from '../observability/copilot-model.js';
-import { callRdkLogGatewayCompletion, redactRdkModelText, type RdkModelCaller } from './rdk-log-evidence.js';
+import { callRdkLogGatewayCompletion, redactRdkModelText, type RdkModelCaller } from '../monitoring/rdk-log-evidence.js';
 import type { VisionRawStatistics } from './vision-workshop-raw.js';
 import type { VisionOutputStatistics } from './vision-workshop-quality.js';
 import { validateVisionGammaTransform, gammaTransformValue, gammaTransformTable, gammaCanonicalStrength, type VisionGammaBandTransform } from './vision-workshop-gamma-transform.js';

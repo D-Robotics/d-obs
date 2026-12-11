@@ -1,5 +1,5 @@
 /** Pure reviewed declarations: importable without HTTP handlers, adapters or stores. */
-import type { PlatformOperationMetadata } from './platform-operation-metadata.js';
+import type { PlatformOperationMetadata } from '../monitoring/platform-operation-metadata.js';
 
 export const VISION_WORKSHOP_CONTRACT = 'rdk.vision-workshop.v1';
 export const VISION_WORKSHOP_API = '/api/ops/observability/vision-workshop';

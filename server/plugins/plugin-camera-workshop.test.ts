@@ -6,8 +6,8 @@ import path from 'node:path';
 import { CAMERA_WORKSHOP_PLUGIN_TEMPLATE } from './plugin-camera-workshop.js';
 import { PluginError, PluginRuntime, validatePluginPackage } from './plugin-runtime.js';
 import type { PluginExecutionContext } from './plugin-types.js';
-import { VISION_WORKSHOP_API, VISION_WORKSHOP_OPERATIONS } from '../monitoring/vision-workshop-operations.js';
-import { getVisionCameraKnowledge, visionKnowledgeReadiness } from '../monitoring/vision-workshop-knowledge.js';
+import { VISION_WORKSHOP_API, VISION_WORKSHOP_OPERATIONS } from '../vision-workshop/vision-workshop-operations.js';
+import { getVisionCameraKnowledge, visionKnowledgeReadiness } from '../vision-workshop/vision-workshop-knowledge.js';
 
 const pack = CAMERA_WORKSHOP_PLUGIN_TEMPLATE;
 const errorCode = (code: string) => (error: unknown) => error instanceof PluginError && error.code === code;

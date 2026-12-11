@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createVisionArchive, type VisionArchiveEntry } from '../server/monitoring/vision-workshop-export.js';
+import { createVisionArchive, type VisionArchiveEntry } from '../server/vision-workshop/vision-workshop-export.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HOST_VERSION = '1.3.0-preview.1';
