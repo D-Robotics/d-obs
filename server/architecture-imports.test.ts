@@ -160,12 +160,13 @@ const VISION_WORKSHOP_MAY_IMPORT = new Set([
   'observability/copilot-model.ts',
 ]);
 
-/** 可以引用视觉工作台的外部文件：进程入口、路由装配、数据中心桥、操作目录登记与插件桥。 */
+/** 可以引用视觉工作台的外部文件：进程入口、路由装配、数据中心桥、操作目录登记、平台 MCP 分派与插件桥。 */
 const MAY_IMPORT_VISION_WORKSHOP = new Set([
   'main.ts',
   'monitoring/data-center-vision-bridge.ts',
   'monitoring/observability-routes.ts',
   'monitoring/platform-operation-metadata.ts',
+  'monitoring/platform-operations.ts',
   'plugins/plugin-camera-workshop.ts',
 ]);
 

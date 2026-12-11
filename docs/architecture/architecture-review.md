@@ -279,6 +279,7 @@ ping/set-interval/update-agent，不做任意 exec）、指标统计异常检测
 | F18 | 平台助手执行变更只需单人确认；进程内分派将租户上下文置空，隔离依赖操作目录过滤与各路由守卫 | `platform-assistant-authorization.ts`、`platform-operations.ts` | 高 | 接受并跟踪 | 低 / 高 | 平台助手 | 高危变更纳入双人审批 |
 | F19 | 访问日志维度的 5xx 风暴没有按端点速率的告警，故障只经间接指标暴露 | 12-10 15:03 起 `POST /rdkstudio/api/telemetry/run` 持续返回 503，客户端重试形成风暴（12-11 当日 74.3 万次，UA 为 `node`）；未结事故中没有一条直接指向该端点 | 高 | 未关闭 | 已发生 / 中 | 告警域 | 新增按端点的 5xx 速率规则，并在回放该流量时触发 |
 | F20 | 主线两例测试自 12-03 起持续失败（采集语句新增治理就绪探针后测试桩未同步） | `studio-alert-worker-collection.test.ts` | 高 | **已关闭（本轮）** | — | 本轮 | 该文件 3/3 通过 |
+| F21 | 线上「相机 MCP 暂停」只存在于手改编译产物（两个 JS 文件与被移除的插件分发包），代码库与发布流程里都没有这一状态，下一次正常发布即被静默覆盖 | 生产 release `v2-camera-mcp-paused-20261206` 根目录的 `camera-mcp-pause-manifest.json` 记录了两个被改文件的前后哈希；主线源码中没有对应开关 | 高 | **已关闭（本轮）** | 中 / 高（违背既有运营决定） | 本轮 | 开关 `RDK_CAMERA_MCP_PAUSED=1` 下：视觉工作台 MCP 入口恒 503、平台 MCP 隐藏并拒绝视觉工作台操作、REST 工作台 200（`vision-workshop-mcp-pause.test.ts`）；生产环境变量在发布前写入 |
 
 ### 剩余差距与触发条件（更新）
 

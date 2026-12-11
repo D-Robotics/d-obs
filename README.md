@@ -432,6 +432,7 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | `RDK_DEVICE_OFFLINE_MINUTES` |  | 边缘设备心跳超时多少分钟判为离线（默认 5，1–120） |
 | `RDK_COPILOT_MODEL_ENABLED` |  | `1` = 事故副驾启用模型研判通道（需同时配置 `GATEWAY_ADMIN_KEY` 可用的模型池）；未配 = 只用确定性证据引擎，行为与以前一致 |
 | `RDK_ALERT_CONFIG_PG` |  | `0` = 关闭告警配置的 PG 读源/同步，完全回到本地 JSON 文件行为；默认（配了中心库即启用）读顺序为 PG → 文件 → 安全默认 |
+| `RDK_CAMERA_MCP_PAUSED` |  | `1` = 服务器侧暂停 Camera AI MCP：视觉工作台的 MCP 入口恒返回 503 `vision_workshop_mcp_paused`，平台 MCP 的能力目录隐藏并拒绝视觉工作台操作；REST 工作台与 Studio 桥接不受影响。该开关在进程启动时读取，恢复须移除变量后重启，不随代码发布自动改变 |
 
 ### 登录限流为何是两段
 

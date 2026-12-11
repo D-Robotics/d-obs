@@ -30,6 +30,7 @@ import { visionDeviceReceipt as safeReceipt, visionDeviceLedgerReceipt as ledger
 
 import { VISION_WORKSHOP_API, VISION_WORKSHOP_CONTRACT, VISION_WORKSHOP_MCP, VISION_WORKSHOP_OPERATIONS } from './vision-workshop-operations.js';
 export { VISION_WORKSHOP_API, VISION_WORKSHOP_CONTRACT, VISION_WORKSHOP_MCP, VISION_WORKSHOP_OPERATIONS } from './vision-workshop-operations.js';
+import { CAMERA_MCP_PAUSED_ERROR, cameraMcpPaused } from './vision-workshop-mcp-pause.js';
 let configuredService: VisionWorkshopService | undefined;
 export function getConfiguredVisionWorkshopService(): VisionWorkshopService {
   return configuredService ??= new VisionWorkshopService({ dataDir: process.env.RDK_VISION_STATE_DIR || path.join(homedir(), '.local', 'state', 'd-obs', 'vision-workshop'), ...visionWorkshopLimitsFromEnv() });
@@ -710,6 +711,11 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
       throw error;
     } finally { deviceSession.release(); }
   });
-  router.post(VISION_WORKSHOP_MCP, requireVisionWorkshopAccess, requireOpsMutationGuard, async (req, res) => { try { const response = await handleMcpJsonRpc(req.body, buildVisionWorkshopMcpTools(router, req, res), { name: 'd-obs-vision-workshop', version: '1.0.0' }); if (response) res.json(response); else res.status(202).end(); } catch (error) { failure(res, error); } });
+  // Camera AI MCP 可经部署开关整体暂停（RDK_CAMERA_MCP_PAUSED=1）：MCP 入口恒返回 503，REST 工作台照常。
+  if (cameraMcpPaused()) {
+    router.all(VISION_WORKSHOP_MCP, (_req, res) => { res.set('Cache-Control', 'no-store'); res.status(503).json({ ok: false, error: CAMERA_MCP_PAUSED_ERROR }); });
+  } else {
+    router.post(VISION_WORKSHOP_MCP, requireVisionWorkshopAccess, requireOpsMutationGuard, async (req, res) => { try { const response = await handleMcpJsonRpc(req.body, buildVisionWorkshopMcpTools(router, req, res), { name: 'd-obs-vision-workshop', version: '1.0.0' }); if (response) res.json(response); else res.status(202).end(); } catch (error) { failure(res, error); } });
+  }
   registerPlatformOperations(router, VISION_WORKSHOP_OPERATIONS);
 }
