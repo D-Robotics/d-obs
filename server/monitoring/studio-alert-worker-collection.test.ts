@@ -46,7 +46,6 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const gatewayTtft = { source: 'gateway-ttft' };
   const context = {
     internalUrl: 'internal', publicUrl: 'public',
-    resolveDobsReadyzUrl: (url: string) => url,
     config: { rules: {
       'internal-health': { threshold: 1000 }, 'public-health': { threshold: 1000 },
     } },
