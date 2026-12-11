@@ -72,13 +72,13 @@ RDK_CHAT_CREDITS_DB_URL="$DB_URL" \
 RDK_CREDITS_ADMIN_TOKEN="${RDK_CREDITS_ADMIN_TOKEN:?需要提供生产相同的 RDK_CREDITS_ADMIN_TOKEN}" \
 RDK_ALERT_SHADOW_MODE=true \
 nohup "$NODE_BIN" server/main.js > /tmp/d-obs-dr-web.log 2>&1 &
-echo "[dr] d-obs web 启动中（pid $!，端口 127.0.0.1:$WEB_PORT）…"
+echo "[dr] d-obs web 启动中（pid $!，端口 127.0.0.1:${WEB_PORT}）…"
 for _ in $(seq 1 20); do
   sleep 1
   CODE="$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$WEB_PORT/status" || true)"
   [ "$CODE" = "200" ] && break
 done
-[ "$CODE" = "200" ] || { echo "[dr] /status 未就绪（最后 $CODE），查看 /tmp/d-obs-dr-web.log" >&2; exit 1; }
+[ "$CODE" = "200" ] || { echo "[dr] /status 未就绪（最后 ${CODE}），查看 /tmp/d-obs-dr-web.log" >&2; exit 1; }
 
 echo "[dr] RTO：$(($(date +%s) - START))s（从开始恢复到 /status 200）"
 echo "[dr] 后续（操作者决策）：对外暴露入口、补 SSO 中继配置、评估是否切换 worker。"

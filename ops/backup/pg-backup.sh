@@ -101,7 +101,7 @@ fi
 HASH="$(sha256sum "$OUT" | awk '{print $1}')"
 printf '%s  %s\n' "$HASH" "$(basename "$OUT")" > "$OUT.sha256"
 
-echo "[db-backup] 完成：$OUT（$(du -h "$OUT" | cut -f1)，sha256 ${HASH:0:12}…）"
+echo "[db-backup] 完成：${OUT}（$(du -h "$OUT" | cut -f1)，sha256 ${HASH:0:12}…）"
 
 if [ -n "$OFFSITE" ]; then
   if [ -n "$OFFSITE_SSH_KEY" ] && [ ! -r "$OFFSITE_SSH_KEY" ]; then
