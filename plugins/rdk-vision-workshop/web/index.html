@@ -107,8 +107,19 @@
             </div>
           </div>
           <p id="practice-lab-tip" class="isp-lab-tip" hidden></p>
+          <div id="measure-bar" class="isp-measure-bar">
+            <div id="measure-kind" class="isp-segmented" role="group" aria-label="在图上框选测量区域">
+              <button class="isp-seg-btn" data-kind="neutral" type="button" aria-pressed="false">中性区</button>
+              <button class="isp-seg-btn" data-kind="snr" type="button" aria-pressed="false">平坦区</button>
+              <button class="isp-seg-btn" data-kind="edge" type="button" aria-pressed="false">刀口</button>
+            </div>
+            <span id="measure-hint" class="isp-lab-tip">点一类后在图上拖拽框选，区域随调参记录保存</span>
+            <button id="measure-clear" class="button ghost" type="button" disabled>清除标注</button>
+            <button id="measure-export" class="button ghost" type="button">导出报告</button>
+          </div>
         </div>
         <div id="practice-stage" class="practice-stage"></div>
+        <div id="measure-results" class="isp-measure-results" hidden></div>
       </section>
       <form id="practice-note" class="box practice-note-card">
         <label class="field">你的观察与取舍理由<textarea id="practice-observation" required maxlength="300" placeholder="例如：Gamma 0.80 下左侧暗部笔画更清楚，同时右上高光阶梯依然可分辨。"></textarea></label>

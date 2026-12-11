@@ -15,6 +15,7 @@ import { createBoardLauncher } from './board-launcher.mjs';
 import { createRoboGo, trainingProfile } from './robogo.mjs';
 import { readWorkbenchState, writeWorkbenchState } from './workbench-state.mjs';
 import { renderIspExampleAsset } from './isp-example.mjs';
+import { normalizePracticeRegions } from './practice-file.mjs';
 
 const buildFiles=['../plugin.json','../skills/rdk-vision-workshop/assets/course-plan.json',
   ...['./','../web/'].flatMap(directory=>readdirSync(new URL(directory,import.meta.url),{withFileTypes:true})
@@ -78,6 +79,7 @@ const routes = new Map([
   ['/isp-demo.mjs', ['text/javascript', '../web/isp-demo.mjs']],
   ['/isp-engine.mjs', ['text/javascript', '../web/isp-engine.mjs']],
   ['/image-compare.mjs', ['text/javascript', '../web/image-compare.mjs']],
+  ['/iq-metrics.mjs', ['text/javascript', '../web/iq-metrics.mjs']],
   ['/isp-demo/manifest.json', ['application/json', '../web/isp-demo/manifest.json']],
   ['/board-panel.mjs', ['text/javascript', '../web/board-panel.mjs']],
   ['/zip.mjs', ['text/javascript', '../web/zip.mjs']],
@@ -195,6 +197,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   let preparedTraining, submittingTraining=false, authorizationRound=0, submission=stored?.submission??'idle';
   let focusSeq=0, focusTarget=null;
   let practiceSyncSeq=0, practiceSyncState=null, practiceSyncPayload=null, practiceCustomImage=null;
+  let practiceRegions=[], practiceRegionsSize=null;
   const practiceHistory=[];
   const maxPracticeHistory=20;
   // Undo returns to an earlier version of the same picture or scene; another one is not a version of it.
@@ -245,6 +248,8 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
         ...(h.goal?{goal:h.goal}:{}),
         ...(h.params?{params:h.params}:{}),
       })),
+      regions:practiceRegions,
+      regionsSize:practiceRegionsSize,
       ...(includeImage&&practiceCustomImage?{
         customImageBase64:practiceCustomImage.bytes.toString('base64'),
         customImageMimeType:practiceCustomImage.mimeType,
@@ -282,6 +287,16 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       hasCustomImage=false;
       customImageLabel=undefined;
     }
+    // Regions belong to one picture: they follow an explicit list, and a new picture drops them.
+    const target=`${scene??'custom'}|${customImageLabel??''}`;
+    if(Array.isArray(input.regions)) {
+      practiceRegions=normalizePracticeRegions(input.regions);
+      practiceRegionsSize=Array.isArray(input.regionsSize)&&input.regionsSize.length===2&&input.regionsSize.every(v=>Number.isFinite(v)&&v>0)?
+        input.regionsSize.map(Math.round):null;
+    } else if(practiceSyncState&&practiceTarget(practiceSyncState)!==target) {
+      practiceRegions=[];
+      practiceRegionsSize=null;
+    }
     practiceSyncSeq++;
     const nextState={
       seq:practiceSyncSeq,mode,source,at:new Date().toISOString(),
@@ -304,9 +319,9 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       }
     }
     const enriched={...nextState,historyCount:practiceHistory.length,canUndo:undoableIndex()>=0};
-    practiceSyncState=enriched;
+    practiceSyncState={...enriched,regions:practiceRegions,regionsSize:practiceRegionsSize};
     if(source!=='ui'||input._broadcastUi===true) {
-      emitEvent('practice',{practice:enriched});
+      emitEvent('practice',{practice:{...enriched,regions:practiceRegions,regionsSize:practiceRegionsSize}});
     }
     if(!input._mirrored) {
       const mirrorPayload={...input,_mirrored:true};
@@ -318,8 +333,13 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
   function undoPracticeSync(input={}) {
     const index=undoableIndex();
     if(index<0) throw new Error('practice_undo_unavailable');
+    const current=practiceHistory.at(-1);
     practiceHistory.length=index+1;
     const prev=practiceHistory.at(-1);
+    if(practiceTarget(prev)!==practiceTarget(current)) {
+      practiceRegions=[];
+      practiceRegionsSize=null;
+    }
     practiceSyncSeq++;
     const restored={
       ...prev,
@@ -329,7 +349,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
       historyCount:practiceHistory.length,
       canUndo:undoableIndex()>=0,
     };
-    practiceSyncState=restored;
+    practiceSyncState={...restored,regions:practiceRegions,regionsSize:practiceRegionsSize};
     practiceSyncPayload={
       mode:restored.mode,scene:restored.scene,gamma:restored.gamma,params:restored.params,goal:restored.goal,
       ...(practiceCustomImage&&restored.hasCustomImage?{
@@ -338,7 +358,7 @@ export async function startWorkbench(input={}, port=0, cameraSource, {
         customImageLabel:practiceCustomImage.label,
       }:{}),
     };
-    emitEvent('practice',{practice:restored});
+    emitEvent('practice',{practice:{...restored,regions:practiceRegions,regionsSize:practiceRegionsSize}});
     if(!input._mirrored) {
       if(practice) void practice.then(view=>{try{view.undoPractice({_mirrored:true});}catch{}},()=>{});
       if(onPracticeMirror) {try{onPracticeMirror({...practiceSyncPayload,pushHistory:false,_mirrored:true});}catch{}}

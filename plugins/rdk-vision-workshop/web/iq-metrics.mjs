@@ -871,6 +871,75 @@ export function compareMeasurements(beforeImage, afterImage, spec, { source } = 
   return { items, regressions: detectMeasureRegressions(items) };
 }
 
+/**
+ * Starting points for accepting a tuned picture. Lighting and the scene decide what is
+ * achievable, so every line can be replaced by the caller.
+ */
+export const DEFAULT_ACCEPTANCE = Object.freeze({
+  castDeltaE2000: 2,
+  snrDb: 30,
+  edgeCyclesPerPixel: 0.25,
+  clippedHighPct: 0.5,
+  clippedLowPct: 0.5,
+});
+const ACCEPTANCE_RULES = {
+  neutral: [{ metric: 'castDeltaE2000', label: '中性区偏色 ΔE2000', higherIsBetter: false, value: state => state.castDeltaE2000 }],
+  snr: [{ metric: 'snrDb', label: '信噪比 dB', higherIsBetter: true, value: state => state.y?.snrDb }],
+  edge: [{ metric: 'edgeCyclesPerPixel', label: '锐度 MTF50 周期/像素', higherIsBetter: true, value: state => state.ok ? state.cyclesPerPixel : undefined }],
+  tone: [
+    { metric: 'clippedHighPct', label: '高光裁切 %', higherIsBetter: false, value: state => state.clippedHighPct },
+    { metric: 'clippedLowPct', label: '暗部裁切 %', higherIsBetter: false, value: state => state.clippedLowPct },
+  ],
+};
+
+/** Only the five acceptance numbers, each finite and not negative. */
+export function normalizeAcceptance(input) {
+  const out = {};
+  if (input === undefined || input === null) return out;
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid_acceptance');
+  for (const [key, value] of Object.entries(input)) {
+    if (!(key in DEFAULT_ACCEPTANCE) || typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('invalid_acceptance');
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Judge measured regions against acceptance lines. A row that cannot be judged (the region is
+ * not flat, the edge is not usable, the measurement failed) has passed === null, so it is never
+ * counted as a pass or a failure.
+ */
+export function judgeMeasurements(items, thresholds = {}) {
+  const limit = { ...DEFAULT_ACCEPTANCE, ...normalizeAcceptance(thresholds) };
+  const rows = [];
+  for (const item of items) {
+    for (const rule of ACCEPTANCE_RULES[item.kind] ?? []) {
+      const judgeable = item.ok && !item.note && ['before', 'after'].every(when => rule.value(item[when]) !== undefined);
+      const before = item.ok ? rule.value(item.before) : null;
+      const after = item.ok ? rule.value(item.after) : null;
+      rows.push({
+        kind: item.kind,
+        id: item.id,
+        metric: rule.metric,
+        label: rule.label,
+        before,
+        after,
+        limit: limit[rule.metric],
+        higherIsBetter: rule.higherIsBetter,
+        passed: judgeable ? (rule.higherIsBetter ? after >= limit[rule.metric] : after <= limit[rule.metric]) : null,
+      });
+    }
+  }
+  return rows;
+}
+
+/** passed when every judgeable row passes, failed when one does not, unjudged when none can be judged. */
+export function verdictOf(rows) {
+  const judgeable = rows.filter(row => row.passed !== null);
+  if (!judgeable.length) return 'unjudged';
+  return judgeable.every(row => row.passed) ? 'passed' : 'failed';
+}
+
 export function measureImageQuality(image, { chart, snr = [], edge = [], neutral = [], tone = [], uniformity } = {}) {
   const img = normalizeImage(image);
   const safe = (label, run) => {

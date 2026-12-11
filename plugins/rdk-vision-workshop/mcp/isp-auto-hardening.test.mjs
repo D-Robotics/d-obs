@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -403,6 +404,41 @@ test('a region declared neutral is the white-balance reference, solved in closed
   const printed = ispExample({ imagePath: printedPath, action: 'auto', goal: '校正白平衡', measure: { neutral: [{ ...card, x: 60, y: 60, width: 160, height: 80 }] } }).status;
   assert.equal(printed.neutralAnchor, undefined);
   assert.match(printed.objective.items[0].note, /不是平坦区域/);
+
+  // Regions marked in the workbench are used when asked for, and by a solving round on the same picture.
+  const marked = { state: { scene: 'custom', params: {}, hasCustomImage: true, customImageLabel: '本地图片 · cast-paper.png' }, historyCount: 1,
+    regions: [{ kind: 'neutral', id: '纸', x: 40, y: 40, width: 200, height: 120 }], regionsSize: [width, height] };
+  const fromWorkbench = ispExample({ imagePath: path, action: 'auto', goal: '校正白平衡', measure: 'workbench' }, { workbenchPractice: marked }).status;
+  assert.deepEqual([fromWorkbench.neutralAnchor.regions, fromWorkbench.objective.coordinates, fromWorkbench.objective.items[0].id], [['纸'], 'workbench', '纸']);
+  assert.ok(fromWorkbench.objective.items[0].after.castDeltaE2000 < 1);
+  assert.deepEqual([fromWorkbench.objective.acceptance.verdict, fromWorkbench.objective.acceptance.rows[0].passed], ['passed', true]);
+  const automatic = ispExample({ imagePath: path, action: 'auto', goal: '校正白平衡' }, { workbenchPractice: marked }).status;
+  assert.ok(automatic.objective && automatic.diagnostics.some(msg => msg.startsWith('已使用工作台标注的测量区域：中性区 1')), automatic.diagnostics.join('\n'));
+  const measureMarked = ispExample({ imagePath: path, measure: 'workbench' }, { workbenchPractice: marked });
+  assert.deepEqual([measureMarked.status.mode, measureMarked.status.objective.acceptance.rows[0].passed, measureMarked.status.objective.acceptance.verdict], ['measure', false, 'failed']);
+  assert.equal(ispExample({ imagePath: path, action: 'auto', goal: '提亮暗部' }, { workbenchPractice: { ...marked, state: { ...marked.state, customImageLabel: '本地图片 · another.png' } } }).status.objective, undefined);
+  const anotherPath = join(dir, 'another.png');
+  await writeFile(anotherPath, encodePng(width, height, source));
+  assert.throws(() => ispExample({ imagePath: anotherPath, action: 'auto', goal: '校正白平衡', measure: 'workbench' }, { workbenchPractice: marked }), /workbench_regions_mismatch/);
+  assert.throws(() => ispExample({ imagePath: path, measure: 'workbench' }, { workbenchPractice: { ...marked, regions: [] } }), /workbench_regions_missing/);
+
+  // Acceptance lines can be replaced; a line that is not a number is refused.
+  const strict = ispExample({ imagePath: path, measure: { neutral: [card] }, thresholds: { castDeltaE2000: 0.5 } }).status;
+  assert.deepEqual([strict.objective.acceptance.thresholds.castDeltaE2000, strict.objective.acceptance.thresholds.snrDb, strict.objective.acceptance.verdict], [0.5, 30, 'failed']);
+  const looser = ispExample({ imagePath: path, action: 'auto', goal: '校正白平衡', measure: { neutral: [card], tone: true } }).status;
+  assert.equal(looser.objective.acceptance.verdict, 'passed');
+  assert.throws(() => ispExample({ imagePath: path, measure: { tone: true }, thresholds: { nope: 1 } }), /invalid_arguments/);
+  assert.throws(() => ispExample({ imagePath: path, measure: { tone: true }, thresholds: { snrDb: -1 } }), /invalid_arguments/);
+
+  // The report is the round's numbers as a file.
+  const reportPath = join(dir, 'report.json');
+  const withReport = ispExample({ imagePath: path, measure: { neutral: [card] }, reportPath }).status;
+  assert.equal(withReport.savedReport.kind, 'report');
+  const report = JSON.parse(await readFile(reportPath, 'utf8'));
+  assert.deepEqual([report.schema, report.regions[0].id, report.objective.acceptance.verdict], ['rdk.vision-iq-round-report.v1', '纸', 'failed']);
+  assert.equal(createHash('sha256').update(await readFile(reportPath)).digest('hex'), withReport.savedReport.sha256);
+  assert.throws(() => ispExample({ imagePath: path, reportPath }), /invalid_arguments/);
+  assert.throws(() => ispExample({ imagePath: path, measure: { tone: true }, reportPath: join(dir, 'report.txt') }), /invalid_arguments/);
 
   // A cast beyond the axes is reported as clamped instead of claimed as corrected.
   const extremePath = join(dir, 'extreme-paper.png');

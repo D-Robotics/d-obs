@@ -16,6 +16,13 @@ import {
   normalizeIspParams,
   solveAutoIsp,
 } from '/isp-engine.mjs';
+import {
+  DEFAULT_ACCEPTANCE,
+  compareMeasurements,
+  judgeMeasurements,
+  normalizeAcceptance,
+  verdictOf,
+} from '/iq-metrics.mjs';
 import { createBoardPanel } from '/board-panel.mjs';
 
 const $=id=>document.getElementById(id);
@@ -1586,17 +1593,189 @@ if(practiceReturnUrl) {
     const btn=$('practice-lab-undo');
     if(btn) btn.disabled=!canUndo;
   };
+
+  // Objective measurement: regions marked on the picture, judged against acceptance lines.
+  const MEASURE_LABEL={neutral:'中性区',snr:'平坦区',edge:'刀口'};
+  const MEASURE_FORMAT={
+    castDeltaE2000:value=>value.toFixed(2),
+    snrDb:value=>value.toFixed(1)+' dB',
+    edgeCyclesPerPixel:value=>value.toFixed(3),
+    clippedHighPct:value=>value.toFixed(2)+'%',
+    clippedLowPct:value=>value.toFixed(2)+'%',
+  };
+  let measureRegions={neutral:[],snr:[],edge:[]};
+  let measureKind='';
+  let measureTimer=null;
+  let acceptance={...DEFAULT_ACCEPTANCE};
+  try {
+    const saved=JSON.parse(localStorage.getItem('rdk-vision-acceptance-v1')||'null');
+    if(saved&&typeof saved==='object') acceptance={...acceptance,...normalizeAcceptance(saved)};
+  } catch {}
+  const measureRegionsArray=()=>Object.entries(measureRegions).flatMap(([kind,list])=>list.map(region=>({...region,kind})));
+  const flatRegions=()=>measureRegionsArray().map(({kind,id,x,y,width,height})=>({kind,id,x,y,width,height}));
+  const renderRegionOverlays=()=>{
+    if(!labSourceData) {stage.setRegions([]);return;}
+    const {width,height}=labSourceData;
+    stage.setRegions(measureRegionsArray().map(region=>({...region,label:region.id,x:region.x/width,y:region.y/height,width:region.width/width,height:region.height/height})));
+  };
+  const syncMeasureButtons=()=>{
+    for(const node of document.querySelectorAll('#measure-kind [data-kind]')) {
+      const active=node.dataset.kind===measureKind;
+      node.className='isp-seg-btn'+(active?' active':'');
+      node.setAttribute('aria-pressed',String(active));
+    }
+    $('measure-clear').disabled=!measureRegionsArray().length;
+    $('measure-export').disabled=!labSourceData;
+  };
+  const setMeasureKind=kind=>{
+    measureKind=measureKind===kind?'':kind;
+    stage.armRegion(measureKind,drawnRegion);
+    $('measure-hint').textContent=measureKind
+      ?'在图上拖拽框选'+MEASURE_LABEL[measureKind]+'，每类最多两块；再点一次退出标注'
+      :'点一类后在图上拖拽框选，区域随调参记录保存';
+    syncMeasureButtons();
+  };
+  function drawnRegion({kind,x,y,width,height}) {
+    if(!labSourceData) return;
+    const w=labSourceData.width;
+    const h=labSourceData.height;
+    // Two per kind at most: a third one replaces the older of the two.
+    const kept=measureRegions[kind].slice(-1);
+    measureRegions[kind]=[...kept,{id:'',x:Math.round(x*w),y:Math.round(y*h),width:Math.max(8,Math.round(width*w)),height:Math.max(8,Math.round(height*h))}]
+      .map((region,index)=>({...region,id:MEASURE_LABEL[kind]+' '+(index+1)}));
+    measureKind='';
+    stage.armRegion('',null);
+    $('measure-hint').textContent='点一类后在图上拖拽框选，区域随调参记录保存';
+    renderRegionOverlays();
+    syncMeasureButtons();
+    scheduleMeasure();
+    pushPracticeUiState({regions:flatRegions(),regionsSize:[w,h]});
+  }
+  const adoptRemoteRegions=list=>{
+    const next={neutral:[],snr:[],edge:[]};
+    for(const region of Array.isArray(list)?list:[]) {
+      if(next[region.kind]) next[region.kind].push({id:region.id,x:region.x,y:region.y,width:region.width,height:region.height});
+    }
+    const incoming=Object.entries(next).flatMap(([kind,items])=>items.map(region=>({kind,...region})));
+    if(JSON.stringify(incoming)===JSON.stringify(flatRegions())) return;
+    measureRegions=next;
+    renderRegionOverlays();
+    syncMeasureButtons();
+    scheduleMeasure();
+  };
+  const currentMeasurements=()=>{
+    if(!labSourceData||!labOutputData||!labCanvasAfter.width) return null;
+    const image=data=>({width:labSourceData.width,height:labSourceData.height,data});
+    const spec={tone:[{id:'整幅图'}]};
+    for(const [kind,list] of Object.entries(measureRegions)) {
+      if(list.length) spec[kind]=list.map(({id,x,y,width,height})=>({id,roi:{x,y,width,height}}));
+    }
+    const compared=compareMeasurements(image(labSourceData.data),image(labOutputData.data),spec,{source:{width:labSourceData.width,height:labSourceData.height}});
+    const rows=judgeMeasurements(compared.items,acceptance);
+    return {...compared,rows,verdict:verdictOf(rows)};
+  };
+  const renderMeasureResults=()=>{
+    const box=$('measure-results');
+    const measured=currentMeasurements();
+    if(!measured) {box.hidden=true;box.replaceChildren();return;}
+    const verdict={passed:'验收通过',failed:'验收未通过',unjudged:'暂无可判定的项'}[measured.verdict];
+    const head=element('div','','isp-measure-head');
+    const verdictTag=element('span',verdict,'isp-measure-verdict '+(measured.verdict==='passed'?'is-pass':measured.verdict==='failed'?'is-fail':''));
+    verdictTag.dataset.verdict=measured.verdict;
+    head.append(
+      element('strong','客观测量'),
+      verdictTag,
+      element('small','数值基于未校准的 8 位 sRGB，只说明这张图的前后变化；验收线可直接在表格里改。标「仅供参考」的区域含文字或纹理，不参与判定。'),
+    );
+    const table=element('table','','isp-measure-table');
+    const thead=element('thead');
+    const hr=element('tr');
+    for(const title of ['区域','指标','调前','当前','验收线','结果']) {
+      const th=element('th',title);th.scope='col';hr.append(th);
+    }
+    thead.append(hr);
+    const tbody=element('tbody');
+    for(const row of measured.rows) {
+      const item=measured.items.find(entry=>entry.kind===row.kind&&entry.id===row.id);
+      const tr=element('tr');
+      tr.append(element('td',row.id+(item?.note?'（仅供参考）':item?.ok===false?'（不可测）':'')));
+      tr.append(element('td',row.label));
+      tr.append(element('td',row.before===null||row.before===undefined?'—':MEASURE_FORMAT[row.metric](row.before)));
+      tr.append(element('td',row.after===null||row.after===undefined?'—':MEASURE_FORMAT[row.metric](row.after)));
+      const limitCell=element('td');
+      const input=element('input');input.type='number';input.min='0';input.step='any';input.value=String(row.limit);
+      input.setAttribute('aria-label',row.label+' 验收线');
+      input.onchange=()=>{
+        const value=Number(input.value);
+        if(!Number.isFinite(value)||value<0) {input.value=String(row.limit);return;}
+        acceptance={...acceptance,[row.metric]:value};
+        try {localStorage.setItem('rdk-vision-acceptance-v1',JSON.stringify(acceptance));} catch {}
+        scheduleMeasure();
+      };
+      limitCell.append(input);
+      tr.append(limitCell);
+      const result=row.passed===null?'不可判':row.passed?'通过':'未通过';
+      const resultCell=element('td',result,row.passed===null?'isp-measure-none':row.passed?'isp-measure-pass':'isp-measure-fail');
+      if(item?.note) resultCell.title=item.note;
+      tr.append(resultCell);
+      tbody.append(tr);
+    }
+    table.append(thead,tbody);
+    box.replaceChildren(head,table);
+    box.hidden=false;
+  };
+  const scheduleMeasure=()=>{
+    clearTimeout(measureTimer);
+    measureTimer=setTimeout(renderMeasureResults,180);
+  };
+  for(const node of document.querySelectorAll('#measure-kind [data-kind]')) node.onclick=()=>setMeasureKind(node.dataset.kind);
+  $('measure-clear').onclick=()=>{
+    measureRegions={neutral:[],snr:[],edge:[]};
+    renderRegionOverlays();
+    syncMeasureButtons();
+    scheduleMeasure();
+    pushPracticeUiState({regions:[],...(labSourceData?{regionsSize:[labSourceData.width,labSourceData.height]}:{})});
+  };
+  $('measure-export').onclick=()=>{
+    const measured=currentMeasurements();
+    if(!measured) return;
+    const params=labParams();
+    const report={
+      schema:'rdk.vision-iq-round-report.v1',
+      generatedAt:new Date().toISOString(),
+      source:currentScene.source,
+      scene:currentScene.id,
+      dimensions:{rendered:[labSourceData.width,labSourceData.height]},
+      parameters:params,
+      parameterSummary:formatIspParamSummary(params),
+      regions:measureRegionsArray(),
+      objective:{
+        basis:'未校准的 8 位 sRGB；只说明这张图的前后变化，不代表相机硬件指标',
+        items:measured.items,
+        regressions:measured.regressions,
+        acceptance:{thresholds:{...acceptance},rows:measured.rows,verdict:measured.verdict},
+      },
+    };
+    download(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'画质客观测量报告-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json');
+    notify('已导出客观测量报告。');
+  };
+  // A later push replaces an earlier pending one; what only the earlier one carried (regions, an
+  // uploaded picture) is kept, so a slider moved right after marking a region cannot drop it.
+  let pendingPracticeExtra={};
   const pushPracticeUiState=(extra={})=>{
     if(!key||suppressUiSync) return;
+    Object.assign(pendingPracticeExtra,extra);
     clearTimeout(uiSyncTimer);
     uiSyncTimer=setTimeout(async()=>{
+      const pending=pendingPracticeExtra;
+      pendingPracticeExtra={};
       try {
         const body={
           source:'ui',
           mode:practiceMode,
           scene:currentScene.id,
           ...(practiceMode==='gamma'?{gamma:Number(gamma.value)}:{params:labParams()}),
-          ...extra,
+          ...pending,
         };
         const res=await fetch('/practice/sync',{
           method:'POST',
@@ -1608,10 +1787,11 @@ if(practiceReturnUrl) {
           if(data?.practice) {
             if(Number.isSafeInteger(data.practice.seq)) lastPracticeSeq=Math.max(lastPracticeSeq,data.practice.seq);
             updateUndoButton(Boolean(data.practice.canUndo));
+            if(Array.isArray(data.practice.regions)) adoptRemoteRegions(data.practice.regions);
           }
         }
       } catch {}
-    }, extra.customImageBase64?30:260);
+    }, pendingPracticeExtra.customImageBase64?30:260);
   };
   const baseLabPresets=[
     {label:'暗部救回',params:{...DEFAULT_ISP_PARAMS,exposureEv:0.7,shadows:52,highlights:-25,gamma:0.72,brightness:2,contrast:1.10,saturation:1.12,denoise:0.30,sharpness:0.40}},
@@ -1670,6 +1850,7 @@ if(practiceReturnUrl) {
     labOutputData.data.set(processed);
     labCanvasAfter.getContext('2d').putImageData(labOutputData,0,0);
     const summaryText=formatIspParamSummary(p);
+    scheduleMeasure();
     stage.setCanvases({
       beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
       beforeLabel:'基线 · 原始问题底图',
@@ -1695,6 +1876,8 @@ if(practiceReturnUrl) {
       labSourceData=bctx.getImageData(0,0,w,h);
       labOutputData=bctx.createImageData(w,h);
       labSceneLoadedId=id;
+      renderRegionOverlays();
+      syncMeasureButtons();
       if(practiceMode==='lab') renderLabFrame(false);
       else if(currentScene.id==='custom') updateGamma();
       if(onLoaded) onLoaded();
@@ -1937,6 +2120,7 @@ if(practiceReturnUrl) {
     if(!payload||!Number.isSafeInteger(payload.seq)||payload.seq<=lastPracticeSeq) return;
     lastPracticeSeq=payload.seq;
     updateUndoButton(Boolean(payload.canUndo));
+    if(Array.isArray(payload.regions)) adoptRemoteRegions(payload.regions);
     if(payload.source==='ui') return;
     clearTimeout(uiSyncTimer);
     suppressUiSync=true;
@@ -1950,7 +2134,7 @@ if(practiceReturnUrl) {
             customObjectUrl=URL.createObjectURL(blob);
             setLabParams(payload.params??{});
             selectCustomImage(customObjectUrl,payload.customImageLabel||'AI 同步本地图',payload.goal??'',false);
-            notify(payload.source==='undo'?'已撤销到上一版本地图 ISP 参数。':'已实时同步 AI 对话调参（本地图片）。');
+            if(payload.source!=='restore') notify(payload.source==='undo'?'已撤销到上一版本地图 ISP 参数。':'已实时同步 AI 对话调参（本地图片）。');
             return;
           }
         } catch {}
@@ -1970,7 +2154,7 @@ if(practiceReturnUrl) {
         $('practice-diagnosis').hidden=false;
         $('practice-diagnosis').textContent='AI 对话调优目标：'+payload.goal+(target?.diagnosis?' · '+target.diagnosis:'');
       }
-      notify(payload.source==='undo'?'已撤销到上一版 ISP 参数。':'已实时同步 AI 对话 ISP 参数。');
+      if(payload.source!=='restore') notify(payload.source==='undo'?'已撤销到上一版 ISP 参数。':'已实时同步 AI 对话 ISP 参数。');
     } finally {
       suppressUiSync=false;
     }
@@ -2017,7 +2201,8 @@ if(practiceReturnUrl) {
     scenes=data.scenes;
     sceneButtons=scenes.map(scene=>button(scene.shortTitle,()=>selectScene(scene,true),'ghost'));
     scenesWrap.replaceChildren(...sceneButtons);
-    if(initialPractice) void applyRemotePractice(initialPractice);
+    // A picture imported in this workbench is restored on reopening; live echoes of our own moves are still ignored.
+    if(initialPractice) void applyRemotePractice(initialPractice.source==='ui'?{...initialPractice,source:'restore'}:initialPractice);
     else selectScene(scenes[0],true);
     void connectPracticeEvents();
   }).catch(()=>{});

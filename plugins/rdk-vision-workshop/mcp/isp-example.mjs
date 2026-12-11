@@ -21,7 +21,17 @@ import {
   solveAutoIsp,
   solveNeutralWb,
 } from '../web/isp-engine.mjs';
-import { compareMeasurements, isFlatReference, measureNeutral, normalizeMeasureSpec, scaleMeasureSpec } from '../web/iq-metrics.mjs';
+import {
+  DEFAULT_ACCEPTANCE,
+  compareMeasurements,
+  isFlatReference,
+  judgeMeasurements,
+  measureNeutral,
+  normalizeAcceptance,
+  normalizeMeasureSpec,
+  scaleMeasureSpec,
+  verdictOf,
+} from '../web/iq-metrics.mjs';
 import {
   applyGammaRgb,
   composeCompareRgb,
@@ -133,7 +143,7 @@ const NAMED_PRESETS = {
 
 const ALLOWED_KEYS = new Set([
   'action', 'mode', 'scene', 'imagePath', 'useWorkbenchImage', 'useLatestAttachment',
-  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta', 'measure', 'parameters',
+  'preset', 'goal', 'outputPath', 'compareOutputPath', 'view', 'inheritCurrent', 'delta', 'measure', 'parameters', 'thresholds', 'reportPath',
   'rawWidth', 'rawHeight', 'bayerPattern', 'bitDepth', 'blackLevel',
   ...ISP_PARAM_KEYS,
 ]);
@@ -158,13 +168,14 @@ function withHint(code, hint) {
 const PREVIEW_VIEWS = new Set(['compare', 'tuned', 'before']);
 
 /** outputPath / compareOutputPath must be an absolute .jpg/.png path in an existing directory. */
-function resolveOutputPath(value, label) {
+function resolveOutputPath(value, label, extensions = ALLOWED_OUTPUT_EXTS) {
+  const accepted = [...extensions].join('/');
   if (typeof value !== 'string' || !isAbsolute(value)) {
-    throw withHint('invalid_arguments', `${label} 必须是绝对路径（.jpg 或 .png）。`);
+    throw withHint('invalid_arguments', `${label} 必须是绝对路径（${accepted}）。`);
   }
   const outExt = extname(value).toLowerCase();
-  if (!ALLOWED_OUTPUT_EXTS.has(outExt)) {
-    throw withHint('invalid_arguments', `${label} 仅支持 .jpg/.jpeg/.png。`);
+  if (!extensions.has(outExt)) {
+    throw withHint('invalid_arguments', `${label} 仅支持 ${accepted}。`);
   }
   if (!existsSync(dirname(value))) {
     throw withHint('invalid_arguments', `${label} 所在目录不存在：${dirname(value)}`);
@@ -522,7 +533,18 @@ export function ispExample(args = {}, context = {}) {
   }
   args = workingArgs;
   // Objective before/after regions; numbers may arrive as strings from the host.
-  const measureSpec = normalizeMeasureSpec(coerceMeasureSpec(args.measure));
+  // "workbench" names the regions marked on the picture in the workbench; they are resolved once the source is known.
+  const measureFromWorkbench = typeof args.measure === 'string' && args.measure.trim() === 'workbench';
+  const measureSpec = measureFromWorkbench ? null : normalizeMeasureSpec(coerceMeasureSpec(args.measure));
+  let acceptance;
+  try {
+    acceptance = normalizeAcceptance(args.thresholds);
+  } catch {
+    throw withHint('invalid_arguments', 'thresholds 只接受五条验收线的数值：castDeltaE2000、snrDb、edgeCyclesPerPixel、clippedHighPct、clippedLowPct。');
+  }
+  if (args.reportPath !== undefined && args.measure === undefined) {
+    throw withHint('invalid_arguments', 'reportPath 用于导出客观测量报告，需要同时传 measure（或 measure:"workbench"）。');
+  }
 
   // Determine whether to run 10-param linear Lab mode vs exact legacy single-Gamma course mode
   const useLabMode = LAB_TRIGGER_KEYS.some(k => args[k] !== undefined);
@@ -654,6 +676,8 @@ export function ispExample(args = {}, context = {}) {
   const outputPath = args.outputPath === undefined ? '' : resolveOutputPath(args.outputPath, 'outputPath');
   const compareOutputPath = args.compareOutputPath === undefined
     ? '' : resolveOutputPath(args.compareOutputPath, 'compareOutputPath');
+  const reportPath = args.reportPath === undefined
+    ? '' : resolveOutputPath(args.reportPath, 'reportPath', new Set(['.json']));
 
   // Which image the Studio preview card shows
   const view = args.view ?? 'compare';
@@ -707,7 +731,35 @@ export function ispExample(args = {}, context = {}) {
   // A region declared neutral is the white-balance reference whenever this round solves, or when
   // the goal asks for a white-balance correction; otherwise it is only measured.
   const explicitWb = ['wbShift', 'wbTint'].some(key => args[key] !== undefined || (args.delta && args.delta[key] !== undefined));
-  const scaledSpec = measureSpec ? scaleMeasureSpec(measureSpec, decoded.width / decoded.origWidth, decoded.height / decoded.origHeight) : null;
+  // Regions marked in the workbench are used when asked for, and by a solving round on the same picture.
+  const wbRegions = sameWorkbenchTarget && Array.isArray(wbPractice?.regions) ? wbPractice.regions : [];
+  const useWorkbenchRegions = measureFromWorkbench || (args.measure === undefined && wbRegions.length > 0 && wantAutoSolve);
+  let workbenchRegionsUsed = false;
+  let scaledSpec = null;
+  if (measureFromWorkbench && !sameWorkbenchTarget) {
+    throw withHint('workbench_regions_mismatch', '工作台当前图片与本次调参的图源不一致，不能使用工作台标注的区域。改用 useWorkbenchImage，或先在工作台打开这张图。');
+  }
+  if (measureFromWorkbench && wbRegions.length === 0) {
+    throw withHint('workbench_regions_missing', '工作台当前图片上还没有标注测量区域。先在右侧工作台的图上框选中性区、平坦区或刀口。');
+  }
+  if (useWorkbenchRegions) {
+    const size = Array.isArray(wbPractice.regionsSize) && wbPractice.regionsSize.length === 2 ? wbPractice.regionsSize : [decoded.width, decoded.height];
+    scaledSpec = { neutral: [], snr: [], edge: [] };
+    for (const region of wbRegions) {
+      scaledSpec[region.kind].push({
+        id: region.id,
+        roi: {
+          x: (region.x * decoded.width) / size[0],
+          y: (region.y * decoded.height) / size[1],
+          width: (region.width * decoded.width) / size[0],
+          height: (region.height * decoded.height) / size[1],
+        },
+      });
+    }
+    workbenchRegionsUsed = true;
+  } else if (measureSpec) {
+    scaledSpec = scaleMeasureSpec(measureSpec, decoded.width / decoded.origWidth, decoded.height / decoded.origHeight);
+  }
   const anchorRegions = [];
   for (const { id, roi } of scaledSpec?.neutral ?? []) {
     if (!roi) continue;
@@ -817,19 +869,43 @@ export function ispExample(args = {}, context = {}) {
       ? (scene.source + '_10param_linear_isp')
       : 'local_image_7param_isp_sim';
   let objective = null;
-  if (measureSpec) {
+  if (scaledSpec) {
     const before = { width: decoded.width, height: decoded.height, data: decoded.data };
     const after = { width: decoded.width, height: decoded.height, data: afterRgb };
     const compared = compareMeasurements(before, after, scaledSpec, {
       source: { width: decoded.origWidth, height: decoded.origHeight },
     });
+    const rows = judgeMeasurements(compared.items, acceptance);
     objective = {
       basis: '未校准的 8 位 sRGB；区域按输入图坐标换算到实际渲染尺寸',
-      coordinates: 'source',
+      coordinates: workbenchRegionsUsed ? 'workbench' : 'source',
       items: compared.items,
       regressions: compared.regressions,
+      acceptance: { thresholds: { ...DEFAULT_ACCEPTANCE, ...acceptance }, rows, verdict: verdictOf(rows) },
     };
   }
+  const reportRegions = workbenchRegionsUsed
+    ? wbRegions.map(({ kind, id, x, y, width, height }) => ({ kind, id, x, y, width, height }))
+    : Object.entries(measureSpec ?? {}).flatMap(([kind, items]) => items.map(({ id, roi }) => ({ kind, id, ...(roi ?? {}) })));
+  // The report is the round's numbers as a file, for records and for comparing rounds later.
+  const saveReport = status => {
+    if (!reportPath) return null;
+    const bytes = Buffer.from(JSON.stringify({
+      schema: 'rdk.vision-iq-round-report.v1',
+      generatedAt: new Date().toISOString(),
+      source: resolvedSource,
+      dimensions: status.dimensions,
+      goal: goal || undefined,
+      parameters: params,
+      parameterSummary: status.parameterSummary,
+      regions: reportRegions,
+      neutralAnchor: neutralAnchor ?? undefined,
+      objective,
+      regressions: status.regressions ?? [],
+    }, null, 2));
+    writeFileSync(reportPath, bytes);
+    return { kind: 'report', path: reportPath, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+  };
   const limitedNotes = objective ? objective.items.filter(entry => entry.note) : [];
   if (neutralAnchor) {
     // The solver cannot see the rendered region; the measured result settles whether the cast is gone.
@@ -855,16 +931,20 @@ export function ispExample(args = {}, context = {}) {
   // Measuring without changing anything returns numbers only: no comparison of two identical frames,
   // and no write to the workbench, whose current version has to survive.
   const wbNotes = [];
+  if (workbenchRegionsUsed) {
+    const count = kind => scaledSpec[kind].length;
+    wbNotes.push(`已使用工作台标注的测量区域：中性区 ${count('neutral')}、平坦区 ${count('snr')}、刀口 ${count('edge')}。`);
+  }
   if (neutralAnchor) {
     const cast = neutralAnchor.after === null ? '' : `；基准区色差 ΔE2000 ${neutralAnchor.before} → ${neutralAnchor.after}`;
     wbNotes.push(`中性基准校正：按「${neutralAnchor.regions.join('、')}」解得白平衡 色温${formatSignedWb(neutralAnchor.solved.wbShift)}、色调${formatSignedWb(neutralAnchor.solved.wbTint)}${cast}${neutralAnchor.clamped ? '；已超出可调范围，取边界值，仍有残余偏色' : ''}。`);
   } else if (scaledSpec?.neutral?.length && !measuring) {
     wbNotes.push(`中性区「${scaledSpec.neutral.map(item => item.id).join('、')}」本轮只用于测量，没有用它校正白平衡。要按它校正，不要同时指定色温或色调，并用 action:"auto"，或在目标里写明校正白平衡；区域含文字或纹理时先换一块平坦区域。`);
   }
-  const measureOnly = Boolean(measureSpec) && !wantAutoSolve && !shouldInheritParams && !preset &&
+  const measureOnly = Boolean(scaledSpec) && !wantAutoSolve && !shouldInheritParams && !preset &&
     !hasExplicitNumericParams && !hasExplicitDelta && !outputPath && !compareOutputPath;
   if (measureOnly) {
-    return { status: {
+    const status = {
       mode: 'measure',
       engine: 'pure_js_linear_10param_isp_v2',
       source: resolvedSource,
@@ -882,10 +962,12 @@ export function ispExample(args = {}, context = {}) {
       },
       objective,
       regressions: [],
-      diagnostics: limitedNotes.length ? [`客观测量受限：${limitedNotes.map(entry => `${entry.id} ${entry.note}`).join('；')}。`] : [],
+      diagnostics: [...wbNotes, ...(limitedNotes.length ? [`客观测量受限：${limitedNotes.map(entry => `${entry.id} ${entry.note}`).join('；')}。`] : [])],
       comparison: { generated: false, reason: 'measure_only' },
       note: '本轮只做客观测量，没有调整参数，也没有生成对照图，工作台保持当前版本。各项的调前数值在 objective.items 的 before。',
-    } };
+    };
+    const savedReport = saveReport(status);
+    return { status: savedReport ? { ...status, savedReport } : status };
   }
   if (adviceOnly) {
     return { status: {
@@ -1040,9 +1122,10 @@ export function ispExample(args = {}, context = {}) {
       ? '本轮只做测量：对照图上方为原图，下方为所测版本（工作台当前参数或本轮指定的参数）。没有改动工作台和调参记录，也没有新增版本。'
       : '离线线性 RGB 图像调参。对照图上方为调前，下方为调后；previewView 为 tuned/before 时 Studio 卡片只显示该单帧。savedOutput 是调后单帧，savedCompare 是上下对照拼图。工作台是否收到结果以 workbenchSynced 为准。',
   };
+  const savedReport = saveReport(status);
 
   return {
-    status,
+    status: savedReport ? { ...status, savedReport } : status,
     images: beforeAsset ? [compareAsset, tunedAsset, beforeAsset] : [compareAsset, tunedAsset],
     preview: previewAsset,
     comparison: { generated: true, layout: 'before_top_after_bottom' },
