@@ -4,22 +4,12 @@ import type { Request, Response, Router } from 'express';
 import type { McpTool } from '../observability/agent-mcp.js';
 import { PLATFORM_OPERATION_EXCLUSIONS, type PlatformOperationMetadata } from './platform-operation-metadata.js';
 import { observeRsiPlatformFailure } from './rsi-failure-observer.js';
-export type PlatformOperation = {
-  id: string;
-  description: string;
-  group: string;
-  method: string;
-  path: string;
-  mutating: boolean;
-  tenantAccessible: boolean;
-  parameters: { params: Record<string, string>; query: Record<string, string>; body: Record<string, string> };
-};
+import type { PlatformOperation, PlatformOperationResult } from './platform-operation-types.js';
 export type PlatformOperationArguments = {
   params?: Record<string, string>;
   query?: Record<string, unknown>;
   body?: Record<string, unknown>;
 };
-export type PlatformOperationResult = { ok: boolean; status: number; data: unknown };
 type ExecutionOptions = { timeoutMs?: number; maxResultBytes?: number; signal?: AbortSignal };
 const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);

@@ -15,11 +15,9 @@ import {
 import { ensureOpsEventSchema, sanitizeOpsSummary } from './ops-event-store.js';
 import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
 import { remediationPlaybooksForRule, requestRemediation } from './alert-remediation.js';
-import {
-  ensureObservabilityActionSchema,
-  verifyExecutingObservabilityActions,
-  type ActionStorePool,
-} from './observability-action-loop.js';
+import { ensureObservabilityActionSchema } from './observability-action-schema.js';
+import { verifyExecutingObservabilityActions } from './observability-action-loop.js';
+import type { ActionStorePool } from './observability-action-pool.js';
 import {
   runSyntheticProbeCycle,
   syntheticCredentialsConfigured,

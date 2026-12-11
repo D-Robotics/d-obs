@@ -11,7 +11,7 @@ import {
   type PublicObservabilityScoreInput,
   type PublicObservabilitySpanBatchInput,
 } from './public-observability-store.js';
-import type { PublicObservabilityRunStatus } from './public-observability-store.js';
+import type { PublicObservabilityRunStatus } from './public-observability-types.js';
 
 type PublicRequest = Request & { publicPrincipal?: PublicPrincipal };
 

@@ -4,8 +4,7 @@ import { ALERT_RULE_DEFINITIONS } from './alert-config.js';
 import { formatBeijingTimestamp } from './alert-time-format.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import type { AlertTransition } from './studio-alert-state.js';
-import type { DailyErrorDigest } from './studio-error-digest.js';
-import type { WeeklyOpsDigest } from './studio-weekly-digest.js';
+import type { DailyErrorDigest, WeeklyOpsDigest } from './ops-digest-types.js';
 
 const ruleTitles = new Map<string, string>(ALERT_RULE_DEFINITIONS.map(({ key, title }) => [key, title]));
 const transitionLabels = { opened: '新触发', reminder: '持续', escalated: '升级', resolved: '恢复' };

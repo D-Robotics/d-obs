@@ -5,7 +5,7 @@ import { RsiLedgerService } from '../evolution/rsi-ledger.js';
 import { classify, RsiErrorCodeSchema, RsiInputSchema, type RsiInput, type RsiReason } from '../evolution/rsi-replay.js';
 import { getSessionSsoUser } from './observability-access-adapter.js';
 import { isOpsAdminRequest, resolveOpsActorId } from './observability-access.js';
-import type { PlatformOperation, PlatformOperationResult } from './platform-operations.js';
+import type { PlatformOperation, PlatformOperationResult } from './platform-operation-types.js';
 
 const MACHINE_CODES: Record<string, RsiInput['errorCode']> = {
   platform_operation_timeout: 'ETIMEDOUT', platform_operation_failed: 'UPSTREAM_UNAVAILABLE',

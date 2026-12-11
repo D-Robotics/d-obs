@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   collectDailyErrorDigest,
-  type DailyErrorDigest,
   type ErrorDigestPool,
 } from './studio-error-digest.js';
 import { loadAlertConfig, type AlertConfig } from './alert-config.js';
@@ -18,31 +17,17 @@ import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry
 import { ensureAlertHistorySchema, sendAlertWebhookWithRetry } from './studio-alert-delivery.js';
 import { analyzeFeishuOps, feishuDigestFacts, withFeishuOpsAnalysis } from './feishu-ops-analysis.js';
 import { feishuAppReportTarget, sendFeishuAppCard } from './feishu-ops-app.js';
+import {
+  DISPLAY_TIME_ZONE,
+  WEEKLY_DIGEST_SCHEMA,
+  type DailyErrorDigest,
+  type WeeklyIncidentAggregate,
+  type WeeklyOpsDigest,
+} from './ops-digest-types.js';
 
-const WEEKLY_DIGEST_SCHEMA = 'rdk.studio.weekly_digest.v1' as const;
 export const WEEKLY_LOOKBACK_HOURS = 168;
-const DISPLAY_TIME_ZONE = 'Asia/Shanghai';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
-
-export interface WeeklyIncidentAggregate {
-  opened: number;
-  resolved: number;
-  mttrAvgMinutes: number | null;
-  mttrP80Minutes: number | null;
-  previousOpened: number;
-}
-
-export interface WeeklyOpsDigest {
-  schema: typeof WEEKLY_DIGEST_SCHEMA;
-  generatedAt: string;
-  window: DailyErrorDigest['window'];
-  weekly: {
-    incidents: WeeklyIncidentAggregate;
-    dailyHistogram: Array<{ day: string; weekday: string; count: number }>;
-  };
-  core: DailyErrorDigest;
-}
 
 export interface WeeklyOpsDigestDelivery {
   delivered: boolean;

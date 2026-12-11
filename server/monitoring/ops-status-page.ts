@@ -6,7 +6,7 @@
  * 与运营看板的边界：这里没有配置、通道、审计、事件流，也不出现
  * webhook、token、租户键或任何人的身份。
  */
-import { getOpsObservabilityPool } from './observability-store.js';
+import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import { escapeHtml } from './observability-html.js';
 
 /** 供路由与测试复用的入口：取共享池 → 聚合 → 渲染（一次调用完成）。 */

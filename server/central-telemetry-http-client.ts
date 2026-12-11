@@ -24,8 +24,7 @@
 import { Agent as UndiciAgent } from 'undici';
 import { isClientTelemetryBatchAcknowledged, type ClientErrorTelemetryEvent } from '../shared/client-error-telemetry.js';
 import type { StudioTraceBatch } from '../shared/studio-observability.js';
-import type { ConversationTurnCentralRow } from './central-telemetry-store.js';
-import type { AgentRunRecordCentralRow } from './central-run-telemetry-store.js';
+import type { AgentRunRecordCentralRow, ConversationTurnCentralRow } from './central-telemetry-types.js';
 import { resolveStudioDeploymentProfile } from './studio-deployment.js';
 import {
   enqueueCentralTelemetry,

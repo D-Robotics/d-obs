@@ -16,9 +16,9 @@ import {
   rowToActionForTest,
   updateObservabilityAction,
   verifyExecutingObservabilityActions,
-  type ActionStorePool,
   type ObservabilityActionRecord,
 } from './observability-action-loop.js';
+import type { ActionStorePool } from './observability-action-pool.js';
 
 type PgResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 
