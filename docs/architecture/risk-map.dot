@@ -1,7 +1,7 @@
 // d-obs 风险关系图（当前状态，2026-12-11，第六轮评审）
 // 场景技能：risk-quality-reviewer；图源格式：Graphviz DOT
-// 节点 = 在役风险（F13-F19）、按触发条件暂缓的事项（D1-D2）与其影响的资产/质量属性；边 = 影响/放大关系
-// 已关闭的历史发现（F1-F12、F20-F21）不画为在役风险，状态见 architecture-review.md 第六轮发现清单
+// 节点 = 在役风险（F13-F15、F17-F19）、按触发条件暂缓的事项（D1-D2）与其影响的资产/质量属性；边 = 影响/放大关系
+// 已关闭的历史发现（F1-F12、F16、F20-F21）不画为在役风险，状态见 architecture-review.md 第六轮发现清单
 // 再生成：dot -Tsvg risk-map.dot -o risk-map.svg
 digraph risk_map {
   rankdir=TB;
@@ -24,7 +24,6 @@ digraph risk_map {
   // 在役风险
   F13 [label="F13 视觉工作台在 Web 进程内\n同步解码多 MiB 图像", fillcolor="#f8cecc"];
   F15 [label="F15 视觉工作台状态目录\n未纳入备份", fillcolor="#f8cecc"];
-  F16 [label="F16 密钥轮换耦合\n（无 key id / 密钥环）", fillcolor="#ffe6cc"];
   F17 [label="F17 无全局 Express\n错误处理中间件", fillcolor="#ffe6cc"];
   F18 [label="F18 平台助手变更单人确认\n分派内租户上下文置空", fillcolor="#fff2cc"];
   F19 [label="F19 访问日志 5xx 风暴\n无按端点速率告警\n（12-10 起 503 重试风暴未直接告警）", fillcolor="#f8cecc"];
@@ -36,7 +35,6 @@ digraph risk_map {
   // 外因
   imageLoad [label="课堂 / 标定高峰\n多用户并发上传", shape=hexagon, fillcolor="#f8cecc"];
   diskLoss [label="主机磁盘损坏 /\n误删状态目录", shape=hexagon, fillcolor="#f8cecc"];
-  keyRotation [label="上游密钥轮换", shape=hexagon, fillcolor="#ffe6cc"];
   clientRetry [label="客户端上报失败后\n持续重试", shape=hexagon, fillcolor="#f8cecc"];
   hostFail [label="主机 / 机房故障", shape=hexagon, fillcolor="#f8cecc"];
 
@@ -45,8 +43,6 @@ digraph risk_map {
   F13 -> signalIntegrity [label="放大：平台自身变慢时更难看清", style=dashed];
   diskLoss -> F15 [label="触发"];
   F15 -> evidence [label="实验与台账不可恢复"];
-  keyRotation -> F16 [label="触发"];
-  F16 -> auditability [label="既有定位符与审计引用不可再解析"];
   F17 -> availability [label="异步路由抛错时请求挂起至超时"];
   F18 -> tenancy [label="隔离依赖目录过滤与各路由守卫"];
   clientRetry -> F19 [label="触发"];

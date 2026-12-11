@@ -1,4 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import {
+  openRingToken,
+  resolveSecretRing,
+  sealRingToken,
+  secretKeyId,
+  type RingKey,
+} from '../secret-ring.js';
 import type { StudioDeploymentEnvironment } from '../../shared/studio-observability.js';
 
 export type ObservabilityAccessScope =
@@ -47,21 +54,45 @@ interface CursorPayload {
 
 const processFallbackSecret = randomBytes(32).toString('hex');
 
-export function resolveObservabilityLocatorSecret(): string {
-  const configured =
-    String(process.env.RDK_OBSERVABILITY_LOCATOR_SECRET ?? '').trim() ||
-    String(process.env.RDK_CREDITS_ADMIN_TOKEN ?? '').trim() ||
-    String(process.env.SSO_CLIENT_SECRET ?? '').trim();
-  if (configured.length >= 16) return configured;
+const LOCATOR_SECRET_ENV = 'RDK_OBSERVABILITY_LOCATOR_SECRET';
+const LOCATOR_SECRET_FALLBACKS = ['RDK_CREDITS_ADMIN_TOKEN', 'SSO_CLIENT_SECRET'] as const;
+const LOCATOR_SECRET_MIN_LENGTH = 16;
+const LOCATOR_AAD = 'rdk-observability-locator-v1';
+const MAX_LOCATOR_CIPHERTEXT_BYTES = 2_048;
+
+/**
+ * 当前密钥在前，其后为轮换宽限期旧密钥（`RDK_OBSERVABILITY_LOCATOR_SECRET_PREVIOUS`、
+ * `…_PREVIOUS_2`）。当前密钥仍是回落链上第一个非空值；生产环境无可用材料直接抛错，
+ * 非生产回落进程内随机值（此时环内只有这一把），与单密钥时代一致。
+ */
+export function resolveObservabilityLocatorSecrets(): readonly string[] {
+  const ring = resolveSecretRing({
+    primaryEnv: LOCATOR_SECRET_ENV,
+    fallbacks: LOCATOR_SECRET_FALLBACKS,
+    accepts: (value) => value.length >= LOCATOR_SECRET_MIN_LENGTH,
+  });
+  if (ring.current.length >= LOCATOR_SECRET_MIN_LENGTH) return ring.all;
   if (process.env.NODE_ENV === 'production') {
     throw new Error('stable observability locator secret is not configured');
   }
-  return processFallbackSecret;
+  return [processFallbackSecret];
+}
+
+/** 当前密钥：签发与 HMAC 引用永远只用它；校验见 `resolveObservabilityLocatorSecrets`。 */
+export function resolveObservabilityLocatorSecret(): string {
+  return resolveObservabilityLocatorSecrets()[0];
+}
+
+function keys(): RingKey[] {
+  return resolveObservabilityLocatorSecrets().map((secret) => ({
+    id: secretKeyId(secret),
+    key: createHash('sha256').update(`${LOCATOR_AAD}\0${secret}`).digest(),
+  }));
 }
 
 function key(): Buffer {
   return createHash('sha256')
-    .update(`rdk-observability-locator-v1\0${resolveObservabilityLocatorSecret()}`)
+    .update(`${LOCATOR_AAD}\0${resolveObservabilityLocatorSecret()}`)
     .digest();
 }
 
@@ -76,30 +107,21 @@ function cleanOpaque(value: unknown, max: number): string {
     .slice(0, max);
 }
 
+/** 密封永远用当前密钥：`v1.<kid>.<iv>.<cipher>.<tag>`，`kid` 用于校验时选钥。 */
 function seal(payload: LocatorPayload | EventLocatorPayload | CursorPayload): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key(), iv);
-  cipher.setAAD(Buffer.from('rdk-observability-locator-v1'));
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `v1.${iv.toString('base64url')}.${encrypted.toString('base64url')}.${tag.toString('base64url')}`;
+  return sealRingToken(keys(), LOCATOR_AAD, JSON.stringify(payload));
 }
 
+/**
+ * 校验接受带密钥标识的新格式（按 `kid` 选钥，只解密一次），以及引入密钥环之前的
+ * `v1.<iv>.<cipher>.<tag>`（无标识，依次尝试环内每把密钥，次数以环大小为上界）。
+ */
 function unseal(token: unknown): Record<string, unknown> | null {
-  const parts = String(token ?? '').split('.');
-  if (parts.length !== 4 || parts[0] !== 'v1') return null;
   try {
-    const iv = Buffer.from(parts[1], 'base64url');
-    const encrypted = Buffer.from(parts[2], 'base64url');
-    const tag = Buffer.from(parts[3], 'base64url');
-    if (iv.length !== 12 || tag.length !== 16 || encrypted.length > 2_048) return null;
-    const decipher = createDecipheriv('aes-256-gcm', key(), iv);
-    decipher.setAAD(Buffer.from('rdk-observability-locator-v1'));
-    decipher.setAuthTag(tag);
-    const plaintext = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString(
-      'utf8',
-    );
-    const parsed = JSON.parse(plaintext);
+    // 与单密钥时代一致：密钥不可用时校验返回 null（fail closed），只有签发路径才抛错。
+    const opened = openRingToken(keys(), LOCATOR_AAD, token, MAX_LOCATOR_CIPHERTEXT_BYTES);
+    if (opened === null) return null;
+    const parsed = JSON.parse(opened.plaintext);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
