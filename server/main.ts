@@ -49,6 +49,7 @@ import { installNodeConsoleErrorTelemetry } from './monitoring/node-console-erro
 import { createHealthRouter } from './monitoring/health-routes.js';
 import { getObservabilityPageAssets } from './monitoring/observability-page-assets.js';
 import { createHeavyRouteBackpressureMiddleware } from './monitoring/runtime-resilience.js';
+import { installAsyncRouteGuard, unhandledRouteErrorMiddleware } from './async-route-guard.js';
 import { createFeishuOpsEvents } from './monitoring/feishu-ops-events.js';
 import { createOtlpIngestGuard } from './observability/ingest-guard.js';
 
@@ -221,6 +222,10 @@ app.use(createOtlpIngestGuard());
 app.use(createAiEcosystemRouter());
 app.use(createPublicObservabilityRouter());
 app.use(createOpsObservabilityRouter());
+// 必须在全部路由挂载之后安装：把异步处理器的拒绝接入错误链，并在栈尾兜底回 JSON。
+const asyncRouteGuard = installAsyncRouteGuard(app);
+app.use(unhandledRouteErrorMiddleware());
+console.log(`[d-obs] async route guard installed: wrapped=${asyncRouteGuard.wrapped}`);
 
 const port = Number(process.env.PORT ?? 47110);
 const host = String(process.env.RDK_OBSERVABILITY_HOST ?? '').trim() || '127.0.0.1';
