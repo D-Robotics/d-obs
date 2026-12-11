@@ -6,6 +6,7 @@ import { PLATFORM_OPERATION_EXCLUSIONS } from './platform-operation-metadata.js'
 import type { PlatformOperationMetadata } from './platform-operation-types.js';
 import { observeRsiPlatformFailure } from './rsi-failure-observer.js';
 import type { PlatformOperation, PlatformOperationResult } from './platform-operation-types.js';
+import { CAMERA_MCP_PAUSED_ERROR, isCameraMcpOperationPaused } from '../vision-workshop/vision-workshop-mcp-pause.js';
 export type PlatformOperationArguments = {
   params?: Record<string, string>;
   query?: Record<string, unknown>;
@@ -227,7 +228,7 @@ export function buildPlatformMcpTools(router: Router, req: Request, res: Respons
       handler: async (args) => {
         const group = String(args.group ?? '');
         const search = String(args.search ?? '').toLowerCase();
-        return { operations: visiblePlatformOperations(router, req).filter((operation) => (!group || operation.group === group) && (!search || `${operation.id} ${operation.description} ${operation.group}`.toLowerCase().includes(search))) };
+        return { operations: visiblePlatformOperations(router, req).filter((operation) => !isCameraMcpOperationPaused(operation.id) && (!group || operation.group === group) && (!search || `${operation.id} ${operation.description} ${operation.group}`.toLowerCase().includes(search))) };
       },
     },
     {
@@ -237,7 +238,9 @@ export function buildPlatformMcpTools(router: Router, req: Request, res: Respons
       handler: async (args) => {
         if (Object.keys(args).some((key) => !['operationId', 'params', 'query', 'body'].includes(key))) throw new Error('invalid_operation_arguments');
         const { operationId, ...input } = args;
-        const result = await executePlatformOperation(router, req, res, String(operationId ?? ''), input as PlatformOperationArguments);
+        const id = String(operationId ?? '');
+        if (isCameraMcpOperationPaused(id)) throw new Error(CAMERA_MCP_PAUSED_ERROR);
+        const result = await executePlatformOperation(router, req, res, id, input as PlatformOperationArguments);
         if (!result.ok) throw new Error(`platform_http_${result.status}: ${JSON.stringify(result.data)}`);
         return result;
       },
