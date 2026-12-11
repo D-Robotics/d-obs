@@ -31,6 +31,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     ['collectNginxObservation', 'nginx-5xx-log'],
     ['collectPostgresLogObservation', 'postgres-error-log'],
     ['collectGatewayTargetObservation', 'agent-model-target-degraded'],
+    ['collectTelemetryGovernanceHealthObservation', 'telemetry-governance-health'],
   ] as const;
   const multiProbes = [
     ['collectNginxSecurityObservations', ['nginx-auth-abuse', 'nginx-cc-or-rate-limit', 'nginx-vuln-scan']],
@@ -45,6 +46,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const gatewayTtft = { source: 'gateway-ttft' };
   const context = {
     internalUrl: 'internal', publicUrl: 'public',
+    resolveDobsReadyzUrl: (url: string) => url,
     config: { rules: {
       'internal-health': { threshold: 1000 }, 'public-health': { threshold: 1000 },
     } },
@@ -89,7 +91,8 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     'host-ssh-unexpected-login',
     'postgres-error-log',
     'agent-model-target-degraded',
-  ], 'every local observation, including security, PostgreSQL and target health, must reach snapshot/reconcile input once');
+    'telemetry-governance-health',
+  ], 'every local observation, including security, PostgreSQL, target health and telemetry governance, must reach snapshot/reconcile input once');
   for (const [name, result] of singleResults) {
     assert.equal(context.observations.filter(row => row === result).length, 1, name);
     assert.equal(calls.filter(call => call === name).length, 1, name);
