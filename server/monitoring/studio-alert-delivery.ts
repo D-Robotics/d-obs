@@ -644,8 +644,12 @@ export async function recordCheckSnapshots(
   );
 }
 
-async function incidentObjectId(alertKey: string): Promise<string> {
-  // 租户命名空间（t.<tenantId>.<check>）：对象归属该租户的同一实体，@tenant 后缀区分
+/**
+ * 事故的对象归属：自定义绑定优先于代码默认映射，`host/self` 解析为本机主机名，
+ * 租户命名空间键（t.<tenantId>.<check>）以 `@tenant` 后缀归属该租户的同一实体。
+ * 留痕链的事故主体必须与这里同源，否则同一条事故在两处指向不同对象。
+ */
+export async function incidentObjectId(alertKey: string): Promise<string> {
   if (alertKey.startsWith('t.')) {
     const parts = alertKey.split('.');
     const base = parts.slice(2).join('.');

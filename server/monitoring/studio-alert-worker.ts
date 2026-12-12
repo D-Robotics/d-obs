@@ -60,6 +60,7 @@ import {
   collectSshSecurityObservations,
 } from './security-alert-collectors.js';
 import { recordAlertEvidenceSnapshot } from './studio-alert-evidence-store.js';
+import { createAlertTransitionTrailRecorder } from './alert-transition-trail.js';
 import { tenantScopeFromAlertKey } from './observability-store.js';
 import {
   summarizeGatewayTargetHealth,
@@ -1649,6 +1650,9 @@ async function runWorkerCycle(): Promise<void> {
   const warningReminderGroups = process.env.RDK_ALERT_GROUP_WARNING_REMINDERS === '1'
     ? createWarningReminderGroups(allTransitions, config, key => Boolean(maintenanceSuppression(key, maintenanceKeys)))
     : undefined;
+  // 自动转换的留痕（闭环留痕链）：投递阶段只登记，本轮全部投递结束后在下方统一落链，
+  // 留痕库的快慢因此不拖慢任何一条通知的发出。
+  const transitionTrail = createAlertTransitionTrailRecorder();
   for (const transition of allTransitions) {
     // 维护窗口抑制：评估与落库照旧，渠道投递抑制（窗口结束后由状态机补发）。
     const suppression = maintenanceSuppression(transition.key, maintenanceKeys);
@@ -1690,6 +1694,11 @@ async function runWorkerCycle(): Promise<void> {
         )
         .catch(() => {});
     }
+    // 证据快照只有在本轮有中心库且写入成功时才可回查（evidenceUnavailable 的语义见
+    // deliverWithAlertEvidenceSnapshot）；其余情况链上不挂证据哈希。
+    transitionTrail.track(transition, delivery, {
+      evidenceStored: Boolean(p && transition.evidence && !transition.evidenceUnavailable),
+    });
   }
 
   // 自定义策略引擎（P2）：租户/平台自定义 PromQL 阈值策略。Prometheus 查询
@@ -1752,8 +1761,16 @@ async function runWorkerCycle(): Promise<void> {
           )
           .catch(() => {});
       }
+      // 自定义策略的转换不经过证据快照，链上没有证据哈希可留。
+      transitionTrail.track(entry.transition, delivery);
     }
   }
+  // 本轮全部通知已发出，自动转换在此落链（留痕的唯一写入点）。flush 自己吞掉并告警一切
+  // 留痕失败；外层兜底只为保证任何意外都挡不住后面的 saveState——状态写不回去，下一轮
+  // 会把同一批告警当首次失败重发。
+  await transitionTrail.flush(p).catch((error) => {
+    console.warn('[loop-trail] flush failed:', sanitizeOpsSummary(error, 240));
+  });
 
   const active = Object.values(state.keys).filter((entry) => entry.active).length;
   // 自动自愈：新事故通知后按配置开关触发白名单剧本；真实命令在独立 systemd 单元执行，
