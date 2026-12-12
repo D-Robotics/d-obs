@@ -131,6 +131,8 @@ test('连接池能独占连接时，追加在同一事务里按流加锁：加�
       return {
         async query(text: string, params: unknown[] = []) {
           const sql = text.replace(/\s+/g, ' ').trim();
+          // 建表前的结构探测走同一个连接，已就位时不产生 DDL。
+          if (sql.startsWith('select exists')) return { rows: [{ ready: true }] };
           const kind = ['begin', 'commit', 'rollback'].includes(sql) ? sql
             : sql.includes('pg_advisory_xact_lock') ? 'lock'
             : sql.startsWith('select seq, hash') ? 'head'
