@@ -16,6 +16,15 @@ import vm from 'node:vm';
 import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
 import { COLLECTION_WORKSPACE_HTML } from './collection-workspace-page.js';
 import { DATA_CENTER_WORKSPACE_HTML } from './data-center-page.js';
+import {
+  INCIDENT_OPERATOR_ACTIONS,
+  INCIDENT_STATUSES,
+  canIncidentTransition,
+  incidentActionsFor,
+  incidentLifecycleDefinition,
+  type IncidentOperatorAction,
+} from './incident-lifecycle.js';
+import { sealTrailRecord, TRAIL_GENESIS } from './loop-trail-chain.js';
 
 function extractScript(): string {
   const blocks = [...OPS_OBSERVABILITY_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
@@ -348,6 +357,11 @@ function setup(): Harness {
       "renderMaintenancePanel:typeof renderMaintenancePanel!=='undefined'?renderMaintenancePanel:null," +
       "setView:typeof setView!=='undefined'?setView:null," +
       "consumePendingAlertDetail:typeof consumePendingAlertDetail!=='undefined'?consumePendingAlertDetail:null," +
+      "openIncidentDrawer:typeof openIncidentDrawer!=='undefined'?openIncidentDrawer:null," +
+      "icLifecycle:typeof icLifecycle!=='undefined'?icLifecycle:null," +
+      "icLifecycleCan:typeof icLifecycleCan!=='undefined'?icLifecycleCan:null," +
+      "icLifecycleChangesStatus:typeof icLifecycleChangesStatus!=='undefined'?icLifecycleChangesStatus:null," +
+      "icLifecycleActionLabel:typeof icLifecycleActionLabel!=='undefined'?icLifecycleActionLabel:null," +
       "renderLearningModules:typeof renderLearningModules!=='undefined'?renderLearningModules:null," +
       "renderOperatorMetrics:typeof renderOperatorMetrics!=='undefined'?renderOperatorMetrics:null," +
       "resolveViewRequest:typeof resolveViewRequest!=='undefined'?resolveViewRequest:null," +
@@ -993,4 +1007,104 @@ test('告警对象：本机数据源聚合为服务器身份，扩展层渲染�
 
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(h.asyncErrors, [], '渲染与注册表读取不得产生未捕获异常');
+});
+
+const DRAWER_INCIDENT = (status: string) => ({
+  key: 'api-5xx-spike', title: 'API 5xx 激增', status, severity: 'critical',
+  stage: status === 'open' ? 'pending' : status === 'resolved' ? 'closed' : 'processing',
+  summary: '5xx 比例连续 5 分钟超过 5%', firstSeenAt: '2026-12-12T01:00:00.000Z', lastSeenAt: '2026-12-12T01:05:00.000Z', occurrences: 2,
+});
+const DRAWER_CONTROL: Record<IncidentOperatorAction, string> = {
+  acknowledge: '认领', assign: '指派给我', silence: '30 分钟', close: '确认结案', reopen: '重新打开', note: '保存备注',
+};
+const trailRecord = (seq: number, prevHash: string, action: IncidentOperatorAction | 'recycle', detail: string, actor: { type: 'sso' | 'system'; ref: string } = { type: 'sso', ref: 'oncall-a' }) =>
+  sealTrailRecord({ stream: 'incident:api-5xx-spike', seq, prevHash, at: `2026-12-12T0${seq}:00:00.000Z`, actor, action, subject: { kind: 'incident', key: 'api-5xx-spike' }, detail });
+
+test('页面内联的生命周期定义与服务端转移表同源：可用性判断逐一等于转移表', () => {
+  const h = setup();
+  // vm 上下文里的对象原型不同，按序列化后的内容比较。
+  const embedded = JSON.parse(JSON.stringify(h.obs.icLifecycle as unknown)) as { transitions: Array<{ action: string; to: string }> };
+  assert.deepEqual(embedded, JSON.parse(JSON.stringify(incidentLifecycleDefinition())), '工作台只有这一份定义');
+  const can = h.obs.icLifecycleCan as (action: string, status: string) => boolean;
+  const changes = h.obs.icLifecycleChangesStatus as (action: string, status: string) => boolean;
+  const label = h.obs.icLifecycleActionLabel as (action: string) => string;
+  for (const action of INCIDENT_OPERATOR_ACTIONS) {
+    for (const status of [...INCIDENT_STATUSES, 'legacy-unknown']) {
+      assert.equal(can(action, status), canIncidentTransition(action, status), `${action} @ ${status}`);
+      const definition = embedded.transitions.find((item) => item.action === action)!;
+      assert.equal(changes(action, status), can(action, status) && definition.to !== 'unchanged' && definition.to !== status, `${action} @ ${status}`);
+    }
+  }
+  assert.equal(label('close'), '结案');
+  assert.equal(label('recycle'), '隔日回收');
+  assert.equal(label('unknown-action'), 'unknown-action');
+});
+
+test('事故处置抽屉：按钮可用性取自内联的生命周期定义；被拒绝的处置给出明确提示', async () => {
+  const h = setup();
+  h.setIdNull('alertDetailDrawer');
+  (h.obs.setObsState as (patch: Record<string, unknown>) => unknown)({ view: 'alerts', viewChild: 'center' });
+  const open = (status: string) => {
+    (h.obs.openIncidentDrawer as (incident: unknown) => void)(DRAWER_INCIDENT(status));
+    return h.all(h.body).find((node) => node.id === 'alertDetailDrawer')!;
+  };
+  for (const status of INCIDENT_STATUSES) {
+    const shell = open(status);
+    const labels = h.all(shell).filter((node) => node.tagName === 'BUTTON').map((node) => node.textContent);
+    // 已关闭的事故沿用只提供「重新打开」的交互：结案入口不重复展示。
+    for (const action of INCIDENT_OPERATOR_ACTIONS.filter((item) => item !== 'assign')) {
+      assert.equal(labels.includes(DRAWER_CONTROL[action]), incidentActionsFor(status).includes(action) && !(action === 'close' && status === 'resolved'), `${status} 状态下的 ${action}`);
+    }
+  }
+
+  const stale = open('acknowledged');
+  h.setJsonResponse({ ok: false, error: 'invalid_incident_transition' });
+  const claim = h.all(stale).find((node) => node.tagName === 'BUTTON' && node.textContent === '认领')!;
+  await claim.dispatch('click');
+  assert.ok(h.fetchCalls.some((call) => call.method === 'POST' && call.url === '/api/ops/observability/incidents/api-5xx-spike/actions'));
+  assert.match(h.text(stale), /认领失败 · 事故状态已变化，该操作当前不可用，请返回队列重新打开/);
+  assert.equal(h.innerHTMLWrites.length, 0);
+  assert.deepEqual(h.asyncErrors, []);
+});
+
+test('事故处置抽屉：处置留痕列出记录并在链断裂时显示告警徽标，备注保存后自动刷新', async () => {
+  const h = setup();
+  h.setIdNull('alertDetailDrawer');
+  const first = trailRecord(1, TRAIL_GENESIS, 'acknowledge', 'open → acknowledged; 已确认，等待处置或恢复');
+  const tampered = { ...trailRecord(2, first.hash, 'silence', 'acknowledged → silenced; 已静默 30 分钟：人工静默观察'), detail: '被改写的详情' };
+  (h.obs.setObsState as (patch: Record<string, unknown>) => unknown)({ view: 'alerts', viewChild: 'center' });
+  h.setJsonResponse({ ok: true, stream: 'incident:api-5xx-spike', records: [first, tampered], verification: { ok: false, records: 2, brokenAt: 2, failure: 'hash_mismatch' } });
+  (h.obs.openIncidentDrawer as (incident: unknown) => void)(DRAWER_INCIDENT('acknowledged'));
+  const shell = h.all(h.body).find((node) => node.id === 'alertDetailDrawer')!;
+  const trail = h.all(shell).find((node) => node.tagName === 'DETAILS' && node.children[0]?.textContent === '处置留痕')!;
+  assert.ok(trail, '处置抽屉里有「处置留痕」');
+  assert.equal(h.fetchCalls.filter((call) => call.url.endsWith('/trail')).length, 0, '默认折叠，展开前不请求');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  (trail as unknown as { open: boolean }).open = true;
+  await trail.dispatch('toggle');
+  await settle();
+  assert.equal(h.fetchCalls.filter((call) => call.url === '/api/ops/observability/incidents/api-5xx-spike/trail').length, 1);
+  const content = h.text(trail);
+  assert.match(content, /哈希链自第 2 条起断裂 · 内容哈希对不上/);
+  assert.match(content, /确认事故/);
+  assert.match(content, /oncall-a/);
+  assert.match(content, /被改写的详情/);
+  assert.ok(content.includes(first.hash.slice(0, 12)), '显示短哈希');
+  assert.ok(!content.includes(first.hash), '不显示完整哈希');
+  const badge = h.all(trail).find((node) => node.classList.contains('ic-trail-verification'))!;
+  assert.ok(badge.classList.contains('broken'));
+  assert.equal(badge.getAttribute('role'), 'alert');
+
+  h.setJsonResponse({ ok: true, stream: 'incident:api-5xx-spike', records: [first, trailRecord(2, first.hash, 'note', 'acknowledged → acknowledged; 检查网关日志后继续观察')], verification: { ok: true, records: 2, brokenAt: null, failure: null } });
+  const note = h.all(shell).find((node) => node.attrs['aria-label'] === '处置备注')!;
+  note.value = '检查网关日志后继续观察';
+  await h.all(shell).find((node) => node.tagName === 'BUTTON' && node.textContent === '保存备注')!.dispatch('click');
+  await settle();
+  assert.equal(h.fetchCalls.filter((call) => call.method === 'POST').length, 1, '备注提交一次');
+  assert.equal(h.fetchCalls.filter((call) => call.url.endsWith('/trail')).length, 2, '备注保存后刷新留痕');
+  assert.match(h.text(shell), /备注已保存/);
+  assert.match(h.text(trail), /哈希链完整 · 2 条记录/);
+  assert.equal(h.all(trail).find((node) => node.classList.contains('ic-trail-verification'))!.getAttribute('role'), 'status');
+  assert.equal(h.innerHTMLWrites.length, 0, '留痕列表全程 textContent 写入');
+  assert.deepEqual(h.asyncErrors, []);
 });

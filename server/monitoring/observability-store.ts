@@ -37,6 +37,24 @@ import { opaqueObservabilityRef } from './observability-opaque-ref.js';
 import { clientReportedStudioVersion } from '../telemetry-identity.js';
 import { getOpsObservabilityPool, setOpsObservabilityTestPool } from './ops-observability-pool.js';
 import type { OpsObservabilityPool as Pool } from './ops-observability-pool.js';
+import {
+  IncidentTransitionError,
+  resolveIncidentTransition,
+  type IncidentOperatorAction,
+} from './incident-lifecycle.js';
+import {
+  appendLoopTrail,
+  ensureLoopTrailSchema,
+  loopTrailStream,
+  readLoopTrail,
+  type LoopTrailAppend,
+} from './loop-trail-store.js';
+import {
+  TRAIL_DETAIL_MAX_CHARS,
+  verifyTrailChain,
+  type TrailRecord,
+  type TrailVerifyResult,
+} from './loop-trail-chain.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 
@@ -303,8 +321,6 @@ export interface OpsObservabilityOverview {
 }
 
 let incidentObjectBackfillDone = false;
-
-type OpsIncidentAction = 'acknowledge' | 'assign' | 'silence' | 'reopen' | 'close' | 'note';
 
 function incidentKey(value: string): string {
   const key = String(value ?? '').trim();
@@ -581,9 +597,66 @@ export async function getLatestOpsConfigurationAuditDetails(
   return null;
 }
 
+export interface OpsIncidentUpdateInput {
+  action: IncidentOperatorAction;
+  actor: string;
+  /** 留痕链上的操作者身份类型；缺省按 actor 推断（admin-token / ops-admin 是令牌身份）。 */
+  actorType?: 'sso' | 'token';
+  assignee?: string;
+  assigneeId?: string;
+  openedAt?: string;
+  minutes?: number;
+  reason?: string;
+}
+
+/** 处置留痕写入哈希链。留痕失败不得影响处置结果（事故已写入），只告警。 */
+async function appendIncidentTrail(p: Pool, input: LoopTrailAppend): Promise<void> {
+  try {
+    await appendLoopTrail(p, input);
+  } catch (error) {
+    console.warn('[loop-trail] incident trail append failed:', sanitizeOpsSummary(error, 240));
+  }
+}
+
+function incidentTrailSubject(key: string, row: { objectId: string | null; tenantId: string }) {
+  return {
+    kind: 'incident',
+    key,
+    ...(row.objectId ? { objectId: row.objectId } : {}),
+    tenantId: row.tenantId,
+  };
+}
+
+/**
+ * 写入前读取事故当前状态，归属与「这一次发生」的条件同写入语句。
+ * 读不到即不存在、不属于该租户或不是这一次发生：按 incident_not_found 处理，不泄露存在性。
+ */
+async function loadIncidentTransitionSource(
+  p: Pool,
+  key: string,
+  tenant: string,
+  openedAt: string | null,
+): Promise<{ status: string; objectId: string | null; tenantId: string } | null> {
+  const result = await p.query(
+    `select status, object_id, coalesce(tenant_id, 'platform') as tenant_id
+       from public.studio_alert_incidents
+      where alert_key = $1 and coalesce(tenant_id, 'platform') = $2${
+        openedAt ? ` and date_trunc('milliseconds', first_seen_at) = $3::timestamptz` : ''
+      }`,
+    openedAt ? [key, tenant, openedAt] : [key, tenant],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    status: String(row.status ?? ''),
+    objectId: row.object_id ? text(row.object_id, 200) || null : null,
+    tenantId: text(row.tenant_id, 240) || 'platform',
+  };
+}
+
 export async function updateOpsIncident(
   keyInput: string,
-  input: { action: OpsIncidentAction; actor: string; assignee?: string; assigneeId?: string; openedAt?: string; minutes?: number; reason?: string },
+  input: OpsIncidentUpdateInput,
   tenantScope: OpsTenantScope = null,
 ): Promise<void> {
   const key = incidentKey(keyInput);
@@ -604,23 +677,22 @@ export async function updateOpsIncident(
       [...params, openedAt, action, actor, summary],
     );
   };
-  let result: PgQueryResult;
+  // 先校验输入并备好写入（不落库），再按转移表判定「动作 × 当前状态」是否成立。
+  let run: () => Promise<PgQueryResult>;
   if (action === 'note') {
     const note = text(input.reason, 500);
     if (note.length < 2) throw new Error('incident_note_required');
-    const written = await p.query(
+    summary = note;
+    run = () => p.query(
       `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary, incident_opened_at)
        select alert_key, 'note', $2, $3, first_seen_at from public.studio_alert_incidents
        where alert_key = $1 and coalesce(tenant_id, 'platform') = $4${lock(5)}
        for update`,
       [key, actor, note, tenant, ...(openedAt ? [openedAt] : [])],
     );
-    if (!written.rowCount) throw new Error('incident_not_found');
-    return;
-  }
-  if (action === 'acknowledge') {
+  } else if (action === 'acknowledge') {
     summary = '已确认，等待处置或恢复';
-    result = await write(
+    run = () => write(
       `update public.studio_alert_incidents
        set status = case when status = 'resolved' then status else 'acknowledged' end,
            acknowledged_at = now(), acknowledged_by = $2
@@ -632,7 +704,7 @@ export async function updateOpsIncident(
     const assignee = text(input.assignee, 160);
     if (!assignee) throw new Error('incident_assignee_required');
     summary = `已指派给 ${assignee}`;
-    result = await write(
+    run = () => write(
       `update public.studio_alert_incidents set assignee = $2, assignee_id = $4
         where alert_key = $1 and coalesce(tenant_id, 'platform') = $3${lock(5)}
         returning alert_key`,
@@ -643,7 +715,7 @@ export async function updateOpsIncident(
     const reason = text(input.reason, 400);
     if (!reason) throw new Error('incident_silence_reason_required');
     summary = `已静默 ${minutes} 分钟：${reason}`;
-    result = await write(
+    run = () => write(
       `update public.studio_alert_incidents
        set status = case when status = 'resolved' then status else 'silenced' end,
            silence_until = now() + make_interval(mins => $2::int), silence_reason = $3
@@ -657,7 +729,7 @@ export async function updateOpsIncident(
     const resolution = text(input.reason, 500);
     if (resolution.length < 2) throw new Error('incident_resolution_required');
     summary = `已结案：${resolution}`;
-    result = await write(
+    run = () => write(
       `update public.studio_alert_incidents
        set status = 'resolved', resolved_at = coalesce(resolved_at, now()), resolution_note = $2
        where alert_key = $1 and coalesce(tenant_id, 'platform') = $3${lock(4)}
@@ -666,7 +738,7 @@ export async function updateOpsIncident(
     );
   } else {
     summary = '已重新打开事故';
-    result = await write(
+    run = () => write(
       `update public.studio_alert_incidents
        set status = 'open', acknowledged_at = null, acknowledged_by = null,
            silence_until = null, silence_reason = null, resolved_at = null, resolution_note = null
@@ -675,13 +747,49 @@ export async function updateOpsIncident(
       [key, tenant],
     );
   }
+  const current = await loadIncidentTransitionSource(p, key, tenant, openedAt);
+  if (!current) throw new Error('incident_not_found');
+  const transition = resolveIncidentTransition(action, current.status);
+  if (!transition) throw new IncidentTransitionError(action, current.status);
+  const result = await run();
   if (!result.rowCount) throw new Error('incident_not_found');
-  if (openedAt) return;
+  const to = transition.to === 'unchanged' ? current.status : transition.to;
+  await appendIncidentTrail(p, {
+    stream: loopTrailStream('incident', key),
+    at: new Date().toISOString(),
+    actor: { type: input.actorType ?? (actor === 'admin-token' || actor === 'ops-admin' ? 'token' : 'sso'), ref: actor },
+    action,
+    subject: incidentTrailSubject(key, current),
+    detail: text(`${current.status} → ${to}; ${summary}`, TRAIL_DETAIL_MAX_CHARS),
+  });
+  // 备注的写入本身就是活动记录，不再重复写入。
+  if (openedAt || action === 'note') return;
   await p.query(
     `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary)
      values ($1, $2, $3, $4)`,
     [key, action, actor, summary],
   );
+}
+
+/** 事故处置留痕：按流读回哈希链并校验。事故不在调用方可见范围内时返回 null（不区分「不存在」与「无权」）。 */
+export async function getOpsIncidentTrail(
+  keyInput: string,
+  tenantScope: string | null,
+): Promise<{ stream: string; records: TrailRecord[]; verification: TrailVerifyResult } | null> {
+  const key = incidentKey(keyInput);
+  const p = await getOpsObservabilityPool();
+  await ensureIncidentOperationsSchema(p);
+  const visible = await p.query(
+    `select alert_key from public.studio_alert_incidents
+      where alert_key = $1 and ($2::text is null or coalesce(tenant_id, 'platform') = $2)`,
+    [key, tenantScope],
+  );
+  if (!visible.rows.length) return null;
+  await ensureLoopTrailSchema(p);
+  const stream = loopTrailStream('incident', key);
+  // 记录与校验结果取自同一次读取：分两次读时，期间的新追加会让二者对不上。
+  const records = await readLoopTrail(p, stream);
+  return { stream, records, verification: verifyTrailChain(records) };
 }
 
 /** 告警中心的处置阶段映射：open=待认领，acknowledged/silenced=处理中，resolved=已关闭。 */
@@ -907,6 +1015,8 @@ export async function recycleStaleIncidents(
   await ensureIncidentOperationsSchema(p);
   const minAgeDays = Math.max(1, Math.min(90, Math.floor(Number(options.minAgeDays) || 7)));
   const minEscalations = Math.max(1, Math.min(10, Math.floor(Number(options.minEscalations) || 1)));
+  const resolutionNote = '隔日回收：低级别事故长期未处理，已自动结案（可在处置时间线追溯；如需继续跟踪请重新打开）';
+  const summary = `隔日回收：超 ${minAgeDays} 天未处理自动结案`;
   const result = await p.query(
     `update public.studio_alert_incidents
        set status = 'resolved', resolved_at = now(),
@@ -916,24 +1026,39 @@ export async function recycleStaleIncidents(
        and acknowledged_at is null
        and coalesce(escalation_count, 0) >= $2::int
        and first_seen_at < now() - make_interval(days => $3::int)
-     returning alert_key`,
-    ['隔日回收：低级别事故长期未处理，已自动结案（可在处置时间线追溯；如需继续跟踪请重新打开）', minEscalations, minAgeDays],
+     returning alert_key, object_id, coalesce(tenant_id, 'platform') as tenant_id`,
+    [resolutionNote, minEscalations, minAgeDays],
   );
   const recycled = result.rowCount ?? 0;
   if (recycled > 0) {
     const keys = await p.query(
       `select alert_key from public.studio_alert_incidents
         where resolution_note = $1 and resolved_at >= now() - interval '1 minute'`,
-      ['隔日回收：低级别事故长期未处理，已自动结案（可在处置时间线追溯；如需继续跟踪请重新打开）'],
+      [resolutionNote],
     );
     for (const row of keys.rows) {
       await p
         .query(
           `insert into public.studio_alert_incident_activity (alert_key, action, actor, summary)
            values ($1, 'close', 'system-recycle', $2)`,
-          [String(row.alert_key ?? ''), `隔日回收：超 ${minAgeDays} 天未处理自动结案`],
+          [String(row.alert_key ?? ''), summary],
         )
         .catch(() => undefined);
+    }
+    const at = new Date().toISOString();
+    for (const row of result.rows) {
+      const key = String(row.alert_key ?? '');
+      await appendIncidentTrail(p, {
+        stream: loopTrailStream('incident', key),
+        at,
+        actor: { type: 'system', ref: 'system-recycle' },
+        action: 'recycle',
+        subject: incidentTrailSubject(key, {
+          objectId: row.object_id ? text(row.object_id, 200) || null : null,
+          tenantId: text(row.tenant_id, 240) || 'platform',
+        }),
+        detail: text(`open → resolved; ${summary}`, TRAIL_DETAIL_MAX_CHARS),
+      });
     }
   }
   return recycled;

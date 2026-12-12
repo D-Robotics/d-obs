@@ -22,6 +22,7 @@ import {
   getOpsAlertNoisePreview,
   getOpsIncidentOccurrence,
   getOpsIncidentSummary,
+  getOpsIncidentTrail,
   getOpsObservabilityOverview,
   isOpsObservabilityConfigured,
   listOpsIncidents,
@@ -29,6 +30,11 @@ import {
   recordOpsNotificationTest,
   updateOpsIncident,
 } from './observability-store.js';
+import {
+  IncidentTransitionError,
+  incidentLifecycleDefinition,
+  isOperatorIncidentAction,
+} from './incident-lifecycle.js';
 import { getOpsObservabilityPool } from './ops-observability-pool.js';
 import {
   deleteManualObject,
@@ -967,6 +973,41 @@ export function createOpsObservabilityRouter(): Router {
   );
 
   router.get(
+    '/api/ops/observability/incidents/lifecycle',
+    tenantScopeGate,
+    requireObservabilityAccessTenantAware,
+    (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, lifecycle: incidentLifecycleDefinition() });
+    },
+  );
+
+  router.get(
+    '/api/ops/observability/incidents/:alertKey/trail',
+    tenantScopeGate,
+    requireObservabilityAccessTenantAware,
+    async (req: Request, res: Response) => {
+      try {
+        const tenantScope = req.opsTenantAccess?.tenantId ?? await resolveAdminTenantScope(req);
+        const trail = await getOpsIncidentTrail(String(req.params.alertKey ?? ''), tenantScope);
+        if (!trail) {
+          res.status(404).json({ ok: false, error: 'incident_not_found' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, ...trail });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : '';
+        if (reason === 'invalid_incident_key') {
+          res.status(400).json({ ok: false, error: reason });
+        } else {
+          res.status(503).json({ ok: false, error: clientErrorCode(error, 'incident_trail_unavailable') });
+        }
+      }
+    },
+  );
+
+  router.get(
     '/api/ops/observability/incidents',
     tenantScopeGate,
     requireObservabilityAccessTenantAware,
@@ -1159,7 +1200,7 @@ export function createOpsObservabilityRouter(): Router {
         res.status(400).json({ ok: false, error: 'invalid_incident_key' });
         return;
       }
-      if (!['acknowledge', 'assign', 'silence', 'reopen', 'close', 'note'].includes(action)) {
+      if (!isOperatorIncidentAction(action)) {
         res.status(400).json({ ok: false, error: 'invalid_incident_action' });
         return;
       }
@@ -1204,8 +1245,9 @@ export function createOpsObservabilityRouter(): Router {
         await updateOpsIncident(
           incidentKey,
           {
-            action: action as 'acknowledge' | 'assign' | 'silence' | 'reopen' | 'close' | 'note',
+            action,
             actor: resolveOpsActor(req),
+            actorType: user ? 'sso' : 'token',
             assignee,
             assigneeId,
             openedAt: req.body?.openedAt,
@@ -1217,7 +1259,9 @@ export function createOpsObservabilityRouter(): Router {
         res.json({ ok: true });
       } catch (error) {
         const missing = error instanceof Error && error.message === 'incident_not_found';
-        res.status(missing && req.body?.openedAt !== undefined ? 409 : 400).json({
+        const conflict = error instanceof IncidentTransitionError
+          || (missing && req.body?.openedAt !== undefined);
+        res.status(conflict ? 409 : 400).json({
           ok: false,
           error: clientErrorCode(error, 'incident_action_failed'),
         });

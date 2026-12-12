@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import { OPS_OBSERVABILITY_SCRIPT_A } from './observability-page-script-a.js';
 import { OPS_OBSERVABILITY_SCRIPT_UI } from './observability-page-ui.js';
 import { OPS_OBSERVABILITY_HTML } from './observability-page.js';
+import { incidentActionsFor, type IncidentOperatorAction, type IncidentStatus } from './incident-lifecycle.js';
+import { sealTrailRecord, TRAIL_GENESIS } from './loop-trail-chain.js';
 
 class DomNode {
   tagName: string;
@@ -77,6 +79,15 @@ function setup() {
     localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
     fetch: (path: string, init?: { method?: string }) => { calls.push(path); return Promise.resolve(serve(path, init?.method || 'GET')); },
     setTimeout: () => 0, clearTimeout() {}, console: { warn() {} }, URL, URLSearchParams,
+    // buildTable 来自总览模块（不在本夹具的装载范围内）：按同样的「标题 + 单元格文本」结构替身。
+    buildTable(title: string, columns: string[], rows: unknown[][], emptyText: string) {
+      const panel = new DomNode('section');
+      const put = (value: unknown) => { const node = new DomNode('div'); node.textContent = String(value ?? ''); panel.appendChild(node); };
+      put(title); put(columns.join(' | '));
+      if (!rows.length) put(emptyText);
+      rows.forEach(row => put(row.map(value => String(value ?? '')).join(' | ')));
+      return panel;
+    },
   });
   vm.runInContext(`${OPS_OBSERVABILITY_SCRIPT_UI}
 ${OPS_OBSERVABILITY_SCRIPT_A}
@@ -198,4 +209,99 @@ test('A failed incident action keeps the drawer and the submitted note until a s
   postStatus = 200;
   save.listeners.click[0](); await h.flush();
   assert.equal(submissions, 2); assert.equal(input.value, ''); assert.match(text(shell), /备注已保存/);
+});
+
+const DRAWER_CONTROLS: Record<IncidentOperatorAction, string> = {
+  acknowledge: '认领', assign: '指派给我', silence: '30 分钟', close: '确认结案', reopen: '重新打开', note: '保存备注',
+};
+const stageOf = (status: string) => status === 'open' ? 'pending' : status === 'resolved' ? 'closed' : 'processing';
+const emptyTrail = { ok: true, stream: 'incident:drawer-incident', records: [], verification: { ok: true, records: 0, brokenAt: null, failure: null } };
+
+async function openIncidentDrawerFor(status: IncidentStatus) {
+  const h = setup();
+  h.serve((path, method) => response(200, method === 'GET' && path.includes('/trail') ? emptyTrail
+    : path.includes('/summary') ? { ok: true, summary }
+      : { ok: true, incidents: [{ ...incident('drawer-incident', stageOf(status)), status }], total: 1 }));
+  await h.obs.loadIncidentCenter();
+  await findButton(h.list, 'drawer-incident').listeners.click[0]();
+  const shell = all(h.body).find(node => node.id === 'alertDetailDrawer')!;
+  const trailSection = () => shell.querySelectorAll('details').find(node => node.children[0]?.textContent === '处置留痕')!;
+  return { h, shell, trailSection };
+}
+
+test('处置抽屉的按钮按生命周期转移表随状态变化，不再各写一套状态判断', async () => {
+  for (const status of ['open', 'acknowledged', 'silenced', 'resolved'] as IncidentStatus[]) {
+    const { shell } = await openIncidentDrawerFor(status);
+    const labels = all(shell).filter(node => node.tagName === 'BUTTON').map(node => node.textContent);
+    const offered = incidentActionsFor(status);
+    for (const action of Object.keys(DRAWER_CONTROLS) as IncidentOperatorAction[]) {
+      // 已关闭的事故沿用只提供「重新打开」的交互：结案入口不重复展示（接口仍允许再次结案更新解决方案）。
+      const expected = offered.includes(action) && !(action === 'close' && status === 'resolved');
+      assert.equal(labels.includes(DRAWER_CONTROLS[action]), expected, `${status} 状态下的 ${action}`);
+    }
+    assert.equal(labels.includes('认领'), status !== 'resolved', '已确认/已静默的事故可重新认领，已关闭的不可');
+    assert.equal(labels.includes('重新打开'), status === 'resolved');
+    assert.equal(labels.filter(label => label === '认领').length, status === 'resolved' ? 0 : 1);
+  }
+});
+
+test('处置留痕：展开后读取留痕接口，列出时间、动作、操作人、详情与短哈希，并显示链完整徽标', async () => {
+  const h = setup();
+  const first = sealTrailRecord({ stream: 'incident:drawer-incident', seq: 1, prevHash: TRAIL_GENESIS, at: '2026-12-12T01:00:00.000Z', actor: { type: 'sso', ref: 'oncall-a' }, action: 'acknowledge', subject: { kind: 'incident', key: 'drawer-incident' }, detail: 'open → acknowledged; 已确认，等待处置或恢复' });
+  const second = sealTrailRecord({ stream: 'incident:drawer-incident', seq: 2, prevHash: first.hash, at: '2026-12-12T02:00:00.000Z', actor: { type: 'system', ref: 'system-recycle' }, action: 'recycle', subject: { kind: 'incident', key: 'drawer-incident' }, detail: 'acknowledged → resolved; 隔日回收：超 7 天未处理自动结案' });
+  h.serve(path => response(200, path.includes('/trail')
+    ? { ok: true, stream: 'incident:drawer-incident', records: [first, second], verification: { ok: true, records: 2, brokenAt: null, failure: null } }
+    : path.includes('/summary') ? { ok: true, summary } : { ok: true, incidents: [incident('drawer-incident', 'pending')], total: 1 }));
+  await h.obs.loadIncidentCenter();
+  await findButton(h.list, 'drawer-incident').listeners.click[0]();
+  const shell = all(h.body).find(node => node.id === 'alertDetailDrawer')!;
+  assert.ok(!h.calls.some(path => path.includes('/trail')), '留痕默认折叠，展开前不请求');
+  const trail = shell.querySelectorAll('details').find(node => node.children[0]?.textContent === '处置留痕')!;
+  trail.open = true; trail.listeners.toggle[0](); await h.flush();
+  assert.ok(h.calls.includes('/api/ops/observability/incidents/drawer-incident/trail'));
+  const content = text(trail);
+  assert.match(content, /哈希链完整 · 2 条记录/);
+  assert.match(content, /确认事故/);
+  assert.match(content, /oncall-a/);
+  assert.match(content, /open → acknowledged; 已确认，等待处置或恢复/);
+  assert.match(content, /系统 · system-recycle/);
+  assert.match(content, /隔日回收/);
+  assert.ok(content.includes(first.hash.slice(0, 12)), '显示短哈希');
+  assert.ok(!content.includes(first.hash), '不显示完整哈希');
+  assert.deepEqual(trail.querySelectorAll('.ic-trail-verification').map(node => [node.className, node.getAttribute('role')]), [['ic-trail-verification ok', 'status']]);
+});
+
+test('处置留痕：链断裂时标出自第几条起断裂及原因；空、失败与不可用各有明确状态', async () => {
+  const broken = await openIncidentDrawerFor('open');
+  broken.h.serve(path => response(200, path.includes('/trail')
+    ? { ok: true, stream: 'incident:drawer-incident', records: [
+      sealTrailRecord({ stream: 'incident:drawer-incident', seq: 1, prevHash: TRAIL_GENESIS, at: '2026-12-12T01:00:00.000Z', actor: { type: 'sso', ref: 'oncall-a' }, action: 'note', subject: { kind: 'incident', key: 'drawer-incident' }, detail: 'open → open; 首条' }),
+      sealTrailRecord({ stream: 'incident:drawer-incident', seq: 2, prevHash: 'f'.repeat(64), at: '2026-12-12T01:05:00.000Z', actor: { type: 'sso', ref: 'oncall-a' }, action: 'silence', subject: { kind: 'incident', key: 'drawer-incident' }, detail: 'open → silenced; 被改写的记录' }),
+    ], verification: { ok: false, records: 2, brokenAt: 2, failure: 'invalid_prev_hash' } }
+    : path.includes('/summary') ? { ok: true, summary } : { ok: true, incidents: [incident('drawer-incident', 'pending')], total: 1 }));
+  const section = broken.trailSection();
+  section.open = true; section.listeners.toggle[0](); await broken.h.flush();
+  assert.match(text(section), /哈希链自第 2 条起断裂 · 前序哈希对不上/);
+  assert.deepEqual(section.querySelectorAll('.ic-trail-verification').map(node => [node.className, node.getAttribute('role')]), [['ic-trail-verification broken', 'alert']]);
+  assert.match(text(section), /静默告警/, '断裂的记录照常列出供人工核对');
+
+  const degraded = await openIncidentDrawerFor('open');
+  const trail = degraded.trailSection();
+  degraded.h.serve(path => response(path.includes('/trail') ? 503 : 200, path.includes('/trail') ? { ok: false, error: 'incident_trail_unavailable' } : path.includes('/summary') ? { ok: true, summary } : { ok: true, incidents: [incident('drawer-incident', 'pending')], total: 1 }));
+  trail.open = true; trail.listeners.toggle[0](); await degraded.h.flush();
+  assert.match(text(trail), /处置留痕读取失败。/);
+  const retry = all(trail).find(node => node.tagName === 'BUTTON' && node.textContent === '重试');
+  assert.ok(retry, '读取失败时留在原位并提供重试');
+  degraded.h.serve(path => response(200, path.includes('/trail') ? emptyTrail : path.includes('/summary') ? { ok: true, summary } : { ok: true, incidents: [incident('drawer-incident', 'pending')], total: 1 }));
+  await retry.listeners.click[0](); await degraded.h.flush();
+  assert.match(text(trail), /哈希链完整 · 0 条记录/);
+  assert.match(text(trail), /暂无处置留痕/);
+  assert.ok(!all(trail).some(node => node.tagName === 'BUTTON'), '读取成功后不再保留重试');
+
+  const unavailable = await openIncidentDrawerFor('open');
+  unavailable.h.serve(path => response(path.includes('/trail') ? 404 : 200, path.includes('/trail') ? { ok: false, error: 'incident_not_found' } : path.includes('/summary') ? { ok: true, summary } : { ok: true, incidents: [incident('drawer-incident', 'pending')], total: 1 }));
+  const missing = unavailable.trailSection();
+  missing.open = true; missing.listeners.toggle[0](); await unavailable.h.flush();
+  assert.match(text(missing), /处置留痕不可用。/);
+  assert.ok(!all(missing).some(node => node.tagName === 'BUTTON'), '不可用的留痕不提供重试');
 });

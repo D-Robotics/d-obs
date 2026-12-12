@@ -2,6 +2,8 @@
  * 告警中心处置队列、MTTA/MTTR 统计、提醒合并预览与事故处置抽屉脚本模块。
  * 由 observability-page-script-a.ts 统一装配。
  */
+import { incidentLifecycleDefinition } from './incident-lifecycle.js';
+
 export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
       let icScope='all', icState = 'active', icSeverity = '';
       let icLoadRevision = 0, icPageRevision = 0, icLoadedOffset = 0, icLoadedContext = '';
@@ -10,6 +12,32 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
       const icOpenWarningGroups = new Set();
       const icDays = 30;
       const icStageNames = { pending: '待认领', processing: '处理中', closed: '已关闭' };
+      // 事故生命周期定义与服务端转移表同源（构建期内联）：处置按钮是否可用只从这里推导。
+      const icLifecycle = ${JSON.stringify(incidentLifecycleDefinition())};
+      const icTrailFailureNames = new Map([
+        ['invalid_record', '记录格式无效'], ['invalid_seq', '序号不连续'], ['invalid_prev_hash', '前序哈希对不上'],
+        ['hash_mismatch', '内容哈希对不上'], ['invalid_stream', '流标识不一致'],
+      ]);
+
+      function icLifecycleCan(action, status) {
+        return icLifecycle.transitions.some(item => item.action === action && (item.from === '*' || item.from.includes(status)));
+      }
+
+      // 快捷按钮只在会改变状态时出现；已处于目标状态时用行内表单（如延长静默、重新认领）。
+      function icLifecycleChangesStatus(action, status) {
+        const item = icLifecycle.transitions.find(entry => entry.action === action);
+        return Boolean(item) && icLifecycleCan(action, status) && item.to !== 'unchanged' && item.to !== status;
+      }
+
+      function icLifecycleActionLabel(action) {
+        const item = icLifecycle.actions.find(entry => entry.action === action);
+        return item ? item.label : action;
+      }
+
+      function icTrailActorLabel(actor) {
+        if (!actor || !actor.ref) return '—';
+        return actor.type === 'system' ? '系统 · ' + actor.ref : actor.ref;
+      }
 
       function icDuration(firstSeenAt, resolvedAt) {
         if (!firstSeenAt) return '—';
@@ -664,6 +692,7 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
                 if (input.value === textAtSubmission) input.value = '';
                 message.textContent = '备注已保存';
                 if (records?.open) loadTimeline();
+                if (trail?.open) loadTrail();
               }
             } else {
               if (current()) {
@@ -678,7 +707,9 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
                 note: '备注保存失败', close: '结案失败', acknowledge: '认领失败',
                 silence: '静默失败', reopen: '重新打开失败', assign: '指派失败',
               };
-              const reason = error.status === 409
+              const reason = error.message === 'invalid_incident_transition'
+                ? '事故状态已变化，该操作当前不可用，请返回队列重新打开'
+                : error.status === 409
                 ? '告警已更新，请返回队列重新打开'
                 : error.message === 'incident_assignee_unavailable'
                   ? '该成员不在当前团队名单中'
@@ -693,12 +724,13 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
         }
 
         const canWrite = !historical && !opsTenantMode && !opsTenantToken && Boolean(incident.firstSeenAt);
-        if (canWrite && incident.stage === 'pending') {
+        const canAct = action => canWrite && icLifecycleCan(action, incident.status);
+        if (canAct('acknowledge')) {
           const claim = add(actions, 'button', 'btn primary', '认领');
           claim.type = 'button';
           claim.addEventListener('click', () => submit(claim, { action: 'acknowledge' }));
         }
-        if (canWrite && incident.stage === 'closed') {
+        if (canAct('reopen')) {
           const reopen = add(actions, 'button', 'btn', '重新打开');
           reopen.type = 'button';
           reopen.addEventListener('click', () => submit(reopen, { action: 'reopen' }));
@@ -722,10 +754,12 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
         });
         if (incident.resolutionNote) add(body, 'p', 'check-summary', incident.resolutionNote);
 
-        if (canWrite && incident.stage !== 'closed') {
+        // 转移表允许对已结案事故再次 close（更新解决方案），但已关闭态沿用只提供「重新打开」的交互。
+        const canResolve = canAct('close') && incident.stage !== 'closed';
+        if (canAct('assign') || canAct('silence') || canResolve) {
           const id = obsAuthState.me?.user?.id;
           const tenant = obsActiveTenant();
-          if (id) {
+          if (canAct('assign') && id) {
             const assign = add(body, 'details', 'alert-detail-disclosure');
             add(assign, 'summary', '', '指派负责人');
             const self = add(assign, 'button', 'btn', '指派给我');
@@ -767,35 +801,39 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
             }
           }
 
-          const silence = add(body, 'details', 'alert-detail-disclosure');
-          add(silence, 'summary', '', '静默告警');
-          const silenceActions = add(silence, 'div', 'ic-action-fields');
-          [['30 分钟', 30], ['2 小时', 120], ['6 小时', 360]].forEach(([label, minutes]) => {
-            const button = add(silenceActions, 'button', 'btn', label);
-            button.type = 'button';
-            button.addEventListener('click', () => submit(button, { action: 'silence', minutes, reason: '人工静默观察' }));
-          });
+          if (canAct('silence')) {
+            const silence = add(body, 'details', 'alert-detail-disclosure');
+            add(silence, 'summary', '', '静默告警');
+            const silenceActions = add(silence, 'div', 'ic-action-fields');
+            [['30 分钟', 30], ['2 小时', 120], ['6 小时', 360]].forEach(([label, minutes]) => {
+              const button = add(silenceActions, 'button', 'btn', label);
+              button.type = 'button';
+              button.addEventListener('click', () => submit(button, { action: 'silence', minutes, reason: '人工静默观察' }));
+            });
+          }
 
-          const resolution = add(body, 'details', 'alert-detail-disclosure');
-          add(resolution, 'summary', '', '结案');
-          const label = add(resolution, 'label', '', '解决方案');
-          const input = add(label, 'textarea', 'ic-resolution');
-          input.id = 'incidentResolution';
-          input.maxLength = 500;
-          const close = add(resolution, 'button', 'btn', '确认结案');
-          close.type = 'button';
-          close.addEventListener('click', () => {
-            const reason = input.value.trim();
-            if (reason.length < 2) {
-              toast('请填写解决方案，至少 2 个字符', false);
-              input.focus();
-              return;
-            }
-            submit(close, { action: 'close', reason }, input);
-          });
+          if (canResolve) {
+            const resolution = add(body, 'details', 'alert-detail-disclosure');
+            add(resolution, 'summary', '', '结案');
+            const label = add(resolution, 'label', '', '解决方案');
+            const input = add(label, 'textarea', 'ic-resolution');
+            input.id = 'incidentResolution';
+            input.maxLength = 500;
+            const close = add(resolution, 'button', 'btn', '确认结案');
+            close.type = 'button';
+            close.addEventListener('click', () => {
+              const reason = input.value.trim();
+              if (reason.length < 2) {
+                toast('请填写解决方案，至少 2 个字符', false);
+                input.focus();
+                return;
+              }
+              submit(close, { action: 'close', reason }, input);
+            });
+          }
         }
 
-        if (canWrite) {
+        if (canAct('note')) {
           const notes = add(body, 'details', 'alert-detail-disclosure');
           add(notes, 'summary', '', '添加备注');
           const row = add(notes, 'div', 'ic-action-fields');
@@ -873,6 +911,66 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
           if (timelineLoaded) renderTimeline();
           records.addEventListener('toggle', () => { if (records.open && !timelineLoaded) loadTimeline(); });
         }
+
+        // 处置留痕：服务端哈希链的可读投影，与处置时间线（活动记录）并列；按规则键读取，覆盖该事故的全部发生。
+        const trail = add(body, 'details', 'alert-detail-disclosure ic-trail');
+        add(trail, 'summary', '', '处置留痕');
+        const trailRoot = add(trail, 'div', 'ic-trail-root');
+        let trailLoaded = false;
+        let trailRevision = 0;
+
+        function renderTrail(data) {
+          trailRoot.replaceChildren();
+          const verification = data.verification || {};
+          const items = Array.isArray(data.records) ? data.records : [];
+          const intact = verification.ok === true;
+          const failureName = verification.failure ? icTrailFailureNames.get(verification.failure) : '';
+          const badge = add(trailRoot, 'div', 'ic-trail-verification ' + (intact ? 'ok' : 'broken'), intact
+            ? '哈希链完整 · ' + items.length + ' 条记录'
+            : '哈希链自第 ' + (verification.brokenAt || items.length || 1) + ' 条起断裂' + (failureName ? ' · ' + failureName : ''));
+          badge.setAttribute('role', intact ? 'status' : 'alert');
+          trailRoot.appendChild(
+            buildTable(
+              '处置留痕',
+              ['时间', '动作', '操作人', '详情', '哈希'],
+              items.map(item => [
+                when(item.at),
+                icLifecycleActionLabel(item.action),
+                icTrailActorLabel(item.actor),
+                item.detail,
+                String(item.hash || '').slice(0, 12) || '—',
+              ]),
+              intact ? '暂无处置留痕' : '没有可展示的留痕记录',
+            ),
+          );
+        }
+
+        async function loadTrail() {
+          if (!current()) return;
+          const revision = ++trailRevision;
+          trailRoot.replaceChildren();
+          const notice = add(trailRoot, 'div', 'load-state', '正在读取处置留痕…');
+          notice.setAttribute('role', 'status');
+          try {
+            const data = await request(
+              '/api/ops/observability/incidents/' + encodeURIComponent(incident.key) + '/trail' + adminTenantQuery().replace(/^&/, '?'),
+            );
+            if (revision !== trailRevision || !current()) return;
+            trailLoaded = true;
+            renderTrail(data);
+          } catch (error) {
+            if (revision !== trailRevision || !current()) return;
+            notice.setAttribute('role', 'alert');
+            notice.textContent = error.status === 404 ? '处置留痕不可用。' : '处置留痕读取失败。';
+            if (error.status !== 404) {
+              const retry = add(notice, 'button', 'btn', '重试');
+              retry.type = 'button';
+              retry.addEventListener('click', () => loadTrail());
+            }
+          }
+        }
+
+        trail.addEventListener('toggle', () => { if (trail.open && !trailLoaded) loadTrail(); });
         showAlertDetailDrawer(shell, dismiss);
       }
 `;
