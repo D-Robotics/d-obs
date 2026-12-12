@@ -15,6 +15,10 @@
  * 仅共享服务器侧使用(网关在同机 127.0.0.1:3100)。工具本身不动线上;用它批量发 key 属 Stage 3 门控。
  */
 
+import { createModelChatPort, ModelChatError } from '../model-chat-port.js';
+
+const modelChat = createModelChatPort();
+
 function gatewayBaseUrl(): string {
   return String(
     process.env.RDK_GATEWAY_ADMIN_URL ?? process.env.GATEWAY_URL ?? 'http://127.0.0.1:3100',
@@ -395,9 +399,7 @@ export async function preflightGatewayTarget(
   timeoutMs = 15_000,
 ): Promise<GatewayTargetPreflightResult> {
   const startedAt = Date.now();
-  const controller = new AbortController();
   const boundedTimeout = Math.max(1_000, Math.min(30_000, Math.round(timeoutMs)));
-  const timer = setTimeout(() => controller.abort(), boundedTimeout);
   let chatUrl: URL;
   try {
     chatUrl = new URL(target.baseUrl.replace(/\/$/, ''));
@@ -412,57 +414,17 @@ export async function preflightGatewayTarget(
     return { ok: false, status: null, elapsedMs: 0, errorCategory: 'invalid_response' };
   }
   try {
-    const response = await fetch(chatUrl, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${target.apiKey}`,
-        'content-type': 'application/json',
-        accept: 'application/json',
-      },
-      body: JSON.stringify({
-        model: target.model,
-        messages: [{ role: 'user', content: '模型池替换前预探测，只回复"ok"。' }],
-        stream: false,
-        temperature: 0,
-        max_tokens: 8,
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        elapsedMs: Date.now() - startedAt,
-        errorCategory: 'http',
-      };
-    }
-    const text = await readResponseTextBounded(response, 64 * 1024);
-    let sample = '';
-    try {
-      const json = JSON.parse(text) as {
-        choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-      };
-      const choice = json.choices?.[0];
-      const content = choice?.message?.content ?? choice?.text;
-      sample = (typeof content === 'string' ? content : '').slice(0, 40);
-    } catch {
-      return {
-        ok: false,
-        status: response.status,
-        elapsedMs: Date.now() - startedAt,
-        errorCategory: 'invalid_response',
-      };
-    }
-    return { ok: true, status: response.status, elapsedMs: Date.now() - startedAt, sample };
+    const reply = await modelChat.complete({ baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model, timeoutMs: boundedTimeout },
+      [{ role: 'user', content: '模型池替换前预探测，只回复"ok"。' }],
+      { endpoint: chatUrl.toString(), maxResponseBytes: 64 * 1024, fields: { stream: false, temperature: 0, max_tokens: 8 } });
+    return { ok: true, status: reply.status, elapsedMs: Date.now() - startedAt, sample: (reply.content ?? '').slice(0, 40) };
   } catch (error) {
-    const aborted = controller.signal.aborted;
-    return {
-      ok: false,
-      status: null,
-      elapsedMs: Date.now() - startedAt,
-      errorCategory: aborted ? 'timeout' : 'network',
-    };
-  } finally {
-    clearTimeout(timer);
+    const failed = (status: number | null, errorCategory: GatewayTargetPreflightResult['errorCategory']): GatewayTargetPreflightResult =>
+      ({ ok: false, status, elapsedMs: Date.now() - startedAt, errorCategory });
+    if (!(error instanceof ModelChatError)) return failed(null, 'network');
+    if (error.code === 'http') return failed(error.status, 'http');
+    if (error.code === 'invalid_json' || error.code === 'empty_body') return failed(error.status, 'invalid_response');
+    // 既有口径：响应过大与其它读取失败一律按网络类上报，且不带状态码。
+    return failed(null, error.code === 'timeout' ? 'timeout' : 'network');
   }
 }

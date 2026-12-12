@@ -10,7 +10,10 @@ import {
   getGatewayConfigSummary,
   isGatewayAdminConfigured,
 } from '../credits/gateway-admin-client.js';
+import { createModelChatPort, ModelChatError } from '../model-chat-port.js';
 import { resolvePlatformAssistantChatTarget } from './platform-assistant-model.js';
+
+const gatewayChat = createModelChatPort();
 
 export type CopilotEvidenceRef = { ref: string; kind: string; label: string };
 
@@ -84,9 +87,7 @@ export async function callGatewayChat(target: { baseUrl: string; model: string; 
     const started = Date.now();
     try { return await callGatewayChatOnce(target, messages, timeoutMs, options); }
     catch (error) {
-      const raw = error instanceof Error ? error.message : '';
-      const code = /^gateway_http_[0-9]{3}$/.test(raw) || raw === 'gateway_empty_response' ? raw
-        : error instanceof Error && error.name === 'AbortError' ? 'gateway_timeout' : 'gateway_transport_error';
+      const code = gatewayChatFailureCode(error);
       const transient = /^gateway_http_(429|5[0-9]{2})$/.test(code) || ['gateway_timeout','gateway_transport_error','gateway_empty_response'].includes(code);
       console.warn('[gateway-chat]', JSON.stringify({ code, attempt, elapsedMs: Date.now() - started, retrying: transient && attempt < attempts }));
       if (!transient || attempt === attempts) throw new Error(code);
@@ -94,44 +95,25 @@ export async function callGatewayChat(target: { baseUrl: string; model: string; 
   }
   throw new Error('gateway_transport_error');
 }
+function gatewayChatFailureCode(error: unknown): string {
+  if (error instanceof ModelChatError) {
+    if (error.code === 'http') return `gateway_http_${error.status}`;
+    return error.code === 'timeout' ? 'gateway_timeout' : 'gateway_transport_error';
+  }
+  return error instanceof Error && error.message === 'gateway_empty_response' ? 'gateway_empty_response' : 'gateway_transport_error';
+}
 async function callGatewayChatOnce(
   target: { baseUrl: string; model: string; apiKey: string },
   messages: Array<{ role: string; content: string }>,
   timeoutMs: number,
   options: { maxTokens?: number; retryTransient?: boolean; thinking?: boolean } = {},
 ): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const url = `${target.baseUrl.replace(/\/$/, '')}/chat/completions`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${target.apiKey}`,
-        'content-type': 'application/json',
-        accept: 'application/json',
-      },
-      body: JSON.stringify({
-        model: target.model,
-        messages,
-        stream: false,
-        temperature: 0.2,
-        max_tokens: options.maxTokens ?? 1_200,
-        ...(options.thinking === false ? { enable_thinking: false } : {}),
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`gateway_http_${response.status}`);
-    const json = (await response.json()) as {
-      choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-    };
-    const choice = json.choices?.[0];
-    const content = choice?.message?.content ?? choice?.text;
-    if (typeof content !== 'string' || !content.trim()) throw new Error('gateway_empty_response');
-    return content;
-  } finally {
-    clearTimeout(timer);
-  }
+  const reply = await gatewayChat.complete({ baseUrl: target.baseUrl.replace(/\/$/, ''), apiKey: target.apiKey, model: target.model, timeoutMs }, messages, {
+    fields: { stream: false, temperature: 0.2, max_tokens: options.maxTokens ?? 1_200, ...(options.thinking === false ? { enable_thinking: false } : {}) },
+  });
+  const content = reply.content;
+  if (!content?.trim()) throw new Error('gateway_empty_response');
+  return content;
 }
 
 export function extractJson(raw: string): Record<string, unknown> | null {
