@@ -153,13 +153,14 @@ test('连接池能独占连接时，追加在同一事务里按流加锁：加�
 
   await assert.rejects(appendLoopTrail(pool, append('opened')), /connection lost/);
   assert.deepEqual(statements, ['begin', 'lock', 'head', 'insert', 'rollback']);
-  assert.equal(releases, 1);
+  // 首次写入前的结构探测也独占并归还了一次连接；此后同进程不再探测。
+  assert.equal(releases, 2);
 
   statements.length = 0;
   const first = await appendLoopTrail(pool, append('opened'));
   const second = await appendLoopTrail(pool, append('resolved'));
   assert.deepEqual(statements, ['begin', 'lock', 'head', 'insert', 'commit', 'begin', 'lock', 'head', 'insert', 'commit']);
-  assert.equal(releases, 3);
+  assert.equal(releases, 4);
   assert.equal(second.seq, 2);
   assert.equal(second.prevHash, first.hash);
   assert.equal(verifyTrailChain(await readLoopTrail(pool, 'incident:api-5xx-spike')).ok, true);
