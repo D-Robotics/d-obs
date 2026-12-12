@@ -59,6 +59,7 @@ jobs:
           server/observability/ai-ecosystem-metrics-pg.integration.test.ts
           server/monitoring/platform-assistant-confirm-pg.integration.test.ts
           server/monitoring/access-log-5xx-rate-pg.integration.test.ts
+          server/monitoring/loop-trail-store-pg.integration.test.ts
       - run: npm run build
       - name: Dependency audit
         run: npm audit --omit=dev --audit-level=high
