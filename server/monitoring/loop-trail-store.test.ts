@@ -116,3 +116,48 @@ test('SQL 真源文件与运行时建表语句同源：同一张表与同一个�
     assert.ok(sql.replace(/\s+/g, ' ').includes(probe), `SQL 真源缺少：${probe}`);
   }
 });
+
+test('连接池能独占连接时，追加在同一事务里按流加锁：加锁、读链头、插入、提交；失败则回滚并归还连接', async () => {
+  resetLoopTrailSchemaForTest();
+  const inner = fakePool();
+  const statements: string[] = [];
+  let releases = 0;
+  let failNextInsert = true;
+  const pool: LoopTrailPool = {
+    query: inner.pool.query,
+    async connect() {
+      let open = true;
+      return {
+        async query(text: string, params: unknown[] = []) {
+          const sql = text.replace(/\s+/g, ' ').trim();
+          const kind = ['begin', 'commit', 'rollback'].includes(sql) ? sql
+            : sql.includes('pg_advisory_xact_lock') ? 'lock'
+            : sql.startsWith('select seq, hash') ? 'head'
+            : sql.startsWith('insert into') ? 'insert' : sql;
+          statements.push(kind);
+          if (kind === 'lock' || ['begin', 'commit', 'rollback'].includes(kind)) return { rows: [] };
+          if (kind === 'insert' && failNextInsert) { failNextInsert = false; throw new Error('connection lost'); }
+          return inner.pool.query(text, params);
+        },
+        release() {
+          assert.equal(open, true, '同一个连接不会被归还两次');
+          open = false;
+          releases += 1;
+        },
+      };
+    },
+  };
+
+  await assert.rejects(appendLoopTrail(pool, append('opened')), /connection lost/);
+  assert.deepEqual(statements, ['begin', 'lock', 'head', 'insert', 'rollback']);
+  assert.equal(releases, 1);
+
+  statements.length = 0;
+  const first = await appendLoopTrail(pool, append('opened'));
+  const second = await appendLoopTrail(pool, append('resolved'));
+  assert.deepEqual(statements, ['begin', 'lock', 'head', 'insert', 'commit', 'begin', 'lock', 'head', 'insert', 'commit']);
+  assert.equal(releases, 3);
+  assert.equal(second.seq, 2);
+  assert.equal(second.prevHash, first.hash);
+  assert.equal(verifyTrailChain(await readLoopTrail(pool, 'incident:api-5xx-spike')).ok, true);
+});

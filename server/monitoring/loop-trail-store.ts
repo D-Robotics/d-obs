@@ -4,9 +4,10 @@
  * 应用层的「只追加」约定可以被绕过（一条手写的 update 语句就能改写历史），所以不可变性
  * 由触发器保证：对留痕表的任何更新或删除都直接报错，应用没有豁免路径。
  *
- * 写入只依赖 `pool.query`：读取链头、封印、插入三步不在同一个事务里，并发追加时后到者
- * 会撞上主键 (stream, seq)，届时按最新链头重算后重试。同一流上的写入方只有评估器与
- * 极少数人工处置，重试上限 3 次足够；留痕写入失败不得影响告警投递，由调用方降级处理。
+ * 追加有两种执行方式。连接池能独占连接时（线上的 pg.Pool 都是），读链头与插入放在同一个
+ * 事务里并按流加咨询锁：并发追加排队执行，后到者一定读到前者的新链头，不会丢记录。
+ * 只能执行单条语句的池（测试桩）退回「读链头、插入、撞主键则重算重试」，竞争激烈时
+ * 重试可能耗尽；留痕写入失败不得影响告警投递与人工处置，由调用方降级处理。
  */
 import {
   sealTrailRecord,
@@ -21,6 +22,13 @@ import {
 
 export interface LoopTrailPool {
   query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  /** 独占一个连接做事务，用完 release；pg.Pool 自带，测试桩可以没有。 */
+  connect?: () => Promise<LoopTrailClient>;
+}
+
+export interface LoopTrailClient {
+  query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  release: () => void;
 }
 
 /** 追加一条记录所需的内容；序号与上一条哈希由存储按链头补齐。 */
@@ -90,30 +98,52 @@ function lastRow(rows: Array<Record<string, unknown>>): { seq: number; hash: str
   return { seq: Number(row.seq), hash: String(row.hash) };
 }
 
-/**
- * 在流尾追加一条记录并返回封印后的记录。并发追加导致主键冲突时按最新链头重算后重试，
- * 重试耗尽则抛出最后一次的错误。
- */
-export async function appendLoopTrail(pool: LoopTrailPool, input: LoopTrailAppend): Promise<TrailRecord> {
-  await ensureLoopTrailSchema(pool);
+const HEAD_SQL = `select seq, hash from ${LOOP_TRAIL_TABLE} where stream = $1 order by seq desc limit 1`;
+const INSERT_SQL = `insert into ${LOOP_TRAIL_TABLE}
+  (stream, seq, tenant_id, prev_hash, hash, occurred_at, action, actor, subject, detail, evidence, record)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`;
+
+function sealAfter(head: { seq: number; hash: string } | null, input: LoopTrailAppend): TrailRecord {
+  return sealTrailRecord({ ...input, seq: (head?.seq ?? 0) + 1, prevHash: head?.hash ?? TRAIL_GENESIS });
+}
+
+function insertParams(record: TrailRecord): unknown[] {
+  return [
+    record.stream, record.seq, record.subject.tenantId ?? 'platform', record.prevHash, record.hash,
+    record.at, record.action, JSON.stringify(record.actor), JSON.stringify(record.subject),
+    record.detail ?? null, record.evidence ? JSON.stringify(record.evidence) : null, JSON.stringify(record),
+  ];
+}
+
+/** 读链头与插入同在一个事务里，并按流加咨询锁：同流的并发追加串行执行，后到者读到的是新链头。 */
+async function appendLocked(pool: LoopTrailPool, input: LoopTrailAppend): Promise<TrailRecord> {
+  const client = await pool.connect!();
+  try {
+    await client.query('begin');
+    try {
+      await client.query('select pg_advisory_xact_lock(hashtext($1)::bigint)', [input.stream]);
+      const head = lastRow((await client.query(HEAD_SQL, [input.stream])).rows);
+      const record = sealAfter(head, input);
+      await client.query(INSERT_SQL, insertParams(record));
+      await client.query('commit');
+      return record;
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    client.release();
+  }
+}
+
+/** 没有独占连接可用时的追加：并发追加撞上主键 (stream, seq) 就按最新链头重算后重试，耗尽则抛出最后一次的错误。 */
+async function appendWithRetry(pool: LoopTrailPool, input: LoopTrailAppend): Promise<TrailRecord> {
   let lastError: unknown;
   for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt += 1) {
-    const head = lastRow((await pool.query(
-      `select seq, hash from ${LOOP_TRAIL_TABLE} where stream = $1 order by seq desc limit 1`,
-      [input.stream],
-    )).rows);
-    const record = sealTrailRecord({ ...input, seq: (head?.seq ?? 0) + 1, prevHash: head?.hash ?? TRAIL_GENESIS });
+    const head = lastRow((await pool.query(HEAD_SQL, [input.stream])).rows);
+    const record = sealAfter(head, input);
     try {
-      await pool.query(
-        `insert into ${LOOP_TRAIL_TABLE}
-           (stream, seq, tenant_id, prev_hash, hash, occurred_at, action, actor, subject, detail, evidence, record)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-          record.stream, record.seq, input.subject.tenantId ?? 'platform', record.prevHash, record.hash,
-          record.at, record.action, JSON.stringify(record.actor), JSON.stringify(record.subject),
-          record.detail ?? null, record.evidence ? JSON.stringify(record.evidence) : null, JSON.stringify(record),
-        ],
-      );
+      await pool.query(INSERT_SQL, insertParams(record));
       return record;
     } catch (error) {
       if ((error as { code?: string } | null)?.code === '23505') { lastError = error; continue; }
@@ -121,6 +151,12 @@ export async function appendLoopTrail(pool: LoopTrailPool, input: LoopTrailAppen
     }
   }
   throw lastError instanceof Error ? lastError : new Error('loop_trail_append_conflict');
+}
+
+/** 在流尾追加一条记录并返回封印后的记录。 */
+export async function appendLoopTrail(pool: LoopTrailPool, input: LoopTrailAppend): Promise<TrailRecord> {
+  await ensureLoopTrailSchema(pool);
+  return pool.connect ? appendLocked(pool, input) : appendWithRetry(pool, input);
 }
 
 /** 按发生顺序读取一条流上的记录；超出读取上限时只返回最早的若干条，调用方据 verify 结果判断。 */

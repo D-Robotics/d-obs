@@ -61,6 +61,12 @@ const TRANSITION_ACTIONS: ReadonlySet<string> = new Set<AlertTransition['kind']>
  */
 const MAX_CONSECUTIVE_TRAIL_FAILURES = 2;
 
+/**
+ * 本轮落链的时间预算。写链排在状态落盘之前，中心库变慢（每条语句数秒）时，逐条成功但缓慢的
+ * 写入同样会拖晚状态保存；超出预算后剩余条目放弃并告警是哪些。
+ */
+export const DEFAULT_TRAIL_FLUSH_BUDGET_MS = 20_000;
+
 const TRANSITION_COUNT_FIELDS = ['failureStreak', 'durationMinutes', 'successStreak'] as const;
 
 /** 截断到上限，并去掉末位孤立的高位代理（增补平面字符占两个 UTF-16 单元，劈开后不再是合法字符）。 */
@@ -274,6 +280,13 @@ export interface AlertTransitionTrailFlushSummary {
   unrecorded: number;
 }
 
+export interface AlertTransitionTrailRecorderOptions {
+  resolveObjectId?: AlertTrailObjectIdResolver;
+  /** 本轮落链的时间预算（毫秒），下限 1 秒；缺省 {@link DEFAULT_TRAIL_FLUSH_BUDGET_MS}。 */
+  maxFlushMs?: number;
+  now?: () => number;
+}
+
 export interface AlertTransitionTrailRecorder {
   /** 登记一条已投递的转换；只入队，不触达数据库，永不抛出。 */
   track(transition: AlertTransition, delivery: AlertTransitionDelivery, options?: { evidenceStored?: boolean }): void;
@@ -291,9 +304,9 @@ function describeBatch(batch: readonly PreparedAlertTransitionTrail[]): string {
   return `${shown.join(', ')}${batch.length > shown.length ? ` …(+${batch.length - shown.length})` : ''}`;
 }
 
-export function createAlertTransitionTrailRecorder(
-  options: { resolveObjectId?: AlertTrailObjectIdResolver } = {},
-): AlertTransitionTrailRecorder {
+export function createAlertTransitionTrailRecorder(options: AlertTransitionTrailRecorderOptions = {}): AlertTransitionTrailRecorder {
+  const budgetMs = Math.max(1_000, options.maxFlushMs ?? DEFAULT_TRAIL_FLUSH_BUDGET_MS);
+  const now = options.now ?? Date.now;
   const entries: PreparedAlertTransitionTrail[] = [];
   const summary: AlertTransitionTrailFlushSummary = { tracked: 0, appended: 0, duplicate: 0, failed: 0, unrecorded: 0 };
   // 对象归属解析失败已在包装器里告警并收敛为空串。
@@ -335,19 +348,31 @@ export function createAlertTransitionTrailRecorder(
         }
         return pending;
       };
+      const startedAt = now();
       let consecutiveFailures = 0;
       let abandonedFrom = batch.length;
+      let budgetExceeded = false;
       for (const [index, entry] of batch.entries()) {
         if (consecutiveFailures >= MAX_CONSECUTIVE_TRAIL_FAILURES) {
           abandonedFrom = index;
           summary.unrecorded = batch.length - index;
           break;
         }
+        if (index > 0 && now() - startedAt > budgetMs) {
+          abandonedFrom = index;
+          summary.unrecorded = batch.length - index;
+          budgetExceeded = true;
+          break;
+        }
         const result = await writeAlertTransitionTrailSoft(pool, entry, cachedObjectId);
         summary[result.status] += 1;
         consecutiveFailures = result.status === 'failed' ? consecutiveFailures + 1 : 0;
       }
-      if (summary.unrecorded > 0) {
+      if (budgetExceeded) {
+        console.warn(
+          `[loop-trail] 落链已用满本轮时间预算 ${budgetMs}ms，其余 ${summary.unrecorded} 条不再尝试（避免拖晚状态落盘）：${describeBatch(batch.slice(abandonedFrom))}`,
+        );
+      } else if (summary.unrecorded > 0) {
         console.warn(
           `[loop-trail] 连续 ${MAX_CONSECUTIVE_TRAIL_FAILURES} 条写入失败，本轮其余 ${summary.unrecorded} 条不再尝试（避免逐条等待超时）：${describeBatch(batch.slice(abandonedFrom))}`,
         );

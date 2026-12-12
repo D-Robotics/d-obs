@@ -828,3 +828,25 @@ test('自定义策略的转换同样入链：租户命名空间键归属租户�
   assert.deepEqual([resolved.action, resolved.at, resolved.evidence], ['resolved', RESOLVED_AT, undefined]);
   assert.equal(db.trail.length, 3, '一条策略转换一条记录，不多不少');
 });
+
+test('落链有时间预算：逐条写得慢但都成功时，超出预算后的条目计入 unrecorded 并告警，不再继续等', async (t) => {
+  const warnings = captureConsole(t);
+  const db = fakeDb();
+  let clock = 0;
+  const recorder = createAlertTransitionTrailRecorder({ resolveObjectId, maxFlushMs: 5_000, now: () => clock });
+  const keys = ['tool-failure-repeat', 'nginx-5xx-log', 'api-5xx-spike', 'postgres-error-log'];
+  keys.forEach((key) => recorder.track(transition('opened', key), delivered()));
+  // 每写入一条耗时 3 秒且都成功：第二条写完后已超出 5 秒预算。
+  const slowPool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      const result = await db.pool.query(sql, params);
+      if (/^\s*insert into public\.studio_alert_loop_trail/i.test(sql)) clock += 3_000;
+      return result;
+    },
+  };
+  assert.deepEqual(await recorder.flush(slowPool), { tracked: 4, appended: 2, duplicate: 0, failed: 0, unrecorded: 2 });
+  assert.deepEqual(db.trail.map((row) => row.subject.key), ['tool-failure-repeat', 'nginx-5xx-log']);
+  const lines = warnings.filter((line) => line.startsWith('[loop-trail]'));
+  assert.ok(lines.some((line) => line.startsWith('[loop-trail] 落链已用满本轮时间预算 5000ms，其余 2 条不再尝试') && line.includes('api-5xx-spike:opened') && line.includes('postgres-error-log:opened')), lines.join('\n'));
+  assert.ok(lines.includes('[loop-trail] appended=2 duplicate=0 failed=0 unrecorded=2'), lines.join('\n'));
+});
