@@ -1,6 +1,6 @@
 /** Server-built, bounded RDK log evidence. Raw logs remain in the capture store. */
 import { createHash, randomUUID } from 'node:crypto';
-import { createModelChatPort, ModelChatError } from '../model-chat-port.js';
+import { createModelChatPort, ModelChatError, type ModelChatTransport } from '../model-chat-port.js';
 import { extractJson } from '../observability/copilot-model.js';
 import type { SshLogRecord, SshLogSession } from './ssh-log-collector.js';
 
@@ -177,9 +177,9 @@ export function evidenceOnlyRdkAnalysis(evidence: RdkLogEvidence): RdkLogAnalysi
 
 export type RdkModelCaller = (messages: Array<{ role: string; content: string }>) => Promise<{ model: string; text: string }>;
 /** Dedicated inference path: no admin credential or unbounded provider body. */
-export async function callRdkLogGatewayCompletion(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<{ model: string; text: string }> {
+export async function callRdkLogGatewayCompletion(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher?: ModelChatTransport): Promise<{ model: string; text: string }> {
   try {
-    const reply = await createModelChatPort({ fetchImpl: fetcher }).complete({ baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model, timeoutMs: 30_000 }, messages,
+    const reply = await createModelChatPort(fetcher ? { fetchImpl: fetcher } : {}).complete({ baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model, timeoutMs: 30_000 }, messages,
       { redirect: 'error', maxResponseBytes: 1024 * 1024, fields: { stream: false, temperature: 0.2, max_tokens: 3000 } });
     const text = reply.content;
     if (!text?.trim()) throw new Error('rdk_log_gateway_empty_response');
@@ -196,7 +196,7 @@ export async function callRdkLogGatewayCompletion(target: { baseUrl: string; mod
   }
 }
 /** Preserve the existing text-only inference contract for log consumers. */
-export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<string> {
+export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher?: ModelChatTransport): Promise<string> {
   return (await callRdkLogGatewayCompletion(target, messages, fetcher)).text;
 }
 const defaultModelCaller: RdkModelCaller = async (messages) => {
