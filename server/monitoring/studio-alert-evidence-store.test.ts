@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  ALERT_EVIDENCE_SNAPSHOT_LIST_MAX,
   alertEvidenceTimestamp,
   ensureAlertEvidenceSchema,
+  listAlertEvidenceSnapshots,
   readAlertEvidenceSnapshot,
   recordAlertEvidenceSnapshot,
 } from './studio-alert-evidence-store.js';
@@ -77,4 +79,33 @@ test('invalid timestamps or evidence fail before any database mutation', async (
   await assert.rejects(recordAlertEvidenceSnapshot(p, { key: 'tool-failure-repeat', at: 'yesterday', evidence }), /invalid_alert_evidence_time/);
   await assert.rejects(recordAlertEvidenceSnapshot(p, { key: 'tool-failure-repeat', at, evidence: { ...evidence, windowStart: 'no date' } }), /invalid_alert_evidence/);
   assert.equal(queries, 0);
+});
+
+test('lineage reads are tenant-bound, bounded and skip malformed historical rows', async () => {
+  assert.ok(ALERT_EVIDENCE_SNAPSHOT_LIST_MAX >= 50);
+  const reads: Array<{ sql: string; params: unknown[] }> = [];
+  const p = { query: async (sql: string, params: unknown[] = []) => {
+    reads.push({ sql, params });
+    if (/order by occurred_at desc limit \$3/.test(sql)) {
+      return { rows: params[0] === 'team-a' ? [
+        { alert_key: 'tool-failure-repeat', occurred_at: new Date(at), evidence: { ...evidence, rawPayload: 'private payload' } },
+        { alert_key: 'tool-failure-repeat', occurred_at: new Date(at), evidence: { windowStart: 'broken' } },
+        { alert_key: 'tool-failure-repeat', occurred_at: 'not a date', evidence },
+      ] : [] };
+    }
+    return { rows: [] };
+  } };
+  const snapshots = await listAlertEvidenceSnapshots(p, 'tool-failure-repeat', 'team-a', 999);
+  assert.equal(snapshots.length, 1, '证据或时间戳读不出来的历史行不进血缘');
+  assert.equal(snapshots[0]!.occurredAt, at);
+  assert.equal(snapshots[0]!.evidence.runCount, 2);
+  assert.equal(JSON.stringify(snapshots).includes('private payload'), false, '读回时仍按契约重建，不带非契约字段');
+  const read = reads.find(({ sql }) => sql.includes('from public.studio_alert_evidence_snapshots'));
+  assert.ok(read);
+  assert.deepEqual(read.params, ['team-a', 'tool-failure-repeat', ALERT_EVIDENCE_SNAPSHOT_LIST_MAX], '租户在前、键次之、上限被夹到存储允许的最大值');
+  assert.match(read.sql, /where tenant_id = \$1 and alert_key = \$2/);
+  assert.match(read.sql, /order by occurred_at desc/);
+  assert.deepEqual(await listAlertEvidenceSnapshots(p, "x'; drop table t;--", 'platform', 0), []);
+  assert.deepEqual(reads.at(-1)!.params, ['platform', "x'; drop table t;--", 1], '参数化查询，上限至少为 1');
+  assert.equal(reads.some(({ sql }) => sql.includes('drop table')), false);
 });

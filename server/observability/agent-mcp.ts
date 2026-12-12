@@ -139,6 +139,8 @@ type MetricsQueryDeps = {
   nlQuery: (question: string) => Promise<unknown>;
   /** 可选：跨信号事故关联（给定时注册 correlate_incident 工具） */
   incidentCorrelate?: (alertKey: string) => Promise<unknown>;
+  /** 可选：事故证据血缘（给定时注册 get_incident_lineage 工具）；返回 null 表示事故不存在。 */
+  incidentLineage?: (alertKey: string, options?: { snapshots?: number }) => Promise<unknown>;
   /** 可选：失败后迭代周期聚合（给定时注册 get_run_iteration_cycle 工具） */
   runIterationCycle?: (days: number) => Promise<unknown>;
 };
@@ -253,6 +255,31 @@ export function buildObservabilityMcpTools(io: MetricsQueryDeps, now: () => numb
               const alertKey = textArg(args, 'alertKey', 160);
               if (!alertKey) throw new Error('alertKey is required');
               const result = await io.incidentCorrelate!(alertKey);
+              if (!result) throw new Error('incident_not_found');
+              return result;
+            },
+          } satisfies McpTool,
+        ]
+      : []),
+    ...(io.incidentLineage
+      ? [
+          {
+            name: 'get_incident_lineage',
+            description:
+              '事故证据血缘（只读）：按告警 key 返回统一引用的节点与关系图——事故 / 规则 / 对象 / 租户、证据快照（内容哈希，标明可下钻还是仅计数）、证据来源（事件 / 分组 / 指标 / 网关路由）、跨信号关联（标注对象或时间作用域）与留痕链校验。coverage 写明有几份快照可下钻；只有计数的空壳快照会明确标为 counts_only，不能当成可下钻的证据。',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                alertKey: { type: 'string', description: '告警事故 key（alert_key）' },
+                snapshots: { type: 'integer', description: '读取最近多少份证据快照，1–50，默认 10（可选）' },
+              },
+              required: ['alertKey'],
+              additionalProperties: false,
+            },
+            handler: async (args: Record<string, unknown>) => {
+              const alertKey = textArg(args, 'alertKey', 160);
+              if (!alertKey) throw new Error('alertKey is required');
+              const result = await io.incidentLineage!(alertKey, { snapshots: integerArg(args, 'snapshots', 10, 1, 50) });
               if (!result) throw new Error('incident_not_found');
               return result;
             },

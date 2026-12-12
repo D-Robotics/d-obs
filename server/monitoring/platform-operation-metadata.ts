@@ -188,6 +188,15 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
     tenantAccessible: false,
     group: '事故调查', description: '按事故 alertKey 汇聚事故窗口内异常指标、错误日志和离线设备证据。',
   },
+  'GET /api/ops/observability/incidents/:alertKey/lineage': {
+    tenantAccessible: true,
+    group: '事故调查', description: '按事故 alertKey 读取证据血缘：事故、规则、对象、租户，证据快照（内容哈希，标明可下钻还是仅计数）及其来源，跨信号关联（标注对象或时间作用域）和留痕链校验；租户身份只读本租户，跨租户键按 incident_not_found 拒绝。',
+    query: {
+      snapshots: '可选读取最近多少份证据快照，1–50，默认 50。',
+      opened: '可选某次发生（已归档或当前）的开始 UTC 时间，精确到毫秒；给出时把那次发生一并纳入血缘。',
+      tenant: tenantView,
+    },
+  },
   'GET /api/ops/observability/copilot/status': {
     tenantAccessible: false,
     group: '事故调查', description: '查询事故副驾模型研判是否已启用。',

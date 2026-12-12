@@ -82,7 +82,7 @@ test('assistant and unified MCP remain fail-closed, including invalid credential
   assert.equal(changes, 0);
 });
 
-test('capabilities expose explicitly registered mounted routes, and MCP keeps eight legacy tools', async () => {
+test('capabilities expose explicitly registered mounted routes, and MCP keeps nine observability tools plus the platform facade', async () => {
   const response = await fetch(origin + API + '/capabilities', { headers });
   assert.equal(response.status, 200);
   const data = await response.json() as any;
@@ -94,8 +94,11 @@ test('capabilities expose explicitly registered mounted routes, and MCP keeps ei
   assert.ok(!data.operations.some((operation: any) => operation.path.startsWith('/api/ops/observability/actions')));
   assert.ok(!data.operations.some((operation: any) => operation.path === '/api/ops/observability/overview'));
   const list = await (await post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).json() as any;
-  assert.equal(list.result.tools.length, 10);
+  // 九个观测工具（含事故关联 correlate_incident 与事故血缘 get_incident_lineage）+ 两个平台能力工具。
+  assert.equal(list.result.tools.length, 11);
   assert.ok(list.result.tools.some((tool: any) => tool.name === 'query_metric'));
+  assert.ok(list.result.tools.some((tool: any) => tool.name === 'correlate_incident'));
+  assert.ok(list.result.tools.some((tool: any) => tool.name === 'get_incident_lineage'));
   assert.ok(list.result.tools.some((tool: any) => tool.name === 'list_platform_capabilities'));
   assert.ok(list.result.tools.some((tool: any) => tool.name === 'execute_platform_operation'));
 });
