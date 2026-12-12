@@ -161,3 +161,25 @@ export async function readAlertEvidenceSnapshot(
   const occurredAt = alertEvidenceTimestamp(row.occurred_at);
   return evidence && occurredAt ? { alertKey: key, occurredAt, evidence } : null;
 }
+
+export const ALERT_EVIDENCE_SNAPSHOT_LIST_MAX = 50;
+
+/**
+ * 事故血缘用：按发生时间倒序读取某个告警键最近的若干份快照（租户绑定、条数有界）。
+ * 形状不合法的历史行与读不出的时间戳直接跳过，不拿残缺内容冒充证据。
+ */
+export async function listAlertEvidenceSnapshots(
+  p: Pool, key: string, tenantId = 'platform', limit = ALERT_EVIDENCE_SNAPSHOT_LIST_MAX,
+): Promise<AlertEvidenceSnapshot[]> {
+  const bound = Math.max(1, Math.min(ALERT_EVIDENCE_SNAPSHOT_LIST_MAX, Math.floor(Number(limit) || 1)));
+  await ensureAlertEvidenceSchema(p);
+  const result = await p.query(`select alert_key, occurred_at, evidence
+    from public.studio_alert_evidence_snapshots
+    where tenant_id = $1 and alert_key = $2
+    order by occurred_at desc limit $3`, [tenantId, key, bound]);
+  return result.rows.flatMap((row) => {
+    const evidence = boundedEvidence(row.evidence);
+    const occurredAt = alertEvidenceTimestamp(row.occurred_at);
+    return evidence && occurredAt ? [{ alertKey: key, occurredAt, evidence }] : [];
+  });
+}
