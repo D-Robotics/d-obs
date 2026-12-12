@@ -172,8 +172,17 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   },
   'POST /api/ops/observability/incidents/:incidentKey/actions': {
     tenantAccessible: true,
-    group: '事故处置', description: '确认、指派、静默、重开、关闭事故或添加备注；SSO 组员仅能处置本租户事故，探针 token 保持只读。',
+    group: '事故处置', description: '确认、指派、静默、重开、关闭事故或添加备注；SSO 组员仅能处置本租户事故，探针 token 保持只读。动作与当前状态的组合不在生命周期定义内时返回 409 invalid_incident_transition。',
     body: { action: '必填 acknowledge/assign/silence/reopen/close/note。', assignee: 'assign 时必填被指派操作者，最多 160 字符。', minutes: 'silence 时指定静默分钟数，服务端限制 5–10080。', reason: 'silence 时必填原因，最多400字符；close/note 时必填解决方案/备注，2–500字符；其他动作可省略。' },
+  },
+  'GET /api/ops/observability/incidents/lifecycle': {
+    tenantAccessible: true,
+    group: '事故处置', description: '读取事故生命周期定义：状态、动作，以及每个动作允许的出发状态与目标状态；处置前据此判断动作在当前状态下是否成立。',
+  },
+  'GET /api/ops/observability/incidents/:alertKey/trail': {
+    tenantAccessible: true,
+    group: '事故处置', description: '读取指定事故的处置留痕（哈希链记录）及链校验结果；不可见的事故按 404 返回。',
+    query: { tenant: tenantView },
   },
   'GET /api/ops/observability/incidents/:alertKey/correlate': {
     tenantAccessible: false,
