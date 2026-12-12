@@ -56,6 +56,7 @@ import { loadQualityTrend } from '../public-api/public-observability-quality-tre
 import { loadRunIterationCycle } from './run-iteration-cycle.js';
 import { registerDashboardQueryRoutes } from './dashboard-query-routes.js';
 import { resolveDashboardOwner } from './dashboard-owner.js';
+import { PrometheusQueryError, queryPrometheus, prometheusMatrixSeries, type PrometheusQueryResponse } from './prometheus-query-port.js';
 export function registerSignalsRoutes(router: Router): void {
   registerDashboardQueryRoutes(router);
   // 平台内落库序列索引（metric + service），NL 查询与 MCP 工具共用。
@@ -462,27 +463,34 @@ export function registerSignalsRoutes(router: Router): void {
       const end = Math.round(Date.now() / 1000);
       const start = end - minutes * 60;
       const step = Math.max(15, Math.ceil((minutes * 60) / 240));
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8_000);
       try {
-        const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${start}&end=${end}&step=${step}`;
-        const response = await fetch(url, { signal: controller.signal, headers: { accept: 'application/json' } });
-        const payload = await response.json().catch(() => null) as {
-          status?: string;
-          errorType?: string;
-          data?: { result?: Array<{ metric?: Record<string, unknown>; values?: Array<[number, string]> }> };
-        } | null;
-        if (response.status === 400 || (payload?.status === 'error' && payload.errorType === 'bad_data')) {
+        let payload: PrometheusQueryResponse;
+        try {
+          payload = await queryPrometheus(
+            { baseUrl: base, timeoutMs: 8_000 },
+            { kind: 'range', query, startSec: start, endSec: end, stepSeconds: step },
+          );
+        } catch (error) {
+          if (!(error instanceof PrometheusQueryError)) throw error;
+          const body = error.payload as PrometheusQueryResponse | null;
+          if (error.status === 400 || (body?.status === 'error' && body.errorType === 'bad_data')) {
+            res.status(400).json({ ok: false, error: 'invalid_promql' });
+            return;
+          }
+          res.status(502).json({ ok: false, error: error.failure === 'prometheus_unreachable' ? 'prometheus_unreachable' : 'prometheus_query_failed' });
+          return;
+        }
+        if (payload.status === 'error' && payload.errorType === 'bad_data') {
           res.status(400).json({ ok: false, error: 'invalid_promql' });
           return;
         }
-        if (!response.ok || payload?.status !== 'success' || !Array.isArray(payload.data?.result)) {
+        if (payload.status !== 'success' || !Array.isArray(payload.data?.result)) {
           res.status(502).json({ ok: false, error: 'prometheus_query_failed' });
           return;
         }
-        const series = payload.data.result.slice(0, 24).map((row) => {
-          const labels = { ...(row.metric ?? {}) };
-          delete (labels as Record<string, unknown>).__name__;
+        const series = prometheusMatrixSeries(payload).slice(0, 24).map((row) => {
+          const labels = { ...row.labels };
+          delete labels.__name__;
           return {
             name: `${query.split('{')[0]}${Object.keys(labels).length ? ' ' + JSON.stringify(labels) : ''}`,
             points: (row.values ?? []).map(([ts, value]) => ({ ts: Math.trunc(ts * 1000), value: Number(value) })).filter((p) => Number.isFinite(p.value)),
@@ -491,8 +499,6 @@ export function registerSignalsRoutes(router: Router): void {
         res.json({ ok: true, promql: query, series, window: { fromMs: start * 1000, toMs: end * 1000 } });
       } catch {
         res.status(502).json({ ok: false, error: 'prometheus_unreachable' });
-      } finally {
-        clearTimeout(timer);
       }
     },
   );

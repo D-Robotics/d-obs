@@ -16,6 +16,7 @@ import { ensureOpsEventSchema, sanitizeOpsSummary } from './ops-event-store.js';
 import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
 import { remediationPlaybooksForRule, requestRemediation } from './alert-remediation.js';
 import { ensureObservabilityActionSchema } from './observability-action-schema.js';
+import { queryPrometheus, prometheusVectorSeries } from './prometheus-query-port.js';
 import { verifyExecutingObservabilityActions } from './observability-action-loop.js';
 import type { ActionStorePool } from './observability-action-pool.js';
 import {
@@ -968,17 +969,11 @@ async function collectDatabaseObservations(
 
 /** PromQL 即时查询：返回首个序列的数值；未配置/失败返回 null（调用方自行兜底）。 */
 async function promInstantQuery(query: string): Promise<number | null> {
-  const base = String(process.env.RDK_PROMETHEUS_QUERY_URL ?? '').trim();
-  if (!base) return null;
+  const base = process.env.RDK_PROMETHEUS_QUERY_URL;
+  if (!base?.trim()) return null;
   try {
-    const response = await fetch(`${base}/api/v1/query?query=${encodeURIComponent(query)}`, {
-      signal: AbortSignal.timeout(6_000),
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      data?: { result?: Array<{ value?: [unknown, string] }> };
-    };
-    const parsed = Number(payload.data?.result?.[0]?.value?.[1]);
+    const payload = await queryPrometheus({ baseUrl: base, timeoutMs: 6_000 }, { kind: 'instant', query });
+    const parsed = Number(prometheusVectorSeries(payload)[0]?.value?.[1]);
     return Number.isFinite(parsed) ? parsed : null;
   } catch {
     return null;

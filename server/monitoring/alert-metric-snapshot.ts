@@ -6,6 +6,12 @@ import {
   HOST_TCP_SYN_FLOOD_PROMQL,
 } from './security-alert-collectors.js';
 import { ACCESS_LOG_5XX_BODY_PATTERN } from '../observability/ai-ecosystem-logs-store.js';
+import {
+  prometheusBaseUrl,
+  prometheusMatrixSeries,
+  queryPrometheus,
+  type PrometheusFetch,
+} from './prometheus-query-port.js';
 import type {
   AlertMetricPoint,
   AlertMetricSnapshot,
@@ -24,7 +30,7 @@ export interface CollectMetricSnapshotInput {
   summary?: string;
   tenantId?: string;
   promBaseUrl?: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: PrometheusFetch;
   /** Optional custom PromQL strategy query + threshold for strategy.* alerts. */
   customPromql?: {
     query: string;
@@ -366,19 +372,16 @@ async function promRangeQuery(
   stepSeconds: number,
   options: { promBaseUrl?: string; fetchImpl?: typeof fetch },
 ): Promise<AlertMetricPoint[]> {
-  const base = (options.promBaseUrl ?? String(process.env.RDK_PROMETHEUS_QUERY_URL ?? '')).trim().replace(/\/+$/, '');
+  const base = prometheusBaseUrl(options.promBaseUrl ?? process.env.RDK_PROMETHEUS_QUERY_URL);
   if (!base) return [];
-  const fetchFn = options.fetchImpl ?? fetch;
   const endSec = Math.floor(endMs / 1000);
   const startSec = endSec - rangeSeconds;
-  const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${startSec}&end=${endSec}&step=${stepSeconds}`;
   try {
-    const response = await fetchFn(url, { signal: AbortSignal.timeout(QUERY_TIMEOUT_MS) });
-    if (!response.ok) return [];
-    const payload = (await response.json()) as {
-      data?: { result?: Array<{ values?: Array<[number, string]> }> };
-    };
-    const rawValues = payload.data?.result?.[0]?.values ?? [];
+    const payload = await queryPrometheus(
+      { baseUrl: base, fetchImpl: options.fetchImpl, timeoutMs: QUERY_TIMEOUT_MS },
+      { kind: 'range', query, startSec, endSec, stepSeconds },
+    );
+    const rawValues = prometheusMatrixSeries(payload)[0]?.values ?? [];
     const points: AlertMetricPoint[] = [];
     for (const [tsSec, valStr] of rawValues) {
       const v = Number(valStr);

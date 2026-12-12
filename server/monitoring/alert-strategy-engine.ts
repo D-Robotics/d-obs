@@ -19,6 +19,7 @@ import { ensureStrategyTables, type StrategyPool } from './alert-strategy-store.
 import type { AlertStrategy, StrategyRuleRow } from './alert-strategy-store.js';
 import { listEnabledStrategiesWithRules } from './alert-strategy-store.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
+import { queryPrometheus, prometheusVectorSeries } from './prometheus-query-port.js';
 import type { AlertSeverity } from './studio-alert-state.js';
 import type { AlertDeliveryChannel } from './alert-notification-channels.js';
 import type { AlertTransition } from './studio-alert-state.js';
@@ -127,20 +128,12 @@ function ruleConditionText(rule: StrategyRuleRow): string {
 
 /** 多序列 PromQL 即时查询；未配置/失败返回 null（调用方按「本轮跳过」处理）。 */
 async function promInstantQuerySeries(query: string): Promise<PromSeries[] | null> {
-  const base = String(process.env.RDK_PROMETHEUS_QUERY_URL ?? '').trim();
-  if (!base) return null;
+  const base = process.env.RDK_PROMETHEUS_QUERY_URL;
+  if (!base?.trim()) return null;
   try {
-    const response = await fetch(`${base}/api/v1/query?query=${encodeURIComponent(query)}`, {
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      data?: {
-        result?: Array<{ metric?: Record<string, string>; value?: [unknown, string] }>;
-      };
-    };
-    return (payload.data?.result ?? []).map((series) => ({
-      labels: series.metric ?? {},
+    const payload = await queryPrometheus({ baseUrl: base, timeoutMs: 8_000 }, { kind: 'instant', query });
+    return prometheusVectorSeries(payload).map((series) => ({
+      labels: series.labels,
       value: Number(series.value?.[1]),
     }));
   } catch {
