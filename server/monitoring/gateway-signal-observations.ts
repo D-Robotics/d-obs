@@ -1,5 +1,6 @@
 import type { AlertConfig, AlertRuleKey } from './alert-config.js';
 import { readGatewayAudit } from './gateway-audit-traffic.js';
+import { PrometheusQueryError, queryPrometheus as queryPrometheusPort, prometheusVectorSeries } from './prometheus-query-port.js';
 import type { AlertObservation } from './studio-alert-state.js';
 
 function observation(
@@ -92,18 +93,11 @@ export async function collectGatewayAuditObservations(
 }
 
 async function queryPrometheus(base: string, query: string): Promise<number | null> {
-  const response = await fetch(base + '/api/v1/query?query=' + encodeURIComponent(query), {
-    signal: AbortSignal.timeout(4_000),
-  });
-  if (!response.ok) throw new Error('prometheus_query_failed');
-  const payload = await response.json() as {
-    status?: string;
-    data?: { result?: Array<{ value?: [number, string] }> };
-  };
+  const payload = await queryPrometheusPort({ baseUrl: base, timeoutMs: 4_000 }, { kind: 'instant', query });
   if (payload.status !== 'success' || !Array.isArray(payload.data?.result)) {
-    throw new Error('prometheus_response_invalid');
+    throw new PrometheusQueryError('prometheus_response_invalid', null);
   }
-  const value = Number(payload.data.result[0]?.value?.[1]);
+  const value = Number(prometheusVectorSeries(payload)[0]?.value?.[1]);
   return Number.isFinite(value) ? value : null;
 }
 

@@ -213,3 +213,33 @@ create table if not exists public.studio_obs_ingest_tokens (
   last_seen_at timestamptz null,
   revoked_at timestamptz null
 );
+
+-- ===== 闭环留痕链（追加式，数据库层面拒绝更新与删除） =====
+-- 由 server/monitoring/loop-trail-store.ts 首次写入时执行相同的幂等 DDL，两侧保持同源。
+-- 每条记录的哈希覆盖上一条记录的哈希与本条内容；stream 为「类别:对象键」，默认每个事故一条流。
+create table if not exists public.studio_alert_loop_trail (
+  stream text not null,
+  seq integer not null,
+  tenant_id text not null,
+  prev_hash text not null,
+  hash text not null,
+  occurred_at timestamptz not null,
+  action text not null,
+  actor jsonb not null,
+  subject jsonb not null,
+  detail text,
+  evidence jsonb,
+  record jsonb not null,
+  primary key (stream, seq)
+);
+create unique index if not exists studio_alert_loop_trail_hash_idx on public.studio_alert_loop_trail (hash);
+create index if not exists studio_alert_loop_trail_subject_idx
+  on public.studio_alert_loop_trail (tenant_id, (subject->>'kind'), (subject->>'key'), occurred_at desc);
+create or replace function public.studio_alert_loop_trail_immutable() returns trigger as $trail$
+begin
+  raise exception 'loop_trail_immutable' using errcode = 'P0001';
+end
+$trail$ language plpgsql;
+drop trigger if exists studio_alert_loop_trail_immutable on public.studio_alert_loop_trail;
+create trigger studio_alert_loop_trail_immutable before update or delete on public.studio_alert_loop_trail
+  for each row execute function public.studio_alert_loop_trail_immutable();

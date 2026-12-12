@@ -185,6 +185,9 @@ export const OPS_OBSERVABILITY_HIERARCHY_STYLE = `
   body.ops-observability .ic-action-message{flex-basis:100%;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
   body.ops-observability .ic-action-message.error{color:var(--red)}
   body.ops-observability .ic-action-message:empty{display:none}
+  body.ops-observability .ic-trail-verification{display:inline-flex;align-items:center;gap:6px;margin:8px 0;padding:2px 10px;border:1px solid currentColor;border-radius:999px;font-size:11px;line-height:1.6}
+  body.ops-observability .ic-trail-verification.ok{color:var(--green)}
+  body.ops-observability .ic-trail-verification.broken{color:var(--red)}
   @media(max-width:720px){
     #mainContent:has(#view-alerts[data-active-module="alerts/center"]:not(.hidden))>.page-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 10px}
     #mainContent:has(#view-alerts[data-active-module="alerts/center"]:not(.hidden)) .page-head-actions{display:contents}

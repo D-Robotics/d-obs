@@ -5,12 +5,20 @@ import {
   queryInteger,
   queryText,
   requireObservabilityAccess,
+  requireObservabilityAccessTenantAware,
   requireOpsMutationGuard,
+  resolveAdminTenantScope,
   resolveOpsActor,
   tenantScopeGate,
 } from './observability-route-kit.js';
-import { recordOpsConfigurationAudit, getOpsIncident } from './observability-store.js';
-import { buildIncidentCorrelation } from './incident-correlate.js';
+import {
+  getOpsIncident,
+  getOpsIncidentOccurrence,
+  parseIncidentOpenedAt,
+  recordOpsConfigurationAudit,
+} from './observability-store.js';
+import { buildIncidentCorrelation, type CorrelatedIncident, type IncidentCorrelation } from './incident-correlate.js';
+import { LINEAGE_SNAPSHOTS_MAX, loadIncidentLineage } from './incident-lineage-service.js';
 import { queryLogs, logFacets, queryLogErrorBuckets } from '../observability/ai-ecosystem-logs-store.js';
 import { queryMetricRanges, queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import {
@@ -56,7 +64,13 @@ import { loadQualityTrend } from '../public-api/public-observability-quality-tre
 import { loadRunIterationCycle } from './run-iteration-cycle.js';
 import { registerDashboardQueryRoutes } from './dashboard-query-routes.js';
 import { resolveDashboardOwner } from './dashboard-owner.js';
-export function registerSignalsRoutes(router: Router): void {
+import { PrometheusQueryError, queryPrometheus, prometheusMatrixSeries, type PrometheusQueryResponse } from './prometheus-query-port.js';
+export interface SignalsRouteOptions {
+  /** 回归测试注入：替换跨信号关联（默认读取指标 / 日志 / 设备存储）；接口与 MCP 工具都经由它。 */
+  correlateIncident?: (incident: CorrelatedIncident, options: { tenantId: string | null }) => Promise<IncidentCorrelation>;
+}
+
+export function registerSignalsRoutes(router: Router, options: SignalsRouteOptions = {}): void {
   registerDashboardQueryRoutes(router);
   // 平台内落库序列索引（metric + service），NL 查询与 MCP 工具共用。
   function buildSeriesIndex(series: Array<{ metric: string; labels: unknown }>): Array<{ metric: string; service: string }> {
@@ -69,29 +83,65 @@ export function registerSignalsRoutes(router: Router): void {
     return [...indexMap.entries()].map(([key, service]) => ({ metric: key.split('\u0000')[0], service }));
   }
 
-  // 跨信号根因关联 v1：事故窗口内汇聚异常指标/错误日志/离线设备（REST 与 MCP 共用）。
-  async function correlateIncidentByKey(alertKey: string) {
+  /**
+   * 事故行 + 对象身份：object_id 只在事故行的完整映射上（getOpsIncidentOccurrence → mapIncidentRow），
+   * 按当前这次发生的开始时间取回；取不到时对象身份为空，关联证据全部只能按时间窗口归并。
+   */
+  async function loadIncidentWithObject(alertKey: string): Promise<CorrelatedIncident | null> {
     const incident = await getOpsIncident(alertKey);
     if (!incident) return null;
+    const openedAt = Date.parse(incident.firstSeenAt);
+    const occurrence = Number.isFinite(openedAt)
+      ? await getOpsIncidentOccurrence(alertKey, new Date(openedAt).toISOString(), null, null).catch(() => null)
+      : null;
+    return { ...incident, objectId: occurrence?.incident.objectId ?? null };
+  }
+
+  /**
+   * 跨信号根因关联 v1：事故窗口内汇聚异常指标 / 错误日志 / 离线设备（REST 与 MCP 共用）。
+   * tenantId 非空（租户身份）时只取租户自有的来源：设备按租户归属过滤；指标异常与日志没有
+   * 可核验的租户维度，不纳入——宁可少给，不把别的租户的信号当成证据。
+   */
+  const correlateIncident = options.correlateIncident ?? (async function correlate(
+    incident: CorrelatedIncident,
+    { tenantId }: { tenantId: string | null } = { tenantId: null },
+  ): Promise<IncidentCorrelation> {
     const firstSeenMs = Date.parse(incident.firstSeenAt);
-    const fromMs = Number.isFinite(firstSeenMs) ? firstSeenMs : Date.now() - 3_600_000;
-    const windowMinutes = Math.max(30, Math.min(60 * 24 * 14, Math.ceil((Date.now() - fromMs) / 60_000)));
+    const nowMs = Date.now();
+    const fromMs = Number.isFinite(firstSeenMs) ? firstSeenMs : nowMs - 3_600_000;
+    const windowMinutes = Math.max(30, Math.min(60 * 24 * 14, Math.ceil((nowMs - fromMs) / 60_000)));
     const [anomalies, logs, devices] = await Promise.all([
-      scanRecentMetricAnomalies({ windowMinutes, threshold: 3.5 }).catch(() => []),
-      queryLogs({ severityMin: 17, fromMs, toMs: Date.now(), limit: 20 }).catch(() => []),
-      listDevices()
+      tenantId
+        ? Promise.resolve([])
+        : scanRecentMetricAnomalies({ windowMinutes, threshold: 3.5 }).catch(() => []),
+      tenantId
+        ? Promise.resolve([])
+        : queryLogs({ severityMin: 17, fromMs, toMs: nowMs, limit: 20 }).catch(() => []),
+      listDevices(tenantId ?? undefined)
         .then((rows) => rows.filter((device) => device.status !== 'disabled' && !device.online))
         .catch(() => []),
     ]);
-    const correlation = buildIncidentCorrelation({
+    return buildIncidentCorrelation({
       incident,
       anomalies,
       errorLogs: logs as Array<{ service?: string; severityText?: string; body?: string; timestampMs?: number }>,
-      offlineDevices: devices.map((device) => ({ deviceId: device.deviceId, online: device.online, lastSeenAt: device.lastSeenAt })),
-      nowMs: Date.now(),
+      offlineDevices: devices.map((device) => ({
+        deviceId: device.deviceId, online: device.online, lastSeenAt: device.lastSeenAt, tenantId: device.tenantId,
+      })),
+      nowMs,
     });
-    return { incident, correlation };
+  });
+
+  async function correlateIncidentByKey(alertKey: string) {
+    const incident = await loadIncidentWithObject(alertKey);
+    if (!incident) return null;
+    return { incident, correlation: await correlateIncident(incident, { tenantId: null }) };
   }
+
+  const lineageByKey = (
+    alertKey: string,
+    input: { tenantScope: string | null; tenantIdentity: boolean; snapshots: number; openedAt?: string | null },
+  ) => loadIncidentLineage(alertKey, { ...input, snapshots: Math.max(1, Math.min(LINEAGE_SNAPSHOTS_MAX, input.snapshots)) }, { correlate: correlateIncident });
 
   // Compatibility metric tools; the complete platform facade is request-scoped.
   const mcpTools = buildObservabilityMcpTools({
@@ -106,6 +156,8 @@ export function registerSignalsRoutes(router: Router): void {
     listDevices: () => listDevices(),
     nlQuery: async (question) => nlQuery(question, buildSeriesIndex(await queryMetricSeries({ limit: 300 }))),
     incidentCorrelate: (alertKey) => correlateIncidentByKey(alertKey),
+    // MCP 面只对非租户请求开放（见 /api/ops/mcp）：与 correlate_incident 一样按全局视角读取。
+    incidentLineage: (alertKey, input) => lineageByKey(alertKey, { tenantScope: null, tenantIdentity: false, snapshots: input?.snapshots ?? 10 }),
     runIterationCycle: (days) => loadRunIterationCycle(days),
   });
 
@@ -198,6 +250,40 @@ export function registerSignalsRoutes(router: Router): void {
         res.json({ ok: true, ...result });
       } catch (error) {
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'incident_correlate_unavailable') });
+      }
+    },
+  );
+
+  // 事故证据血缘：事故 / 规则 / 对象 / 租户 → 证据快照（内容哈希、可下钻或仅计数）→ 证据来源，
+  // 加跨信号关联（标注对象 / 时间作用域）与留痕链校验。租户隔离与事故域其他读面同口径：
+  // 租户身份恒为本租户，管理员可用 ?tenant= 切视角，跨租户键按 incident_not_found 拒绝。
+  // ?opened= 可把某次已归档的发生一并纳入（存储只按开始时间逐次暴露归档发生）。
+  router.get(
+    '/api/ops/observability/incidents/:alertKey/lineage',
+    tenantScopeGate,
+    requireObservabilityAccessTenantAware,
+    async (req: Request, res: Response) => {
+      try {
+        const tenantScope = req.opsTenantAccess ? req.opsTenantAccess.tenantId : await resolveAdminTenantScope(req);
+        // ?opened= 与事故发生批次接口同一校验：精确到毫秒的 UTC 开始时间，否则 400。
+        const result = await lineageByKey(String(req.params.alertKey ?? ''), {
+          tenantScope,
+          tenantIdentity: Boolean(req.opsTenantAccess),
+          snapshots: queryInteger(req.query as Record<string, unknown>, 'snapshots', LINEAGE_SNAPSHOTS_MAX, 1, LINEAGE_SNAPSHOTS_MAX),
+          openedAt: req.query.opened === undefined ? null : parseIncidentOpenedAt(String(req.query.opened)),
+        });
+        if (!result) {
+          res.status(404).json({ ok: false, error: 'incident_not_found' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'invalid_incident_occurrence') {
+          res.status(400).json({ ok: false, error: 'invalid_incident_occurrence' });
+          return;
+        }
+        res.status(503).json({ ok: false, error: clientErrorCode(error, 'incident_lineage_unavailable') });
       }
     },
   );
@@ -462,27 +548,34 @@ export function registerSignalsRoutes(router: Router): void {
       const end = Math.round(Date.now() / 1000);
       const start = end - minutes * 60;
       const step = Math.max(15, Math.ceil((minutes * 60) / 240));
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8_000);
       try {
-        const url = `${base}/api/v1/query_range?query=${encodeURIComponent(query)}&start=${start}&end=${end}&step=${step}`;
-        const response = await fetch(url, { signal: controller.signal, headers: { accept: 'application/json' } });
-        const payload = await response.json().catch(() => null) as {
-          status?: string;
-          errorType?: string;
-          data?: { result?: Array<{ metric?: Record<string, unknown>; values?: Array<[number, string]> }> };
-        } | null;
-        if (response.status === 400 || (payload?.status === 'error' && payload.errorType === 'bad_data')) {
+        let payload: PrometheusQueryResponse;
+        try {
+          payload = await queryPrometheus(
+            { baseUrl: base, timeoutMs: 8_000 },
+            { kind: 'range', query, startSec: start, endSec: end, stepSeconds: step },
+          );
+        } catch (error) {
+          if (!(error instanceof PrometheusQueryError)) throw error;
+          const body = error.payload as PrometheusQueryResponse | null;
+          if (error.status === 400 || (body?.status === 'error' && body.errorType === 'bad_data')) {
+            res.status(400).json({ ok: false, error: 'invalid_promql' });
+            return;
+          }
+          res.status(502).json({ ok: false, error: error.failure === 'prometheus_unreachable' ? 'prometheus_unreachable' : 'prometheus_query_failed' });
+          return;
+        }
+        if (payload.status === 'error' && payload.errorType === 'bad_data') {
           res.status(400).json({ ok: false, error: 'invalid_promql' });
           return;
         }
-        if (!response.ok || payload?.status !== 'success' || !Array.isArray(payload.data?.result)) {
+        if (payload.status !== 'success' || !Array.isArray(payload.data?.result)) {
           res.status(502).json({ ok: false, error: 'prometheus_query_failed' });
           return;
         }
-        const series = payload.data.result.slice(0, 24).map((row) => {
-          const labels = { ...(row.metric ?? {}) };
-          delete (labels as Record<string, unknown>).__name__;
+        const series = prometheusMatrixSeries(payload).slice(0, 24).map((row) => {
+          const labels = { ...row.labels };
+          delete labels.__name__;
           return {
             name: `${query.split('{')[0]}${Object.keys(labels).length ? ' ' + JSON.stringify(labels) : ''}`,
             points: (row.values ?? []).map(([ts, value]) => ({ ts: Math.trunc(ts * 1000), value: Number(value) })).filter((p) => Number.isFinite(p.value)),
@@ -491,8 +584,6 @@ export function registerSignalsRoutes(router: Router): void {
         res.json({ ok: true, promql: query, series, window: { fromMs: start * 1000, toMs: end * 1000 } });
       } catch {
         res.status(502).json({ ok: false, error: 'prometheus_unreachable' });
-      } finally {
-        clearTimeout(timer);
       }
     },
   );

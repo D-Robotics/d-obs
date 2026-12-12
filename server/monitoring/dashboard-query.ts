@@ -1,12 +1,13 @@
 import { normalizeBoardPanel, type BoardPanel } from './dashboard-boards-store.js';
 import type { MetricRangeQuery, MetricRangeSeries, MetricRangeStatistics } from '../observability/ai-ecosystem-metrics-store.js';
+import { PrometheusQueryError, queryPrometheus, type PrometheusFetch, type PrometheusQueryResponse } from './prometheus-query-port.js';
 
 export type DashboardSeries = { name: string; labels: Record<string, unknown>; points: Array<{ ts: number; value: number }>; statistics?: MetricRangeStatistics };
 export type DashboardQueryResult = { series: DashboardSeries[]; warnings?: string[] };
 export type DashboardQueryDependencies = {
   queryMetric: (input: MetricRangeQuery) => Promise<MetricRangeSeries[]>;
   prometheusUrl?: string;
-  fetch?: typeof fetch;
+  fetch?: PrometheusFetch;
   now?: () => number;
 };
 export class DashboardQueryError extends Error {
@@ -119,22 +120,27 @@ export async function queryDashboardPanel(value: unknown, dependencies: Dashboar
   // Validate every expression before dispatching any request.
   const resolved = queries.map((query) => ({ ...query, expr: interpolateDashboardExpression(query.expr, variables, builtins), ...(query.legendFormat !== undefined ? { legendFormat: interpolateText(query.legendFormat, variables, builtins) } : {}) }));
   const results = await Promise.all(resolved.map(async (query): Promise<DashboardQueryResult> => {
-    const url = new URL(base + (query.instant ? '/api/v1/query' : '/api/v1/query_range'));
-    url.searchParams.set('query', query.expr);
-    if (query.instant) url.searchParams.set('time', String(toMs / 1000));
-    else { url.searchParams.set('start', String(fromMs / 1000)); url.searchParams.set('end', String(toMs / 1000)); url.searchParams.set('step', String(step)); }
-    let response: Response;
-    try { response = await (dependencies.fetch ?? fetch)(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000), redirect: 'error' }); }
-    catch { throw new DashboardQueryError('prometheus_unreachable', 502); }
-    const payload = await response.json().catch(() => null) as Record<string, any> | null;
-    if (response.status === 400 || payload?.errorType === 'bad_data') throw new DashboardQueryError('invalid_promql');
-    if (!response.ok || payload?.status !== 'success' || !payload.data) throw new DashboardQueryError('prometheus_query_failed', 502);
-    const warnings = Array.isArray(payload.warnings) ? payload.warnings.slice(0, 8).map((text: unknown) => String(text).slice(0, 500)) : [];
-    if (payload.warnings?.length > 8) warnings.push(`${query.refId}: upstream_warnings_truncated`);
+    let payload: PrometheusQueryResponse;
+    try {
+      payload = await queryPrometheus(
+        { baseUrl: base, fetchImpl: dependencies.fetch, timeoutMs: 8000, redirect: 'error' },
+        query.instant
+          ? { kind: 'instant', query: query.expr, timeSec: toMs / 1000 }
+          : { kind: 'range', query: query.expr, startSec: fromMs / 1000, endSec: toMs / 1000, stepSeconds: step },
+      );
+    } catch (error) {
+      if (!(error instanceof PrometheusQueryError)) throw error;
+      if (error.status === 400 || (error.payload as PrometheusQueryResponse | null)?.errorType === 'bad_data') throw new DashboardQueryError('invalid_promql');
+      throw new DashboardQueryError(error.failure === 'prometheus_unreachable' ? 'prometheus_unreachable' : 'prometheus_query_failed', 502);
+    }
+    if (payload.errorType === 'bad_data') throw new DashboardQueryError('invalid_promql');
+    if (payload.status !== 'success' || !payload.data) throw new DashboardQueryError('prometheus_query_failed', 502);
+    const warnings = Array.isArray(payload.warnings) ? payload.warnings.slice(0, 8).map((text) => String(text).slice(0, 500)) : [];
+    if (Array.isArray(payload.warnings) && payload.warnings.length > 8) warnings.push(`${query.refId}: upstream_warnings_truncated`);
     const data = payload.data;
-    let rows: any[];
+    let rows: Array<Record<string, any>>;
     if (data.resultType === 'scalar') rows = [{ metric: {}, value: data.result }];
-    else if ((data.resultType === 'matrix' || data.resultType === 'vector') && Array.isArray(data.result)) rows = data.result;
+    else if ((data.resultType === 'matrix' || data.resultType === 'vector') && Array.isArray(data.result)) rows = data.result as Array<Record<string, any>>;
     else throw new DashboardQueryError('prometheus_query_failed', 502);
     if (rows.length > 100) warnings.push(`${query.refId}: series_limit_100`);
     const usableRows = rows.slice(0, 100).filter(object);

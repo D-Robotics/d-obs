@@ -147,3 +147,57 @@ test('buildObservabilityMcpTools：注入 runIterationCycle 时注册 get_run_it
   await tool.handler({ days: 999 });
   assert.equal(capturedDays, 90);
 });
+
+test('buildObservabilityMcpTools：注入 incidentLineage 时注册 get_incident_lineage，未注入不出现；调用经 JSON-RPC 往返', async () => {
+  const io = {
+    listSeries: async () => [],
+    queryRanges: async () => [],
+    queryLogs: async () => [],
+    metricCatalog: () => [],
+    listDevices: async () => [],
+    nlQuery: async () => ({}),
+  };
+  assert.equal(buildObservabilityMcpTools(io).some((tool) => tool.name === 'get_incident_lineage'), false);
+
+  const calls: Array<[string, { snapshots?: number } | undefined]> = [];
+  const payload = {
+    subject: { kind: 'incident', id: 'tool-failure-repeat', system: 'studio_alert_incidents', label: '工具调用连续失败' },
+    coverage: { snapshots: 1, drillable: 0, countsOnly: 1, summary: '1 份证据快照都只有计数（空壳），没有可下钻的证据来源。' },
+    nodes: [{ ref: { kind: 'evidence', id: 'tool-failure-repeat@2026-12-12T01:10:00.000Z' }, evidence: { hash: 'a'.repeat(64), classification: 'counts_only' } }],
+    edges: [], verification: { trail: null, warnings: ['trail_unavailable'] }, generatedAt: '2026-12-12T01:11:00.000Z',
+  };
+  const tools = buildObservabilityMcpTools({
+    ...io,
+    incidentLineage: async (alertKey, options) => {
+      calls.push([alertKey, options]);
+      return alertKey === 'tool-failure-repeat' ? payload : null;
+    },
+  });
+  // tools/list 里有它，schema 只认 alertKey（必填）与 snapshots。
+  const list = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, tools, SERVER);
+  const listed = (list?.result as { tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> }).tools
+    .find((tool) => tool.name === 'get_incident_lineage');
+  assert.ok(listed);
+  assert.match(listed.description, /counts_only/);
+  assert.deepEqual(Object.keys(listed.inputSchema.properties!).sort(), ['alertKey', 'snapshots']);
+  assert.deepEqual(listed.inputSchema.required, ['alertKey']);
+
+  // tools/call 往返：同一份载荷以文本返回；缺省与越界的份数被夹到 1–50（默认 10）。
+  const called = await handleMcpJsonRpc(
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_incident_lineage', arguments: { alertKey: 'tool-failure-repeat', snapshots: 500 } } },
+    tools, SERVER,
+  );
+  const result = called?.result as { isError: boolean; content: Array<{ type: string; text: string }> };
+  assert.equal(result.isError, false);
+  assert.deepEqual(JSON.parse(result.content[0]!.text), payload);
+  assert.deepEqual(calls, [['tool-failure-repeat', { snapshots: 50 }]]);
+  await handleMcpJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_incident_lineage', arguments: { alertKey: 'tool-failure-repeat' } } }, tools, SERVER);
+  assert.deepEqual(calls[1], ['tool-failure-repeat', { snapshots: 10 }]);
+
+  // 事故不存在与缺少参数都以 isError 返回，不抛到协议层。
+  const missing = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_incident_lineage', arguments: { alertKey: 'nope' } } }, tools, SERVER);
+  assert.equal((missing?.result as { isError: boolean }).isError, true);
+  assert.match((missing?.result as { content: Array<{ text: string }> }).content[0]!.text, /incident_not_found/);
+  const blank = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_incident_lineage', arguments: {} } }, tools, SERVER);
+  assert.match((blank?.result as { content: Array<{ text: string }> }).content[0]!.text, /alertKey is required/);
+});

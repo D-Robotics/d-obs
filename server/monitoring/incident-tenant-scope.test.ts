@@ -2,7 +2,8 @@
  * 告警域租户作用域回归：组员只读本租户事故列表与统计、组员可处置本租户
  * 事故（归属校验由 updateOpsIncident 的租户 WHERE 兜底）、跨租户键按
  * incident_not_found 拒绝（不泄露存在性）、探针 token 通道保持只读、
- * 管理员 ?tenant= 视角切换（未知租户回落全局）。
+ * 管理员 ?tenant= 视角切换（未知租户回落全局）；生命周期定义与处置留痕
+ * 两个读接口沿用同一套鉴权与归属过滤；不在转移表内的处置返回 409。
  *
  * 起真实 HTTP 服务器驱动 ops router（模式与 tenant-member-access.test.ts
  * 相同）：中心库用按 SQL 语境分发的假池注入，主站中继用全局 fetch 替换。
@@ -18,6 +19,7 @@ import { configureOpsObservabilityPoolForTest } from './observability-store.js';
 import { configureTenantPoolForTest } from './tenant-store.js';
 import { configureTenantMembersPoolForTest } from './tenant-members-store.js';
 import { configureOpsEventPoolForTest } from './ops-event-store.js';
+import { incidentLifecycleDefinition } from './incident-lifecycle.js';
 import {
   resetSsoRelayLoginRateForTest,
   resetSsoRelaySessionCacheForTest,
@@ -227,6 +229,21 @@ function fakeIncidentDb(input: {
           };
         }
         if (sql.includes('to_char(date_trunc')) return { rows: [] };
+        // 写入前的状态读取（转移表判定与留痕的 from/to）：与 update 同一套归属过滤。
+        if (sql.startsWith('select status, object_id, coalesce(tenant_id')) {
+          const [key, tenantFilter] = (params ?? []).map(String);
+          const row = incidents.find(
+            (item) => item.alert_key === key && (item.tenant_id || 'platform') === tenantFilter,
+          );
+          return { rows: row ? [{ status: row.status, object_id: row.object_id, tenant_id: row.tenant_id || 'platform' }] : [] };
+        }
+        // 处置留痕读取前的事故可见性判定（与详情、列表同一套归属过滤）。
+        if (sql.startsWith('select alert_key from public.studio_alert_incidents where alert_key')) {
+          const row = incidents.find(
+            (item) => item.alert_key === String(params?.[0]) && (params?.[1] == null || (item.tenant_id || 'platform') === params?.[1]),
+          );
+          return { rows: row ? [{ alert_key: row.alert_key }] : [] };
+        }
         // 事故处置：最后一个参数恒为归属过滤（与生产 WHERE 同语义）。
         if (sql.startsWith('update public.studio_alert_incidents')) {
           const key = String(params?.[0] ?? '');
@@ -491,4 +508,95 @@ test('管理员：?tenant= 切换事故视角；未知租户回落全局', async
   );
   assert.equal(reopen.status, 200);
   assert.equal(db.updates[0].key, 't.sim2real.old-flap');
+});
+
+test('生命周期定义与处置留痕：登录身份可读，未登录与无效租户令牌被拒', async () => {
+  const db = seedDb({ ['f'.repeat(64)]: 'microduck' });
+  const router = await buildRouter({
+    relayFetch: fakeRelayFetch({ [SID_MEMBER]: { id: 'u-member', name: 'member', email: 'member@example.com' } }),
+    db,
+    env: { RDK_SSO_RELAY_BASE_URL: 'http://127.0.0.1:18090', RDK_CREDITS_ADMIN_TOKEN: ADMIN_TOKEN },
+  });
+  const anonymous = await router.dispatch('GET', '/api/ops/observability/incidents/lifecycle');
+  assert.equal(anonymous.status, 403);
+  assert.equal(anonymous.body.error, 'not_authorized');
+  const anonymousTrail = await router.dispatch('GET', '/api/ops/observability/incidents/t.sim2real.disk-full/trail');
+  assert.equal(anonymousTrail.status, 403);
+  const badToken = await router.dispatch('GET', '/api/ops/observability/incidents/t.sim2real.disk-full/trail', {
+    headers: { 'x-tenant-token': 'e'.repeat(64) },
+  });
+  assert.equal(badToken.status, 401);
+  assert.equal(badToken.body.error, 'invalid_tenant_token');
+
+  // 定义是只读数据：管理员、组员、探针 token 三种身份读到的完全相同。
+  const expected = JSON.parse(JSON.stringify(incidentLifecycleDefinition()));
+  for (const headers of [adminHeaders, memberHeaders, { 'x-tenant-token': 'f'.repeat(64) }]) {
+    const lifecycle = await router.dispatch('GET', '/api/ops/observability/incidents/lifecycle', { headers });
+    assert.equal(lifecycle.status, 200, JSON.stringify(headers));
+    assert.deepEqual(lifecycle.body.lifecycle, expected);
+  }
+});
+
+test('处置留痕按事故归属过滤：跨租户与未知事故一律 404，不泄露存在性', async () => {
+  const db = seedDb({ ['f'.repeat(64)]: 'microduck' });
+  const router = await buildRouter({
+    relayFetch: fakeRelayFetch({ [SID_MEMBER]: { id: 'u-member', name: 'member', email: 'member@example.com' } }),
+    db,
+    env: { RDK_SSO_RELAY_BASE_URL: 'http://127.0.0.1:18090', RDK_CREDITS_ADMIN_TOKEN: ADMIN_TOKEN },
+  });
+  const trail = (key: string, headers: Record<string, string>) =>
+    router.dispatch('GET', '/api/ops/observability/incidents/' + key + '/trail', { headers });
+
+  const own = await trail('t.sim2real.disk-full', memberHeaders);
+  assert.equal(own.status, 200);
+  assert.equal(own.body.stream, 'incident:t.sim2real.disk-full');
+  assert.deepEqual(own.body.records, []);
+  assert.deepEqual(own.body.verification, { ok: true, records: 0, brokenAt: null, failure: null });
+
+  for (const key of ['t.microduck.latency', 'north-star-retention-d1', 't.sim2real.missing']) {
+    const denied = await trail(key, memberHeaders);
+    assert.equal(denied.status, 404, key);
+    assert.equal(denied.body.error, 'incident_not_found', key);
+  }
+  assert.equal((await trail('t.microduck.latency', { 'x-tenant-token': 'f'.repeat(64) })).status, 200, '探针 token 只读本租户');
+  assert.equal((await trail('t.sim2real.disk-full', { 'x-tenant-token': 'f'.repeat(64) })).status, 404);
+
+  // 管理员全局视角不按归属过滤；?tenant= 切到某个租户后与其他租户接口一致。
+  assert.equal((await trail('north-star-retention-d1', adminHeaders)).status, 200);
+  assert.equal((await trail('t.sim2real.disk-full', adminHeaders)).status, 200);
+  const invalid = await trail('BAD_KEY', adminHeaders);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error, 'invalid_incident_key');
+});
+
+test('处置动作与当前状态的组合不在转移表内：409 invalid_incident_transition 且不写入', async () => {
+  const db = seedDb();
+  const router = await buildRouter({
+    relayFetch: fakeRelayFetch({ [SID_MEMBER]: { id: 'u-member', name: 'member', email: 'member@example.com' } }),
+    db,
+    env: { RDK_SSO_RELAY_BASE_URL: 'http://127.0.0.1:18090', RDK_CREDITS_ADMIN_TOKEN: ADMIN_TOKEN },
+  });
+  const act = (key: string, body: unknown) =>
+    router.dispatch('POST', '/api/ops/observability/incidents/' + key + '/actions', {
+      headers: { ...memberHeaders, 'x-rdk-ops-action': 'observability' },
+      body,
+    });
+  for (const [key, body] of [
+    ['t.sim2real.old-flap', { action: 'acknowledge' }],
+    ['t.sim2real.old-flap', { action: 'assign', assignee: 'member' }],
+    ['t.sim2real.old-flap', { action: 'silence', minutes: 30, reason: '人工静默观察' }],
+    ['t.sim2real.disk-full', { action: 'reopen' }],
+  ] as const) {
+    const rejected = await act(key, body);
+    assert.equal(rejected.status, 409, JSON.stringify(body));
+    assert.equal(rejected.body.error, 'invalid_incident_transition', JSON.stringify(body));
+  }
+  assert.equal(db.updates.length, 0, '被拒绝的处置没有写入');
+
+  const accepted = await act('t.sim2real.disk-full', { action: 'acknowledge' });
+  assert.equal(accepted.status, 200);
+  assert.equal(db.updates.length, 1);
+  const unknown = await act('t.sim2real.disk-full', { action: 'destroy' });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.body.error, 'invalid_incident_action');
 });

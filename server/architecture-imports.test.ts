@@ -136,6 +136,7 @@ const VISION_WORKSHOP_DIR = 'vision-workshop/';
 
 /** 视觉工作台可以引用的外部模块：守卫、操作目录、MCP 分派与模型通道。 */
 const VISION_WORKSHOP_MAY_IMPORT = new Set([
+  'model-chat-port.ts',
   'monitoring/observability-route-kit.ts',
   'monitoring/platform-operation-metadata.ts',
   'monitoring/platform-operation-types.ts',

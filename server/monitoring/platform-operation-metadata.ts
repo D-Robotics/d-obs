@@ -172,12 +172,30 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   },
   'POST /api/ops/observability/incidents/:incidentKey/actions': {
     tenantAccessible: true,
-    group: '事故处置', description: '确认、指派、静默、重开、关闭事故或添加备注；SSO 组员仅能处置本租户事故，探针 token 保持只读。',
+    group: '事故处置', description: '确认、指派、静默、重开、关闭事故或添加备注；SSO 组员仅能处置本租户事故，探针 token 保持只读。动作与当前状态的组合不在生命周期定义内时返回 409 invalid_incident_transition。',
     body: { action: '必填 acknowledge/assign/silence/reopen/close/note。', assignee: 'assign 时必填被指派操作者，最多 160 字符。', minutes: 'silence 时指定静默分钟数，服务端限制 5–10080。', reason: 'silence 时必填原因，最多400字符；close/note 时必填解决方案/备注，2–500字符；其他动作可省略。' },
+  },
+  'GET /api/ops/observability/incidents/lifecycle': {
+    tenantAccessible: true,
+    group: '事故处置', description: '读取事故生命周期定义：状态、动作，以及每个动作允许的出发状态与目标状态；处置前据此判断动作在当前状态下是否成立。',
+  },
+  'GET /api/ops/observability/incidents/:alertKey/trail': {
+    tenantAccessible: true,
+    group: '事故处置', description: '读取指定事故的处置留痕（哈希链记录）及链校验结果；不可见的事故按 404 返回。',
+    query: { tenant: tenantView },
   },
   'GET /api/ops/observability/incidents/:alertKey/correlate': {
     tenantAccessible: false,
     group: '事故调查', description: '按事故 alertKey 汇聚事故窗口内异常指标、错误日志和离线设备证据。',
+  },
+  'GET /api/ops/observability/incidents/:alertKey/lineage': {
+    tenantAccessible: true,
+    group: '事故调查', description: '按事故 alertKey 读取证据血缘：事故、规则、对象、租户，证据快照（内容哈希，标明可下钻还是仅计数）及其来源，跨信号关联（标注对象或时间作用域）和留痕链校验；租户身份只读本租户，跨租户键按 incident_not_found 拒绝。',
+    query: {
+      snapshots: '可选读取最近多少份证据快照，1–50，默认 50。',
+      opened: '可选某次发生（已归档或当前）的开始 UTC 时间，精确到毫秒；给出时把那次发生一并纳入血缘。',
+      tenant: tenantView,
+    },
   },
   'GET /api/ops/observability/copilot/status': {
     tenantAccessible: false,

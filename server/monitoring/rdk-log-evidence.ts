@@ -1,5 +1,6 @@
 /** Server-built, bounded RDK log evidence. Raw logs remain in the capture store. */
 import { createHash, randomUUID } from 'node:crypto';
+import { createModelChatPort, ModelChatError, type ModelChatTransport } from '../model-chat-port.js';
 import { extractJson } from '../observability/copilot-model.js';
 import type { SshLogRecord, SshLogSession } from './ssh-log-collector.js';
 
@@ -176,36 +177,26 @@ export function evidenceOnlyRdkAnalysis(evidence: RdkLogEvidence): RdkLogAnalysi
 
 export type RdkModelCaller = (messages: Array<{ role: string; content: string }>) => Promise<{ model: string; text: string }>;
 /** Dedicated inference path: no admin credential or unbounded provider body. */
-export async function callRdkLogGatewayCompletion(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<{ model: string; text: string }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
+export async function callRdkLogGatewayCompletion(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher?: ModelChatTransport): Promise<{ model: string; text: string }> {
   try {
-    const response = await fetcher(`${target.baseUrl}/chat/completions`, { method: 'POST', redirect: 'error',
-      headers: { authorization: `Bearer ${target.apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ model: target.model, messages, stream: false, temperature: 0.2, max_tokens: 3000 }), signal: controller.signal });
-    if (!response.ok) { await response.body?.cancel(); throw new Error('rdk_log_gateway_http_error'); }
-    if (Number(response.headers.get('content-length')) > 1024 * 1024) { await response.body?.cancel(); throw new Error('rdk_log_gateway_body_limit'); }
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error('rdk_log_gateway_empty_response');
-    const chunks: Uint8Array[] = []; let bytes = 0;
-    try {
-      for (;;) {
-        const next = await reader.read();
-        if (next.done) break;
-        bytes += next.value.byteLength;
-        if (bytes > 1024 * 1024) { await reader.cancel(); throw new Error('rdk_log_gateway_body_limit'); }
-        chunks.push(next.value);
-      }
-    } finally { reader.releaseLock(); }
-    const json = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: unknown; choices?: Array<{ message?: { content?: unknown }; text?: unknown }> };
-    const content = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text;
-    if (typeof content !== 'string' || !content.trim()) throw new Error('rdk_log_gateway_empty_response');
-    const model = typeof json.model === 'string' && json.model.trim() && json.model.length <= 120 && !/[\x00-\x1f\x7f]/.test(json.model) ? json.model.trim() : target.model;
-    return { model, text: content };
-  } finally { clearTimeout(timer); }
+    const reply = await createModelChatPort(fetcher ? { fetchImpl: fetcher } : {}).complete({ baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model, timeoutMs: 30_000 }, messages,
+      { redirect: 'error', maxResponseBytes: 1024 * 1024, fields: { stream: false, temperature: 0.2, max_tokens: 3000 } });
+    const text = reply.content;
+    if (!text?.trim()) throw new Error('rdk_log_gateway_empty_response');
+    const served = (reply.raw as { model?: unknown } | null)?.model;
+    const model = typeof served === 'string' && served.trim() && served.length <= 120 && !/[\x00-\x1f\x7f]/.test(served) ? served.trim() : target.model;
+    return { model, text };
+  } catch (error) {
+    if (error instanceof ModelChatError) {
+      if (error.code === 'http') throw new Error('rdk_log_gateway_http_error');
+      if (error.code === 'response_too_large') throw new Error('rdk_log_gateway_body_limit');
+      if (error.code === 'empty_body') throw new Error('rdk_log_gateway_empty_response');
+    }
+    throw error;
+  }
 }
 /** Preserve the existing text-only inference contract for log consumers. */
-export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher: typeof fetch = fetch): Promise<string> {
+export async function callRdkLogGateway(target: { baseUrl: string; model: string; apiKey: string }, messages: Array<{ role: string; content: string }>, fetcher?: ModelChatTransport): Promise<string> {
   return (await callRdkLogGatewayCompletion(target, messages, fetcher)).text;
 }
 const defaultModelCaller: RdkModelCaller = async (messages) => {

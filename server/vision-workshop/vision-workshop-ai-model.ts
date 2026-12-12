@@ -1,6 +1,7 @@
 /** Multimodal tool decisions: model observes actual frames; executor owns device authority. */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { createModelChatPort, ModelChatError } from '../model-chat-port.js';
 import { redactRdkModelText } from '../monitoring/rdk-log-evidence.js';
 import type { VisionCameraContext, VisionCameraControls, VisionDebugRegionStatistics, VisionOutputStatistics, VisionAiDebugDecision, VisionAiDebugImage } from './vision-workshop-domain-types.js';
 import { resolveVisionModelTarget, validateVisionBaseline, validateVisionIspPatches, visionRuleCurrent, visionModelEnabled, type VisionNumericRule } from './vision-workshop-model.js';
@@ -155,36 +156,29 @@ function modelRegionalDeltasAndHotspots(
   };
 }
 
+const visionModelChat = createModelChatPort();
 const defaultCaller: VisionDebugModelCaller = async request => {
   if (!visionModelEnabled()) throw new Error('vision_model_disabled');
   const target = resolveVisionModelTarget();
   if (!target) throw new Error('vision_model_unavailable');
   const enableThinking = process.env.RDK_VISION_AI_THINKING === '1';
-  const timeout = AbortSignal.timeout(enableThinking ? 90_000 : 55_000);
-  const signal = request.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
-  const response = await fetch(`${target.baseUrl}/chat/completions`, { method: 'POST', redirect: 'error', signal,
-    headers: { authorization: `Bearer ${target.apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ model: target.model, messages: request.messages, tools: request.tools,
-      tool_choice: request.tool_choice, stream: false, temperature: 0.15, max_tokens: enableThinking ? 6000 : 3000, enable_thinking: enableThinking }) });
-  if (!response.ok) { await response.body?.cancel(); throw new Error('vision_ai_debug_model_http_' + response.status); }
-  if (Number(response.headers.get('content-length')) > 256 * 1024) { await response.body?.cancel(); throw new Error('vision_ai_debug_model_output_limit'); }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('vision_ai_debug_model_unavailable');
-  const chunks: Uint8Array[] = []; let size = 0;
   try {
-    for (;;) {
-      const next = await reader.read(); if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 256 * 1024) { await reader.cancel(); throw new Error('vision_ai_debug_model_output_limit'); }
-      chunks.push(next.value);
+    const reply = await visionModelChat.complete({ baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model, timeoutMs: enableThinking ? 90_000 : 55_000 }, request.messages,
+      { redirect: 'error', signal: request.signal, maxResponseBytes: 256 * 1024, fields: { tools: request.tools, tool_choice: request.tool_choice,
+        stream: false, temperature: 0.15, max_tokens: enableThinking ? 6000 : 3000, enable_thinking: enableThinking } });
+    const served = (reply.raw as { model?: unknown } | null)?.model;
+    const model = typeof served === 'string' && served.trim() && served.length <= 120 && !/[\x00-\x1f\x7f]/.test(served) ? served.trim() : target.model;
+    const calls = reply.message?.tool_calls;
+    if (!Array.isArray(calls)) return { model, toolCalls: [] };
+    return { model, toolCalls: calls.map(call => ({ name: call?.function?.name, arguments: call?.function?.arguments })) };
+  } catch (error) {
+    if (error instanceof ModelChatError) {
+      if (error.code === 'http') throw new Error('vision_ai_debug_model_http_' + error.status);
+      if (error.code === 'response_too_large') throw new Error('vision_ai_debug_model_output_limit');
+      throw new Error('vision_ai_debug_model_unavailable');
     }
-  } finally { reader.releaseLock(); }
-  const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  const model = typeof result?.model === 'string' && result.model.trim() && result.model.length <= 120
-    && !/[\x00-\x1f\x7f]/.test(result.model) ? result.model.trim() : target.model;
-  const calls = result?.choices?.[0]?.message?.tool_calls;
-  if (!Array.isArray(calls)) return { model, toolCalls: [] };
-  return { model, toolCalls: calls.map(call => ({ name: call?.function?.name, arguments: call?.function?.arguments })) };
+    throw error;
+  }
 };
 
 function text(value: unknown, max: number): string {
