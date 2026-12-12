@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   appendLoopTrail,
+  ensureLoopTrailSchema,
   findLoopTrailStreams,
   loopTrailStream,
   readLoopTrail,
@@ -160,4 +161,62 @@ test('连接池能独占连接时，追加在同一事务里按流加锁：加�
   assert.equal(second.seq, 2);
   assert.equal(second.prevHash, first.hash);
   assert.equal(verifyTrailChain(await readLoopTrail(pool, 'incident:api-5xx-spike')).ok, true);
+});
+
+test('结构探测：表与触发器已就位时不执行建表语句；未就位才执行，撞上并发建表则等待后重跑一次', async () => {
+  resetLoopTrailSchemaForTest();
+  const inner = fakePool();
+  const ddlCalls: string[] = [];
+  let ready = true;
+  const pool: LoopTrailPool = {
+    async query(text: string, params?: unknown[]) {
+      if (/^\s*create table/i.test(text)) ddlCalls.push('ddl');
+      return inner.pool.query(text, params);
+    },
+    async connect() {
+      return {
+        async query(text: string) {
+          if (/^\s*select exists/i.test(text)) return { rows: [{ ready }] };
+          return inner.pool.query(text);
+        },
+        release() {},
+      };
+    },
+  };
+  await ensureLoopTrailSchema(pool);
+  assert.deepEqual(ddlCalls, [], '结构已就位时不执行任何 DDL');
+
+  resetLoopTrailSchemaForTest();
+  ready = false;
+  await ensureLoopTrailSchema(pool);
+  assert.deepEqual(ddlCalls, ['ddl'], '未就位才执行幂等 DDL');
+
+  resetLoopTrailSchemaForTest();
+  let attempts = 0;
+  const racing: LoopTrailPool = {
+    async query(text: string, params?: unknown[]) {
+      if (/^\s*create table/i.test(text)) {
+        attempts += 1;
+        if (attempts === 1) throw Object.assign(new Error('trigger already exists'), { code: '42710' });
+      }
+      return inner.pool.query(text, params);
+    },
+  };
+  await ensureLoopTrailSchema(racing);
+  assert.equal(attempts, 2, '另一个进程正在建同一套结构：等待后重跑');
+
+  resetLoopTrailSchemaForTest();
+  attempts = 0;
+  const broken: LoopTrailPool = {
+    async query(text: string, params?: unknown[]) {
+      if (/^\s*create table/i.test(text)) {
+        attempts += 1;
+        throw Object.assign(new Error('trigger already exists'), { code: '42710' });
+      }
+      return inner.pool.query(text, params);
+    },
+  };
+  await assert.rejects(ensureLoopTrailSchema(broken), /trigger already exists/);
+  assert.equal(attempts, 2, '重跑一次仍失败就如实抛出，不无限等待');
+  resetLoopTrailSchemaForTest();
 });

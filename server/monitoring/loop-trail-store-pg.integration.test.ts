@@ -48,9 +48,21 @@ test('留痕链在真实 PostgreSQL 上：并发追加保持连续，更新与�
     assert.equal(ninth.seq, 9);
     assert.equal((await verifyLoopTrail(pool, stream)).records, 9);
   } finally {
-    // 触发器只拦截行级更新与删除；清理测试表用 DDL。
-    await pool.query(`drop table if exists ${TABLE}`).catch(() => undefined);
-    await pool.query('drop function if exists public.studio_alert_loop_trail_immutable()').catch(() => undefined);
+    // 只清理本测试的那条流，不整表删除：同一张表上还有并行的其他集成测试在写。
+    // 行级删除被不可变触发器拦截，故在一个事务里短暂停用触发器、删除、再启用（表级锁期间其他写入排队）。
+    const cleanup = await pool.connect!();
+    try {
+      await cleanup.query('begin');
+      await cleanup.query(`alter table ${TABLE} disable trigger studio_alert_loop_trail_immutable`);
+      await cleanup.query(`delete from ${TABLE} where stream = $1`, [stream]);
+      await cleanup.query(`alter table ${TABLE} enable trigger studio_alert_loop_trail_immutable`);
+      await cleanup.query('commit');
+    } catch (error) {
+      await cleanup.query('rollback').catch(() => undefined);
+      console.warn('[loop-trail-pg-test] cleanup failed:', error instanceof Error ? error.message : error);
+    } finally {
+      cleanup.release();
+    }
     resetLoopTrailSchemaForTest();
     await pool.end();
   }

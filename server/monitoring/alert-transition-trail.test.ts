@@ -845,7 +845,7 @@ test('落链有时间预算：逐条写得慢但都成功时，超出预算后�
     },
   };
   assert.deepEqual(await recorder.flush(slowPool), { tracked: 4, appended: 2, duplicate: 0, failed: 0, unrecorded: 2 });
-  assert.deepEqual(db.trail.map((row) => row.subject.key), ['tool-failure-repeat', 'nginx-5xx-log']);
+  assert.deepEqual(db.trail.map((row) => (row.subject as { key: string }).key), ['tool-failure-repeat', 'nginx-5xx-log']);
   const lines = warnings.filter((line) => line.startsWith('[loop-trail]'));
   assert.ok(lines.some((line) => line.startsWith('[loop-trail] 落链已用满本轮时间预算 5000ms，其余 2 条不再尝试') && line.includes('api-5xx-spike:opened') && line.includes('postgres-error-log:opened')), lines.join('\n'));
   assert.ok(lines.includes('[loop-trail] appended=2 duplicate=0 failed=0 unrecorded=2'), lines.join('\n'));

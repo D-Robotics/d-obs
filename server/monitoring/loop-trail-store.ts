@@ -70,9 +70,45 @@ create trigger studio_alert_loop_trail_immutable before update or delete on publ
 
 let schemaReady: Promise<void> | null = null;
 
+/** 表与不可变触发器都已就位。 */
+const SCHEMA_READY_SQL = `select exists (
+  select 1 from pg_trigger t
+    join pg_class c on c.oid = t.tgrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relname = 'studio_alert_loop_trail'
+     and t.tgname = 'studio_alert_loop_trail_immutable') as ready`;
+
+/** 两个进程同时执行建表语句时会撞上的错误码：重复创建、序列化失败、锁等待超时。 */
+const DDL_RETRY_CODES = new Set(['23505', '40001', '40P01', '42710', '42P07']);
+const DDL_RETRY_DELAY_MS = 300;
+
+/**
+ * 评估器每轮是一个新进程，首次写留痕都会走到这里。真实连接池先探测结构是否已就位，
+ * 已就位就不执行任何 DDL——否则每轮都要删掉再重建触发器（表级排他锁），并与同时启动的
+ * 网页进程互相碰撞。只能执行单条语句的池（测试桩）直接执行幂等 DDL。
+ */
+async function applyLoopTrailSchema(pool: LoopTrailPool): Promise<void> {
+  if (pool.connect) {
+    const client = await pool.connect();
+    try {
+      if ((await client.query(SCHEMA_READY_SQL)).rows[0]?.ready === true) return;
+    } finally {
+      client.release();
+    }
+  }
+  try {
+    await pool.query(LOOP_TRAIL_DDL);
+  } catch (error) {
+    if (!DDL_RETRY_CODES.has(String((error as { code?: unknown } | null)?.code ?? ''))) throw error;
+    // 另一个进程正在建同一套结构：等它提交后重跑，幂等 DDL 会得到同样的结果。
+    await new Promise((resolve) => setTimeout(resolve, DDL_RETRY_DELAY_MS));
+    await pool.query(LOOP_TRAIL_DDL);
+  }
+}
+
 export function ensureLoopTrailSchema(pool: LoopTrailPool): Promise<void> {
   if (!schemaReady) {
-    schemaReady = pool.query(LOOP_TRAIL_DDL).then(() => undefined).catch((error: unknown) => {
+    schemaReady = applyLoopTrailSchema(pool).then(() => undefined).catch((error: unknown) => {
       schemaReady = null;
       throw error;
     });
