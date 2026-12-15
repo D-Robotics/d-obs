@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp, solveNeutralWb } from '../web/isp-engine.mjs';
+import { DEFAULT_ISP_PARAMS, analyzeIspImage, applyIspPipeline, buildIspDiagnosisNotes, detectIspRegressions, normalizeIspParams, solveAutoIsp, solveNeutralWb } from '../web/isp-engine.mjs';
 import { measureNeutral, measureSnr } from '../web/iq-metrics.mjs';
 import { decodeJpeg, encodeJpeg, encodePng } from './isp-codec.mjs';
 import { ispExample } from './isp-example.mjs';
@@ -124,6 +124,71 @@ test('exports state which image they wrote, view selects the preview card, uncha
   assert.throws(() => ispExample({ scene: 'lowlight', view: 'side' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'chart', view: 'tuned' }), /invalid_arguments/);
   assert.throws(() => ispExample({ scene: 'lowlight', action: 'auto', compareOutputPath: 'relative.jpg' }), /invalid_arguments/);
+});
+
+test('loading an example gives the untouched picture alone: nothing is solved, no comparison, the defaults are the first version', async () => {
+  const luma = async url => {
+    const frame = decodeJpeg(await readFile(url));
+    return analyzeIspImage(frame.data, frame.width, frame.height, 3).meanLuma;
+  };
+  const load = ispExample({ scene: 'lowlight', action: 'load' });
+  assert.equal(load.status.mode, 'load');
+  assert.equal(load.status.previewView, 'before');
+  assert.equal(load.images.length, 1);
+  assert.equal(load.preview, load.images[0]);
+  const frame = decodeJpeg(load.preview.bytes);
+  assert.deepEqual([frame.width, frame.height], [840, 472]);
+  assert.ok(Math.abs(analyzeIspImage(frame.data, frame.width, frame.height, 3).meanLuma - await luma(new URL('isp-example/lowlight/gamma-20.jpg', webRoot))) < 0.05);
+  assert.deepEqual(load.comparison, { generated: false, layout: 'baseline_only', reason: 'original_only' });
+  assert.equal(load.status.applied, false);
+  assert.equal(load.status.autoSolver, undefined);
+  assert.deepEqual(load.status.parameters, DEFAULT_ISP_PARAMS);
+  assert.equal(load.status.parameterSummary, '原始未调');
+  assert.equal(load.status.metrics.before.meanLuma, 43.68);
+  assert.equal(load.status.metrics.after, undefined);
+  assert.equal(load.status.original.exposure, 'underexposed');
+  assert.deepEqual(load.status.original.findings, load.status.diagnostics);
+  assert.match(load.status.note, /没有调参，也没有生成对照图/);
+  assert.doesNotMatch(load.status.note, /对照图上方为调前/);
+  assert.equal(load.practiceSync.mode, 'lab');
+  assert.equal(load.practiceSync.scene, 'lowlight');
+  assert.deepEqual(load.practiceSync.params, DEFAULT_ISP_PARAMS);
+  assert.equal(load.practiceSync.pushHistory, undefined);
+  // The picture is described in the solver's own words: the auto round that follows diagnoses the same defect.
+  const auto = ispExample({ scene: 'lowlight', action: 'auto', goal: '提亮暗部' });
+  assert.ok(auto.status.autoSolver.diagnosedDefects[0].includes(load.status.original.findings[0]));
+  assert.equal(auto.comparison.generated, true);
+
+  // With regions the original itself is judged against the acceptance lines; nothing is "after".
+  const measured = ispExample({ scene: 'warm_wb', action: 'load', measure: { tone: true } });
+  assert.equal(measured.status.original.cast, 'warm');
+  assert.equal(measured.status.objective.acceptance.verdict, 'passed');
+  assert.ok(measured.status.objective.acceptance.rows.length > 0);
+  for (const row of measured.status.objective.acceptance.rows) assert.equal(row.before, row.after);
+  assert.deepEqual(measured.comparison, { generated: false, layout: 'baseline_only', reason: 'original_only' });
+
+  // A picture the workbench already tuned keeps its version: showing the original again is not an undo.
+  const tuned = ispExample({ scene: 'backlight', action: 'auto', goal: '提亮暗部' });
+  const again = ispExample({ action: 'load' }, { workbenchPractice: { state: { scene: 'backlight', params: tuned.status.parameters } } });
+  assert.equal(again.status.scene, 'backlight');
+  assert.equal(again.status.workbenchKeepsCurrentVersion, true);
+  assert.deepEqual(again.status.parameters, tuned.status.parameters);
+  assert.deepEqual(again.practiceSync.params, tuned.status.parameters);
+  assert.equal(again.practiceSync.pushHistory, false);
+  const againFrame = decodeJpeg(again.preview.bytes);
+  assert.ok(Math.abs(analyzeIspImage(againFrame.data, againFrame.width, againFrame.height, 3).meanLuma - await luma(new URL('isp-example/backlight/gamma-20.jpg', webRoot))) < 0.05);
+
+  // Loading tunes nothing: whatever would tune is refused, naming the way forward.
+  const refused = fn => assert.throws(fn, error => error.message === 'invalid_arguments' && /action:"load" 只载入原图/.test(error.hint));
+  refused(() => ispExample({ scene: 'lowlight', action: 'load', goal: '提亮' }));
+  assert.throws(() => ispExample({ scene: 'lowlight', action: 'load', goal: '提亮' }), error => error.hint.includes('去掉 goal') && error.hint.includes('vision_course_isp_auto'));
+  refused(() => ispExample({ scene: 'lowlight', action: 'load', sharpness: 0.5 }));
+  refused(() => ispExample({ scene: 'lowlight', action: 'load', preset: 'auto' }));
+  refused(() => ispExample({ scene: 'lowlight', action: 'load', inheritCurrent: true }));
+  refused(() => ispExample({ scene: 'lowlight', action: 'load', delta: { sharpness: 0.2 } }));
+  assert.throws(() => ispExample({ scene: 'lowlight', action: 'load', view: 'compare' }), error => error.message === 'invalid_arguments' && error.hint.includes('"before"'));
+  assert.equal(ispExample({ scene: 'hazy', action: 'load', view: 'before' }).status.original.hazy, true);
+  assert.throws(() => ispExample({ scene: 'lowlight', action: 'reload' }), /invalid_arguments/);
 });
 
 test('a round that is worse than the workbench parameters is reported against the previous round', async () => {

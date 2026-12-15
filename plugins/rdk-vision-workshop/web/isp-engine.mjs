@@ -778,6 +778,62 @@ export function parseRelativeGoalDelta(goalText = '') {
   return delta;
 }
 
+// The exposure classes, the haze test and the colour cast are read from a frame's statistics
+// alone. The solver and the report of an untouched original share them, so both say the same
+// of the same picture.
+export function classifyIspExposure(before) {
+  const backlit = (before.darkPct >= 10 && (before.clipPct >= 1.5 || before.p95Luma >= 232)) ||
+    (before.p95Luma >= 238 && before.p05Luma <= 20 && before.medianLuma < 95);
+  const underexposed = !backlit && (before.darkPct > 18 ||
+    (before.meanLuma < 96 && before.p95Luma < 190));
+  const overexposed = before.meanLuma > 185 || before.clipPct > 12;
+  return { backlit, underexposed, overexposed };
+}
+
+// Low saturation too: a colourful bright scene is never haze.
+export function isHazyFrame(before) {
+  return before.hazeScore >= 0.45 && before.p05Luma >= 34 && before.darkPct < 4 && before.meanSat < 48;
+}
+
+export function whiteBalanceCast(before) {
+  const [wbR, wbG, wbB] = before.wbSampleMeans;
+  const rbDiff = wbR - wbB;
+  const rgRatio = wbR / Math.max(12, wbG);
+  const bgRatio = wbB / Math.max(12, wbG);
+  return {
+    wbR, wbG, wbB, rbDiff,
+    warm: rbDiff > 22 && rgRatio > 1.05 && bgRatio < 0.95,
+    cool: rbDiff < -22 && bgRatio > 1.05 && rgRatio < 0.95,
+  };
+}
+
+/** What is wrong with an untouched picture, in the solver's words, for the round that only shows it. */
+export function describeIspOriginal(before) {
+  const exposure = classifyIspExposure(before);
+  const cast = whiteBalanceCast(before);
+  const hazy = isHazyFrame(before);
+  const softDetail = before.edgeSharpness < 6.0 && !exposure.overexposed;
+  const noisy = before.noiseEstimate > NOISE_VISIBLE_THRESHOLD;
+  const findings = [];
+  if (exposure.backlit) findings.push('大光比逆光（暗部压黑且亮部接近裁切）');
+  else if (exposure.underexposed) findings.push(`低照度欠曝（均亮 ${before.meanLuma}，暗部 ${before.darkPct}%）`);
+  else if (exposure.overexposed) findings.push(`画面偏亮/过曝（均亮 ${before.meanLuma}，过曝 ${before.clipPct}%）`);
+  if (hazy) findings.push(`雾感/黑位抬升（P05=${before.p05Luma}，标准差 ${before.contrastStd}）`);
+  if (cast.warm) findings.push(`暖黄白平衡偏色（R-B=${cast.rbDiff.toFixed(1)}）`);
+  else if (cast.cool) findings.push(`偏冷蓝白平衡偏色（R-B=${cast.rbDiff.toFixed(1)}）`);
+  if (softDetail) findings.push(`细节偏软（边缘锐度 ${before.edgeSharpness}）`);
+  if (noisy) findings.push(`暗部/平滑区噪点偏高（${before.noiseEstimate}）`);
+  if (!findings.length) findings.push('曝光、白平衡与清晰度都在常见范围内，没有检出明显病灶');
+  return {
+    exposure: exposure.backlit ? 'backlit' : exposure.underexposed ? 'underexposed' : exposure.overexposed ? 'overexposed' : 'balanced',
+    hazy,
+    cast: cast.warm ? 'warm' : cast.cool ? 'cool' : null,
+    softDetail,
+    noisy,
+    findings,
+  };
+}
+
 /**
  * 2-Pass Closed-Loop Auto-ISP Diagnostic Solver.
  *
@@ -810,11 +866,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3,
   const wbOnlyWording = /(?:只|仅)(?:做|动|调|改|校正|修|修一下)?\s*(?:白平衡|色温|色调|偏色)|(?:其他|其余|别的)(?:的)?(?:参数|项)?(?:都|全|先)?(?:不动|别动|不要动|不要改|不变|保持|不要调(?:整)?|不调(?:整)?|别调(?:整)?|尽量少动)/.test(goal);
 
   // 1. Diagnose Backlight / High Dynamic Range vs Global Underexposure
-  const isBacklit = (before.darkPct >= 10 && (before.clipPct >= 1.5 || before.p95Luma >= 232)) ||
-    (before.p95Luma >= 238 && before.p05Luma <= 20 && before.medianLuma < 95);
-  const isUnderexposed = !isBacklit && (before.darkPct > 18 ||
-    (before.meanLuma < 96 && before.p95Luma < 190));
-  const isOverexposed = before.meanLuma > 185 || before.clipPct > 12;
+  const { backlit: isBacklit, underexposed: isUnderexposed, overexposed: isOverexposed } = classifyIspExposure(before);
 
   if (isBacklit) {
     defects.push('大光比逆光（暗部压黑且亮部接近裁切）');
@@ -846,7 +898,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3,
   }
 
   // 2. Diagnose Haze / Lifted Black Floor (must have low saturation too — never confuse colorful bright scenes!)
-  const isHazy = before.hazeScore >= 0.45 && before.p05Luma >= 34 && before.darkPct < 4 && before.meanSat < 48;
+  const isHazy = isHazyFrame(before);
   if (isHazy || wantDehaze) {
     if (isHazy) defects.push(`雾感/黑位抬升（P05=${before.p05Luma}，标准差 ${before.contrastStd}）${wantDehaze ? '' : '；未提去雾，仅做轻度去灰'}`);
     if (wantDehaze) {
@@ -875,12 +927,7 @@ export function solveAutoIsp(srcBytes, width, height, goalText = '', stride = 3,
     p.wbTint = anchored.wbTint;
     defects.push(`以指定中性区为白平衡基准（色温 ${formatSigned(anchored.wbShift)}、色调 ${formatSigned(anchored.wbTint)}）${anchored.clamped ? '，超出可调范围，已取边界值' : ''}`);
   }
-  const [wbR, wbG, wbB] = before.wbSampleMeans;
-  const rbDiff = wbR - wbB;
-  const rgRatio = wbR / Math.max(12, wbG);
-  const bgRatio = wbB / Math.max(12, wbG);
-  const strongWarm = rbDiff > 22 && rgRatio > 1.05 && bgRatio < 0.95;
-  const strongCool = rbDiff < -22 && bgRatio > 1.05 && rgRatio < 0.95;
+  const { wbR, wbG, wbB, rbDiff, warm: strongWarm, cool: strongCool } = whiteBalanceCast(before);
   if (!anchored && (strongWarm || (wantNeutralWb && rbDiff > 10))) {
     defects.push(`暖黄白平衡偏色（R-B=${rbDiff.toFixed(1)}）`);
     // Linear ratio ≈ (wbR/wbB)^2.2; wbShift linear span is 2^(2.06 * wbRatio)

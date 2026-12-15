@@ -18,8 +18,9 @@ enabled: true
 
 | 用户诉求 | 图源 | 调用 |
 | :--- | :--- | :--- |
-| 「用 AI 调 ISP 参数」「自动调一下」，未指定图片 | 内置示例图 | `vision_course_isp_auto`；`scene` 未指定时取 `lowlight` |
-| 指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | `vision_course_isp_auto`；`scene` 依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart` |
+| 第一次打开内置示例：「用 AI 调 ISP 参数」「看看 ISP 调参效果」「看看暗光示例」，或指定场景：暗光、逆光、偏黄、薄雾、细节、色卡、测试卡 | 内置示例图 | 先 `vision_course_isp_example`，`action:"load"`，只给调前原图；`scene` 未指定时取 `lowlight`，指定时依次取 `lowlight`、`backlight`、`warm_wb`、`hazy`、`macro_detail`、`colorchecker`、`chart`。到原图为止，等学员要求调参 |
+| 学员看过原图后要求调参：「自动调一下」「把暗光示例调亮」「校正白平衡」 | 内置示例图 | `vision_course_isp_auto`；`scene` 取当前示例，`goal` 取学员原话 |
+| 学员第一句话就明确要求调参（如「把暗光示例自动调亮」），这张示例的原图还没给过 | 内置示例图 | 同一轮先 `action:"load"` 给原图，回执到达后再 `vision_course_isp_auto`；两张卡片依次给出 |
 | 聊天图片附件、本地图片或 Bayer RAW 路径、右侧工作台已上传的图 | 用户图片 | `vision_course_isp_example`，`action:"auto"`，配 `useLatestAttachment`、`imagePath` 或 `useWorkbenchImage` |
 | 要求客观依据：色差、偏色、信噪比、清晰度、曝光分布的前后数值 | 用户图片 | `vision_course_isp_example`，在 `action:"auto"` 或微调参数上加 `measure` 指定测量区域 |
 | 只测不调或试算：「先别改，看看色温再冷一点色差会怎样」 | 沿用上一版或指定参数 | `vision_course_isp_example`，`action:"measure"` 配 `measure`；带 `inheritCurrent:true` 测当前版本，带相对目标或若干参数做试算。只返回数值与对照图，不改动当前版本 |
@@ -49,6 +50,7 @@ enabled: true
 
 ## 3. 回执与表述
 
+- 回执 `mode:"load"` 时卡片是调前原图：没有调参，也没有对照图。用 `original.findings` 和 `metrics.before` 说明原图的问题（带 `measure` 时按 `objective.acceptance` 报原图的判定，各项的 before 与 after 相同），然后停下，告诉学员可以说「自动调参」或给出目标。学员这一句已明确要求调参的，按表格最后一行在同一轮接着调参，汇报先说调前问题、再说调后变化。
 - 按 `comparison`、`autoQuality.checks`、`autoQuality.tradeoffs` 和 `workbenchSynced` 汇报实际出图、指标取舍与同步状态；对照图上方为调前，下方为调后。表述保持克制、准确，不加调侃或比喻。
 - 工具回执到达前不报告已出图、已同步或已调参。离线示例图调参属于模拟结果，不要表述为真机硬件回读。
 - 比较几组参数时用 `action:"measure"` 试算，选定后再应用，不要用多轮正式调参做扫描。校正指定中性区的偏色不需要扫描：直接用 `action:"auto"` 加该中性区。

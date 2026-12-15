@@ -4,13 +4,13 @@
     {
       "kind": "studio",
       "name": "RDK Camera AI",
-      "version": "1.5.27",
-      "bytes": 1865371,
-      "sha256": "368f77ac73f3e80eabfb68b8213f7a1b493cc9ff894753615bf86773a54b9d2e",
+      "version": "1.5.28",
+      "bytes": 1867523,
+      "sha256": "4e65352cf969c9f4704187566826efd27787994d3aed43a1dc069589035c73de",
       "requirements": [
         "Node.js 22+",
         "RDK Studio 1.4+ 或兼容 MCP 宿主",
-        "已配置 d-obs 相机连接时支持一键点亮建基线与真机前后对照看图；免接相机即可运行 10 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定",
+        "已配置 d-obs 相机连接时支持一键点亮建基线与真机前后对照看图；免接相机即可运行 11 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定",
         "仅训练路径需要 RoboGO 账号与匹配的训练资源"
       ]
     }

@@ -8,6 +8,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { dispatch } from './server.mjs';
+import { decodeJpeg } from './isp-codec.mjs';
 import { guideCourse } from './guide.mjs';
 import { plan } from './course.mjs';
 import { studioConfig } from './studio-config.mjs';
@@ -566,6 +567,56 @@ test('inside Studio the example tool publishes the selected view and reports hon
   assert.deepEqual(exported.receipt.savedCompare.dimensions,[840,1004]);
   // view only exists for the 10-parameter mode; the exact-Gamma mode rejects it instead of ignoring it.
   assert.equal((await call('vision_course_isp_example',{scene:'chart',view:'tuned'})).isError,true);
+});
+
+test('inside Studio the first look at an example is the original alone, kept as the first version that undo returns to',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'workshop-isp-load-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const mediaDir=join(root,'media');
+  await mkdir(mediaDir);
+  const entry=fileURLToPath(new URL('./server.mjs',import.meta.url));
+  const env={...process.env,RDK_VISION_COURSE_SESSION_DIR:root,RDK_VISION_COURSE_STUDIO_MEDIA_DIR:mediaDir};
+  const exec=promisify(execFile);
+  async function call(name,args) {
+    const child=exec(process.execPath,[entry],{env});
+    child.child.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n');
+    const {result}=JSON.parse((await child).stdout);
+    return {isError:result.isError,receipt:JSON.parse(result.content[0].text)};
+  }
+  const load=await call('vision_course_isp_example',{scene:'lowlight',action:'load'});
+  assert.equal(load.isError,false);
+  assert.equal(load.receipt.mode,'load');
+  assert.equal(load.receipt.previewView,'before');
+  assert.equal(load.receipt.__type,'studio_local_preview');
+  assert.match(load.receipt.fileName,/调前原图/);
+  assert.deepEqual(load.receipt.comparison,{generated:false,layout:'baseline_only',reason:'original_only'});
+  assert.equal(load.receipt.practiceRecorded,true);
+  assert.equal(load.receipt.historyCount,1);
+  assert.equal(load.receipt.canUndo,false);
+  const published=decodeJpeg(await readFile(join(mediaDir,load.receipt.imageUrl.split('/').at(-1))));
+  assert.deepEqual([published.width,published.height],[840,472]);
+  // The auto round that follows is the second version; undo returns to the original's defaults.
+  const auto=await call('vision_course_isp_auto',{scene:'lowlight',goal:'提亮暗部'});
+  assert.equal(auto.receipt.historyCount,2);
+  assert.equal(auto.receipt.canUndo,true);
+  assert.deepEqual(auto.receipt.comparison,{generated:true,layout:'before_top_after_bottom'});
+  const undone=await call('vision_course_isp_example',{action:'undo'});
+  assert.equal(undone.isError,false);
+  assert.equal(undone.receipt.restored.historyCount,1);
+  assert.equal(undone.receipt.restored.params.sharpness,0);
+  // Asking for the original again keeps that version instead of adding one.
+  const again=await call('vision_course_isp_example',{action:'load'});
+  assert.equal(again.isError,false);
+  assert.equal(again.receipt.workbenchKeepsCurrentVersion,true);
+  assert.equal(again.receipt.historyCount,1);
+  // Both tools say which comes first.
+  const tools=await dispatch({jsonrpc:'2.0',id:1,method:'tools/list'});
+  const example=tools.result.tools.find(item=>item.name==='vision_course_isp_example');
+  assert.ok(example.inputSchema.properties.action.enum.includes('load'));
+  assert.match(example.description,/第一次打开某张示例图或图片时先传 action:"load"/);
+  const autoTool=tools.result.tools.find(item=>item.name==='vision_course_isp_auto');
+  assert.match(autoTool.description,/第一次打开示例图先用 vision_course_isp_example 的 action:"load" 只给原图/);
+  assert.doesNotMatch(autoTool.description,/首选工具/);
 });
 
 test('ISP advice keeps the current Gamma and history until the candidate is applied',async t=>{

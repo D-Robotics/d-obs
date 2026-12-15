@@ -17,6 +17,7 @@ import {
   formatIspParamSummary,
   formatIspRegressions,
   buildColorShading,
+  describeIspOriginal,
   normalizeColorShading,
   normalizeIspParams,
   parseRelativeGoalDelta,
@@ -509,11 +510,23 @@ export function ispExample(args = {}, context = {}) {
   const adviceOnly = action === 'recommend';
   // Measuring applies a candidate for the numbers only: the workbench and the rounds stay as they are.
   const measuring = action === 'measure';
-  if (!['tune', 'auto', 'recommend', 'undo', 'inspect', 'measure'].includes(action)) {
-    throw withHint('invalid_arguments', 'action 仅支持 tune / auto / recommend / undo / inspect / measure。');
+  // Loading shows the untouched picture alone; nothing is solved and no comparison is made.
+  const loading = action === 'load';
+  if (!['tune', 'auto', 'recommend', 'undo', 'inspect', 'measure', 'load'].includes(action)) {
+    throw withHint('invalid_arguments', 'action 仅支持 load / tune / auto / recommend / undo / inspect / measure。');
   }
   if (measuring && args.measure === undefined) {
     throw withHint('invalid_arguments', 'action:"measure" 只做测量，需要同时传 measure 指定测量区域。');
+  }
+  if (loading) {
+    const tuning = ['preset', 'goal', 'delta', 'inheritCurrent', 'mode', 'outputPath', 'compareOutputPath', ...ISP_PARAM_KEYS]
+      .filter(key => args[key] !== undefined);
+    if (tuning.length) {
+      throw withHint('invalid_arguments', `action:"load" 只载入原图，不调参：去掉 ${tuning.join('、')}。学员看过原图、要求调参后，用 action:"auto" 或 vision_course_isp_auto。`);
+    }
+    if (args.view !== undefined && args.view !== 'before') {
+      throw withHint('invalid_arguments', 'action:"load" 的卡片只有调前原图，view 只能不传或传 "before"。');
+    }
   }
 
   if (adviceOnly && args.outputPath !== undefined) {
@@ -841,8 +854,20 @@ export function ispExample(args = {}, context = {}) {
   let autoQuality = null;
   let appliedDelta = null;
   let relativeMeasuredGoal = '';
+  let shading = null;
 
-  if (wantAutoSolve) {
+  // Loading hands the workbench the untouched picture with the default parameters, which become its
+  // first version. A picture the workbench already holds keeps the version it has: showing the
+  // original again must not undo the tuning.
+  const keepWorkbenchVersion = loading && sameWorkbenchTarget && Boolean(wbState?.params);
+
+  if (loading) {
+    params = keepWorkbenchVersion ? normalizeIspParams(wbState.params) : { ...DEFAULT_ISP_PARAMS };
+    if (keepWorkbenchVersion) shading = normalizeColorShading(wbState.shading);
+    beforeStats = analyzeIspImage(decoded.data, decoded.width, decoded.height, 3);
+    afterRgb = decoded.data;
+    afterStats = beforeStats;
+  } else if (wantAutoSolve) {
     const solved = solveAutoIsp(decoded.data, decoded.width, decoded.height, goal, 3, neutralAnchor ? { neutral: neutralAnchor.ratios } : {});
     // Parameters given explicitly are kept on top of the solved candidate rather than dropped.
     params = normalizeIspParams(args, solved.params);
@@ -906,7 +931,7 @@ export function ispExample(args = {}, context = {}) {
   // Neutral patches also carry where the cast differs over the frame: each patch keeps its own
   // residual correction, blended by distance in between. It is accepted only when measuring the
   // corrected picture shows no patch worse off than with the global correction alone.
-  let shading = shouldInheritParams ? normalizeColorShading(wbState.shading) : null;
+  if (!loading) shading = shouldInheritParams ? normalizeColorShading(wbState.shading) : null;
   let colorShading = shading ? { applied: true, inherited: true, basis: '沿用上一版的空间色偏校正' } : null;
   if (neutralAnchor && anchorRegions.length >= 2) {
     const samples = [];
@@ -978,7 +1003,7 @@ export function ispExample(args = {}, context = {}) {
       }
     }
   }
-  if (shading) {
+  if (shading && !loading) {
     afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading);
     afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
   }
@@ -1142,8 +1167,89 @@ export function ispExample(args = {}, context = {}) {
   if (neutralAnchor) {
     const cast = neutralAnchor.after === null ? '' : `；基准区色差 ΔE2000 ${neutralAnchor.before} → ${neutralAnchor.after}`;
     wbNotes.push(`中性基准校正：按「${neutralAnchor.regions.join('、')}」解得白平衡 色温${formatSignedWb(neutralAnchor.solved.wbShift)}、色调${formatSignedWb(neutralAnchor.solved.wbTint)}${cast}${neutralAnchor.clamped ? '；已超出可调范围，取边界值，仍有残余偏色' : ''}。`);
-  } else if (scaledSpec?.neutral?.length && !measuring) {
+  } else if (scaledSpec?.neutral?.length && !measuring && !loading) {
     wbNotes.push(`中性区「${scaledSpec.neutral.map(item => item.id).join('、')}」本轮只用于测量，没有用它校正白平衡。要按它校正，不要同时指定色温或色调，并用 action:"auto"，或在目标里写明校正白平衡；区域含文字或纹理时先换一块平坦区域。`);
+  }
+  // The custom source copy for workbench sync when using local/attachment/RAW image
+  let customPreviewBase64;
+  let customPreviewMime;
+  if (sourceKind !== 'scene') {
+    const copy = copyForPractice();
+    if (copy) {
+      customPreviewBase64 = copy.bytes.toString('base64');
+      customPreviewMime = copy.mimeType;
+    } else {
+      customPreviewBase64 = encodeJpeg(decoded.width, decoded.height, decoded.data, 88).toString('base64');
+      customPreviewMime = 'image/jpeg';
+    }
+  }
+  if (loading) {
+    const bytes = encodeJpeg(decoded.width, decoded.height, decoded.data, 90);
+    const original = {
+      bytes,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      label: `${sourceTitle} · 调前原图`,
+      mimeType: 'image/jpeg',
+    };
+    const untouched = describeIspOriginal(beforeStats);
+    const status = {
+      mode: 'load',
+      engine: 'pure_js_linear_10param_isp_v2',
+      source: resolvedSource,
+      ...(scene ? { scene: scene.id, sceneTitle: scene.title, shortTitle: scene.shortTitle } : { scene: 'custom', shortTitle: customLabel }),
+      ...(sourcePath ? { imagePath: sourcePath } : {}),
+      ...(sourceKind === 'attachment' ? { fromChatAttachment: true } : {}),
+      ...(sourceKind === 'workbench' ? { fromWorkbenchUpload: true } : {}),
+      ...(decoded.isRaw ? { bayerRaw: rawMeta } : {}),
+      deviceUsed: false,
+      applied: false,
+      parameters: params,
+      parameterSummary: formatIspParamSummary(params) + (shading ? ' 空间色偏校正' : ''),
+      ...(keepWorkbenchVersion ? { workbenchKeepsCurrentVersion: true } : {}),
+      previewView: 'before',
+      dimensions: {
+        original: [decoded.origWidth, decoded.origHeight],
+        rendered: [decoded.width, decoded.height],
+      },
+      original: untouched,
+      metrics: { before: beforeStats },
+      ...(objective ? { objective } : {}),
+      regressions: [],
+      ...(colorShading ? { colorShading } : {}),
+      diagnostics: [
+        ...untouched.findings,
+        ...wbNotes,
+        ...(limitedNotes.length ? [`客观测量受限：${limitedNotes.map(entry => `${entry.id} ${entry.note}`).join('；')}。`] : []),
+      ],
+      comparison: { generated: false, layout: 'baseline_only', reason: 'original_only' },
+      availableScenes: sceneCatalog.map(item => ({
+        id: item.id, shortTitle: item.shortTitle, title: item.title, badge: item.badge,
+      })),
+      availablePresets: ISP_EXAMPLE_PRESETS,
+      note: keepWorkbenchVersion
+        ? '本轮只给调前原图：没有调参，没有生成对照图，工作台保持当前版本（parameters 是它现在的参数）。original 与 metrics.before 是原图的数值；带 measure 时 objective 各项的 before 与 after 相同，passed 判定的是原图。'
+        : '本轮只载入原图：卡片是调前原图，没有调参，也没有生成对照图；工作台显示这张图，11 项参数为默认值，并把它记为第 1 版，之后可撤销回到原图。original 与 metrics.before 是原图的数值；带 measure 时 objective 各项的 before 与 after 相同，passed 判定的是原图。学员看过原图、要求调参后再自动调参。',
+    };
+    const savedReport = saveReport(status);
+    return {
+      status: savedReport ? { ...status, savedReport } : status,
+      images: [original],
+      preview: original,
+      comparison: status.comparison,
+      practiceSync: {
+        mode: 'lab',
+        source: 'chat',
+        ...(scene ? { scene: scene.id } : { scene: 'custom' }),
+        params,
+        shading: shading ?? null,
+        ...(keepWorkbenchVersion ? { pushHistory: false } : {}),
+        ...(customPreviewBase64 ? {
+          customImageBase64: customPreviewBase64,
+          customImageMimeType: customPreviewMime,
+          customImageLabel: customLabel,
+        } : {}),
+      },
+    };
   }
   const measureOnly = Boolean(scaledSpec) && !wantAutoSolve && !shouldInheritParams && !preset &&
     !hasExplicitNumericParams && !hasExplicitDelta && !outputPath && !compareOutputPath;
@@ -1277,20 +1383,6 @@ export function ispExample(args = {}, context = {}) {
     })()
     : null;
   const previewAsset = view === 'tuned' ? tunedAsset : view === 'before' ? beforeAsset : compareAsset;
-
-  // The custom source copy for workbench sync when using local/attachment/RAW image
-  let customPreviewBase64;
-  let customPreviewMime;
-  if (sourceKind !== 'scene') {
-    const copy = copyForPractice();
-    if (copy) {
-      customPreviewBase64 = copy.bytes.toString('base64');
-      customPreviewMime = copy.mimeType;
-    } else {
-      customPreviewBase64 = encodeJpeg(decoded.width, decoded.height, decoded.data, 88).toString('base64');
-      customPreviewMime = 'image/jpeg';
-    }
-  }
 
   // A round that leaves the parameters as they are must not become a version of its own.
   const unchanged = Boolean(previousParams) && ISP_PARAM_KEYS.every(key => previousParams[key] === params[key]) && !shadingChanged;
