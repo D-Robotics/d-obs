@@ -18,12 +18,18 @@ const SHARPNESS_NOISE_COST_DB = 3;
 const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 const round = (value, digits = 2) => (Number.isFinite(value) ? Math.round(value * 10 ** digits) / 10 ** digits : null);
 
+// An increment ("a little sharper") is judged against the version it builds on, and needs less of a
+// gain to be worth a step than a fresh solve judged against the original picture.
+const SHARPNESS_INCREMENT_GAIN = 0.03;
+
 /**
  * `regions` are `{ snr: [{ id, roi }], edge: [{ id, roi }] }` in the pixels of `data`.
  * Returns the parameters to use, every candidate that was measured, and whether the measured
- * result meets the two goals. Nothing is changed for a goal the caller did not ask for.
+ * result meets the two goals. Nothing is changed for a goal the caller did not ask for. With
+ * `increment`, only settings stronger than the ones in `params` are tried and gains are measured
+ * against what those settings already achieve.
  */
-export function refineWithMeasurements({ data, width, height, stride = 3, params, regions, goal, thresholds, shading = undefined }) {
+export function refineWithMeasurements({ data, width, height, stride = 3, params, regions, goal, thresholds, shading = undefined, increment = false }) {
   const base = normalizeIspParams(params);
   const text = String(goal ?? '');
   const wantsNoise = /降噪|压噪|噪点|颗粒|更干净|denoise|noise|clean/i.test(text);
@@ -69,7 +75,9 @@ export function refineWithMeasurements({ data, width, height, stride = 3, params
       }
       if (!trial.candidates.length) {
         trial.met = false;
-        trial.note = `自动求解已把降噪用到 ${base.denoise}，平坦区信噪比 ${round(startSnr, 1)} dB，没有更高的降噪档位`;
+        trial.note = increment
+          ? `当前版本的降噪已是 ${base.denoise}，平坦区信噪比 ${round(startSnr, 1)} dB，没有更高的降噪档位`
+          : `自动求解已把降噪用到 ${base.denoise}，平坦区信噪比 ${round(startSnr, 1)} dB，没有更高的降噪档位`;
       } else {
         const end = trial.candidates.at(-1).snrDb;
         trial.met ??= false;
@@ -100,12 +108,15 @@ export function refineWithMeasurements({ data, width, height, stride = 3, params
       // Heavy noise reduction softens the very edge the goal is about, so the search also steps
       // denoising down: a pair is judged by the sharpness it measures at an acceptable noise level.
       const current = result.params;
-      const lower = DENOISE_STEPS.filter(value => value < current.denoise).sort((a, b) => b - a).slice(0, noiseGoal ? 0 : 2);
+      const lower = increment ? [] : DENOISE_STEPS.filter(value => value < current.denoise).sort((a, b) => b - a).slice(0, noiseGoal ? 0 : 2);
       const denoiseLevels = [...new Set([current.denoise, ...lower])];
+      const sharpnessSteps = increment ? SHARPNESS_STEPS.filter(value => value > current.sharpness) : SHARPNESS_STEPS;
+      const reference = increment ? startEdge : originalEdge;
+      const needed = increment ? SHARPNESS_INCREMENT_GAIN : SHARPNESS_LAST_STEP_SHARE;
       const feasible = [];
       for (const denoise of denoiseLevels) {
         let previous = startEdge;
-        for (const sharpness of SHARPNESS_STEPS) {
+        for (const sharpness of sharpnessSteps) {
           const items = measure({ ...current, denoise, sharpness }, spec);
           const snrDb = snrOf(items);
           const mtf50 = edgeOf(items);
@@ -120,13 +131,20 @@ export function refineWithMeasurements({ data, width, height, stride = 3, params
         }
       }
       const bestRow = feasible.reduce((best, row) => (!best || row.mtf50 > best.mtf50 ? row : best), null);
-      // The goal is met only against the picture the user started from.
-      if (bestRow && bestRow.mtf50 >= originalEdge * (1 + SHARPNESS_LAST_STEP_SHARE)) {
-        const reached = feasible.find(row => row.mtf50 - startEdge >= (bestRow.mtf50 - startEdge) * SHARPNESS_GAIN_SHARE) ?? bestRow;
+      // The goal is met only against the picture the user started from; an increment, against the
+      // version it builds on.
+      if (bestRow && bestRow.mtf50 >= reference * (1 + needed)) {
+        const reached = feasible.find(row => row.mtf50 - reference >= (bestRow.mtf50 - reference) * SHARPNESS_GAIN_SHARE) ?? bestRow;
         trial.chosen = reached.sharpness;
         trial.denoise = reached.denoise;
         trial.met = true;
-        trial.note = `刀口 MTF50 相对原图 ${round(originalEdge, 3)} → ${reached.mtf50}，取拿到九成实测增益的最小一档（锐度 ${reached.sharpness}${reached.denoise !== current.denoise ? `，降噪由 ${current.denoise} 降到 ${reached.denoise}` : ''}）；平坦区信噪比 ${reached.snrDb} dB`;
+        trial.note = `刀口 MTF50 ${increment ? '相对当前版本' : '相对原图'} ${round(reference, 3)} → ${reached.mtf50}，取拿到九成实测增益的最小一档（锐度 ${reached.sharpness}${reached.denoise !== current.denoise ? `，降噪由 ${current.denoise} 降到 ${reached.denoise}` : ''}）；平坦区信噪比 ${reached.snrDb} dB`;
+      } else if (increment) {
+        trial.met = false;
+        const best = bestRow?.mtf50 ?? startEdge;
+        trial.note = sharpnessSteps.length
+          ? `在当前版本上再加大锐度，刀口 MTF50 最高到 ${round(best, 3)}，相对当前版本 ${round(startEdge, 3)} 提升不足 3%，未加大锐度`
+          : `当前版本的锐度已是 ${current.sharpness}，没有更高的档位`;
       } else {
         trial.met = false;
         const best = bestRow?.mtf50 ?? Math.max(...trial.candidates.map(row => row.mtf50 ?? 0), startEdge);

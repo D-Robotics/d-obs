@@ -9,6 +9,7 @@ import {
   deltaE2000,
   deltaE76,
   judgeMeasurements,
+  measureChart,
   measureColorAccuracy,
   measureEdge,
   measureImageQuality,
@@ -248,10 +249,10 @@ test('slanted-edge MTF50 tracks a known Gaussian blur', () => {
   assert.equal(measureEdge(image(120, 120, () => [110, 110, 110])).reason, 'edge_not_found');
 });
 
-test('a window over two edges of a stripe never reports a negative MTF50', () => {
+test('a window over two edges of a stripe is refused as such, and the clean edge keeps its value', () => {
   // A light stripe on a noisy dark frame, softened inside the stripe. The window takes in the
-  // stripe's right edge and the slanted edge inside it; after heavy denoising the DC term of the
-  // windowed line spread function changes sign, which used to turn the whole MTF curve negative.
+  // stripe's hard edge and the slanted edge inside it. Blended into one spread function they used to
+  // yield a weak number, and after heavy denoising even a negative one.
   let seed = 11;
   const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const gauss = () => { const u = Math.max(1e-9, next()); const v = next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -270,17 +271,42 @@ test('a window over two edges of a stripe never reports a negative MTF50', () =>
   }
   const denoised = { width, height, data: applyIspPipeline(softened.data, width, height, { exposureEv: 0.8, shadows: 46, highlights: -15, gamma: 0.8, contrast: 1.1, saturation: 1.15, denoise: 0.9, sharpness: 0 }, 3) };
   const roi = { x: 420, y: 80, width: 110, height: 140 };
-  const before = measureEdge(softened, { roi });
-  const after = measureEdge(denoised, { roi });
-  assert.deepEqual([before.ok, before.confidence, before.cyclesPerPixel], [true, 'weak', 0.3496]);
-  // Measured, but weak: it is reported as a number that cannot be quoted, never as an impossible one.
-  assert.deepEqual([after.ok, after.confidence], [true, 'weak']);
-  near(after.cyclesPerPixel, 0.1471, 1e-3, 'MTF50 after denoising');
-  assert.ok(after.mtfAtNyquist >= 0, `MTF at Nyquist ${after.mtfAtNyquist}`);
-  // A clean edge of the same frame keeps the value it had.
+  for (const [label, frame] of [['before', softened], ['after', denoised]]) {
+    const refused = measureEdge(frame, { roi });
+    assert.deepEqual([refused.ok, refused.reason], [false, 'multiple_edges'], label);
+  }
+  // The window a model chose for this frame in a real conversation is refused the same way.
+  assert.equal(measureEdge(softened, { roi: { x: 395, y: 80, width: 90, height: 140 } }).reason, 'multiple_edges');
+  // A window on one edge of the same frame is still measured, and never below zero.
   const clean = measureEdge(denoised, { roi: { x: 405, y: 120, width: 60, height: 130 } });
   near(clean.cyclesPerPixel, 0.2039, 1e-3, 'MTF50 of the usable edge');
-  assert.equal(clean.confidence, 'usable');
+  assert.deepEqual([clean.confidence, clean.cyclesPerPixel >= 0, clean.mtfAtNyquist >= 0], ['usable', true, true]);
+});
+
+test('colour accuracy of a marked chart is measured against the 24-patch reference and judged', () => {
+  const card = renderChart(600, 400);
+  const roi = { x: 0, y: 0, width: 600, height: 400 };
+  const exact = measureChart(card, { roi });
+  assert.deepEqual([exact.all.meanDeltaE2000, exact.all.maxDeltaE2000, exact.patches.length, exact.patches[0].name], [0, 0, 24, COLORCHECKER24[0][0]]);
+  // A red gain of 10% and a blue loss of 15% read as colour error on every patch.
+  const warm = { ...card, data: card.data.map((value, index) => index % 3 === 0 ? Math.min(255, value * 1.1) : index % 3 === 2 ? value * 0.85 : value) };
+  const shifted = measureChart(warm, { roi });
+  assert.ok(shifted.all.meanDeltaE2000 > 5 && shifted.all.maxDeltaE2000 > shifted.all.meanDeltaE2000, JSON.stringify(shifted.all));
+  const spec = normalizeMeasureSpec({ chart: [{ id: '色卡', ...roi }], tone: true });
+  const compared = compareMeasurements(card, warm, spec);
+  const item = compared.items.find(entry => entry.kind === 'chart');
+  assert.deepEqual([item.ok, item.delta.meanDeltaE2000 > 5, item.note], [true, true, undefined]);
+  const row = judgeMeasurements(compared.items).find(entry => entry.metric === 'chartMeanDeltaE2000');
+  assert.deepEqual([row.before, row.after, row.limit, row.passed], [0, shifted.all.meanDeltaE2000, 5, false]);
+  // Making the card clearly worse counts as a regression, under its own name; improving it does not.
+  assert.deepEqual(compared.regressions.map(entry => [entry.metric, entry.label]), [['chartMeanDeltaE2000', '色卡色准 ΔE2000（均值）']]);
+  assert.deepEqual(compareMeasurements(warm, card, spec).regressions, []);
+  // A region too small for the patches says why: up front in the request, or once clamped to the image.
+  assert.throws(() => measureChart(card, { roi: { x: 0, y: 0, width: 40, height: 30 } }), /roi_too_small/);
+  assert.throws(() => normalizeMeasureSpec({ chart: [{ id: 'tiny', x: 0, y: 0, width: 40, height: 30 }] }), /invalid_measure/);
+  const clamped = compareMeasurements(card, card, normalizeMeasureSpec({ chart: [{ id: 'far', x: 560, y: 360, width: 100, height: 100 }] })).items[0];
+  assert.equal(clamped.ok, false);
+  assert.match(clamped.note, /无法测量：区域太小/);
 });
 
 test('the acceptance verdict comes with counts of its rows', () => {

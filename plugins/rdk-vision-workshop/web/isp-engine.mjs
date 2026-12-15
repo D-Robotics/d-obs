@@ -231,6 +231,37 @@ export function buildColorShading(samples) {
   return { patches, gainLog2: { min: Math.min(...gains), max: Math.max(...gains) }, limited: gains.some(value => Math.abs(value) >= COLOR_SHADING_GAIN_LOG2_LIMIT) };
 }
 
+/**
+ * The red and blue gain the spatial correction applies across the frame, on a coarse grid, as log2
+ * values: what a heatmap of the correction shows. Same interpolation as the pipeline itself.
+ */
+export function colorShadingGainMap(shading, cols = 48) {
+  const shade = normalizeColorShading(shading);
+  if (!shade) return null;
+  const rows = Math.max(2, Math.round(cols / 2));
+  const patches = shade.patches;
+  const data = new Float32Array(cols * rows * 2);
+  for (let y = 0; y < rows; y += 1) {
+    const v = y / (rows - 1) - 0.5;
+    for (let x = 0; x < cols; x += 1) {
+      const u = x / (cols - 1) - 0.5;
+      let sum = 0;
+      let red = 0;
+      let blue = 0;
+      for (const patch of patches) {
+        const weight = 1 / Math.max(1e-6, (u - patch.u) ** 2 + (v - patch.v) ** 2);
+        sum += weight;
+        red += weight * 2 ** patch.logR;
+        blue += weight * 2 ** patch.logB;
+      }
+      const i = (y * cols + x) * 2;
+      data[i] = Math.log2(red / sum);
+      data[i + 1] = Math.log2(blue / sum);
+    }
+  }
+  return { cols, rows, data, limit: COLOR_SHADING_GAIN_LOG2_LIMIT, patches: patches.map(({ u, v, logR, logB }) => ({ u, v, logR, logB })) };
+}
+
 export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride = 3, shading = undefined) {
   const p = normalizeIspParams(rawParams);
   const shade = shading ? normalizeColorShading(shading) : null;
@@ -736,10 +767,12 @@ export function parseRelativeGoalDelta(goalText = '') {
   if (/更鲜艳|色彩浓|加饱和|饱和度高|more vivid|more saturat/i.test(g)) add('saturation', 0.15);
   if (/淡一点|自然一点|别太艳|减饱和|饱和度低|less saturat|more natural/i.test(g)) add('saturation', -0.15);
   // Sharpness
-  if (/更清晰|再锐|加锐|锐度高|锐度加|字更清|sharper|more sharp/i.test(g)) add('sharpness', 0.25);
+  if (/更清晰|再清晰|清晰一点|更清楚|清楚一点|再锐|加锐|锐度高|锐度加|字更清|sharper|more sharp/i.test(g)) add('sharpness', 0.25);
   if (/别太锐|降锐|少锐|去白边|锐度低|锐度降|锐度减|锐度少|减锐|less sharp|softer edge/i.test(g)) add('sharpness', -0.30);
   // Denoise
-  if (/降噪|噪点|颗粒|更干净|denoise|less noise|cleaner/i.test(g)) add('denoise', 0.25);
+  // "Do not amplify the noise" is a constraint on sharpening, not a request for noise reduction.
+  const noiseConstraint = /(?:别|不要|不能|避免)(?:把)?(?:噪点|噪声|颗粒)(?:放大|变大|增多|加重)|(?:别|不要|不|避免)(?:把)?(?:噪点|噪声|颗粒)?(?:放大|增加|加重)|(?:不|别|不要)(?:放大|增加)(?:噪点|噪声|颗粒)/.test(g);
+  if (!noiseConstraint && /降噪|噪点|颗粒|更干净|denoise|less noise|cleaner/i.test(g)) add('denoise', 0.25);
   if (/少降噪|保留纹理|less denoise/i.test(g)) add('denoise', -0.20);
 
   return delta;

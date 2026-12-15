@@ -14,7 +14,7 @@ import { decodeImageAuto, resizeRgb } from './isp-codec.mjs';
 
 // Percentiles and clipping do not need every pixel of a large frame.
 const TONE_WIDTH = 960;
-const REGION_KINDS = ['neutral', 'snr', 'edge'];
+const REGION_KINDS = ['neutral', 'snr', 'edge', 'chart'];
 
 const crop = (decoded, roi) => {
   const x = Math.max(0, Math.min(decoded.width - 8, Math.round(roi.x)));

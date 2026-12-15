@@ -52,11 +52,11 @@ test('chat rounds are kept on disk when no workbench is open: inherit, undo and 
 
   // Regions marked on a picture travel with its rounds; a malformed entry is dropped, a new picture clears them.
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { contrast: 1.2 }, customImageBase64: 'AAAA', customImageMimeType: 'image/png', customImageLabel: '本地图片 · a.png',
-    regions: [{ kind: 'neutral', id: '纸', x: 40, y: 40.4, width: 200, height: 120 }, { kind: 'nope', x: 0, y: 0, width: 10, height: 10 }, { kind: 'snr', x: -1, y: 0, width: 10, height: 10 }], regionsSize: [600, 200.6] });
+    regions: [{ kind: 'neutral', id: '纸', x: 40, y: 40.4, width: 200, height: 120 }, { kind: 'chart', id: '色卡', x: 300, y: 40, width: 240, height: 160 }, { kind: 'nope', x: 0, y: 0, width: 10, height: 10 }, { kind: 'snr', x: -1, y: 0, width: 10, height: 10 }], regionsSize: [600, 200.6] });
   assert.deepEqual([await session.readPractice()].map(snapshot => [snapshot.regions, snapshot.regionsSize]),
-    [[[{ kind: 'neutral', id: '纸', x: 40, y: 40, width: 200, height: 120 }], [600, 201]]]);
+    [[[{ kind: 'neutral', id: '纸', x: 40, y: 40, width: 200, height: 120 }, { kind: 'chart', id: '色卡', x: 300, y: 40, width: 240, height: 160 }], [600, 201]]]);
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'custom', params: { contrast: 1.3 } });
-  assert.equal((await session.readPractice()).regions.length, 1);
+  assert.equal((await session.readPractice()).regions.length, 2);
   await session.syncPractice({ mode: 'lab', source: 'chat', scene: 'lowlight', params: { contrast: 1.1 } });
   assert.deepEqual([await session.readPractice()].map(snapshot => snapshot.regions), [[]]);
 

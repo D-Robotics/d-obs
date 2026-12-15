@@ -15,7 +15,7 @@ const PARAM_BOUNDS = [
 
 const empty = () => ({ schema: SCHEMA, seq: 0, history: [], customImage: null, regions: [], regionsSize: null });
 
-const REGION_KINDS = ['neutral', 'snr', 'edge'];
+const REGION_KINDS = ['neutral', 'snr', 'edge', 'chart'];
 const pictureSize = size => Array.isArray(size) && size.length === 2 && size.every(value => Number.isFinite(value) && value > 0)
   ? [Math.round(size[0]), Math.round(size[1])]
   : null;

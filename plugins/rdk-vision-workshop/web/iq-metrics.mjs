@@ -533,6 +533,32 @@ export function measureEdge(image, { roi, oversampling = 4 } = {}) {
   const axisAngle = Math.abs((((phi / DEG) % 90) + 90) % 90);
   const slant = Math.min(axisAngle, 90 - axisAngle);
   if (slant < 3 || slant > 87) return { ...fail('edge_not_slanted'), edgeAngleDeg: round(axisAngle, 2) };
+  // Two edges inside one window would be blended into a spread function that describes neither of
+  // them. Read along each axis, the strong gradients then form two groups with an almost empty
+  // stretch between them; a single edge has its strong gradients in one place on both axes.
+  {
+    const xs = [];
+    const ys = [];
+    for (let j = 1; j < gh - 1; j += 1) {
+      for (let i = 1; i < gw - 1; i += 1) {
+        if (magnitude[j * gw + i] >= threshold) { xs.push(i * step); ys.push(j * step); }
+      }
+    }
+    const split = values => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const bin = 3;
+      const counts = new Map();
+      for (const value of values) { const key = Math.floor(value / bin); counts.set(key, (counts.get(key) ?? 0) + 1); }
+      const peak = Math.max(...counts.values());
+      let run = 0;
+      let longest = 0;
+      for (let key = Math.floor(sorted[Math.floor(sorted.length * 0.2)] / bin); key <= Math.floor(sorted[Math.floor(sorted.length * 0.8)] / bin); key += 1) {
+        if ((counts.get(key) ?? 0) < peak * 0.1) { run += bin; longest = Math.max(longest, run); } else run = 0;
+      }
+      return longest >= 9;
+    };
+    if (split(xs) || split(ys)) return { ...fail('multiple_edges'), edgeAngleDeg: round(axisAngle, 2) };
+  }
   const band = Math.min(14, Math.min(width, height) / 2 - 2);
   const bins = Math.round(2 * band * oversampling);
   const sums = new Float64Array(bins);
@@ -749,7 +775,7 @@ export function measureUniformity(image, { zones = 3 } = {}) {
   };
 }
 
-export const MEASURE_KINDS = Object.freeze(['tone', 'neutral', 'snr', 'edge']);
+export const MEASURE_KINDS = Object.freeze(['tone', 'neutral', 'snr', 'edge', 'chart']);
 
 /** Validate a measurement request: per kind, a list of rectangular regions in source-image pixels. */
 export function normalizeMeasureSpec(input) {
@@ -768,6 +794,8 @@ export function normalizeMeasureSpec(input) {
       const partial = [x, y, width, height].some(v => v !== undefined);
       if (partial && ![x, y, width, height].every(v => Number.isFinite(v) && v >= 0)) throw new Error('invalid_measure');
       if (partial && (width < 8 || height < 8)) throw new Error('invalid_measure');
+      // A 24-patch chart needs room for six columns and four rows of patches.
+      if (kind === 'chart' && partial && (width < 48 || height < 32)) throw new Error('invalid_measure');
       const region = partial ? { x, y, width, height } : {};
       return { id: id ?? `${kind}-${index + 1}`, roi: Object.keys(region).length ? region : undefined };
     });
@@ -797,7 +825,25 @@ const MEASURE_DELTA = {
   neutral: (before, after) => ({ castDeltaE2000: round(after.castDeltaE2000 - before.castDeltaE2000, 3), rgRatio: round(after.rgRatio - before.rgRatio, 4), bgRatio: round(after.bgRatio - before.bgRatio, 4) }),
   snr: (before, after) => ({ snrDb: round(after.y.snrDb - before.y.snrDb, 2), sigma8Bit: round(after.y.sigma8Bit - before.y.sigma8Bit, 3) }),
   edge: (before, after) => (before.ok && after.ok ? { cyclesPerPixel: round(after.cyclesPerPixel - before.cyclesPerPixel, 4), rise10to90Px: round(after.rise10to90Px - before.rise10to90Px, 3) } : {}),
+  chart: (before, after) => ({ meanDeltaE2000: round(after.all.meanDeltaE2000 - before.all.meanDeltaE2000), maxDeltaE2000: round(after.all.maxDeltaE2000 - before.all.maxDeltaE2000) }),
 };
+
+/**
+ * Colour accuracy of a 24-patch chart that fills the region: the rectangle's corners are the card's
+ * corners, read from its top-left patch. Patch details stay compact so a receipt stays readable.
+ */
+export function measureChart(image, { roi } = {}) {
+  const img = normalizeImage(image);
+  const region = roi ? normalizeRoi(roi, img) : { x: 0, y: 0, width: img.width, height: img.height };
+  if (region.width < 48 || region.height < 32) throw new Error('roi_too_small');
+  const { x, y, width, height } = region;
+  const full = measureColorAccuracy(img, { corners: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]] });
+  return {
+    ...full,
+    roi: region,
+    patches: full.patches.map(({ index, name, meanSrgb, deltaE2000 }) => ({ index, name, meanSrgb, deltaE2000 })),
+  };
+}
 
 /**
  * Guardrails for a tuning step: objective changes that count as getting worse, whatever the
@@ -824,6 +870,8 @@ export function detectMeasureRegressions(items) {
       }
     } else if (item.kind === 'edge' && before.ok && after.ok && before.confidence === 'usable' && after.confidence === 'usable' && before.cyclesPerPixel > 0) {
       if ((before.cyclesPerPixel - after.cyclesPerPixel) / before.cyclesPerPixel > 0.2) worse(item, 'cyclesPerPixel', '锐度 MTF50 周期/像素', before.cyclesPerPixel, after.cyclesPerPixel);
+    } else if (item.kind === 'chart') {
+      if (after.all.meanDeltaE2000 - before.all.meanDeltaE2000 > 2 && after.all.meanDeltaE2000 > 5) worse(item, 'chartMeanDeltaE2000', '色卡色准 ΔE2000（均值）', before.all.meanDeltaE2000, after.all.meanDeltaE2000);
     }
   }
   return regressions;
@@ -838,6 +886,10 @@ const MEASURE_LIMIT_NOTES = Object.freeze({
   edge_too_close_to_roi_border: '刀口离区域边界太近，两侧留白不足',
   low_contrast: '刀口明暗对比过低',
   mtf50_above_nyquist: '边缘已锐于这张图的奈奎斯特频率，测不出 MTF50',
+  multiple_edges: '窗口里有多于一条边，把它们混在一起测不出任何一条；请把区域缩小到只含一条刀口',
+  invalid_corners: '色卡区域无效，需要一个矩形',
+  corners_outside_image: '色卡区域超出图像范围',
+  patch_outside_image: '色卡的色块超出图像范围',
 });
 const WEAK_EDGE_NOTES = Object.freeze({ low_contrast: '对比度低', broad_edge: '边缘过宽或失焦' });
 
@@ -850,6 +902,11 @@ function describeMeasureLimit(item, size) {
     if (texture > FLAT_TEXTURE_PCT_LIMIT) {
       return `区域内有文字或纹理（强边缘像素占 ${texture}%），不是平坦区域，${item.kind === 'snr' ? '信噪比' : '偏色'}读数仅供参考`;
     }
+  }
+  if (item.kind === 'chart') {
+    // The card's patches are supposed to differ from one another; only the sampling limit constrains it.
+    const outside = Math.max(item.before.samplesOutsideImage ?? 0, item.after.samplesOutsideImage ?? 0);
+    return outside ? `色卡有 ${outside} 个取样点落在图像外，色准读数仅供参考` : undefined;
   }
   if (item.kind !== 'edge') return undefined;
   const failed = ['before', 'after'].filter(when => !item[when].ok);
@@ -865,7 +922,7 @@ function describeMeasureLimit(item, size) {
 
 /** Measure the same regions before and after a tuning step and flag what got worse. */
 export function compareMeasurements(beforeImage, afterImage, spec, { source } = {}) {
-  const run = { tone: measureTone, neutral: measureNeutral, snr: measureSnr, edge: measureEdge };
+  const run = { tone: measureTone, neutral: measureNeutral, snr: measureSnr, edge: measureEdge, chart: measureChart };
   // Regions were given in source-image pixels, so a limit names that size rather than the render size.
   const size = source ? [source.width, source.height] : [beforeImage.width, beforeImage.height];
   const items = [];
@@ -893,6 +950,7 @@ export const DEFAULT_ACCEPTANCE = Object.freeze({
   castDeltaE2000: 2,
   snrDb: 30,
   edgeCyclesPerPixel: 0.25,
+  chartMeanDeltaE2000: 5,
   clippedHighPct: 0.5,
   clippedLowPct: 0.5,
 });
@@ -900,6 +958,7 @@ const ACCEPTANCE_RULES = {
   neutral: [{ metric: 'castDeltaE2000', label: '中性区偏色 ΔE2000', higherIsBetter: false, value: state => state.castDeltaE2000 }],
   snr: [{ metric: 'snrDb', label: '信噪比 dB', higherIsBetter: true, value: state => state.y?.snrDb }],
   edge: [{ metric: 'edgeCyclesPerPixel', label: '锐度 MTF50 周期/像素', higherIsBetter: true, value: state => state.ok ? state.cyclesPerPixel : undefined }],
+  chart: [{ metric: 'chartMeanDeltaE2000', label: '色卡色准 ΔE2000（均值）', higherIsBetter: false, value: state => state.all?.meanDeltaE2000 }],
   tone: [
     { metric: 'clippedHighPct', label: '高光裁切 %', higherIsBetter: false, value: state => state.clippedHighPct },
     { metric: 'clippedLowPct', label: '暗部裁切 %', higherIsBetter: false, value: state => state.clippedLowPct },
