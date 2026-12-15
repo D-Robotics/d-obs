@@ -107,17 +107,36 @@
             </div>
           </div>
           <p id="practice-lab-tip" class="isp-lab-tip" hidden></p>
+          <div id="demo-strip" class="isp-demo-strip" role="group" aria-label="一键演示">
+            <span class="isp-demo-strip-label">一键演示</span>
+            <button class="isp-seg-btn" data-demo="cast" type="button">偏色</button>
+            <button class="isp-seg-btn" data-demo="lowlight" type="button">暗光</button>
+            <button class="isp-seg-btn" data-demo="hazy" type="button">薄雾</button>
+            <button class="isp-seg-btn" data-demo="shading" type="button">角落偏色</button>
+            <button class="isp-seg-btn" data-demo="calibration" type="button">标定示例</button>
+            <span class="isp-lab-tip">每项载入一张图并直接套用对话里会做的调参</span>
+          </div>
           <div id="measure-bar" class="isp-measure-bar">
             <div id="measure-kind" class="isp-segmented" role="group" aria-label="在图上框选测量区域">
               <button class="isp-seg-btn" data-kind="neutral" type="button" aria-pressed="false">中性区</button>
               <button class="isp-seg-btn" data-kind="snr" type="button" aria-pressed="false">平坦区</button>
               <button class="isp-seg-btn" data-kind="edge" type="button" aria-pressed="false">刀口</button>
+              <button class="isp-seg-btn" data-kind="chart" type="button" aria-pressed="false">色卡</button>
             </div>
             <span id="measure-hint" class="isp-lab-tip">点一类后在图上拖拽框选，区域随调参记录保存</span>
             <span id="shading-state" class="status-tag" hidden></span>
+            <button id="shading-map" class="button ghost" type="button" hidden aria-pressed="false">增益分布</button>
             <button id="shading-clear" class="button ghost" type="button" hidden>撤掉空间校正</button>
             <button id="measure-clear" class="button ghost" type="button" disabled>清除标注</button>
             <button id="measure-export" class="button ghost" type="button">导出报告</button>
+            <button id="report-preview" class="button ghost" type="button">报告预览</button>
+            <div id="diff-amplify" class="isp-segmented" role="group" aria-label="差别放大，仅用于观察">
+              <span class="isp-seg-label">差别放大</span>
+              <button class="isp-seg-btn" data-factor="1" type="button" aria-pressed="true">×1</button>
+              <button class="isp-seg-btn" data-factor="2" type="button" aria-pressed="false">×2</button>
+              <button class="isp-seg-btn" data-factor="4" type="button" aria-pressed="false">×4</button>
+              <button class="isp-seg-btn" data-factor="8" type="button" aria-pressed="false">×8</button>
+            </div>
           </div>
         </div>
         <div id="practice-stage" class="practice-stage"></div>
@@ -360,19 +379,25 @@
           <p id="calibration-demo-status" class="action-copy" role="status">正在读取示例…</p>
           <button id="calibration-demo-retry" type="button" class="button ghost" hidden>重新读取示例</button>
           <div id="calibration-demo-result" hidden>
+            <div id="calibration-demo-summary" class="calib-summary" aria-label="示例结果摘要"></div>
             <section class="flat-lesson" aria-labelledby="flat-lesson-title">
               <div class="action-head">
                 <div>
                   <h3 id="flat-lesson-title">镜头阴影校正</h3>
                   <p class="action-copy">D65 合成平场 · 同一张 RAW</p>
                 </div>
-                <button id="calibration-demo-regions" type="button" class="button ghost" aria-pressed="false">显示取样区</button>
+                <div class="flat-lesson-actions">
+                  <button id="calibration-demo-heat" type="button" class="button ghost" aria-pressed="false">伪彩显示</button>
+                  <button id="calibration-demo-regions" type="button" class="button ghost" aria-pressed="false">显示取样区</button>
+                </div>
               </div>
               <div class="flat-lesson-layout">
                 <figure class="flat-compare">
                   <div id="calibration-demo-split" class="flat-image">
                     <img id="calibration-demo-before" alt="校正前，合成平场的边角明显比中心暗" width="96" height="64">
                     <img id="calibration-demo-after" alt="校正后，合成平场的边角和中心亮度更接近" width="96" height="64">
+                    <canvas id="calibration-demo-heat-before" class="flat-heat" aria-hidden="true"></canvas>
+                    <canvas id="calibration-demo-heat-after" class="flat-heat" aria-hidden="true"></canvas>
                     <span class="flat-label-before" aria-hidden="true">校正前</span><span class="flat-label-after" aria-hidden="true">校正后</span>
                     <i class="flat-divider" aria-hidden="true"></i>
                     <div id="calibration-demo-region-layer" class="flat-regions" aria-hidden="true" hidden>
@@ -397,6 +422,18 @@
                   <p>四角各取一块区域求平均，与中心比较。越接近 100%，亮度越均匀。</p>
                 </div>
               </div>
+              <div class="flat-profiles" aria-label="亮度剖面">
+                <figure>
+                  <figcaption>横向亮度剖面 <span>沿中线取一条窄带求平均</span></figcaption>
+                  <canvas id="calibration-demo-profile-x" width="360" height="120" role="img" aria-label="横向亮度剖面，校正前与校正后"></canvas>
+                </figure>
+                <figure>
+                  <figcaption>纵向亮度剖面 <span>沿中线取一条窄带求平均</span></figcaption>
+                  <canvas id="calibration-demo-profile-y" width="360" height="120" role="img" aria-label="纵向亮度剖面，校正前与校正后"></canvas>
+                </figure>
+                <p class="flat-profile-legend"><i class="legend-before"></i>校正前 <i class="legend-after"></i>校正后 · 纵轴为亮度，两图共用同一范围</p>
+              </div>
+              <p id="calibration-demo-heat-legend" class="flat-heat-legend" hidden>伪彩：<i class="heat-scale"></i>暗 ← 亮度 → 亮，两张图共用同一范围；校正后整张图颜色一致，说明亮度已拉平。</p>
             </section>
             <section class="dark-lesson" aria-labelledby="dark-lesson-title">
               <div>
@@ -546,5 +583,12 @@
   <input id="evidence-file" type="file" multiple hidden>
   <input id="comparison-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <output id="notice" role="status" aria-live="polite" hidden></output>
+<dialog id="report-print" class="isp-report-print" aria-labelledby="report-print-title">
+  <div class="isp-report-print-actions">
+    <button id="report-print-run" class="button primary" type="button">打印 / 另存 PDF</button>
+    <button id="report-print-close" class="button ghost" type="button">关闭</button>
+  </div>
+  <div id="report-print-body"></div>
+</dialog>
 </body>
 </html>

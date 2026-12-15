@@ -173,6 +173,8 @@ const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.
 const ALLOWED_RAW_EXTS = new Set(['.raw', '.bin']);
 const ALLOWED_OUTPUT_EXTS = new Set(['.jpg', '.jpeg', '.png']);
 const MAX_LOCAL_IMAGE_BYTES = 32 * 1024 * 1024;
+// The workbench page draws a picture at most this wide too, so both measure the same pixels.
+const RENDER_MAX_WIDTH = 960;
 
 function withHint(code, hint) {
   return Object.assign(new Error(code), { hint });
@@ -228,9 +230,9 @@ import io, json, sys
 from PIL import Image, ImageOps
 im = ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB")
 w, h = im.size
-if w > 840:
-    nh = max(2, int(round(h * (840.0 / w))) & ~1)
-    im = im.resize((840, nh), Image.Resampling.LANCZOS)
+if w > 960:
+    nh = max(2, int(round(h * (960.0 / w))) & ~1)
+    im = im.resize((960, nh), Image.Resampling.LANCZOS)
 buf = io.BytesIO()
 im.save(buf, format="PNG")
 sys.stdout.buffer.write(buf.getvalue())
@@ -424,7 +426,7 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
       throw withHint('invalid_arguments', '处理 Bayer RAW 文件需同时提供 rawWidth 和 rawHeight（及可选 bayerPattern/bitDepth/blackLevel）。');
     }
     const demosaiced = demosaicBayerRaw(bytes, rawMeta);
-    const resized = resizeRgb(demosaiced.data, demosaiced.width, demosaiced.height, 840);
+    const resized = resizeRgb(demosaiced.data, demosaiced.width, demosaiced.height, RENDER_MAX_WIDTH);
     return { ...resized, origWidth: demosaiced.width, origHeight: demosaiced.height, isRaw: true };
   }
   let decoded;
@@ -439,7 +441,7 @@ function decodeSourceBuffer({ bytes, ext, filePath, rawMeta }) {
       throw withHint('isp_decode_failed', '纯 JS 解码器仅直接支持 PNG/Baseline JPEG/Bayer RAW；请检查图片格式或提供本地文件路径。');
     }
   }
-  const resized = resizeRgb(decoded.data, decoded.width, decoded.height, 840);
+  const resized = resizeRgb(decoded.data, decoded.width, decoded.height, RENDER_MAX_WIDTH);
   return { ...resized, origWidth: decoded.width, origHeight: decoded.height, isRaw: false, format };
 }
 
@@ -778,18 +780,19 @@ export function ispExample(args = {}, context = {}) {
   const explicitWb = ['wbShift', 'wbTint'].some(key => args[key] !== undefined || (args.delta && args.delta[key] !== undefined));
   // Regions marked in the workbench are used when asked for, and by a solving round on the same picture.
   const wbRegions = sameWorkbenchTarget && Array.isArray(wbPractice?.regions) ? wbPractice.regions : [];
-  const useWorkbenchRegions = measureFromWorkbench || (args.measure === undefined && wbRegions.length > 0 && wantAutoSolve);
+  // A round on the same picture measures against its marked regions, whether it solves anew or builds on the current version.
+  const useWorkbenchRegions = measureFromWorkbench || (args.measure === undefined && wbRegions.length > 0 && (wantAutoSolve || shouldInheritParams));
   let workbenchRegionsUsed = false;
   let scaledSpec = null;
   if (measureFromWorkbench && !sameWorkbenchTarget) {
     throw withHint('workbench_regions_mismatch', '工作台当前图片与本次调参的图源不一致，不能使用工作台标注的区域。改用 useWorkbenchImage，或先在工作台打开这张图。');
   }
   if (measureFromWorkbench && wbRegions.length === 0) {
-    throw withHint('workbench_regions_missing', '工作台当前图片上还没有标注测量区域。先在右侧工作台的图上框选中性区、平坦区或刀口。');
+    throw withHint('workbench_regions_missing', '工作台当前图片上还没有标注测量区域。先在右侧工作台的图上框选中性区、平坦区、刀口或色卡。');
   }
   if (useWorkbenchRegions) {
     const size = Array.isArray(wbPractice.regionsSize) && wbPractice.regionsSize.length === 2 ? wbPractice.regionsSize : [decoded.width, decoded.height];
-    scaledSpec = { neutral: [], snr: [], edge: [] };
+    scaledSpec = { neutral: [], snr: [], edge: [], chart: [] };
     for (const region of wbRegions) {
       scaledSpec[region.kind].push({
         id: region.id,
@@ -837,6 +840,7 @@ export function ispExample(args = {}, context = {}) {
   let autoMeta = null;
   let autoQuality = null;
   let appliedDelta = null;
+  let relativeMeasuredGoal = '';
 
   if (wantAutoSolve) {
     const solved = solveAutoIsp(decoded.data, decoded.width, decoded.height, goal, 3, neutralAnchor ? { neutral: neutralAnchor.ratios } : {});
@@ -877,9 +881,17 @@ export function ispExample(args = {}, context = {}) {
       appliedDelta = args.delta;
     } else if (shouldInheritParams && !hasExplicitNumericParams && goal) {
       const parsedDelta = parseRelativeGoalDelta(goal);
-      if (Object.keys(parsedDelta).length > 0) {
-        params = applyIspDelta(params, parsedDelta);
-        appliedDelta = parsedDelta;
+      // "A little sharper" or "less noise" is answered by what the marked regions measure, not by a
+      // fixed step: the two stay at the inherited values here and are chosen below, when regions exist.
+      const measuredKeys = ['denoise', 'sharpness'].filter(key => parsedDelta[key] > 0 && scaledSpec &&
+        ((key === 'denoise' && (scaledSpec.snr ?? []).some(item => item.roi)) || (key === 'sharpness' && (scaledSpec.edge ?? []).some(item => item.roi))));
+      const fixedDelta = Object.fromEntries(Object.entries(parsedDelta).filter(([key]) => !measuredKeys.includes(key)));
+      if (measuredKeys.length) relativeMeasuredGoal = measuredKeys.map(key => (key === 'denoise' ? '降噪' : '更清晰')).join('，');
+      if (Object.keys(fixedDelta).length > 0) {
+        params = applyIspDelta(params, fixedDelta);
+        appliedDelta = fixedDelta;
+      } else if (measuredKeys.length) {
+        appliedDelta = {};
       }
     }
     // The reference white balance is solved in closed form, so it replaces whatever the base held.
@@ -972,7 +984,21 @@ export function ispExample(args = {}, context = {}) {
   }
 
   let measuredTuning = null;
-  if (wantAutoSolve && scaledSpec && ((scaledSpec.snr ?? []).some(item => item.roi) || (scaledSpec.edge ?? []).some(item => item.roi))) {
+  const hasMeasuredRegions = Boolean(scaledSpec) && ((scaledSpec.snr ?? []).some(item => item.roi) || (scaledSpec.edge ?? []).some(item => item.roi));
+  if (relativeMeasuredGoal && hasMeasuredRegions && !measuring && !adviceOnly) {
+    // A relative request on top of the current version: stronger settings only, judged against what
+    // the current version already measures.
+    const refined = refineWithMeasurements({
+      data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal: relativeMeasuredGoal,
+      thresholds: acceptance, shading: shading ?? undefined, increment: true,
+    });
+    measuredTuning = Object.keys(refined.trials).length ? refined.trials : null;
+    if (ISP_PARAM_KEYS.some(key => refined.params[key] !== params[key])) {
+      params = refined.params;
+      afterRgb = applyIspPipeline(decoded.data, decoded.width, decoded.height, params, 3, shading ?? undefined);
+      afterStats = analyzeIspImage(afterRgb, decoded.width, decoded.height, 3);
+    }
+  } else if (wantAutoSolve && scaledSpec && hasMeasuredRegions) {
     const refined = refineWithMeasurements({
       data: decoded.data, width: decoded.width, height: decoded.height, stride: 3, params, regions: scaledSpec, goal, thresholds: acceptance, shading,
     });

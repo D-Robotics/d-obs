@@ -287,7 +287,7 @@ test('tuning carries objective before/after numbers and flags what got worse', a
   assert.ok(current.status.objective.items[0].delta.meanLuma !== 0, JSON.stringify(current.status.objective.items[0].delta));
 
   // A left half one step below hard clipping, a right half neutral mid-gray; 1600 px wide so that
-  // regions given in source pixels are scaled onto the 840 px render.
+  // regions given in source pixels are scaled onto the 960 px render.
   const width = 1600;
   const height = 200;
   const source = new Uint8Array(width * height * 3);
@@ -304,14 +304,15 @@ test('tuning carries objective before/after numbers and flags what got worse', a
   await writeFile(path, encodePng(width, height, source));
   const measure = { tone: [{ id: 'whole' }], neutral: [{ id: 'right-gray', x: 1000, y: 40, width: 400, height: 120 }] };
   const result = ispExample({ imagePath: path, exposureEv: 2, measure }).status;
-  assert.deepEqual(result.dimensions.rendered, [840, 104]);
+  // 1600 px wide renders at the same 960 px cap as the workbench page, so both measure the same pixels.
+  assert.deepEqual(result.dimensions.rendered, [960, 120]);
   const tone = result.objective.items.find(item => item.id === 'whole');
   assert.ok(tone.delta.meanLuma > 10, JSON.stringify(tone.delta));
   assert.ok(tone.after.clippedHighPct > 40, `the bright half must be reported as clipped: ${tone.after.clippedHighPct}`);
   const neutral = result.objective.items.find(item => item.id === 'right-gray');
   // Region x 1000..1400 of 1600 lands on the mid-gray half, so it stays neutral and unclipped.
   assert.ok(Math.abs(neutral.before.rgRatio - 1) < 0.01 && Math.abs(neutral.after.rgRatio - 1) < 0.01, JSON.stringify(neutral));
-  assert.deepEqual(neutral.roi, { x: 525, y: 21, width: 210, height: 62 });
+  assert.deepEqual(neutral.roi, { x: 600, y: 24, width: 240, height: 72 });
   const clipped = result.objective.regressions.find(item => item.metric === 'clippedHighPct');
   assert.ok(clipped, JSON.stringify(result.objective.regressions));
   assert.ok(clipped.before < 1 && clipped.after > 40);
@@ -550,6 +551,58 @@ test('the latest attachment named by its own path next to the flag for it is one
   const later = new Date(Date.now() + 5000);
   await utimes(other, later, later);
   assert.throws(() => ispExample({ imagePath: path, useLatestAttachment: true, measure: { tone: true } }), /invalid_arguments/);
+});
+
+test('a relative request for more sharpness or less noise is chosen from what the regions measure', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'isp-relative-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // The noisy dark frame with a slanted edge that the engine tests use.
+  let seed = 11;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const gauss = () => { const u = Math.max(1e-9, next()); const v = next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const width = 640;
+  const height = 400;
+  const sharp = syntheticFrame(width, height, (x, y) => {
+    const level = x < 380 ? 62 : x < 480 ? (x < 430 + (y - 200) / 8 ? 30 : 150) : 48;
+    const noise = gauss() * 7;
+    return [level + noise, level + noise * 0.9 + 2, level + noise * 1.1 - 2];
+  });
+  const softened = { width, height, data: new Uint8Array(sharp) };
+  for (let y = 1; y < height - 1; y += 1) for (let x = 382; x < 478; x += 1) for (let c = 0; c < 3; c += 1) {
+    let sum = 0;
+    for (let dx = -1; dx <= 1; dx += 1) sum += sharp[(y * width + x + dx) * 3 + c];
+    softened.data[(y * width + x) * 3 + c] = Math.round(sum / 3);
+  }
+  const path = join(dir, 'noisy.png');
+  await writeFile(path, encodePng(width, height, softened.data));
+  const measure = { snr: [{ id: 'flat', x: 60, y: 80, width: 200, height: 150 }], edge: [{ id: 'edge', x: 405, y: 120, width: 60, height: 130 }] };
+  const firstOutcome = ispExample({ imagePath: path, action: 'auto', goal: '这张图噪点很多，帮我降噪', measure });
+  const first = firstOutcome.status;
+  assert.equal(first.parameters.sharpness, 0);
+  assert.equal(first.parameters.denoise, 0.9);
+  const practice = {
+    state: { scene: 'custom', params: first.parameters, hasCustomImage: true, customImageLabel: first.shortTitle },
+    customImageBase64: firstOutcome.practiceSync.customImageBase64, customImageMimeType: firstOutcome.practiceSync.customImageMimeType, customImageLabel: firstOutcome.practiceSync.customImageLabel,
+    regions: measure.snr.concat(measure.edge).map(({ id, x, y, width: w, height: h }) => ({ kind: id === 'flat' ? 'snr' : 'edge', id, x, y, width: w, height: h })),
+    regionsSize: [width, height], historyCount: 1, canUndo: false,
+  };
+  const sharper = ispExample({ inheritCurrent: true, goal: '在这一版基础上再清晰一点，别把噪点放大' }, { workbenchPractice: practice }).status;
+  assert.equal(sharper.inheritedPreviousParams, true);
+  assert.deepEqual(sharper.appliedDelta, {});
+  assert.ok(sharper.measuredTuning?.sharpness, JSON.stringify(sharper.measuredTuning));
+  assert.ok(sharper.parameters.sharpness > 0 && sharper.parameters.denoise === 0.9, JSON.stringify(sharper.parameters));
+  assert.deepEqual(sharper.changedFromPrevious, { sharpness: [0, sharper.parameters.sharpness] });
+  assert.match(sharper.measuredTuning.sharpness.note, /相对当前版本/);
+  // The gain is measured, not assumed: the chosen step is the smallest one that keeps ninety percent of the best gain.
+  const trial = sharper.measuredTuning.sharpness;
+  assert.ok(trial.met === true && trial.chosen === Math.min(...trial.candidates.filter(row => row.mtf50 - trial.startMtf50 >= (Math.max(...trial.candidates.map(row => row.mtf50)) - trial.startMtf50) * 0.9 - 1e-9).map(row => row.sharpness)), JSON.stringify(trial.candidates));
+  // At the top step the request is answered honestly instead of by an invented setting.
+  const top = ispExample({ inheritCurrent: true, goal: '再清晰一点' }, { workbenchPractice: { ...practice, state: { ...practice.state, params: { ...first.parameters, sharpness: 1.5 } }, regions: measure.edge.map(({ id, x, y, width: w, height: h }) => ({ kind: 'edge', id, x, y, width: w, height: h })) } }).status;
+  assert.deepEqual([top.measuredTuning?.sharpness?.met, top.parameters.sharpness, top.appliedDelta], [false, 1.5, {}]);
+  assert.match(top.measuredTuning.sharpness.note, /没有更高的档位/);
+  // Without a usable edge the request falls back to the fixed step, as before.
+  const blind = ispExample({ inheritCurrent: true, goal: '再清晰一点' }, { workbenchPractice: { ...practice, regions: [] } }).status;
+  assert.deepEqual([blind.parameters.sharpness, blind.measuredTuning], [0.25, undefined]);
 });
 
 test('the server rejects a malformed measure with a hint that explains the accepted shape', async () => {

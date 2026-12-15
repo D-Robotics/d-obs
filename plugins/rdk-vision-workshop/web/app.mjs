@@ -12,6 +12,8 @@ import { createCompareStage, drawToneCurve } from '/image-compare.mjs';
 import {
   DEFAULT_ISP_PARAMS,
   applyIspPipeline as runLinearIsp,
+  buildColorShading,
+  colorShadingGainMap,
   formatIspParamSummary,
   normalizeIspParams,
   solveAutoIsp,
@@ -20,6 +22,7 @@ import {
   DEFAULT_ACCEPTANCE,
   compareMeasurements,
   judgeMeasurements,
+  measureNeutral,
   normalizeAcceptance,
   summarizeAcceptance,
 } from '/iq-metrics.mjs';
@@ -1595,27 +1598,58 @@ if(practiceReturnUrl) {
   };
 
   // Objective measurement: regions marked on the picture, judged against acceptance lines.
-  const MEASURE_LABEL={neutral:'中性区',snr:'平坦区',edge:'刀口'};
+  const MEASURE_LABEL={neutral:'中性区',snr:'平坦区',edge:'刀口',chart:'色卡'};
+  const emptyMeasureRegions=()=>({neutral:[],snr:[],edge:[],chart:[]});
   const MEASURE_FORMAT={
     castDeltaE2000:value=>value.toFixed(2),
     snrDb:value=>value.toFixed(1)+' dB',
     edgeCyclesPerPixel:value=>value.toFixed(3),
+    chartMeanDeltaE2000:value=>value.toFixed(2),
     clippedHighPct:value=>value.toFixed(2)+'%',
     clippedLowPct:value=>value.toFixed(2)+'%',
   };
-  let measureRegions={neutral:[],snr:[],edge:[]};
+  let measureRegions=emptyMeasureRegions();
+  // What the last measurement read; the committed rounds behind each table row; and two ways of
+  // looking at the result that change nothing in it: an amplified difference and a gain heatmap.
+  let lastMeasured=null;
+  let trendHistory={};
+  let trendCommitPending=false;
+  let trendLastSig='';
+  let labAmplify=1;
+  let labShowGainMap=false;
+  const labCanvasShow=document.createElement('canvas');
+  const escapeHtml=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   // The spatial colour correction of the current version, as the chat tool fitted it from neutral patches.
   let labShading=null;
   const renderShadingState=()=>{
     const tag=$('shading-state');
     const clear=$('shading-clear');
     if(!tag||!clear) return;
+    const mapBtn=$('shading-map');
     tag.hidden=!labShading;
     clear.hidden=!labShading;
+    if(mapBtn) {mapBtn.hidden=!labShading;mapBtn.setAttribute('aria-pressed',String(labShowGainMap));}
     if(!labShading) return;
     const gains=labShading.patches.flatMap(item=>[item.logR,item.logB]);
     const percent=value=>(value>=0?'+':'')+Math.round((Math.pow(2,value)-1)*1000)/10+'%';
-    tag.textContent='空间色偏校正 · 按 '+labShading.patches.length+' 块中性区 · '+percent(Math.min(...gains))+' 到 '+percent(Math.max(...gains));
+    tag.textContent='空间色偏校正 · 按 '+labShading.patches.length+' 块中性区 · '+percent(Math.min(...gains))+' 到 '+percent(Math.max(...gains))+(labShowGainMap?'；热力图：暖色加红、青色减红、蓝加蓝、黄减蓝，满色为 ±25%':'');
+  };
+  // The gain the correction applies at each place, as a translucent picture under the regions.
+  const renderGainMap=()=>{
+    const map=labShading&&labShowGainMap?colorShadingGainMap(labShading,48):null;
+    if(!map) {stage.setOverlay(null);return;}
+    const canvas=document.createElement('canvas');canvas.width=map.cols;canvas.height=map.rows;
+    const ctx=canvas.getContext('2d');const img=ctx.createImageData(map.cols,map.rows);
+    for(let i=0;i<map.cols*map.rows;i++) {
+      const r=Math.max(-1,Math.min(1,map.data[2*i]/map.limit));
+      const b=Math.max(-1,Math.min(1,map.data[2*i+1]/map.limit));
+      img.data[4*i]=Math.round(128+127*Math.max(0,r)+127*Math.max(0,-b));
+      img.data[4*i+1]=Math.round(128+127*Math.max(0,-r)+127*Math.max(0,-b));
+      img.data[4*i+2]=Math.round(128+127*Math.max(0,-r)+127*Math.max(0,b));
+      img.data[4*i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    stage.setOverlay(canvas);
   };
   let measureKind='';
   let measureTimer=null;
@@ -1626,10 +1660,25 @@ if(practiceReturnUrl) {
   } catch {}
   const measureRegionsArray=()=>Object.entries(measureRegions).flatMap(([kind,list])=>list.map(region=>({...region,kind})));
   const flatRegions=()=>measureRegionsArray().map(({kind,id,x,y,width,height})=>({kind,id,x,y,width,height}));
+  // The number a marked region measures, before and now, for its label on the picture.
+  const regionMeasureLabel=(kind,id)=>{
+    const item=lastMeasured?.items.find(entry=>entry.kind===kind&&entry.id===id);
+    if(!item) return null;
+    const num=(metric,value)=>value===null||value===undefined?'—':MEASURE_FORMAT[metric](value);
+    const pair=(metric,a,b)=>num(metric,a)+' → '+num(metric,b);
+    if(!item.ok) return '不可测';
+    if(kind==='neutral') return 'ΔE '+pair('castDeltaE2000',item.before.castDeltaE2000,item.after.castDeltaE2000);
+    if(kind==='snr') return 'SNR '+pair('snrDb',item.before.y.snrDb,item.after.y.snrDb);
+    if(kind==='chart') return '色准 ΔE '+pair('chartMeanDeltaE2000',item.before.all.meanDeltaE2000,item.after.all.meanDeltaE2000);
+    return item.before.ok&&item.after.ok?'MTF50 '+pair('edgeCyclesPerPixel',item.before.cyclesPerPixel,item.after.cyclesPerPixel):'刀口不可用';
+  };
   const renderRegionOverlays=()=>{
     if(!labSourceData) {stage.setRegions([]);return;}
     const {width,height}=labSourceData;
-    stage.setRegions(measureRegionsArray().map(region=>({...region,label:region.id,x:region.x/width,y:region.y/height,width:region.width/width,height:region.height/height})));
+    stage.setRegions(measureRegionsArray().map(region=>{
+      const text=regionMeasureLabel(region.kind,region.id);
+      return {...region,label:text?region.id+' · '+text:region.id,x:region.x/width,y:region.y/height,width:region.width/width,height:region.height/height};
+    }));
   };
   const syncMeasureButtons=()=>{
     for(const node of document.querySelectorAll('#measure-kind [data-kind]')) {
@@ -1644,7 +1693,7 @@ if(practiceReturnUrl) {
     measureKind=measureKind===kind?'':kind;
     stage.armRegion(measureKind,drawnRegion);
     $('measure-hint').textContent=measureKind
-      ?'在图上拖拽框选'+MEASURE_LABEL[measureKind]+'，每类最多两块；再点一次退出标注'
+      ?(measureKind==='chart'?'在图上拖拽框住整张 24 色卡，左上角是第一块；再点一次退出标注':'在图上拖拽框选'+MEASURE_LABEL[measureKind]+'，每类最多两块；再点一次退出标注')
       :'点一类后在图上拖拽框选，区域随调参记录保存';
     syncMeasureButtons();
   };
@@ -1665,7 +1714,7 @@ if(practiceReturnUrl) {
     pushPracticeUiState({regions:flatRegions(),regionsSize:[w,h]});
   }
   const adoptRemoteRegions=list=>{
-    const next={neutral:[],snr:[],edge:[]};
+    const next=emptyMeasureRegions();
     for(const region of Array.isArray(list)?list:[]) {
       if(next[region.kind]) next[region.kind].push({id:region.id,x:region.x,y:region.y,width:region.width,height:region.height});
     }
@@ -1690,6 +1739,25 @@ if(practiceReturnUrl) {
   const renderMeasureResults=()=>{
     const box=$('measure-results');
     const measured=currentMeasurements();
+    lastMeasured=measured;
+    // One point per committed round, whatever committed it: a button, a released slider or a chat
+    // round. The same settings recorded twice in a row are the same round.
+    if(trendCommitPending&&measured) {
+      trendCommitPending=false;
+      const sig=JSON.stringify([labParams(),labShading?labShading.patches:null]);
+      if(sig!==trendLastSig) {
+        trendLastSig=sig;
+        for(const row of measured.rows) {
+          if(row.after===null||row.after===undefined) continue;
+          const key=[row.kind,row.id,row.metric].join('|');
+          const list=trendHistory[key]??[];
+          list.push(row.after);
+          if(list.length>12) list.shift();
+          trendHistory[key]=list;
+        }
+      }
+    }
+    renderRegionOverlays();
     if(!measured) {box.hidden=true;box.replaceChildren();return;}
     const verdict={passed:'验收通过',failed:'验收未通过',unjudged:'暂无可判定的项'}[measured.verdict];
     const head=element('div','','isp-measure-head');
@@ -1706,7 +1774,7 @@ if(practiceReturnUrl) {
     const table=element('table','','isp-measure-table');
     const thead=element('thead');
     const hr=element('tr');
-    for(const title of ['区域','指标','调前','当前','验收线','结果']) {
+    for(const title of ['区域','指标','调前','当前','验收线','结果','趋势']) {
       const th=element('th',title);th.scope='col';hr.append(th);
     }
     thead.append(hr);
@@ -1734,6 +1802,16 @@ if(practiceReturnUrl) {
       const resultCell=element('td',result,row.passed===null?'isp-measure-none':row.passed?'isp-measure-pass':'isp-measure-fail');
       if(item?.note) resultCell.title=item.note;
       tr.append(resultCell);
+      // The last committed rounds of this row, drawn small; the numbers are in the tooltip.
+      const trendCell=element('td');
+      const history=trendHistory[[row.kind,row.id,row.metric].join('|')]??[];
+      if(history.length>=2) {
+        const min=Math.min(...history),max=Math.max(...history),span=max-min||1;
+        const points=history.map((value,index)=>`${(index/(history.length-1))*58+1},${16-((value-min)/span)*14}`).join(' ');
+        const label='最近 '+history.length+' 轮：'+history.map(value=>MEASURE_FORMAT[row.metric](value)).join('、');
+        trendCell.innerHTML='<svg class="isp-trend" viewBox="0 0 60 18" width="60" height="18" role="img" aria-label="'+label+'"><polyline points="'+points+'" fill="none" stroke="#1f2d44" stroke-width="1.5"/><title>'+label+'</title></svg>';
+      } else trendCell.textContent='—';
+      tr.append(trendCell);
       tbody.append(tr);
     }
     table.append(thead,tbody);
@@ -1751,7 +1829,7 @@ if(practiceReturnUrl) {
     notify('已撤掉空间色偏校正，回到整幅白平衡。');
   };
   $('measure-clear').onclick=()=>{
-    measureRegions={neutral:[],snr:[],edge:[]};
+    measureRegions=emptyMeasureRegions();
     renderRegionOverlays();
     syncMeasureButtons();
     scheduleMeasure();
@@ -1780,6 +1858,118 @@ if(practiceReturnUrl) {
     download(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),'画质客观测量报告-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json');
     notify('已导出客观测量报告。');
   };
+
+  // Looking aids. They change what is shown, never what is measured or saved.
+  const syncAmplifyButtons=()=>{
+    for(const node of document.querySelectorAll('#diff-amplify [data-factor]')) {
+      const active=Number(node.dataset.factor)===labAmplify;
+      node.className='isp-seg-btn'+(active?' active':'');
+      node.setAttribute('aria-pressed',String(active));
+    }
+  };
+  for(const node of document.querySelectorAll('#diff-amplify [data-factor]')) {
+    node.onclick=()=>{labAmplify=Number(node.dataset.factor);syncAmplifyButtons();renderLabFrame(false);};
+  }
+  syncAmplifyButtons();
+  $('shading-map').onclick=()=>{labShowGainMap=!labShowGainMap;renderLabFrame(false);};
+
+  // A printable report: what the table says, with the two pictures and the parameters.
+  const reportHtml=()=>{
+    const measured=lastMeasured;
+    const verdict={passed:'验收通过',failed:'验收未通过',unjudged:'暂无可判定的项'}[measured.verdict];
+    const fmt=(metric,value)=>value===null||value===undefined?'—':MEASURE_FORMAT[metric](value);
+    const result=row=>row.passed===null?'不可判':row.passed?'通过':'未通过';
+    const rows=measured.rows.map(row=>'<tr><td>'+escapeHtml(row.id)+'</td><td>'+escapeHtml(row.label)+'</td><td>'+fmt(row.metric,row.before)+'</td><td>'+fmt(row.metric,row.after)+'</td><td>'+row.limit+'</td><td>'+result(row)+'</td></tr>').join('');
+    return '<h1 id="report-print-title">画质客观测量报告</h1>'
+      +'<p class="isp-report-meta">'+escapeHtml(currentScene.title)+' · '+escapeHtml(new Date().toLocaleString('zh-CN'))+'<br>'+escapeHtml(formatIspParamSummary(labParams())+(labShading?' + 空间色偏校正':''))+'</p>'
+      +'<div class="isp-report-cards"><div><small>验收判定</small><strong>'+verdict+'</strong></div><div><small>通过</small><strong>'+measured.counts.passed+'</strong></div><div><small>未通过</small><strong>'+measured.counts.failed+'</strong></div><div><small>不可判</small><strong>'+measured.counts.unjudged+'</strong></div></div>'
+      +'<table class="isp-measure-table"><thead><tr><th scope="col">区域</th><th scope="col">指标</th><th scope="col">调前</th><th scope="col">当前</th><th scope="col">验收线</th><th scope="col">结果</th></tr></thead><tbody>'+rows+'</tbody></table>'
+      +'<div class="isp-report-images"><figure><figcaption>调前</figcaption><img alt="调前" src="'+labCanvasBefore.toDataURL('image/png')+'"></figure><figure><figcaption>调后</figcaption><img alt="调后" src="'+labCanvasAfter.toDataURL('image/png')+'"></figure></div>'
+      +'<p class="isp-report-foot">数值基于未校准的 8 位 sRGB，只说明这张图的前后变化，不代表相机硬件指标。</p>';
+  };
+  $('report-preview').onclick=()=>{
+    if(!lastMeasured) return;
+    $('report-print-body').innerHTML=reportHtml();
+    $('report-print').showModal();
+  };
+  $('report-print-close').onclick=()=>$('report-print').close();
+  $('report-print-run').onclick=()=>{document.body.classList.add('is-printing-report');window.print();};
+  window.addEventListener('afterprint',()=>document.body.classList.remove('is-printing-report'));
+
+  // One-click demonstrations: each loads a picture and applies what the chat tool would do to it.
+  const DEMO_SCENES={
+    cast:['warm_wb','把偏黄的桌面还原到中性白，亮度保持不变'],
+    lowlight:['lowlight','画面偏暗、噪点明显，希望提亮暗部、压噪，同时尽量保留细节和不出现明显偏色'],
+    hazy:['hazy','画面发灰有雾感，请去雾'],
+  };
+  const runSceneDemo=(sceneId,goal)=>{
+    const scene=scenes.find(item=>item.id===sceneId);
+    if(!scene) return;
+    labShading=null;labShowGainMap=false;
+    selectScene(scene,false);
+    loadLabImageUrl(scene.prefix+'gamma-20.'+scene.ext,scene.id,()=>{
+      if(!labSourceData) return;
+      const solved=solveAutoIsp(labSourceData.data,labSourceData.width,labSourceData.height,goal,4);
+      setLabParams(solved.params);
+      renderLabFrame(true);
+      notify('一键演示：'+scene.shortTitle+' · AI 自动调参（'+solved.iterations+' 轮闭环）');
+    });
+  };
+  const runShadingDemo=()=>{
+    const w=800,h=600;
+    const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const ctx=canvas.getContext('2d');const img=ctx.createImageData(w,h);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+      const o=(y*w+x)*4;
+      img.data[o]=Math.round(150*(1.04-(0.1*x)/w));img.data[o+1]=150;img.data[o+2]=Math.round(150*(0.9+(0.22*y)/h));img.data[o+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    labShading=null;labShowGainMap=true;
+    selectCustomImage(canvas.toDataURL('image/png'),'演示 · 角落偏色（合成平场）','白纸应该处处是中性白，但各处偏色不同',false,()=>{
+      if(!labSourceData) return;
+      const {width,height,data}=labSourceData;
+      const patches=[{id:'中性区 1',x:20,y:20,width:100,height:100},{id:'中性区 2',x:680,y:20,width:100,height:100},{id:'中性区 3',x:20,y:480,width:100,height:100},{id:'中性区 4',x:680,y:480,width:100,height:100}];
+      const roiOf=patch=>({x:patch.x,y:patch.y,width:patch.width,height:patch.height});
+      const readings=patches.map(patch=>measureNeutral({width,height,data},{roi:roiOf(patch)}));
+      const total=readings.reduce((sum,reading)=>sum+reading.samples,0);
+      const mean=pick=>readings.reduce((sum,reading)=>sum+reading[pick]*reading.samples,0)/total;
+      const solved=solveAutoIsp(data,width,height,'白纸应该处处是中性白，各处偏色不同就分别校正，亮度保持不变',4,{neutral:{rgRatio:mean('rgRatio'),bgRatio:mean('bgRatio')}});
+      setLabParams(solved.params);
+      const centre=(start,size,whole)=>size>=whole*0.98?0:(start+size/2)/whole-0.5;
+      const limit=value=>Math.max(-0.32,Math.min(0.32,value));
+      let built=null;
+      // The gain acts before the tone curve while the residual is read after it: fold the residual back, twice at most.
+      for(let pass=0;pass<2;pass++) {
+        const after=runLinearIsp(data,width,height,solved.params,4,built??undefined);
+        const samples=patches.map(patch=>{
+          const reading=measureNeutral({width,height,data:after},{roi:roiOf(patch)});
+          return {u:centre(patch.x,patch.width,width),v:centre(patch.y,patch.height,height),logR:-Math.log2(reading.rgRatio),logB:-Math.log2(reading.bgRatio)};
+        });
+        built=built
+          ? {...built,patches:built.patches.map(item=>{const found=samples.find(entry=>Math.hypot(entry.u-item.u,entry.v-item.v)<0.02);return found?{...item,logR:limit(item.logR+found.logR),logB:limit(item.logB+found.logB)}:item;})}
+          : buildColorShading(samples);
+      }
+      labShading=built;
+      measureRegions={...emptyMeasureRegions(),neutral:patches};
+      renderRegionOverlays();
+      renderLabFrame(true);
+      pushPracticeUiState({regions:flatRegions(),regionsSize:[width,height]});
+      notify('一键演示：角落偏色 · 四块中性区整幅校正后再按各处残余校正，热力图显示各处增益');
+    });
+  };
+  for(const node of document.querySelectorAll('#demo-strip [data-demo]')) {
+    node.onclick=()=>{
+      const kind=node.dataset.demo;
+      // The calibration example lives in the classroom workspace, which the lab page hides: go back to it.
+      if(kind==='calibration') {
+        if(practiceReturnUrl) {const target=new URL(practiceReturnUrl,location.href);target.searchParams.set('panel','calibration-demo');location.assign(target.href);return;}
+        openCalibrationPanel('calibration-demo');return;
+      }
+      if(kind==='shading') {runShadingDemo();return;}
+      const [sceneId,goal]=DEMO_SCENES[kind];
+      runSceneDemo(sceneId,goal);
+    };
+  }
   // A later push replaces an earlier pending one; what only the earlier one carried (regions, an
   // uploaded picture) is kept, so a slider moved right after marking a region cannot drop it.
   let pendingPracticeExtra={};
@@ -1788,6 +1978,8 @@ if(practiceReturnUrl) {
     Object.assign(pendingPracticeExtra,extra);
     clearTimeout(uiSyncTimer);
     uiSyncTimer=setTimeout(async()=>{
+      // A sync that goes out is a round the server keeps; the table remembers it too.
+      if(practiceMode==='lab') {trendCommitPending=true;scheduleMeasure();}
       const pending=pendingPracticeExtra;
       pendingPracticeExtra={};
       try {
@@ -1874,13 +2066,31 @@ if(practiceReturnUrl) {
     const summaryText=formatIspParamSummary(p)+(labShading?' 空间色偏校正':'');
     renderShadingState();
     scheduleMeasure();
+    // An amplified difference is for looking only: the measured and saved picture is the real one.
+    let shownCanvas=labCanvasAfter;
+    let shownMeta='线性 RGB 域 11 参数实时模拟 · 与对话同源';
+    if(labAmplify>1) {
+      if(labCanvasShow.width!==labCanvasAfter.width||labCanvasShow.height!==labCanvasAfter.height) {
+        labCanvasShow.width=labCanvasAfter.width;labCanvasShow.height=labCanvasAfter.height;
+      }
+      const ctx=labCanvasShow.getContext('2d');
+      const img=ctx.createImageData(labCanvasAfter.width,labCanvasAfter.height);
+      const base=labSourceData.data,out=labOutputData.data;
+      for(let i=0;i<out.length;i+=4) for(let c=0;c<3;c++) img.data[i+c]=Math.max(0,Math.min(255,base[i+c]+(out[i+c]-base[i+c])*labAmplify));
+      for(let i=3;i<img.data.length;i+=4) img.data[i]=255;
+      ctx.putImageData(img,0,0);
+      shownCanvas=labCanvasShow;
+      shownMeta='差别放大 ×'+labAmplify+'（调前 + 差值 × '+labAmplify+'）· 仅用于观察，不是调后图';
+    }
     stage.setCanvases({
-      beforeCanvas:labCanvasBefore,afterCanvas:labCanvasAfter,
+      beforeCanvas:labCanvasBefore,afterCanvas:shownCanvas,
       beforeLabel:'基线 · 原始问题底图',
       afterLabel:'调优 · '+summaryText,
       beforeMeta:currentScene.shortTitle,
-      afterMeta:'线性 RGB 域 11 参数实时模拟 · 与对话同源',
+      afterMeta:shownMeta,
     });
+    renderGainMap();
+    if(syncMode&&syncMode!=='drag') trendCommitPending=true;
     if(syncMode) pushPracticeUiState(syncMode==='drag'?{coalesce:true}:{});
   };
   const loadLabImageUrl=(src,id,onLoaded)=>{
@@ -1909,7 +2119,7 @@ if(practiceReturnUrl) {
   };
   const loadLabBase=scene=>loadLabImageUrl(scene.prefix+'gamma-20.'+scene.ext,scene.id);
   let customObjectUrl=null;
-  const selectCustomImage=(src,label,goalText='',uploadToBackend=false)=>{
+  const selectCustomImage=(src,label,goalText='',uploadToBackend=false,onReady=null)=>{
     currentScene={
       id:'custom',title:label||'本地图片 · 11 参数线性 ISP 实验室',shortTitle:label||'本地图片',
       source:'local_image_10param_browser_sim',badge:'本地图片 · 双向实时联动',
@@ -1943,6 +2153,7 @@ if(practiceReturnUrl) {
           if(b64) pushPracticeUiState({customImageBase64:b64,customImageMimeType:dataUrl.startsWith('data:image/png')?'image/png':'image/jpeg',customImageLabel:label});
         } catch {}
       }
+      onReady?.();
     });
   };
 
@@ -1977,6 +2188,7 @@ if(practiceReturnUrl) {
     if(customObjectUrl) URL.revokeObjectURL(customObjectUrl);
     customObjectUrl=URL.createObjectURL(file);
     setLabParams({});
+    trendHistory={};trendCommitPending=false;trendLastSig='';
     selectCustomImage(customObjectUrl,'本地图片 · '+file.name,'',true);
     notify('已载入本地图并同步到工作台，现在可在左侧 Studio 对话直接让 AI 帮你调这张图。');
     event.target.value='';
@@ -2071,6 +2283,7 @@ if(practiceReturnUrl) {
   };
   const selectScene=(scene,resetToRecommended=false)=>{
     currentScene=scene;
+    trendHistory={};trendCommitPending=false;trendLastSig='';
     $('example-title').textContent=scene.title;
     $('practice-badge').textContent=scene.badge||'无需连接相机';
     $('practice-desc').textContent=scene.description;
@@ -2146,8 +2359,10 @@ if(practiceReturnUrl) {
     if(!payload||!Number.isSafeInteger(payload.seq)||payload.seq<=lastPracticeSeq) return;
     lastPracticeSeq=payload.seq;
     updateUndoButton(Boolean(payload.canUndo));
-    if(Array.isArray(payload.regions)) adoptRemoteRegions(payload.regions);
+    // Our own echo carries whatever regions the server held when it answered, which may be older than
+    // what was just marked here: only another writer's regions replace the local ones.
     if(payload.source==='ui') return;
+    if(Array.isArray(payload.regions)) adoptRemoteRegions(payload.regions);
     clearTimeout(uiSyncTimer);
     suppressUiSync=true;
     try {

@@ -419,7 +419,9 @@ export function createCompareStage({
   // Shows the measurement regions marked on the picture. While a kind is armed, a drag on the
   // stage draws a region instead of moving the curtain.
   const regionLayer = el('div', '', 'isp-region-layer');
-  splitStage.append(afterLayer, beforeLayer, badgeBefore, badgeAfter, divider, regionLayer, loupeEl);
+  // A translucent picture-sized layer under the regions, for what a correction does where.
+  const heatLayer = el('div', '', 'isp-heat-layer');
+  splitStage.append(afterLayer, beforeLayer, badgeBefore, badgeAfter, divider, heatLayer, regionLayer, loupeEl);
   let regions = [];
   let armedKind = '';
   let regionCallback = null;
@@ -483,6 +485,20 @@ export function createCompareStage({
     regions = Array.isArray(next) ? next : [];
     renderRegions();
   }
+  let overlayCanvas = null;
+  // The overlay sits over the after picture only: right of the curtain, or the right-hand picture.
+  function mountOverlay() {
+    const target = mode === 'side' ? sideHeat : heatLayer;
+    const other = mode === 'side' ? heatLayer : sideHeat;
+    other.replaceChildren();
+    other.classList.remove('is-on');
+    target.replaceChildren(...(overlayCanvas ? [overlayCanvas] : []));
+    target.classList.toggle('is-on', Boolean(overlayCanvas));
+  }
+  function setOverlay(canvas) {
+    overlayCanvas = canvas || null;
+    mountOverlay();
+  }
   function armRegion(kind, onRegion) {
     armedKind = kind || '';
     regionCallback = typeof onRegion === 'function' ? onRegion : null;
@@ -510,6 +526,9 @@ export function createCompareStage({
   const sideAfterSlot = el('div', '', 'isp-side-media');
   const sideAfterCap = el('figcaption', '');
   sideAfterFig.append(sideAfterSlot, sideAfterCap);
+  // The gain overlay's other home: over the after picture when the two stand side by side.
+  const sideHeat = el('div', '', 'isp-heat-layer isp-heat-side');
+  sideAfterSlot.append(sideHeat);
   sideStage.append(sideBeforeFig, sideAfterFig);
 
   // Live Dual RGB/Luma Histogram Scope panel
@@ -589,6 +608,7 @@ export function createCompareStage({
   function setMode(nextMode) {
     mode = nextMode === 'side' ? 'side' : 'split';
     syncMediaMount();
+    mountOverlay();
     syncToolbar();
   }
 
@@ -783,6 +803,7 @@ export function createCompareStage({
     setMode,
     setRegions,
     armRegion,
+    setOverlay,
     getStats: () => lastStats,
   };
 }
