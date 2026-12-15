@@ -25,7 +25,7 @@ import { visionCrc32 } from '../server/vision-workshop/vision-workshop-export.js
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CAMERA_ID = 'rdk-camera-workshop';
 export const COURSE_ID = 'rdk-vision-workshop';
-export const DEFAULT_STUDIO_VERSION = '1.5.25';
+export const DEFAULT_STUDIO_VERSION = '1.5.26';
 export const DEFAULT_CLASSROOM_VERSION = '1.5.9-rc.28';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -382,8 +382,8 @@ async function assembleCombinedArchive(
       version,
       description:
         variant === 'classroom'
-          ? 'RDK Camera AI 相机调试与本场 180 分钟视觉 Workshop。支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、开发机原任务、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。'
-          : 'RDK Camera AI 日常相机调试与 180 分钟视觉 Workshop。支持点亮、采流诊断、10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。',
+          ? 'RDK Camera AI 相机调试与本场 180 分钟视觉 Workshop。支持 11 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、开发机原任务、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。'
+          : 'RDK Camera AI 日常相机调试与 180 分钟视觉 Workshop。支持点亮、采流诊断、11 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、离线标定、X5 检测与成果留证；新增一键确定性点亮建基线、真机 AI 调优前后对比图内联展示与原尺寸锐度/噪点遥测。',
       author: { name: 'D-Robotics' },
       category: 'device',
       tags: ['camera', 'bringup', 'ai-debug', 'isp', 'raw', 'sensor-adaptation', 'workshop', 'bpu'],
@@ -418,7 +418,7 @@ async function assembleCombinedArchive(
         '在 RDK Studio 导入包含 `plugin.json` 的目录并启用扩展即可同时使用日常相机调试与 180 分钟视觉 Workshop。',
         '',
         `- **日常相机调试**：按 [相机操作技能](skills/${CAMERA_ID}/SKILL.md) 执行点亮、采流诊断、AI 看图调 ISP、恢复与验收。`,
-        `- **视觉 Workshop（v${String(courseManifest.version)}）**：对助手说「开启视觉 Workshop」打开本机课堂工作台，支持 10 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、7 场景离线标定与板端检测，详见 [WORKSHOP.md](WORKSHOP.md)。`,
+        `- **视觉 Workshop（v${String(courseManifest.version)}）**：对助手说「开启视觉 Workshop」打开本机课堂工作台，支持 11 参数线性域 ISP、2-Pass 自动诊断、Bayer RAW、7 场景离线标定与板端检测，详见 [WORKSHOP.md](WORKSHOP.md)。`,
         '- **连接自检**：`node mcp/setup.mjs doctor`（私有凭据仅存放于 `~/.config/rdk-camera-workshop/`）。',
         '',
       ].join('\n'),
@@ -746,7 +746,7 @@ export async function packageVisionDistribution(
           requirements: [
             'Node.js 22+',
             'RDK Studio 1.4+ 或兼容 MCP 宿主',
-            '已配置 d-obs 相机连接时支持一键点亮建基线与真机前后对照看图；免接相机即可运行 10 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定',
+            '已配置 d-obs 相机连接时支持一键点亮建基线与真机前后对照看图；免接相机即可运行 11 参数线性域 ISP、2-Pass Auto-ISP、Bayer RAW 与 7 场景离线标定',
             '仅训练路径需要 RoboGO 账号与匹配的训练资源',
           ],
         },
@@ -834,7 +834,7 @@ function parseCli(argv: string[]) {
       console.log(
         [
           'Usage:',
-          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.25] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
+          '  npm run vision:package -- [--output <dir>] [--studio-version 1.5.26] [--classroom-version 1.5.9-rc.28] [--lesson-html <path>]',
           '  npm run vision:verify  -- [--dir <dir>]',
         ].join('\n'),
       );

@@ -591,7 +591,7 @@ export function ispExample(args = {}, context = {}) {
     throw withHint('invalid_arguments', 'reportPath 用于导出客观测量报告，需要同时传 measure（或 measure:"workbench"）。');
   }
 
-  // Determine whether to run 10-param linear Lab mode vs exact legacy single-Gamma course mode
+  // Determine whether to run 11-param linear Lab mode vs exact legacy single-Gamma course mode
   const useLabMode = LAB_TRIGGER_KEYS.some(k => args[k] !== undefined);
 
   // ── Legacy single-Gamma exact mode (100% backward compatible with course & tests) ──
