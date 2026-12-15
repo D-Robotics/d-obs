@@ -502,7 +502,7 @@ export function applyIspPipeline(srcBytes, width, height, rawParams = {}, stride
 /**
  * Demosaic 8/10/12/16-bit Bayer RAW into sRGB 8-bit RGB buffer
  * (BLC subtraction -> Bilinear Demosaic -> sRGB encode) so real sensor RAW files
- * flow directly into the 10-parameter linear ISP pipeline.
+ * flow directly into the 11-parameter linear ISP pipeline.
  */
 export function demosaicBayerRaw(rawBuffer, {
   width,

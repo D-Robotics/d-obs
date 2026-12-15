@@ -1546,7 +1546,7 @@ if(practiceReturnUrl) {
   let sceneButtons=[];
   let practiceMode='lab'; // 'lab' | 'gamma'
 
-  // Live 10-parameter Linear-Light Canvas ISP Lab state (bit-exact with Node MCP engine + bidirectional sync)
+  // Live 11-parameter Linear-Light Canvas ISP Lab state (bit-exact with Node MCP engine + bidirectional sync)
   const labInputs={
     exposureEv:$('lab-ev'),shadows:$('lab-shadows'),highlights:$('lab-highlights'),
     gamma:$('lab-gamma'),brightness:$('lab-bright'),contrast:$('lab-contrast'),
