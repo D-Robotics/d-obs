@@ -81,7 +81,91 @@ export function setupCalibrationExercise({$,element,openWorkbench}) {
   const image=$('calibration-demo-split');
   const regions=$('calibration-demo-regions');
   const regionLayer=$('calibration-demo-region-layer');
+  const heat=$('calibration-demo-heat');
+  const heatLegend=$('calibration-demo-heat-legend');
+  const heatBefore=$('calibration-demo-heat-before');
+  const heatAfter=$('calibration-demo-heat-after');
   let loading=false;
+
+  // False colour makes a flat field's falloff visible at a glance; both pictures share one range.
+  const HEAT_STOPS=[[20,50,120],[0,150,220],[40,190,90],[240,210,50],[220,60,50]];
+  const heatColour=value=>{
+    const t=Math.max(0,Math.min(1,value))*(HEAT_STOPS.length-1);
+    const index=Math.min(HEAT_STOPS.length-2,Math.floor(t));
+    const mix=t-index;
+    return HEAT_STOPS[index].map((channel,i)=>Math.round(channel+(HEAT_STOPS[index+1][i]-channel)*mix));
+  };
+  const luminanceOf=image=>{
+    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth||image.width;canvas.height=image.naturalHeight||image.height;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    const lum=new Float32Array(canvas.width*canvas.height);
+    for(let i=0;i<lum.length;i++) lum[i]=0.2126*data[4*i]+0.7152*data[4*i+1]+0.0722*data[4*i+2];
+    return {width:canvas.width,height:canvas.height,lum};
+  };
+  const drawHeat=(target,pixels,low,high)=>{
+    target.width=pixels.width;target.height=pixels.height;
+    const ctx=target.getContext('2d');const img=ctx.createImageData(pixels.width,pixels.height);
+    for(let i=0;i<pixels.lum.length;i++) {
+      const [r,g,b]=heatColour((pixels.lum[i]-low)/Math.max(1e-6,high-low));
+      img.data[4*i]=r;img.data[4*i+1]=g;img.data[4*i+2]=b;img.data[4*i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  };
+  const bandProfile=(pixels,axis)=>{
+    const band=Math.max(1,Math.round((axis==='x'?pixels.height:pixels.width)*0.08));
+    const start=Math.floor((axis==='x'?pixels.height:pixels.width)/2-band/2);
+    const length=axis==='x'?pixels.width:pixels.height;const out=new Float32Array(length);
+    for(let k=0;k<length;k++) {
+      let sum=0;
+      for(let b=0;b<band;b++) {
+        const other=start+b;
+        sum+=axis==='x'?pixels.lum[other*pixels.width+k]:pixels.lum[k*pixels.width+other];
+      }
+      out[k]=sum/band;
+    }
+    return out;
+  };
+  const drawProfile=(canvas,series,low,high)=>{
+    const ctx=canvas.getContext('2d');const w=canvas.width,h=canvas.height;
+    ctx.clearRect(0,0,w,h);
+    ctx.strokeStyle='#e3e9f2';ctx.lineWidth=1;
+    for(let i=1;i<4;i++) {ctx.beginPath();ctx.moveTo(0,h*i/4);ctx.lineTo(w,h*i/4);ctx.stroke();}
+    const colour={before:'#8a97a8',after:'#1f8a4c'};
+    for(const phase of ['before','after']) {
+      const values=series[phase];if(!values||!values.length) continue;
+      ctx.strokeStyle=colour[phase];ctx.lineWidth=2;ctx.beginPath();
+      values.forEach((value,index)=>{
+        const x=index/(values.length-1)*w;
+        const y=h-4-Math.max(0,Math.min(1,(value-low)/Math.max(1e-6,high-low)))*(h-8);
+        if(index===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      });
+      ctx.stroke();
+    }
+  };
+  const renderFlatVisuals=(beforeImage,afterImage)=>{
+    const before=luminanceOf(beforeImage);const after=luminanceOf(afterImage);
+    let low=Infinity;let high=-Infinity;
+    for(const value of before.lum) {if(value<low) low=value;if(value>high) high=value;}
+    for(const value of after.lum) {if(value<low) low=value;if(value>high) high=value;}
+    drawHeat(heatBefore,before,low,high);drawHeat(heatAfter,after,low,high);
+    for(const [axis,id] of [['x','calibration-demo-profile-x'],['y','calibration-demo-profile-y']]) {
+      drawProfile($(id),{before:bandProfile(before,axis),after:bandProfile(after,axis)},low,high);
+    }
+  };
+  const renderSummary=(record,exercise)=>{
+    const box=$('calibration-demo-summary');if(!box) return;
+    const card=(title,value,note)=>{const node=document.createElement('div');node.innerHTML='<small></small><strong></strong><span></span>';node.querySelector('small').textContent=title;node.querySelector('strong').textContent=value;node.querySelector('span').textContent=note;return node;};
+    const percent=value=>new Intl.NumberFormat('zh-CN',{style:'percent',minimumFractionDigits:1,maximumFractionDigits:1}).format(value);
+    const means=darkFrameMeans(exercise.darkCrop);
+    const ccm=record.metrics.ccm_max_abs_error;
+    box.replaceChildren(
+      card('镜头阴影（四角 / 中心）',percent(exercise.flatCornerToCentre.before)+' → '+percent(exercise.flatCornerToCentre.after),'合成平场，同一张 RAW'),
+      card('黑电平','R '+Math.round(means.R)+' · Gr '+Math.round(means.Gr)+' · Gb '+Math.round(means.Gb)+' · B '+Math.round(means.B)+' DN','暗场 8×8 逐通道均值'),
+      card('色彩矩阵','ΔE00 '+record.metrics.de00.toFixed(2)+' · 最大误差 '+ccm.toFixed(3),'24 色卡，D50 3×3'),
+      card('参数规模',record.metrics.parameter_count+' 项 · '+(record.modules?record.modules.length+' 个模块':''),'ISP Calibration Tool · '+record.commit.slice(0,7)),
+    );
+  };
 
   function updateSplit() {
     const before=Number(slider.value);
@@ -105,6 +189,11 @@ export function setupCalibrationExercise({$,element,openWorkbench}) {
     if(image.hasPointerCapture(event.pointerId)) placeSplit(event);
   });
   slider.oninput=updateSplit;
+  heat.onclick=()=>{
+    const on=image.classList.toggle('show-heat');
+    heat.setAttribute('aria-pressed',String(on));
+    heatLegend.hidden=!on;
+  };
   updateSplit();
   regions.onclick=()=>{
     const show=regionLayer.hidden;
@@ -267,6 +356,8 @@ export function setupCalibrationExercise({$,element,openWorkbench}) {
         $('calibration-demo-'+phase+'-label').textContent=label+' · '+percent.format(ratio);
         $('calibration-demo-'+phase+'-bar').style.setProperty('--brightness',Math.min(1,ratio)*100+'%');
       }
+      renderSummary(record,exercise);
+      renderFlatVisuals($('calibration-demo-before'),$('calibration-demo-after'));
       renderDarkExercise(exercise.darkCrop,table);
       renderCcmExercise(table,record);
       renderAwbExercise(table);
