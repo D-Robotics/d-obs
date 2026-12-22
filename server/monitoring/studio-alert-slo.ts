@@ -2,9 +2,9 @@ import type { AlertConfig } from './alert-config.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import {
   ensureServiceLevelSchema,
+  evaluateServiceLevelBurn,
   getServiceLevelOverview,
   recordServiceLevelSamples,
-  selectWorstServiceLevelBurn,
 } from './service-level-objectives.js';
 import type { AlertObservation } from './studio-alert-state.js';
 
@@ -37,15 +37,25 @@ export async function collectServiceLevelBurnObservation(
     await ensureServiceLevelSchema(pool);
     await recordServiceLevelSamples(pool, observations, new Date().toISOString());
     const serviceLevels = await getServiceLevelOverview(pool, { bypassCache: true });
-    const worstBurn = selectWorstServiceLevelBurn(serviceLevels);
     const burnRule = config.rules['slo-error-budget-burn'];
-    return worstBurn
+    const evaluation = evaluateServiceLevelBurn(serviceLevels, {
+      threshold: burnRule.threshold,
+      criticalThreshold: burnRule.criticalThreshold,
+    });
+    const burnText = (value: number | null) => (value === null ? '样本不足' : `${value.toFixed(2)}x`);
+    return evaluation
       ? configuredObservation(config, {
           key: 'slo-error-budget-burn',
           title: 'SLO 错误预算燃烧过快',
-          severity: worstBurn.burnRate >= burnRule.criticalThreshold ? 'critical' : 'warning',
-          unhealthy: worstBurn.burnRate >= burnRule.threshold,
-          summary: `${worstBurn.title} 最近 ${worstBurn.windowMinutes} 分钟燃烧率 ${worstBurn.burnRate.toFixed(2)}x（告警 ${burnRule.threshold}x / 严重 ${burnRule.criticalThreshold}x）`,
+          severity: evaluation.severity,
+          unhealthy: evaluation.confirmed,
+          summary: evaluation.confirmed
+            ? `${evaluation.title} 1h 燃烧 ${burnText(evaluation.fastBurn)}、6h 燃烧 ${burnText(evaluation.slowBurn)}，${
+                evaluation.fastBurn === null || evaluation.slowBurn === null
+                  ? '可用窗口超过阈值'
+                  : '双窗口均超过阈值'
+              }（告警 ${burnRule.threshold}x / 严重 ${burnRule.criticalThreshold}x）`
+            : `${evaluation.title} 1h 燃烧 ${burnText(evaluation.fastBurn)}、6h 燃烧 ${burnText(evaluation.slowBurn)}，未同时达到 ${burnRule.threshold}x，仅记录待确认（避免单窗口抖动与恢复滞后）`,
         })
       : configuredObservation(config, {
           key: 'slo-error-budget-burn',

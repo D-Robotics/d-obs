@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
+import { normalizeAccessLogPath, summarizeAccessLogTemplates } from './access-log-path-template.js';
 
 /** Execute the real collection and append statements without any probe IO. */
 async function collectWithStubs(source: string, ttftDue: boolean) {
@@ -299,11 +300,13 @@ test('nginx-5xx-log summary states how many in-window access log lines were insp
     ruleObservation: (_config: unknown, input: unknown) => input,
     ruleSeverity: () => 'warning',
     sanitizeOpsSummary: (value: unknown) => String(value),
+    summarizeAccessLogTemplates,
+    normalizeAccessLogPath,
   }) as { key: string; unhealthy: boolean; summary: string };
   assert.equal(observation.key, 'nginx-5xx-log');
   assert.equal(observation.unhealthy, true);
   assert.equal(
     observation.summary,
-    '5 分钟内 Nginx 5xx 18 次（502/503/504 共 18 次，主要路径 /rdkstudio/api/telemetry/run 18 次），窗口内共检查访问日志 20 行',
+    '5 分钟内 Nginx 5xx 18 次（502/503/504 共 18 次，主要模板 503 /rdkstudio/api/telemetry/run ×18），窗口内共检查访问日志 20 行',
   );
 });

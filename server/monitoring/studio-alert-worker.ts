@@ -29,6 +29,7 @@ import { scanRecentMetricAnomalies } from '../observability/metric-anomalies.js'
 import { queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
 import { collectAccessLog5xxRateObservation } from './access-log-5xx-rate.js';
+import { summarizeAccessLogTemplates } from './access-log-path-template.js';
 import { collectBackupFreshnessObservation } from './backup-freshness.js';
 import {
   collectTelemetryGovernanceHealthObservation,
@@ -1170,7 +1171,7 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
     let inspected = 0;
     let badGateway = 0;
     let deviceOfflineSkipped = 0;
-    const pathCounts = new Map<string, number>();
+    const failureEntries: Array<{ status: number; path: string }> = [];
     for (const line of String(stdout).split(/\r?\n/)) {
       const timestamp = line.match(/\[([^\]]+)\]/)?.[1];
       const status = Number(line.match(/"\s+(\d{3})\s+/)?.[1]);
@@ -1188,26 +1189,22 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
         const requestPath = (requestLine.split(/\s+/)[1] ?? requestLine)
           .split('?')[0]
           .slice(0, 80);
-        if (requestPath) pathCounts.set(requestPath, (pathCounts.get(requestPath) ?? 0) + 1);
+        if (requestPath) failureEntries.push({ status, path: requestPath });
       }
     }
     const skippedNote =
       deviceOfflineSkipped > 0 ? `，另排除设备离线 503 ${deviceOfflineSkipped} 次` : '';
-    let topPath = '';
-    let topCount = 0;
-    for (const [path, pathCount] of pathCounts) {
-      if (pathCount > topCount) {
-        topPath = path;
-        topCount = pathCount;
-      }
-    }
-    const topPathNote = topPath ? `，主要路径 ${topPath} ${topCount} 次` : '';
+    const { templates, distinct } = summarizeAccessLogTemplates(failureEntries);
+    const topTemplate = templates[0];
+    const topTemplateNote = topTemplate
+      ? `，主要模板 ${topTemplate.template} ×${topTemplate.count}${distinct > 1 ? `（共 ${distinct} 类模板）` : ''}`
+      : '';
     return ruleObservation(config, {
       key,
       title: 'Nginx 5xx 日志异常',
       severity: ruleSeverity(config, key, count),
       unhealthy: count >= config.rules[key].threshold,
-      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topPathNote}），窗口内共检查访问日志 ${inspected} 行`,
+      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topTemplateNote}），窗口内共检查访问日志 ${inspected} 行`,
     });
   } catch (error) {
     return ruleObservation(config, {

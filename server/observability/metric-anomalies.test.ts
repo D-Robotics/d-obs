@@ -37,3 +37,45 @@ test('样本不足（< minBaseline+1）跳过；多条序列按分数降序', ()
   ]);
   assert.deepEqual(anomalies.map((item) => item.metric), ['big', 'small']);
 });
+
+test('稳健基线：历史尖峰不抬高基线，仍能识别当前偏离', () => {
+  // 30 点基线段中 4 个历史尖峰 100（奇数位，保持其余 10/11 分布对称），其余在 10/11 间抖动；
+  // 均值+标准差会被尖峰抬高，使当前 60 的偏离泄漏到阈值以下；中位数+MAD 基线稳定在 10.5±0.74。
+  const baseline = Array.from({ length: 30 }, (_, i) => ({
+    ts: i * 60_000,
+    value: i % 8 === 1 ? 100 : 10 + (i % 2),
+  }));
+  const points = [...baseline, { ts: 30 * 60_000, value: 60 }];
+  const anomalies = detectSeriesAnomalies([{ metric: 'm', labels: {}, points }]);
+  assert.equal(anomalies.length, 1);
+  assert.equal(anomalies[0]!.baseline, 10.5);
+  assert.ok(anomalies[0]!.score > 3.5);
+});
+
+test('连续确认：单点尖峰/骤降被忽略，连续偏离才命中', () => {
+  const baseline = Array.from({ length: 30 }, (_, i) => ({ ts: i * 60_000, value: 660 + (i % 2) }));
+  const singleDip = [...baseline, { ts: 30 * 60_000, value: 1 }];
+  assert.deepEqual(
+    detectSeriesAnomalies([{ metric: 'sso', labels: {}, points: singleDip }], { minConsecutive: 2 }),
+    [],
+  );
+  const sustainedDip = [...baseline, { ts: 30 * 60_000, value: 1 }, { ts: 31 * 60_000, value: 1 }];
+  const anomalies = detectSeriesAnomalies(
+    [{ metric: 'sso', labels: {}, points: sustainedDip }],
+    { minConsecutive: 2 },
+  );
+  assert.equal(anomalies.length, 1);
+  assert.equal(anomalies[0]!.value, 1);
+  assert.equal(anomalies[0]!.sampleSize, 30);
+  assert.equal(anomalies[0]!.ts, 31 * 60_000);
+});
+
+test('最小绝对变化下限：低基数序列微小抖动不触发', () => {
+  const baseline = Array.from({ length: 30 }, (_, i) => ({ ts: i * 60_000, value: 10 + (i % 2) }));
+  const points = [...baseline, { ts: 30 * 60_000, value: 14 }];
+  assert.equal(detectSeriesAnomalies([{ metric: 'low', labels: {}, points }]).length, 1);
+  assert.deepEqual(
+    detectSeriesAnomalies([{ metric: 'low', labels: {}, points }], { minAbsoluteChange: 5 }),
+    [],
+  );
+});
