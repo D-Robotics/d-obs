@@ -1953,6 +1953,9 @@ if (invokedAsScript) {
         console.log(
           `[alert-worker] config ok: enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
         );
+        console.log(
+          `[alert-worker] notification policy: enabled=${config.notification.policies.enabled} routes=${config.notification.policies.routes.length} contactPoints=${config.notification.contactPoints.length} inhibitions=${config.notification.inhibitions.filter((rule) => rule.enabled).length} muteTimings=${config.notification.muteTimings.filter((timing) => timing.enabled).length}`,
+        );
         console.log(`[alert-worker] rules: ${ruleKeys.join(', ')}`);
       })
       .catch((error) => {
