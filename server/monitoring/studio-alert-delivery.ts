@@ -951,19 +951,19 @@ function alertChannelSecret(
   return String(config.notification[field as 'feishuSignSecret'] ?? '').trim();
 }
 
-export async function deliverTransition(
-  transition: AlertTransition,
+/**
+ * Resolve the same channel routing used by deliverTransition without sending.
+ * Shared with the notification grouping layer so two alerts are only merged
+ * when they would have gone to the same destination channel.
+ */
+export function alertTransitionChannel(
+  transition: Pick<AlertTransition, 'key' | 'severity' | 'kind'>,
   config: AlertConfig,
-  options?: { forceTest?: boolean; channel?: AlertDeliveryChannel },
-): Promise<{ delivered: boolean; channel: string; attempts: number; error?: string }> {
+  options?: { overrideChannel?: AlertDeliveryChannel; ignoreSuppression?: boolean },
+): { channel: AlertDeliveryChannel | null; error?: string } {
   const ruleChannel = config.rules[transition.key]?.notificationChannel ?? 'default';
-  if (!options?.forceTest && ruleChannel === 'none') {
-    return {
-      delivered: false,
-      channel: 'suppressed',
-      attempts: 0,
-      error: 'rule_notification_disabled',
-    };
+  if (!options?.ignoreSuppression && ruleChannel === 'none') {
+    return { channel: null, error: 'rule_notification_disabled' };
   }
   // 分级路由（借鉴参考平台 senderRule）：critical/warning 可各自覆盖渠道；
   // 'none' 表示该级别不发送，'' 表示继承规则设置。
@@ -973,13 +973,8 @@ export async function deliverTransition(
       : transition.severity === 'warning'
         ? config.notification.warningChannel
         : '';
-  if (!options?.forceTest && levelChannel === 'none') {
-    return {
-      delivered: false,
-      channel: 'suppressed',
-      attempts: 0,
-      error: 'level_notification_disabled',
-    };
+  if (!options?.ignoreSuppression && levelChannel === 'none') {
+    return { channel: null, error: 'level_notification_disabled' };
   }
   const levelOverride =
     levelChannel && levelChannel !== 'none' && levelChannel !== 'default' ? levelChannel : '';
@@ -989,29 +984,39 @@ export async function deliverTransition(
     transition.kind === 'escalated'
       ? String(config.notification.escalation?.channel ?? '')
       : '';
-  if (!options?.forceTest && escalationChannel === 'none') {
-    return {
-      delivered: false,
-      channel: 'suppressed',
-      attempts: 0,
-      error: 'escalation_notification_disabled',
-    };
+  if (!options?.ignoreSuppression && escalationChannel === 'none') {
+    return { channel: null, error: 'escalation_notification_disabled' };
   }
   const escalationOverride = escalationChannel !== 'none' ? escalationChannel : '';
   const rawChannel =
-    options?.channel ??
+    options?.overrideChannel ??
     (escalationOverride ||
       levelOverride ||
       (ruleChannel === 'default' ? config.notification.channel : ruleChannel));
   if (!isAlertDeliveryChannel(rawChannel)) {
+    return { channel: null, error: 'notification_channel_not_selected' };
+  }
+  return { channel: rawChannel };
+}
+
+export async function deliverTransition(
+  transition: AlertTransition,
+  config: AlertConfig,
+  options?: { forceTest?: boolean; channel?: AlertDeliveryChannel },
+): Promise<{ delivered: boolean; channel: string; attempts: number; error?: string }> {
+  const route = alertTransitionChannel(transition, config, {
+    overrideChannel: options?.channel,
+    ignoreSuppression: options?.forceTest,
+  });
+  if (route.error || !route.channel) {
     return {
       delivered: false,
       channel: 'suppressed',
       attempts: 0,
-      error: 'notification_channel_not_selected',
+      error: route.error ?? 'notification_channel_not_selected',
     };
   }
-  const channel: AlertDeliveryChannel = rawChannel;
+  const channel: AlertDeliveryChannel = route.channel;
   const channelField = ALERT_CHANNEL_WEBHOOK_FIELDS[channel];
   const appTarget = channel === 'feishu' ? feishuAppReportTarget() : null;
   const url = appTarget?.chatId ?? alertChannelUrl(channel, config);

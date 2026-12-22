@@ -108,6 +108,76 @@ test('已通知的事故连续三轮严重才升级，同一事故只有一次�
   assert.deepEqual(advance(critical), [['opened', 'critical']]);
 });
 
+test('抖动抑制：冷却期内恢复再重开不重复发首报，也不重复发恢复', () => {
+  const key = 'metric-anomaly';
+  const start = new Date('2026-12-22T10:00:00Z');
+  const opts = { cooldownMinutes: 30, remindersEnabled: false };
+  const obs = (unhealthy: boolean) =>
+    observation({ key, unhealthy, openAfter: 1, resolveAfter: 1 });
+  let { state, transitions } = observe(emptyState(), [obs(true)], start, opts);
+  assert.equal(transitions[0]?.kind, 'opened');
+  state.keys[key]!.notified = true;
+  state.keys[key]!.lastNotifiedAt = start.toISOString();
+
+  // 1 分钟后恢复：正常发恢复，并保留 lastNotifiedAt 作为冷却锚点。
+  ({ state, transitions } = observe(
+    state, [obs(false)], new Date('2026-12-22T10:01:00Z'), opts,
+  ));
+  assert.equal(transitions[0]?.kind, 'resolved');
+  assert.equal(state.keys[key]?.lastNotifiedAt, start.toISOString());
+  assert.equal(state.keys[key]?.lastResolvedAt, '2026-12-22T10:01:00.000Z');
+
+  // 冷却期内再次异常：事故继续 active，但不重复发 opened。
+  ({ state, transitions } = observe(
+    state, [obs(true)], new Date('2026-12-22T10:02:00Z'), opts,
+  ));
+  assert.equal(transitions.length, 0);
+  assert.equal(state.keys[key]?.active, true);
+  assert.equal(state.keys[key]?.notified, true);
+  assert.equal(state.keys[key]?.reopenSuppressed, true);
+
+  // 被抑制的重开再次恢复：也不发 resolved，避免 ping-pong。
+  ({ state, transitions } = observe(
+    state, [obs(false)], new Date('2026-12-22T10:03:00Z'), opts,
+  ));
+  assert.equal(transitions.length, 0);
+  assert.equal(state.keys[key]?.active, false);
+  assert.equal(state.keys[key]?.reopenSuppressed, false);
+
+  // 冷却期外再次发生：重新发 opened。
+  ({ state, transitions } = observe(
+    state, [obs(true)], new Date('2026-12-22T10:40:00Z'), opts,
+  ));
+  assert.equal(transitions[0]?.kind, 'opened');
+});
+
+test('抖动抑制的重开仍允许升级为 critical 并正常恢复', () => {
+  const key = 'gateway-request-quality';
+  const opts = { cooldownMinutes: 30, remindersEnabled: false };
+  const obs = (unhealthy: boolean, severity: 'warning' | 'critical' = 'warning') =>
+    observation({ key, unhealthy, severity, openAfter: 1, resolveAfter: 1 });
+  let { state, transitions } = observe(
+    emptyState(), [obs(true)], new Date('2026-12-22T10:00:00Z'), opts,
+  );
+  assert.equal(transitions[0]?.kind, 'opened');
+  state.keys[key]!.notified = true;
+  state.keys[key]!.lastNotifiedAt = '2026-12-22T10:00:00.000Z';
+  // 恢复后立刻重开：被抖动抑制，不发 opened。
+  ({ state } = observe(state, [obs(false)], new Date('2026-12-22T10:01:00Z'), opts));
+  let result = observe(state, [obs(true, 'critical')], new Date('2026-12-22T10:02:00Z'), opts);
+  state = result.state;
+  assert.equal(result.transitions.length, 0);
+  assert.equal(state.keys[key]?.reopenSuppressed, true);
+  // 连续三轮 critical 后仍可突破升级（新级别值得通知）。
+  for (let minute = 3; minute <= 5; minute += 1) {
+    result = observe(state, [obs(true, 'critical')],
+      new Date(`2026-12-22T10:0${minute}:00Z`), opts);
+    state = result.state;
+  }
+  assert.equal(result.transitions.some((item) => item.kind === 'escalated'), true);
+  assert.equal(state.keys[key]?.reopenSuppressed, false);
+});
+
 test('旧状态里已通知的严重事故继承已发送标记', () => {
   const initial = emptyState();
   const key = 'gateway-request-quality';

@@ -630,7 +630,7 @@ async function runWorkerDeliveryLoop(options: { breakTrail?: boolean } = {}) {
     state: { version: 1, keys: {} } as AlertWorkerState,
     config,
     maintenanceKeys: new Set(['nginx-5xx-log']),
-    warningReminderGroups: undefined,
+    alertNotificationGroups: undefined,
     allTransitions: [
       transition('opened', 'tool-failure-repeat', AT, { title: '工具调用连续失败', summary: '2 个 run（6 次失败）', failureStreak: 3, evidence }),
       transition('opened', 'nginx-5xx-log', AT, { severity: 'critical', title: 'Nginx 5xx 日志异常', summary: '5 分钟内 Nginx 5xx 18 次' }),
@@ -740,7 +740,7 @@ test('小时通知预算的抑制同样留痕：预算耗尽与高级预留额�
       state: { version: 1, notificationHistory: history, priorityNotificationHistory: priorityHistory, keys: {} } as AlertWorkerState,
       config,
       maintenanceKeys: new Set<string>(),
-      warningReminderGroups: undefined,
+      alertNotificationGroups: undefined,
       allTransitions: [
         transition('opened', 'postgres-error-log', AT, { severity: 'critical' }),
         transition('opened', 'tool-failure-repeat', AT),

@@ -77,7 +77,7 @@ import {
   resolveInactiveIncidentSnapshots,
 } from './studio-alert-delivery.js';
 import {
-  createWarningReminderGroups,
+  createAlertNotificationGroups,
   deliverAndRecordTransition,
   deliverWithinAlertNotificationBudget,
   isPriorityAlertNotification,
@@ -1664,9 +1664,16 @@ async function runWorkerCycle(): Promise<void> {
     ...escalationTransitions,
     ...reconciled.transitions,
   ]);
-  const warningReminderGroups = process.env.RDK_ALERT_GROUP_WARNING_REMINDERS === '1'
-    ? createWarningReminderGroups(allTransitions, config, key => Boolean(maintenanceSuppression(key, maintenanceKeys)))
-    : undefined;
+  const alertGroupingDisabled = ['0', 'false', 'off', 'no'].includes(
+    String(process.env.RDK_ALERT_SAME_SOURCE_GROUPING ?? '').trim().toLowerCase(),
+  );
+  const alertNotificationGroups = alertGroupingDisabled
+    ? undefined
+    : createAlertNotificationGroups(
+        allTransitions,
+        config,
+        key => Boolean(maintenanceSuppression(key, maintenanceKeys)),
+      );
   // 自动转换的留痕（闭环留痕链）：投递阶段只登记，本轮全部投递结束后在下方统一落链，
   // 留痕库的快慢因此不拖慢任何一条通知的发出。
   const transitionTrail = createAlertTransitionTrailRecorder();
@@ -1691,7 +1698,7 @@ async function runWorkerCycle(): Promise<void> {
     }
     const delivery = await deliverWithAlertEvidenceSnapshot(p, transition, () => suppression
       ? Promise.resolve({ delivered: false, channel: 'suppressed', attempts: 0, error: suppression.reason })
-      : deliverAndRecordTransition(state, transition, allTransitions, config, warningReminderGroups));
+      : deliverAndRecordTransition(state, transition, allTransitions, config, alertNotificationGroups));
     if (p) {
       await recordIncident(p, transition, delivery.delivered).catch(() => {});
       await p

@@ -1,6 +1,27 @@
-import type { AlertConfig } from './alert-config.js';
-import { deliverTransition } from './studio-alert-delivery.js';
+import { alertRuleObjectTarget, type AlertConfig } from './alert-config.js';
+import { alertTransitionChannel, deliverTransition } from './studio-alert-delivery.js';
 import type { AlertTransition, AlertWorkerState } from './studio-alert-state.js';
+
+export interface AlertNotificationGroupPlan {
+  byTransition: Map<AlertTransition, AlertTransition[]>;
+  covered: Set<AlertTransition>;
+  suppressedReason: string;
+  digestPrefix: string;
+}
+
+/**
+ * Same-source grouping label, mirroring the incident object target so the
+ * alert center and notification grouping share one ownership model.
+ */
+export function alertNotificationSourceGroup(key: string): string {
+  if (key.startsWith('t.')) {
+    const parts = key.split('.');
+    if (parts.length >= 3) {
+      return `${alertRuleObjectTarget(parts.slice(2).join('.'))}@${parts[1]}`;
+    }
+  }
+  return alertRuleObjectTarget(key);
+}
 
 export function isPriorityAlertNotification(transition: AlertTransition): boolean {
   return transition.severity === 'critical' && (transition.kind === 'opened' || transition.kind === 'escalated');
@@ -71,11 +92,48 @@ const RELATED_WARNING_FAMILIES: readonly (readonly string[])[] = [
   ['external-dns', 'external-tls', 'external-health', 'external-entry-asset'],
 ];
 
+/**
+ * 借鉴 Alertmanager / PagerDuty 的 grouping 模型：同一告警对象（服务/网关/
+ * 数据库/主机）且同一渠道、同一生命周期阶段（异常 / 恢复）的转换合并为一条
+ * 通知；主通知卡片携带同源告警清单，其余同源告警标记已覆盖，不再单独外发。
+ */
+export function createAlertNotificationGroups(
+  transitions: readonly AlertTransition[],
+  config: AlertConfig,
+  maintenanceSuppressed: (key: string) => boolean,
+): AlertNotificationGroupPlan {
+  const candidates = new Map<string, AlertTransition[]>();
+  for (const transition of transitions) {
+    if (maintenanceSuppressed(transition.key)) continue;
+    if (transition.kind === 'resolved' && !config.global.notifyOnRecovery) continue;
+    if (config.notification.minSeverity === 'critical' && transition.severity !== 'critical') continue;
+    const route = alertTransitionChannel(transition, config);
+    if (route.error || !route.channel) continue;
+    const source = alertNotificationSourceGroup(transition.key);
+    const phase = transition.kind === 'resolved' ? 'resolved' : 'active';
+    const key = JSON.stringify([source, route.channel, phase]);
+    const group = candidates.get(key) ?? [];
+    group.push(transition);
+    candidates.set(key, group);
+  }
+  const byTransition = new Map<AlertTransition, AlertTransition[]>();
+  for (const group of candidates.values()) {
+    if (group.length < 2) continue;
+    group.forEach(transition => byTransition.set(transition, group));
+  }
+  return {
+    byTransition,
+    covered: new Set(),
+    suppressedReason: 'same_source_alert_grouped',
+    digestPrefix: '同源关联告警',
+  };
+}
+
 export function createWarningReminderGroups(
   transitions: readonly AlertTransition[],
   config: AlertConfig,
   maintenanceSuppressed: (key: string) => boolean,
-): { byTransition: Map<AlertTransition, AlertTransition[]>; covered: Set<AlertTransition> } {
+): AlertNotificationGroupPlan {
   const candidates = new Map<string, AlertTransition[]>();
   for (const transition of transitions) {
     if (transition.kind !== 'reminder' || transition.severity !== 'warning') continue;
@@ -96,7 +154,12 @@ export function createWarningReminderGroups(
     if (group.length < 2) continue;
     group.forEach(transition => byTransition.set(transition, group));
   }
-  return { byTransition, covered: new Set() };
+  return {
+    byTransition,
+    covered: new Set(),
+    suppressedReason: 'related_warning_reminder_grouped',
+    digestPrefix: '同组仍异常',
+  };
 }
 
 /** Deliver one transition and update its durable notification/cooldown state. */
@@ -105,7 +168,7 @@ export async function deliverAndRecordTransition(
   transition: AlertTransition,
   transitions: readonly AlertTransition[],
   config: AlertConfig,
-  reminders?: ReturnType<typeof createWarningReminderGroups>,
+  reminders?: AlertNotificationGroupPlan,
   send = deliverTransition,
 ): Promise<TransitionDelivery> {
   const synthetic = shouldCoalesceSyntheticTransition(transition, transitions);
@@ -113,11 +176,12 @@ export async function deliverAndRecordTransition(
   const group = reminders?.byTransition.get(transition) ?? [];
   const remaining = group.filter(item => item !== transition && !reminders?.covered.has(item)
     && group.indexOf(item) > group.indexOf(transition));
+  const digestPrefix = reminders?.digestPrefix ?? '同源关联告警';
   const combined = remaining.length ? {
     ...transition,
-    summary: transition.summary + '；同组仍异常：' + remaining.map(item => item.title).join('、'),
+    summary: `${transition.summary}；${digestPrefix} ${remaining.length} 条：${remaining.map(item => `${item.title}（${item.kind}）`).join('、')}`,
   } : transition;
-  const delivery = grouped ? suppressed('related_warning_reminder_grouped')
+  const delivery = grouped ? suppressed(reminders?.suppressedReason ?? 'related_alert_grouped')
     : synthetic ? suppressed('related_synthetic_alert_coalesced')
       : await deliverWithinAlertNotificationBudget(state, combined, config, send);
   if (delivery.delivered) remaining.forEach(item => reminders?.covered.add(item));
