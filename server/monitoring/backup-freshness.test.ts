@@ -10,6 +10,7 @@ import {
   collectBackupFreshnessObservation,
   dumpBackupAge,
   evaluateBackupFreshness,
+  offsiteBackupAge,
   stateSnapshotBackupAge,
   type BackupAgeItem,
 } from './backup-freshness.js';
@@ -47,7 +48,7 @@ test('备份新鲜度：目录存在但没有任何产物按最严重处理（�
     [present(20), { name: '数据中心文件快照', status: 'missing', reason: 'no_snapshot_found' }], rule);
   assert.equal(evaluation.unhealthy, true); assert.equal(evaluation.severity, 'critical');
   assert.equal(evaluation.oldestAgeMinutes, null);
-  assert.match(evaluation.summary, /数据中心文件快照目录存在但没有可用产物（no_snapshot_found）/);
+  assert.match(evaluation.summary, /数据中心文件快照无可用产物（no_snapshot_found）/);
 });
 
 test('备份新鲜度：未配置的目录不参与判定；全部未配置时为无法评估，不误报也不关闭在途事故', () => {
@@ -99,4 +100,37 @@ test('备份新鲜度：默认配置即启用，阈值为 180 / 720 分钟，连
   const observation = buildBackupFreshnessObservation(DEFAULT_ALERT_CONFIG, [present(10), snapshot(10)]);
   assert.equal(observation.key, BACKUP_FRESHNESS_RULE_KEY); assert.equal(observation.title, '备份新鲜度');
   assert.equal(observation.unhealthy, false);
+});
+
+
+test('异地备份：未配置不评估；成功状态计入年龄；缺失或失败按缺产物告警并带原因', async () => {
+  const now = Date.now();
+  assert.equal(offsiteBackupAge(now, { configured: false }).status, 'unknown');
+
+  const dir = await mkdtemp(join(tmpdir(), 'backup-freshness-offsite-'));
+  try {
+    await writeFile(join(dir, 'offsite-status.json'), JSON.stringify({
+      ok: true, reason: '', at: new Date(now - 90 * 60_000).toISOString(),
+    }));
+    const ok = offsiteBackupAge(now, { dir, configured: true });
+    assert.equal(ok.status, 'present');
+    assert.equal(ok.ageMinutes, 90);
+
+    await writeFile(join(dir, 'offsite-status.json'), JSON.stringify({
+      ok: false, reason: 'ssh_key_unreadable', at: new Date(now).toISOString(),
+    }));
+    const failed = offsiteBackupAge(now, { dir, configured: true });
+    assert.equal(failed.status, 'missing');
+    assert.equal(failed.reason, 'offsite_failed:ssh_key_unreadable');
+    const evaluation = evaluateBackupFreshness([present(10), snapshot(10), failed], rule);
+    assert.equal(evaluation.unhealthy, true);
+    assert.equal(evaluation.severity, 'critical');
+    assert.match(evaluation.summary, /异地备份无可用产物（offsite_failed:ssh_key_unreadable）/);
+
+    const absent = offsiteBackupAge(now, { dir: join(dir, 'not-there'), configured: true });
+    assert.equal(absent.status, 'missing');
+    assert.equal(absent.reason, 'offsite_status_missing');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

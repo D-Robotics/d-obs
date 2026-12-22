@@ -5,7 +5,7 @@
  * 每小时成功退出却没有产出任何快照（评审 F22）。本规则只认磁盘上真实存在的最新产物，
  * 使「备份停了」本身成为告警。未配置相应目录的环境不评估该项（记为无法评估），不误报。
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { ALERT_RULE_DEFINITIONS, type AlertConfig } from './alert-config.js';
 import { getBackupFreshnessSnapshot } from './runtime-resilience.js';
@@ -55,6 +55,53 @@ export function dumpBackupAge(nowMs = Date.now()): BackupAgeItem {
   };
 }
 
+/**
+ * 异地备份：备份脚本每次运行写 `offsite-status.json`（ok/reason/at）。
+ * 配置了 BACKUP_OFFSITE_DEST 但缺失或失败状态时按缺失处理，让「异地被静默跳过」成为告警；
+ * 未配置异地目标的环境不评估该项。
+ */
+export function offsiteBackupAge(
+  nowMs = Date.now(),
+  options: { dir?: string; configured?: boolean } = {},
+): BackupAgeItem {
+  const configured = options.configured
+    ?? Boolean(String(process.env.BACKUP_OFFSITE_DEST ?? '').trim());
+  if (!configured) return { name: '异地备份', status: 'unknown', reason: 'offsite_not_configured' };
+  const dir = String(options.dir
+    ?? process.env.RDK_BACKUP_DIR
+    ?? process.env.BACKUP_DIR
+    ?? '/var/backups/d-obs').trim();
+  const statusPath = path.join(dir, 'offsite-status.json');
+  if (!existsSync(statusPath)) {
+    return { name: '异地备份', status: 'missing', reason: 'offsite_status_missing' };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(statusPath, 'utf8')) as { ok?: unknown; reason?: unknown; at?: unknown };
+    if (parsed.ok !== true) {
+      const reason = typeof parsed.reason === 'string' && parsed.reason.trim()
+        ? parsed.reason.trim().slice(0, 80)
+        : 'unknown';
+      return { name: '异地备份', status: 'missing', reason: `offsite_failed:${reason}` };
+    }
+    const atMs = typeof parsed.at === 'string' ? Date.parse(parsed.at) : Number.NaN;
+    if (!Number.isFinite(atMs)) {
+      return { name: '异地备份', status: 'missing', reason: 'offsite_status_timestamp_invalid' };
+    }
+    return {
+      name: '异地备份',
+      status: 'present',
+      ageMinutes: Math.max(0, Math.round((nowMs - atMs) / 60_000)),
+      latest: statusPath,
+    };
+  } catch (error) {
+    return {
+      name: '异地备份',
+      status: 'missing',
+      reason: `offsite_status_unreadable:${sanitizeOpsSummary(error, 80)}`,
+    };
+  }
+}
+
 /** 数据中心文件快照：取受管快照目录中修改时间最新的一份。 */
 export function stateSnapshotBackupAge(nowMs = Date.now(), dir = stateSnapshotDir()): BackupAgeItem {
   if (!dir || !existsSync(dir)) {
@@ -90,7 +137,7 @@ function describeItem(item: BackupAgeItem): string {
   if (item.status === 'present') {
     return `${item.name}最近一份 ${item.ageMinutes} 分钟前${item.reason ? `（${item.reason}）` : ''}`;
   }
-  if (item.status === 'missing') return `${item.name}目录存在但没有可用产物（${item.reason ?? 'none_found'}）`;
+  if (item.status === 'missing') return `${item.name}无可用产物（${item.reason ?? 'none_found'}）`;
   return `${item.name}未评估（${item.reason ?? 'not_configured'}）`;
 }
 
@@ -156,7 +203,11 @@ export function collectBackupFreshnessObservation(config: AlertConfig, deps: { n
   if (!rule.enabled) return buildBackupFreshnessObservation(config, []);
   const nowMs = deps.nowMs ?? Date.now();
   try {
-    return buildBackupFreshnessObservation(config, [dumpBackupAge(nowMs), stateSnapshotBackupAge(nowMs)]);
+    return buildBackupFreshnessObservation(config, [
+      dumpBackupAge(nowMs),
+      stateSnapshotBackupAge(nowMs),
+      offsiteBackupAge(nowMs),
+    ]);
   } catch (error) {
     return ruleObservation(config, {
       key: BACKUP_FRESHNESS_RULE_KEY,
