@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { detectSeriesAnomalies } from './metric-anomalies.js';
+import { detectSeriesAnomalies, isSeriesEligibleForScan } from './metric-anomalies.js';
 
 function flat(n: number, value = 10): Array<{ ts: number; value: number }> {
   return Array.from({ length: n }, (_, i) => ({ ts: i * 60_000, value: value + (i % 2) }));
@@ -78,4 +78,20 @@ test('最小绝对变化下限：低基数序列微小抖动不触发', () => {
     detectSeriesAnomalies([{ metric: 'low', labels: {}, points }], { minAbsoluteChange: 5 }),
     [],
   );
+});
+
+test('扫描门槛：密上报新鲜序列可评估，稀疏或停止上报序列跳过', () => {
+  const toMs = 240 * 60_000;
+  const bucketMs = 120_000;
+  const dense = Array.from({ length: 120 }, (_, i) => ({ ts: i * bucketMs }));
+  assert.equal(isSeriesEligibleForScan(dense, { fromMs: 0, toMs, bucketMs }), true);
+  // 每 5 分钟上报一次（48 点，覆盖率 40%）仍可评估。
+  const fiveMinute = Array.from({ length: 47 }, (_, i) => ({ ts: (i + 1) * 300_000 }));
+  assert.equal(isSeriesEligibleForScan(fiveMinute, { fromMs: 0, toMs, bucketMs }), true);
+  // 与生产误报同类：4 小时仅 17 个稀疏点（覆盖率 14%）。
+  const sparse = Array.from({ length: 17 }, (_, i) => ({ ts: 14 * 60_000 + i * 13 * 60_000 }));
+  assert.equal(isSeriesEligibleForScan(sparse, { fromMs: 0, toMs, bucketMs }), false);
+  // 前半段密上报、后半段停止上报（末点过期）跳过，交由新鲜度规则。
+  const stopped = Array.from({ length: 60 }, (_, i) => ({ ts: i * bucketMs }));
+  assert.equal(isSeriesEligibleForScan(stopped, { fromMs: 0, toMs, bucketMs }), false);
 });

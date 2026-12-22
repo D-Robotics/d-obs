@@ -120,7 +120,41 @@ export type ScanMetricAnomaliesOptions = {
   minConsecutive?: number;
   /** 最小绝对变化量，默认 0 */
   minAbsoluteChange?: number;
+  /** 序列在窗口内的最小桶覆盖率，默认 0.25；更稀疏的序列由新鲜度规则负责，不做统计异常判断 */
+  minCoverageRatio?: number;
 };
+
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * 稀疏/陈旧序列门槛：统计异常只对「覆盖窗口足够密 + 末点仍然新鲜」的序列生效。
+ * 样本稀疏时（如每 16 分钟才上报一次，却与数小时前的基线比较）置信度不足，
+ * 数据断供应由指标新鲜度规则发现，不应被当作数值异常。
+ */
+export function isSeriesEligibleForScan(
+  points: readonly { ts: number }[],
+  options: { toMs: number; fromMs: number; bucketMs: number; minCoverageRatio?: number },
+): boolean {
+  const bucketMs = Math.max(1, Math.round(options.bucketMs));
+  const windowMs = Math.max(1, options.toMs - options.fromMs);
+  const expectedBuckets = Math.max(1, Math.ceil(windowMs / bucketMs));
+  const minCoverage = Number.isFinite(options.minCoverageRatio) && options.minCoverageRatio! > 0
+    ? options.minCoverageRatio!
+    : 0.25;
+  if (points.length < 2 || points.length / expectedBuckets < minCoverage) return false;
+  const sortedTs = points.map((point) => point.ts).filter((ts) => Number.isFinite(ts)).sort((a, b) => a - b);
+  if (sortedTs.length < 2) return false;
+  const lastTs = sortedTs[sortedTs.length - 1]!;
+  const gaps: number[] = [];
+  for (let index = 1; index < sortedTs.length; index += 1) gaps.push(sortedTs[index]! - sortedTs[index - 1]!);
+  const medianGap = medianOf(gaps);
+  // 未在扫描窗口内上报（末点过期）的序列交给新鲜度规则；正常序列允许最多 2.5 个自身周期或 2 个桶的延迟。
+  return options.toMs - lastTs <= Math.max(medianGap * 2.5, bucketMs * 2);
+}
 
 /** 扫描落库指标窗口内异常，按 z 分数降序。存储不可用时抛错由调用方决定降级。 */
 export async function scanRecentMetricAnomalies(options: ScanMetricAnomaliesOptions): Promise<SeriesAnomaly[]> {
@@ -138,14 +172,22 @@ export async function scanRecentMetricAnomalies(options: ScanMetricAnomaliesOpti
       queryMetricRanges({ metric, fromMs: from, toMs: to, maxPoints }).catch(() => []),
     ),
   );
+  const bucketMsDefault = Math.ceil((to - from) / maxPoints);
+  const candidates: Array<{ metric: string; labels: Record<string, string>; points: Array<{ ts: number; value: number }> }> = [];
+  perMetric.forEach((ranges, index) => {
+    for (const raw of ranges as Array<{ labels?: unknown; points?: Array<{ ts: number; value: number }>; bucketMs?: number }>) {
+      const points = raw.points ?? [];
+      const bucketMs = Number.isFinite(raw.bucketMs) && Number(raw.bucketMs) > 0
+        ? Number(raw.bucketMs)
+        : bucketMsDefault;
+      if (!isSeriesEligibleForScan(points, { fromMs: from, toMs: to, bucketMs, minCoverageRatio: options.minCoverageRatio })) {
+        continue;
+      }
+      candidates.push({ metric: metrics[index]!, labels: (raw.labels ?? {}) as Record<string, string>, points });
+    }
+  });
   return detectSeriesAnomalies(
-    perMetric.flatMap((ranges, index) =>
-      (ranges as Array<{ labels?: unknown; points?: Array<{ ts: number; value: number }> }>).map((item) => ({
-        metric: metrics[index],
-        labels: (item.labels ?? {}) as Record<string, string>,
-        points: item.points ?? [],
-      })),
-    ),
+    candidates,
     { threshold: options.threshold, minConsecutive: options.minConsecutive ?? 2, minAbsoluteChange: options.minAbsoluteChange },
   );
 }
