@@ -94,4 +94,7 @@ test('扫描门槛：密上报新鲜序列可评估，稀疏或停止上报序�
   // 前半段密上报、后半段停止上报（末点过期）跳过，交由新鲜度规则。
   const stopped = Array.from({ length: 60 }, (_, i) => ({ ts: i * bucketMs }));
   assert.equal(isSeriesEligibleForScan(stopped, { fromMs: 0, toMs, bucketMs }), false);
+  // 覆盖率达标但上报间隔约 14 分钟（远大于 3 个桶）的稀疏累计计数同样跳过。
+  const sparseCadence = Array.from({ length: 17 }, (_, i) => ({ ts: 120_000 + i * 14 * 60_000 }));
+  assert.equal(isSeriesEligibleForScan(sparseCadence, { fromMs: 0, toMs, bucketMs }), false);
 });

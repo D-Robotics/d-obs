@@ -152,6 +152,8 @@ export function isSeriesEligibleForScan(
   const gaps: number[] = [];
   for (let index = 1; index < sortedTs.length; index += 1) gaps.push(sortedTs[index]! - sortedTs[index - 1]!);
   const medianGap = medianOf(gaps);
+  // 上报间隔必须接近扫描分辨率（不超过 3 个桶），否则稀疏累计计数与旧基线不可比。
+  if (medianGap > bucketMs * 3) return false;
   // 未在扫描窗口内上报（末点过期）的序列交给新鲜度规则；正常序列允许最多 2.5 个自身周期或 2 个桶的延迟。
   return options.toMs - lastTs <= Math.max(medianGap * 2.5, bucketMs * 2);
 }
