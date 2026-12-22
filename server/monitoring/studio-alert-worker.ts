@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { CLIENT_ERROR_NON_ACTIONABLE_API_CODES } from '../../shared/client-error-telemetry.js';
 import {
   ALERT_RULE_DEFINITIONS,
-  loadAlertConfig,
+  loadAlertConfigStatus,
   type AlertConfig,
   type AlertRuleKey,
 } from './alert-config.js';
@@ -1356,7 +1356,16 @@ async function collectSyntheticObservations(
 
 async function runWorkerCycle(): Promise<void> {
   void registerPlatformObjects().catch(() => undefined);
-  const config = await loadAlertConfig();
+  const configStatus = await loadAlertConfigStatus();
+  if (configStatus.degraded) {
+    // 显式失败而不是拿安全默认值继续评估：错误配置下阈值、对象与通知渠道
+    // 都可能完全不同，继续跑会把事故状态写坏且所有人都不知道配置坏了。
+    console.error(
+      `[alert-worker] config degraded; refusing to evaluate: source=${configStatus.source} reason=${sanitizeOpsSummary(configStatus.reason ?? 'unknown', 500)}`,
+    );
+    throw new Error(`alert_worker_config_degraded: ${configStatus.reason ?? 'unknown'}`);
+  }
+  const config = configStatus.config;
   if (!config.global.enabled) {
     console.log('[alert-worker] disabled');
     return;
@@ -1943,12 +1952,20 @@ if (invokedAsScript) {
   });
   const command = process.argv.slice(2)[0];
   if (command === '--check-config') {
-    loadAlertConfig()
-      .then((config) => {
+    loadAlertConfigStatus()
+      .then((status) => {
+        if (status.degraded) {
+          console.error(
+            `[alert-worker] config degraded: source=${status.source} reason=${sanitizeOpsSummary(status.reason ?? 'unknown', 500)}`,
+          );
+          process.exitCode = 78;
+          return;
+        }
+        const config = status.config;
         // 评估器只评估自己产物里认识的规则：列出规则键，便于部署后核对新规则是否已包含在产物中。
         const ruleKeys = Object.keys(config.rules).sort();
         console.log(
-          `[alert-worker] config ok: enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
+          `[alert-worker] config ok: source=${status.source} enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
         );
         console.log(
           `[alert-worker] notification policy: enabled=${config.notification.policies.enabled} routes=${config.notification.policies.routes.length} contactPoints=${config.notification.contactPoints.length} inhibitions=${config.notification.inhibitions.filter((rule) => rule.enabled).length} muteTimings=${config.notification.muteTimings.filter((timing) => timing.enabled).length}`,

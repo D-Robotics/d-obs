@@ -1541,8 +1541,29 @@ export function alertConfigPath(): string {
     : path.join(os.homedir(), '.rdk-studio', 'alert-config.json');
 }
 
+export interface AlertConfigStatus {
+  config: AlertConfig;
+  source: AlertConfigSource;
+  degraded: boolean;
+  /** 仅在 degraded=true 时给出：解析失败还是 schema 校验失败。 */
+  reason: string | null;
+}
+
+let lastAlertConfigWarnAt = 0;
+function warnAlertConfigDegraded(reason: string): void {
+  const now = Date.now();
+  if (now - lastAlertConfigWarnAt < 60_000) return;
+  lastAlertConfigWarnAt = now;
+  console.warn(`[alert-config] degraded to safe shadow defaults: ${reason}`);
+}
+
+/** 读取配置并显式报告是否发生了安全默认降级（解析失败 / 校验失败）。 */
+export async function loadAlertConfigStatus(): Promise<AlertConfigStatus> {
+  return alertConfigStatusFromFileState(await alertConfigFileState());
+}
+
 export async function loadAlertConfig(): Promise<AlertConfig> {
-  return alertConfigFromFileState(await alertConfigFileState());
+  return (await loadAlertConfigStatus()).config;
 }
 
 /**
@@ -1723,22 +1744,48 @@ export function sanitizeStoredAlertConfig(raw: Record<string, unknown>): Record<
  * 与 {@link loadAlertConfig} 的失败语义保持一致：文件不存在才吃旧环境变量 fallback；
  * 解析失败/校验失败一律退回安全默认值（不启用任何通知）。
  */
-export function alertConfigFromFileState(file: AlertConfigFileState): AlertConfig {
+export function alertConfigStatusFromFileState(file: AlertConfigFileState): AlertConfigStatus {
+  const source = file.source ?? (file.missing ? 'default' : file.parseable ? 'file' : 'default');
   if (file.missing) {
-    return alertConfigSchema.parse(applyEnvironmentFallbacks(cloneDefaultConfig())) as AlertConfig;
+    return {
+      config: alertConfigSchema.parse(applyEnvironmentFallbacks(cloneDefaultConfig())) as AlertConfig,
+      source,
+      degraded: false,
+      reason: null,
+    };
   }
   if (!file.parseable || file.parsed === null) {
-    return alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig;
+    const reason = file.rawText === null ? 'config_unreadable' : 'config_parse_failed';
+    warnAlertConfigDegraded(reason);
+    return {
+      config: alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig,
+      source: 'default',
+      degraded: true,
+      reason,
+    };
   }
   try {
-    return normalizeStoredAlertConfig(sanitizeStoredAlertConfig(file.parsed));
+    return {
+      config: normalizeStoredAlertConfig(sanitizeStoredAlertConfig(file.parsed)),
+      source,
+      degraded: false,
+      reason: null,
+    };
   } catch (error) {
-    console.warn(
-      '[alert-config] invalid config; using safe shadow defaults:',
-      error instanceof Error ? error.message : String(error),
-    );
-    return alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig;
+    const message = error instanceof Error ? error.message : String(error);
+    const reason = `config_validation_failed: ${message.slice(0, 300)}`;
+    warnAlertConfigDegraded(reason);
+    return {
+      config: alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig,
+      source: 'default',
+      degraded: true,
+      reason,
+    };
   }
+}
+
+export function alertConfigFromFileState(file: AlertConfigFileState): AlertConfig {
+  return alertConfigStatusFromFileState(file).config;
 }
 
 /** 旧键 → 现键。文件里可能只有旧键，而线上 worker 读的正是旧键。 */
