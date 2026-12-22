@@ -120,7 +120,7 @@ export type ScanMetricAnomaliesOptions = {
   minConsecutive?: number;
   /** 最小绝对变化量，默认 0 */
   minAbsoluteChange?: number;
-  /** 序列在窗口内的最小桶覆盖率，默认 0.25；更稀疏的序列由新鲜度规则负责，不做统计异常判断 */
+  /** 序列在窗口内的最小桶覆盖率，默认 0.5；更稀疏的序列由新鲜度规则负责，不做统计异常判断 */
   minCoverageRatio?: number;
 };
 
@@ -144,7 +144,7 @@ export function isSeriesEligibleForScan(
   const expectedBuckets = Math.max(1, Math.ceil(windowMs / bucketMs));
   const minCoverage = Number.isFinite(options.minCoverageRatio) && options.minCoverageRatio! > 0
     ? options.minCoverageRatio!
-    : 0.25;
+    : 0.5;
   if (points.length < 2 || points.length / expectedBuckets < minCoverage) return false;
   const sortedTs = points.map((point) => point.ts).filter((ts) => Number.isFinite(ts)).sort((a, b) => a - b);
   if (sortedTs.length < 2) return false;

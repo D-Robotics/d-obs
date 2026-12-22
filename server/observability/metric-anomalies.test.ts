@@ -85,9 +85,10 @@ test('扫描门槛：密上报新鲜序列可评估，稀疏或停止上报序�
   const bucketMs = 120_000;
   const dense = Array.from({ length: 120 }, (_, i) => ({ ts: i * bucketMs }));
   assert.equal(isSeriesEligibleForScan(dense, { fromMs: 0, toMs, bucketMs }), true);
-  // 每 5 分钟上报一次（48 点，覆盖率 40%）仍可评估。
+  // 每 5 分钟上报一次（48 点，覆盖率 40%）默认低于 0.5 门槛；显式放宽覆盖率后可评估。
   const fiveMinute = Array.from({ length: 47 }, (_, i) => ({ ts: (i + 1) * 300_000 }));
-  assert.equal(isSeriesEligibleForScan(fiveMinute, { fromMs: 0, toMs, bucketMs }), true);
+  assert.equal(isSeriesEligibleForScan(fiveMinute, { fromMs: 0, toMs, bucketMs }), false);
+  assert.equal(isSeriesEligibleForScan(fiveMinute, { fromMs: 0, toMs, bucketMs, minCoverageRatio: 0.25 }), true);
   // 与生产误报同类：4 小时仅 17 个稀疏点（覆盖率 14%）。
   const sparse = Array.from({ length: 17 }, (_, i) => ({ ts: 14 * 60_000 + i * 13 * 60_000 }));
   assert.equal(isSeriesEligibleForScan(sparse, { fromMs: 0, toMs, bucketMs }), false);
