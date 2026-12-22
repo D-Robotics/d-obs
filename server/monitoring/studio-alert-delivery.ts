@@ -27,6 +27,10 @@ import { feishuAppReportTarget, sendFeishuAppCard } from './feishu-ops-app.js';
 import { resolveAlertRuleObjectTarget } from './observability-object-registry.js';
 import { remediationDeepLink, remediationPlaybooksForRule } from './alert-remediation.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
+import {
+  resolveAlertNotificationRoute,
+  resolveAlertReceiverChannel,
+} from './alert-notification-routing.js';
 import { tenantScopeFromAlertKey as tenantScopeFromAlertKeyPublic } from './observability-store.js';
 import type { AlertObservation, AlertTransition, AlertWorkerState } from './studio-alert-state.js';
 import type { AlertEvidence } from './studio-alert-evidence-types.js';
@@ -964,6 +968,15 @@ export function alertTransitionChannel(
   const ruleChannel = config.rules[transition.key]?.notificationChannel ?? 'default';
   if (!options?.ignoreSuppression && ruleChannel === 'none') {
     return { channel: null, error: 'rule_notification_disabled' };
+  }
+  // 通知策略树（Alertmanager route / Grafana notification policy）：显式 receiver
+  // 优先于历史分级/升级渠道；receiver=default 时继续走下面的历史解析，保证迁移期
+  // 只配置路由与分组节奏、不改变现有渠道归属。
+  const policyRoute = resolveAlertNotificationRoute(transition, config);
+  if (policyRoute) {
+    const resolved = resolveAlertReceiverChannel(policyRoute.receiver, config);
+    if (resolved.error) return { channel: null, error: resolved.error };
+    if (!resolved.legacy && resolved.channel) return { channel: resolved.channel };
   }
   // 分级路由（借鉴参考平台 senderRule）：critical/warning 可各自覆盖渠道；
   // 'none' 表示该级别不发送，'' 表示继承规则设置。

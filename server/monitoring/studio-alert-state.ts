@@ -71,9 +71,22 @@ export interface AlertKeyState {
   summary?: string;
 }
 
+/**
+ * 通知分组节奏状态（Alertmanager group_wait / group_interval / repeat_interval）。
+ * 以「策略 receiver + groupBy 标签 + 实际投递渠道」为键持久化在 worker state 中，
+ * 跨评估周期控制同组通知的首次等待、变更合并间隔与重复提醒周期。
+ */
+export interface AlertNotificationGroupState {
+  firstSeenAt: string;
+  lastActivityAt: string;
+  lastNotifiedAt?: string;
+  delivered?: number;
+}
+
 export interface AlertWorkerState {
   version: 1;
   keys: Record<string, AlertKeyState>;
+  notificationGroups?: Record<string, AlertNotificationGroupState>;
   lastServiceRestarts?: number;
   lastCleanupAt?: string;
   lastSyntheticAt?: string;
