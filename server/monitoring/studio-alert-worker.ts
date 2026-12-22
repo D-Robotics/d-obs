@@ -100,8 +100,8 @@ const DEFAULT_INTERNAL_HEALTH_URL = 'http://127.0.0.1:18090/api/health';
 const DEFAULT_PUBLIC_HEALTH_URL = 'https://rdkstudio.d-robotics.cc/rdkstudio/api/health';
 const DEFAULT_SERVICE = 'rdstudio-web-opt';
 const DEFAULT_GATEWAY_TARGET_HEALTH_FILES = [
-  { port: 3100, path: '/opt/rdk-gateway/state/target-health-3100.json' },
-  { port: 3101, path: '/opt/rdk-gateway/state/target-health-3101.json' },
+  { port: 3110, path: '/var/lib/rdk-gateway-ecs/target-health-state-3110.json' },
+  { port: 3111, path: '/var/lib/rdk-gateway-ecs/target-health-state-3111.json' },
 ] as const;
 
 function ttftProbeDue(now = Date.now()): boolean {
@@ -347,7 +347,7 @@ async function collectGatewayTargetObservation(config: AlertConfig): Promise<Ale
         summary: '未找到 gateway target-health 状态文件，暂无法评估模型 target',
       });
     }
-    const primaryPort = Number(process.env.RDK_ALERT_GATEWAY_PRIMARY_PORT) || 3100;
+    const primaryPort = Number(process.env.RDK_ALERT_GATEWAY_PRIMARY_PORT) || 3110;
     const summary = summarizeGatewayTargetHealth(snapshots, {
       windowMinutes: config.rules[key].windowMinutes,
       targetPattern: /./,
@@ -1223,19 +1223,37 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
 async function collectPostgresLogObservation(config: AlertConfig): Promise<AlertObservation> {
   const key = 'postgres-error-log' as const;
   if (!config.rules[key].enabled) return disabledObservation(config, key);
-  const container =
-    String(process.env.RDK_ALERT_POSTGRES_CONTAINER ?? '').trim() || 'rdk-credits-pg';
+  const container = String(process.env.RDK_ALERT_POSTGRES_CONTAINER ?? '').trim();
+  const logFile = String(process.env.RDK_ALERT_POSTGRES_LOG_FILE ?? '').trim();
+  if (!container && !logFile) {
+    return ruleObservation(config, {
+      key,
+      title: 'PostgreSQL 错误日志',
+      severity: 'warning',
+      unhealthy: false,
+      unknown: true,
+      summary: '未配置 PostgreSQL 日志采集源，暂无法评估',
+    });
+  }
+  const windowMinutes = config.rules[key].windowMinutes;
   try {
-    const windowMinutes = config.rules[key].windowMinutes;
-    const { stdout, stderr } = await execFileAsync(
-      'docker',
-      ['logs', '--since', `${windowMinutes}m`, container],
-      { timeout: 10_000, maxBuffer: 4_000_000 },
-    );
-    const count = countSignatures(
-      `${String(stdout)}\n${String(stderr)}`,
-      config.logSignatures.postgres,
-    );
+    let text: string;
+    if (logFile) {
+      const { stdout } = await execFileAsync(
+        'tail',
+        ['-c', '2000000', logFile],
+        { timeout: 10_000, maxBuffer: 4_000_000 },
+      );
+      text = String(stdout);
+    } else {
+      const { stdout, stderr } = await execFileAsync(
+        'docker',
+        ['logs', '--since', `${windowMinutes}m`, container],
+        { timeout: 10_000, maxBuffer: 4_000_000 },
+      );
+      text = `${String(stdout)}\n${String(stderr)}`;
+    }
+    const count = countSignatures(text, config.logSignatures.postgres);
     return ruleObservation(config, {
       key,
       title: 'PostgreSQL 错误日志',
@@ -1244,11 +1262,14 @@ async function collectPostgresLogObservation(config: AlertConfig): Promise<Alert
       summary: `${windowMinutes} 分钟内命中 ${count} 条 FATAL/PANIC/死锁/连接耗尽等错误签名`,
     });
   } catch (error) {
+    // 采集器自身不可用（容器名/路径变更、宿主机权限等）不是数据库故障：
+    // 标记 unknown 让信号可见但不制造常亮事故，避免"采集失败=业务异常"。
     return ruleObservation(config, {
       key,
       title: 'PostgreSQL 日志巡检失败',
       severity: 'warning',
-      unhealthy: true,
+      unhealthy: false,
+      unknown: true,
       summary: sanitizeOpsSummary(error, 240),
     });
   }
@@ -1452,8 +1473,9 @@ async function runWorkerCycle(): Promise<void> {
 
   try {
     p = await createPool();
-    const started = Date.now();
+    const dbProbeStartedAt = Date.now();
     await p.query('select 1');
+    const centralDatabaseProbeMs = Date.now() - dbProbeStartedAt;
     await ensureAlertHistorySchema(p);
     // 升级链列（幂等）+ 维护窗口抑制 + ack 超时升级，见投递编排注释。
     await ensureEscalationColumns(p).catch((error) => {
@@ -1531,9 +1553,9 @@ async function runWorkerCycle(): Promise<void> {
       ruleObservation(config, {
         key: 'central-database',
         title: '中心 PostgreSQL 不可用',
-        severity: ruleSeverity(config, 'central-database', Date.now() - started),
-        unhealthy: Date.now() - started >= config.rules['central-database'].threshold,
-        summary: `数据库连通，${Date.now() - started}ms`,
+        severity: ruleSeverity(config, 'central-database', centralDatabaseProbeMs),
+        unhealthy: centralDatabaseProbeMs >= config.rules['central-database'].threshold,
+        summary: `数据库连通，${centralDatabaseProbeMs}ms`,
       }),
     );
     observations.push(...databaseObservations);
