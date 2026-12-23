@@ -118,12 +118,13 @@ export function alertEvidenceEventSource(alertKey: string, tenantId: string, exa
            then coalesce(nullif(e.metadata->>'run_id', ''), nullif(e.correlation->>'run_id', ''), e.id::text)
            else coalesce(nullif(e.metadata->>'tool_call_id', ''), nullif(e.metadata->>'attempt', ''), e.id::text)
       end failure_unit,
-      -- The client telemetry ingress bounds each stored batch to 1..100 occurrences.
-      -- Other event types represent one occurrence per stored record.
-      case when e.event_code = 'client_error' then greatest(1,
-        case when e.metadata->>'occurrence_count' ~ '^[0-9]{1,9}$'
+      -- The client telemetry ingress bounds each stored batch to 1..100 occurrences;
+      -- storm-aggregated events (e.g. http_5xx) accumulate occurrence_count too.
+      case when e.metadata->>'occurrence_count' ~ '^[0-9]{1,9}$' then greatest(1,
+        case when e.event_code = 'client_error'
              then least(100, (e.metadata->>'occurrence_count')::int)
-             when e.metadata->>'occurrence_count' ~ '^[0-9]+$' then 100 else 1 end)
+             else (e.metadata->>'occurrence_count')::int end)
+        when e.event_code = 'client_error' and e.metadata->>'occurrence_count' ~ '^[0-9]+$' then 100
         else 1 end failure_weight
     from public.${table} e
     where e.occurred_at >= ${exactStart ? '$2::timestamptz' : '$1::timestamptz - make_interval(mins => $2::int)'}

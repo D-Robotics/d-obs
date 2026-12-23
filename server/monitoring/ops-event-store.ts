@@ -96,6 +96,54 @@ export interface OpsEventInput {
   dedupeWithinMs?: number;
   /** Durable client retries use receipt time, retaining occurrence time for display. */
   dedupeByReceipt?: boolean;
+  /**
+   * 事件风暴收敛窗口：同指纹事件在该窗口内不再逐条插入，而是累加已有行的
+   * `metadata.occurrence_count`（并刷新 `metadata.last_seen_at`）。
+   * `http_5xx` / `dependency_unavailable` 的错误/降级事件默认启用（60s），
+   * 显式传 0 可关闭；其它事件默认不聚合，需调用方显式开启。
+   */
+  aggregateWithinMs?: number;
+  /**
+   * 本次调用代表的发生次数（默认 1）。用于摄取层把同一批里相同指纹的风暴事件
+   * 先在内存中合并，再一次性入库，避免“批内每条都打一次 UPDATE”。
+   */
+  occurrenceCount?: number;
+}
+
+/** 事件风暴默认聚合窗口：同一指纹每分钟最多落一行，计数进 occurrence_count。 */
+export const OPS_EVENT_STORM_AGGREGATE_MS = 60_000;
+const OPS_EVENT_STORM_CODES = new Set(['http_5xx', 'dependency_unavailable']);
+
+export function isStormAggregatedOpsEvent(
+  eventCode: unknown,
+  outcome: unknown,
+): boolean {
+  return (
+    OPS_EVENT_STORM_CODES.has(safeSlug(eventCode, '')) &&
+    (outcome === 'error' || outcome === 'degraded')
+  );
+}
+
+function resolveAggregateWindowMs(input: OpsEventInput): number {
+  if (input.aggregateWithinMs !== undefined) {
+    return Math.max(
+      0,
+      Math.min(60 * 60_000, Math.floor(Number(input.aggregateWithinMs) || 0)),
+    );
+  }
+  return isStormAggregatedOpsEvent(input.eventCode, input.outcome)
+    ? OPS_EVENT_STORM_AGGREGATE_MS
+    : 0;
+}
+
+/**
+ * 事件行的「发生次数」权重：聚合行带 metadata.occurrence_count，旧行缺省为 1。
+ * 读取侧计数 5xx 等风暴聚合事件时必须对行求和而不是 count(*)，否则聚合后
+ * 告警阈值会低估真实发生次数。
+ */
+export function opsEventOccurrenceCountSql(alias = ''): string {
+  const prefix = alias ? `${alias}.` : '';
+  return `coalesce(case when ${prefix}metadata->>'occurrence_count' ~ '^[0-9]+$' then (${prefix}metadata->>'occurrence_count')::bigint else 1 end, 1)`;
 }
 
 function centralDbUrl(): string {
@@ -427,7 +475,19 @@ export async function recordOpsEvent(input: OpsEventInput): Promise<boolean> {
       0,
       Math.min(60 * 60_000, Math.floor(Number(input.dedupeWithinMs) || 0)),
     );
-    if (dedupeWithinMs > 0) {
+    const aggregateWithinMs = resolveAggregateWindowMs(input);
+    const occurredAt =
+      input.occurredAt && Number.isFinite(Date.parse(input.occurredAt))
+        ? input.occurredAt
+        : new Date().toISOString();
+    const summary = input.safeSummary ? sanitizeOpsSummary(input.safeSummary) : null;
+    const metadata = safeMetadata(input.metadata);
+    const occurrenceCount = Math.max(
+      1,
+      Math.min(1_000_000, Math.floor(Number(input.occurrenceCount) || 1)),
+    );
+    // 聚合优先于去重：去重窗口会直接丢弃后续事件，导致 occurrence_count 少算。
+    if (dedupeWithinMs > 0 && aggregateWithinMs === 0) {
       const recent = await p.query(
         `select 1
          from public.${table}
@@ -440,21 +500,64 @@ export async function recordOpsEvent(input: OpsEventInput): Promise<boolean> {
       );
       if (recent.rows.length > 0) return true;
     }
+    if (aggregateWithinMs > 0) {
+      // 事件风暴收敛：同指纹窗口内只保留一行，累加 occurrence_count。
+      // 条件更新是原子的（PG 行锁下在最新行上重算表达式），并发下也只会多出
+      // 极少量新桶行，不会出现逐请求行数放大。
+      const aggregated = await p.query(
+        `update public.${table}
+            set metadata = metadata || jsonb_build_object(
+                  'occurrence_count',
+                  greatest(
+                    1,
+                    case when metadata->>'occurrence_count' ~ '^[0-9]+$'
+                         then (metadata->>'occurrence_count')::int else 1 end
+                  ) + $8::int,
+                  'last_seen_at', $4::text
+                ),
+                safe_summary = coalesce($5::text, safe_summary)
+          where id = (
+            select id
+              from public.${table}
+             where fingerprint = $1
+               and tenant_id = $2
+               and coalesce(correlation->>'user_id', '') = $3
+               and occurred_at >= $6::timestamptz - make_interval(secs => $7::double precision)
+               and occurred_at <= $6::timestamptz + interval '30 seconds'
+             order by occurred_at desc
+             limit 1
+          )
+          returning id`,
+        [
+          fingerprint,
+          tenantId,
+          correlation.user_id ?? '',
+          occurredAt,
+          summary,
+          occurredAt,
+          aggregateWithinMs / 1_000,
+          occurrenceCount,
+        ],
+      );
+      if (aggregated.rows.length > 0) return true;
+    }
     await p.query(
       `insert into public.${table}
          (occurred_at, component, event_code, outcome, severity_hint, fingerprint, safe_summary, metadata, correlation, tenant_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10)`,
       [
-        input.occurredAt && Number.isFinite(Date.parse(input.occurredAt))
-          ? input.occurredAt
-          : new Date().toISOString(),
+        occurredAt,
         safeSlug(input.component, 'unknown'),
         safeSlug(input.eventCode, 'unknown'),
         input.outcome,
         input.severityHint ?? (input.outcome === 'error' ? 'warning' : 'info'),
         fingerprint,
-        input.safeSummary ? sanitizeOpsSummary(input.safeSummary) : null,
-        JSON.stringify(safeMetadata(input.metadata)),
+        summary,
+        JSON.stringify(
+          occurrenceCount > 1
+            ? { ...metadata, occurrence_count: occurrenceCount }
+            : metadata,
+        ),
         JSON.stringify(correlation),
         tenantId,
       ],
