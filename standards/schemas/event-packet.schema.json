@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rdk.d-robotics.cc/schemas/edge-event-packet-1.0.json",
+  "title": "RDK edge event packet v1.0",
+  "description": "一次告警/命令抓拍形成的可移植证据包：触发信息 + 按时间排序的样本窗口（pre-trigger + burst）+ 可选板卡快照。与 d-obs /api/edge/heartbeat 的 samples 形状一致，可直接回放或转 MCAP。",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "device",
+    "trigger",
+    "window",
+    "samples"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "kind": {
+      "const": "edge-event-packet"
+    },
+    "packetId": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "description": "调用方生成的唯一 ID，建议 <deviceId>-<UTC 时间>-<短随机>"
+    },
+    "createdAt": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 40
+    },
+    "device": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "firmware": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "agentVersion": {
+          "type": "string",
+          "maxLength": 40
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "threshold",
+            "command",
+            "manual",
+            "burst"
+          ]
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "触发时刻（epoch ms）"
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": "触发原因，如 temp_c>85 / disk>90 / oom_kill_increase"
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "actor": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "sampleCount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "窗口起点 epoch ms"
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "窗口终点 epoch ms"
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 240
+        },
+        "intervalHintSeconds": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 3600
+        },
+        "preSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "burstSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "超过 240 样本上限被截断时为 true"
+        }
+      }
+    },
+    "samples": {
+      "type": "array",
+      "maxItems": 240,
+      "items": {
+        "type": "object",
+        "required": [
+          "ts",
+          "metrics"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "metrics": {
+            "type": "object",
+            "maxProperties": 64,
+            "patternProperties": {
+              "^[A-Za-z_][A-Za-z0-9_.]{0,63}$": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false,
+            "description": "指标键与 d-obs 设备心跳一致（METRIC_KEY_PATTERN，单样本最多 64 项）"
+          }
+        }
+      }
+    },
+    "snapshot": {
+      "$ref": "#/$defs/snapshot",
+      "description": "可选：抓拍时的板卡快照（与 edge-setup snapshot 的 JSON 同形）"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "uptimeS": {
+          "type": "number"
+        },
+        "cpu": {
+          "type": "object"
+        },
+        "memory": {
+          "type": "object"
+        },
+        "disk": {
+          "type": "object"
+        },
+        "thermal": {
+          "type": "object"
+        },
+        "bpu": {
+          "type": "array"
+        },
+        "pressure": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "network": {
+          "type": "array"
+        },
+        "topProcesses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pid": {
+                "type": "integer"
+              },
+              "cpuPercent": {
+                "type": "number"
+              },
+              "rssMb": {
+                "type": "number"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "logs": {
+          "type": "object",
+          "properties": {
+            "oomKill": {
+              "type": "integer"
+            },
+            "dmesgMatchCount": {
+              "type": "integer"
+            },
+            "dmesg": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "journalErrorCount": {
+              "type": "integer"
+            },
+            "journal": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "services": {
+          "type": "object"
+        },
+        "reliability": {
+          "type": "object",
+          "properties": {
+            "bootId": {
+              "type": "string"
+            },
+            "systemdState": {
+              "type": "string"
+            },
+            "watchdog": {
+              "type": "string"
+            },
+            "coredumps": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "oopsCount": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "edgeRestarts": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "status",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "ok",
+                  "warn",
+                  "danger"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "warnings": {
+          "type": [
+            "array",
+            "integer"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

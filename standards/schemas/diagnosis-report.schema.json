@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rdk.d-robotics.cc/schemas/diagnosis-report-3.3.0.json",
+  "title": "RDK diagnosis report v3.3.0",
+  "description": "render-diagnosis.mjs 的输入 JSON 规范。除 title 外都可省略；省略字段以“未取得/证据不足”呈现。未知扩展字段允许存在（前向兼容）。",
+  "type": "object",
+  "required": ["title"],
+  "additionalProperties": true,
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "kind": { "enum": ["sim2real", "board", "run", "incident", "diagnosis"] },
+    "generatedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+    "subject": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "runId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "artifactId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "target": { "type": "string" },
+        "timeWindow": {
+          "type": "object",
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          }
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["level"],
+      "additionalProperties": true,
+      "properties": {
+        "level": { "enum": ["critical", "warning", "healthy", "unknown"] },
+        "headline": { "type": "string" },
+        "summary": { "type": "string" },
+        "confidence": {
+          "oneOf": [
+            { "enum": ["high", "medium", "low"] },
+            { "type": "number", "minimum": 0, "maximum": 1 }
+          ]
+        }
+      }
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "value": { "type": "number" },
+          "threshold": { "type": "number" },
+          "unit": { "type": "string" },
+          "direction": { "enum": ["above", "below"] },
+          "breached": { "type": "boolean" },
+          "evidence": { "type": "string" },
+          "source": { "type": "string" },
+          "history": { "type": "array", "items": { "type": "number" } },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "points"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "unit": { "type": "string" },
+          "threshold": { "type": "number" },
+          "direction": { "enum": ["above", "below"] },
+          "source": { "type": "string" },
+          "note": { "type": "string" },
+          "signalId": { "type": "string" },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["t", "v"],
+              "properties": {
+                "t": { "type": "string" },
+                "v": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "topology": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "title": { "type": "string" },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "additionalProperties": true,
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "role": { "type": "string" },
+              "detail": { "type": "string" },
+              "icon": { "enum": ["board", "agent", "cloud", "platform", "raw", "spark"] },
+              "status": { "enum": ["ok", "warn", "danger", "muted"] },
+              "target": { "type": "string" },
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["label", "value"],
+                  "additionalProperties": true,
+                  "properties": {
+                    "label": { "type": "string" },
+                    "value": { "type": "string" },
+                    "tone": { "enum": ["ok", "warn", "danger", "muted"] }
+                  }
+                }
+              },
+              "refs": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "additionalProperties": true,
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "label": { "type": "string" },
+              "status": { "enum": ["ok", "warn", "danger", "muted"] }
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "note": { "type": "string" }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["at", "title"],
+        "additionalProperties": true,
+        "properties": {
+          "at": { "type": "string" },
+          "until": { "type": "string" },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "source": { "type": "string" },
+          "kind": { "enum": ["info", "ok", "warn", "error"] },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "summary"],
+        "additionalProperties": true,
+        "properties": {
+          "source": { "type": "string" },
+          "tool": { "type": "string" },
+          "time": { "type": "string" },
+          "summary": { "type": "string" },
+          "detail": { "type": "string" },
+          "status": { "enum": ["ok", "warn", "error", "missing"] },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "hypotheses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title"],
+        "additionalProperties": true,
+        "properties": {
+          "title": { "type": "string" },
+          "confidence": {
+            "oneOf": [
+              { "enum": ["high", "medium", "low"] },
+              { "type": "number", "minimum": 0, "maximum": 1 }
+            ]
+          },
+          "basis": { "type": "array", "items": { "type": "string" } },
+          "missing": { "type": "array", "items": { "type": "string" } },
+          "nextCheck": { "type": "string" },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title"],
+        "additionalProperties": true,
+        "properties": {
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "risk": { "enum": ["read-only", "write", "deploy", "hardware"] },
+          "requiresConfirmation": { "type": "boolean" },
+          "command": { "type": "string" },
+          "status": { "enum": ["recommended", "pending-confirmation", "blocked-by-retrain"] },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["text"],
+            "additionalProperties": true,
+            "properties": {
+              "text": { "type": "string" },
+              "refs": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        ]
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": true,
+        "properties": {
+          "name": { "type": "string" },
+          "connected": { "type": "boolean" },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}
