@@ -20,7 +20,8 @@
  * 按时间戳合并回设备样本宽表；查不到、未配置或失败时由调用方回退 PostgreSQL。
  */
 
-import type { DeviceSamplePoint } from './device-registry.js';
+/** 与 device-registry 的 DeviceSamplePoint 结构一致；在此本地声明，避免 registry ↔ tsdb 循环依赖。 */
+export type DeviceTsdbSamplePoint = { ts: number; metrics: Record<string, number> };
 
 export const DEVICE_TSDB_METRIC_PREFIX = 'rdk_device_';
 export const DEVICE_TSDB_META_LABEL = 'metric';
@@ -149,7 +150,7 @@ export async function queryDeviceSamplesFromTsdb(
   deviceId: string,
   options: { fromMs: number; toMs: number; maxPoints?: number; tenantId?: string },
   deps: { env?: NodeJS.ProcessEnv; fetch?: FetchLike } = {},
-): Promise<DeviceSamplePoint[] | null> {
+): Promise<DeviceTsdbSamplePoint[] | null> {
   const config = deviceTsdbConfig(deps.env ?? process.env);
   const id = cleanText(deviceId, 64);
   if (!config || !id) return null;
@@ -244,7 +245,7 @@ async function fetchDeviceSamplesExport(
   toMs: number,
   maxPoints: number,
   fetchImpl: FetchLike,
-): Promise<DeviceSamplePoint[] | null> {
+): Promise<DeviceTsdbSamplePoint[] | null> {
   const url = new URL(`${config.queryUrl}/api/v1/export`);
   url.searchParams.set('match[]', selector);
   url.searchParams.set('start', String(Math.floor(fromMs / 1000)));
