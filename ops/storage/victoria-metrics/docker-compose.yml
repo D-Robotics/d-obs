@@ -98,6 +98,7 @@ services:
       - -storageNode=vmstorage-a:8401,vmstorage-b:8401,vmstorage-c:8401
       - -replicationFactor=2
       - -dedup.minScrapeInterval=15s
+      - -search.latencyOffset=2s
       - -httpListenAddr=:8481
       - -memory.allowedPercent=10
     depends_on:
@@ -116,6 +117,7 @@ services:
       - -storageNode=vmstorage-a:8401,vmstorage-b:8401,vmstorage-c:8401
       - -replicationFactor=2
       - -dedup.minScrapeInterval=15s
+      - -search.latencyOffset=2s
       - -httpListenAddr=:8481
       - -memory.allowedPercent=10
     depends_on:

@@ -27,6 +27,7 @@ import {
   createDeviceCommand,
   listDeviceCommands,
   queryDeviceSamples,
+  getDeviceSampleFreshness,
   registerDevice,
   rotateDeviceToken,
   setDeviceStatus,
@@ -678,13 +679,18 @@ export function registerSignalsRoutes(router: Router, options: SignalsRouteOptio
         const query = req.query as Record<string, unknown>;
         const windowMinutes = queryInteger(query, 'minutes', 240, 5, 60 * 24 * 14);
         const to = Date.now();
-        const samples = await queryDeviceSamples(String(req.params.deviceId ?? ''), {
-          fromMs: to - windowMinutes * 60_000,
-          toMs: to,
-          maxPoints: queryInteger(query, 'points', 240, 20, 500),
-        });
+        const deviceId = String(req.params.deviceId ?? '');
+        const [samples, freshness] = await Promise.all([
+          queryDeviceSamples(deviceId, {
+            fromMs: to - windowMinutes * 60_000,
+            toMs: to,
+            maxPoints: queryInteger(query, 'points', 240, 20, 500),
+          }),
+          // 心跳新鲜度：断网期 samples 不再增长，靠 lastSampleTs/ageMs/stale/missedBeats 判别失联
+          getDeviceSampleFreshness(deviceId, to).catch(() => null),
+        ]);
         res.setHeader('Cache-Control', 'no-store');
-        res.json({ ok: true, samples, window: { fromMs: to - windowMinutes * 60_000, toMs: to } });
+        res.json({ ok: true, samples, freshness, window: { fromMs: to - windowMinutes * 60_000, toMs: to } });
       } catch (error) {
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'device_store_unavailable') });
       }

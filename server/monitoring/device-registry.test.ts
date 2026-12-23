@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeCommandPayload, parseDeviceHeartbeat, parseSampleMetrics } from './device-registry.js';
+import { normalizeCommandPayload, parseDeviceHeartbeat, parseSampleMetrics, summarizeSampleFreshness } from './device-registry.js';
 
 test('device heartbeat keeps agent version and sanitizes weak-network samples', () => {
   const now = Date.now();
@@ -28,6 +28,7 @@ test('empty or malformed heartbeat samples produce a safe empty sample list', ()
     model: '',
     firmware: '',
     agentVersion: '',
+    intervalSeconds: null,
     samples: [],
   });
   assert.equal(parseDeviceHeartbeat(null), null);
@@ -104,4 +105,47 @@ test('robot body metrics and reliability snapshot keys survive heartbeat parsing
   const readBack = parseSampleMetrics({ robot_motor_rpm: 12.3456789, robot_bad: 'x' });
   assert.equal(readBack.robot_motor_rpm, 12.3456789);
   assert.ok(!('robot_bad' in readBack));
+});
+
+
+test('heartbeat parser accepts a bounded agent interval and rejects nonsense', () => {
+  const now = Date.now();
+  assert.equal(parseDeviceHeartbeat({ intervalSeconds: 5, samples: [{ ts: now, metrics: { cpu: 1 } }] })?.intervalSeconds, 5);
+  assert.equal(parseDeviceHeartbeat({ intervalSeconds: 0, samples: [] })?.intervalSeconds, null);
+  assert.equal(parseDeviceHeartbeat({ intervalSeconds: 'abc', samples: [] })?.intervalSeconds, null);
+});
+
+test('sample freshness marks a silent device stale with missed beats (network isolation signal)', () => {
+  const now = 1_800_000_000_000;
+  const onCadence = [0, 5000, 10000, 15000, 20000, 25000].map((offset) => now - 30000 + offset);
+  const fresh = summarizeSampleFreshness(onCadence, now);
+  assert.equal(fresh.expectedIntervalMs, 5000);
+  assert.equal(fresh.lastSampleTs, now - 5000);
+  assert.equal(fresh.ageMs, 5000);
+  assert.equal(fresh.staleAfterMs, 12500);
+  assert.equal(fresh.stale, false);
+  assert.equal(fresh.missedBeats, 0);
+
+  const stale = summarizeSampleFreshness(onCadence, now + 15000);
+  assert.equal(stale.ageMs, 20000);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.missedBeats, 3);
+
+  const empty = summarizeSampleFreshness([], now);
+  assert.equal(empty.stale, true);
+  assert.equal(empty.lastSampleTs, null);
+  assert.equal(empty.missedBeats, null);
+
+  // 单次卡顿（20s 间隔）不改变中位数推断的标称心跳 5s，也不把正常设备误判为 stale
+  const withHiccup = [0, 5000, 25000, 30000, 35000, 40000].map((offset) => now - 45000 + offset);
+  const afterHiccup = summarizeSampleFreshness(withHiccup, now);
+  assert.equal(afterHiccup.expectedIntervalMs, 5000);
+  assert.equal(afterHiccup.stale, false);
+
+  // agent 自报的标称间隔优先于时间戳中位数：恢复后 1Hz 回填不会把 5s 心跳误判成 1s 心跳
+  const backfilled = [0, 1000, 2000, 3000, 4000, 5000].map((offset) => now - 5000 + offset);
+  const withDeclared = summarizeSampleFreshness(backfilled, now, 5000);
+  assert.equal(withDeclared.expectedIntervalMs, 5000);
+  assert.equal(withDeclared.ageMs, 0);
+  assert.equal(withDeclared.missedBeats, 0);
 });
