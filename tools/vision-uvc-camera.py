@@ -81,12 +81,22 @@ def parse_controls(text):
     return result
 
 
+def median_frame(frames):
+    """Pixel-wise median across consecutive frames; suppresses transitional frames and temporal noise."""
+    if len(frames) == 1:
+        return frames[0]
+    import numpy as np
+    return np.median(np.stack(frames, axis=0), axis=0).astype(frames[0].dtype)
+
+
 class Camera:
     def __init__(self, config):
         self.config = config
         self.device = config["device"]
         if not re.fullmatch(r"/dev/video\d+", self.device):
             raise ValueError("invalid_capture_device")
+        self.settle_ms = max(0, min(2000, int(config.get("settleMs", 400))))
+        self.median_frames = max(1, min(7, int(config.get("medianFrames", 3))))
         self.lock = threading.RLock()
         self.condition = threading.Condition()
         self.stop = threading.Event()
@@ -98,6 +108,8 @@ class Camera:
         self.tuning_keys = None
         self.negotiated_fps = None
         self.closing = False
+        self.sequence = 0
+        self.settle_until = 0.0
 
     def v4l2(self, *args):
         result = subprocess.run(["v4l2-ctl", "-d", self.device, *args],
@@ -158,8 +170,17 @@ class Camera:
         finally:
             # Restarting creates a fresh streaming queue after the write, so
             # archived candidate frames cannot be pre-write buffered images.
+            # A settle window lets auto-exposure/auto-white-balance converge
+            # before any frame is published for scoring.
+            self.mark_settle()
             if was_running:
                 self.start()
+
+    def mark_settle(self):
+        """Hold back published frames for settleMs so AE/AWB transition frames are never captured."""
+        window = time.monotonic() + self.settle_ms / 1000.0
+        if window > self.settle_until:
+            self.settle_until = window
 
     def _write_values(self, values, current):
         auto = {"autoExposure": "exposureUs", "autoWhiteBalance": "whiteBalanceTemperature"}
@@ -187,6 +208,7 @@ class Camera:
             # Preserve controls even if the user only starts preview.
             if self.original is None:
                 self.original = {key: row["value"] for key, row in self.controls().items() if row["writable"]}
+            self.mark_settle()
             self.stop.clear()
             self.frame = None
             self.capture_error = None
@@ -217,8 +239,11 @@ class Camera:
                 if discard:
                     discard -= 1
                     continue
+                if time.monotonic() < self.settle_until:
+                    continue
                 with self.condition:
                     self.frame = frame
+                    self.sequence += 1
                     self.captured_at = stamp()
                     self.condition.notify_all()
         except Exception as exc:
@@ -240,6 +265,44 @@ class Camera:
                 self.condition.wait(remaining)
             return self.frame.copy(), self.captured_at
 
+    def wait_next_frame(self, timeout=4, after_sequence=-1):
+        """Wait for a frame published after the given stream sequence number."""
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while self.frame is None or self.sequence <= after_sequence:
+                if self.capture_error:
+                    raise ValueError(self.capture_error)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("camera_frame_timeout")
+                self.condition.wait(remaining)
+            return self.frame.copy(), self.sequence, self.captured_at
+
+    def stable_frames(self, count, timeout=4.0):
+        """Collect count consecutive frames whose mean brightness has settled, then return their median.
+
+        Cold stream opens and control writes can leave auto-exposure/auto-white-balance
+        mid-convergence; waiting until adjacent frame means stop changing rejects those
+        transitional frames instead of relying on a fixed sleep only.
+        """
+        deadline = time.monotonic() + timeout
+        frames = []
+        last = self.sequence
+        captured_at = self.captured_at
+        previous_mean = None
+        while len(frames) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("camera_frame_timeout")
+            frame, last, captured_at = self.wait_next_frame(timeout=remaining, after_sequence=last)
+            mean = float(frame.mean())
+            if previous_mean is not None and abs(mean - previous_mean) <= 0.004:
+                frames.append(frame)
+            else:
+                frames = [frame]
+            previous_mean = mean
+        return median_frame(frames), captured_at
+
     def status(self):
         if self.frame is None:
             return {"running": False}
@@ -259,7 +322,12 @@ class Camera:
     def image(self, png=False):
         import cv2
         self.start()
-        frame, captured_at = self.wait_frame(newer_than=self.captured_at)
+        if png and self.median_frames > 1:
+            # capture_frame: median of several fresh frames after the settle window.
+            frame, captured_at = self.stable_frames(self.median_frames)
+        else:
+            # preview_frame: keep latency low with one fresh frame.
+            frame, _sequence, captured_at = self.wait_next_frame(after_sequence=self.sequence)
         extension = ".png" if png else ".jpg"
         ok, encoded = cv2.imencode(extension, frame, [] if png else [cv2.IMWRITE_JPEG_QUALITY, 82])
         if not ok:

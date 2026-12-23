@@ -14,7 +14,11 @@ import { compareVisionProcessedPng, analyzeVisionProcessedPng, analyzeVisionTarg
 import { VisionDeviceRegistry, VisionDeviceExecutionError, configuredVisionDevices, validateVisionControlValues, visionRawReplayPreflight, visionDeviceFailureReceipt } from './vision-workshop-device.js';
 import { createVisionArchive, renderVisionHandbook, buildVisionAiDebugExport, buildVisionWorkshopDeliveryExport, type VisionArchiveEntry } from './vision-workshop-export.js';
 import { renderVisionWorkshopPage } from './vision-workshop-page.js';
-import { VisionAiDebugManager, type VisionAiDebugPlanner } from './vision-workshop-ai-debug.js';
+import { VisionAiDebugManager, type VisionAiDebugPlanner, type VisionPerceptionSink } from './vision-workshop-ai-debug.js';
+import { buildVisionPerceptionDiagnosis } from './vision-workshop-perception.js';
+import { getConfiguredRobotEpisodeService } from '../monitoring/robot-episode-service.js';
+import { VisionAutoTuneManager } from './vision-workshop-auto-tune.js';
+import { VisionCameraCapabilityManager } from './vision-workshop-camera-capability.js';
 import { buildVisionWorkshopReadiness } from './vision-workshop-readiness.js';
 import { buildVisionCameraWorkflow, analyzeVisionCameraStreamEvidence } from './vision-workshop-workflow.js';
 import { buildVisionWorkshopClassroom } from './vision-workshop-classroom.js';
@@ -36,7 +40,7 @@ let configuredService: VisionWorkshopService | undefined;
 export function getConfiguredVisionWorkshopService(): VisionWorkshopService {
   return configuredService ??= new VisionWorkshopService({ dataDir: process.env.RDK_VISION_STATE_DIR || path.join(homedir(), '.local', 'state', 'd-obs', 'vision-workshop'), ...visionWorkshopLimitsFromEnv() });
 }
-type Options = { localOperatorLogin?: boolean; getService?: () => VisionWorkshopService; getDevices?: () => VisionDeviceRegistry; modelEnabled?: () => boolean; generateCandidate?: (input: VisionModelInput) => Promise<VisionIspCandidate>; diagnosticCandidateGenerator?: (input: VisionModelInput) => Promise<VisionIspCandidate>; diagnosticCandidateEnabled?: () => boolean; planDebug?: VisionAiDebugPlanner };
+type Options = { localOperatorLogin?: boolean; getService?: () => VisionWorkshopService; getDevices?: () => VisionDeviceRegistry; modelEnabled?: () => boolean; generateCandidate?: (input: VisionModelInput) => Promise<VisionIspCandidate>; diagnosticCandidateGenerator?: (input: VisionModelInput) => Promise<VisionIspCandidate>; diagnosticCandidateEnabled?: () => boolean; planDebug?: VisionAiDebugPlanner; aiDebugDiagnosisSink?: VisionPerceptionSink };
 const shortText = z.string().trim().min(1).max(100);
 const id = z.string().min(1).max(100);
 const tuningLoadBytes = z.object({ contentBase64: z.string().max(24 * 1024 * 1024), sha256: z.string().regex(/^[a-f0-9]{64}$/), artifactRole: z.literal('vendor_effect_library_candidate').optional() }).strict();
@@ -46,6 +50,26 @@ const tuningExportOperationId = 'POST ' + VISION_WORKSHOP_API + '/experiments/:i
 const goalSchema = z.string().trim().min(1).max(2000);
 const knowledgeQuery = z.object({ q: z.string().trim().max(160).optional(), board: z.string().trim().max(100).optional(), sensorModel: z.string().trim().max(100).optional() }).strict();
 const knowledgeId = z.string().min(1).max(100).regex(/^[a-z0-9-]+$/);
+const autoTunePlanInput = z.object({ frameId: id.optional(), goal: goalSchema.optional() }).strict();
+const autoTuneEvaluateInput = z.object({ beforeFrameId: id, afterFrameId: id.optional(), goal: goalSchema.optional() }).strict();
+const autoTuneRunInput = z.object({ goal: goalSchema.optional(), maxRounds: z.number().int().min(1).max(3).optional() }).strict();
+const autoTunePreviewInput = z.object({
+  frameId: id.optional(),
+  goal: goalSchema.optional(),
+  values: z.record(z.string().min(1).max(100), z.union([z.number().finite(), z.boolean()])).refine(value => Object.keys(value).length >= 1 && Object.keys(value).length <= 64, 'values must contain 1-64 controls').optional(),
+}).strict();
+const autoTuneReviewInput = z.object({ beforeFrameId: id, afterFrameId: id.optional() }).strict();
+const autoTuneReviewVoteSchema = z.object({
+  preference: z.enum(['A', 'tie', 'B']),
+  confidence: z.number().int().min(1).max(5).optional(),
+  notes: z.string().max(500).optional(),
+  reviewId: z.string().max(128).optional(),
+  submittedAt: z.string().max(64).optional(),
+}).strict();
+const autoTuneReviewSummaryInput = z.object({
+  reveal: z.object({ A: z.enum(['before', 'after']), B: z.enum(['before', 'after']) }).strict().refine(value => value.A !== value.B, 'reveal A and B must map to different labels'),
+  votes: z.array(autoTuneReviewVoteSchema).min(1).max(500),
+}).strict();
 const streamAnalysisInput = z.object({ runIds: z.array(id).min(1).max(128).refine(values => new Set(values).size === values.length).optional(), expectedFps: z.number().finite().positive().max(1000).optional(), tolerancePercent: z.number().finite().min(0).max(100).optional(), minimumDurationSeconds: z.number().finite().positive().max(3600).optional() }).strict();
 const streamAnalysisQuery = z.object({
   runIds: z.string().max(14000).transform(value => { try { return JSON.parse(value); } catch { return null; } }).pipe(streamAnalysisInput.shape.runIds.unwrap()).optional(),
@@ -212,6 +236,16 @@ export function buildVisionWorkshopMcpTools(router: Router, req: Request, res: R
     alias('vision_ai_debug_status', '查询本身份自主调试运行与真实图像、原子操作、模型评估及恢复证据。', '/ai-debug/runs/:runId', z.object({ ...experiment, runId: id }).strict(), { runId: opaque }, ['runId'], 'GET'),
     alias('vision_ai_debug_cancel', '取消自主调试并等待实际原始配置恢复，取消请求不冒充恢复完成。', '/ai-debug/runs/:runId/cancel', z.object({ ...experiment, runId: id }).strict(), { runId: opaque }, ['runId']),
     alias('vision_ai_debug_restore_original', '运行结束后恢复保存的完整原始相机配置，核对实际回读哈希。', '/ai-debug/runs/:runId/restore-original', z.object({ ...experiment, runId: id }).strict(), { runId: opaque }, ['runId']),
+    alias('vision_camera_capabilities', '只读探测当前实验绑定相机的实际能力：调用 probe 与 controls_get，归一化控件语义、可写状态和自动开关依赖，输出 L0–L3 档位、控制家族、能力覆盖与缺口；不写配置、不声明画质通过。', '/capabilities', z.object(experiment).strict(), {}, []),
+    alias('vision_auto_tune_plan', '离线只读：读取本实验已归档相机PNG帧的真实输出统计与记录的控制范围，用同一确定性多参数求解器给出亮度/对比度/饱和度/白平衡调整建议和客观评分（含亮度/对比/中性像素白平衡/裁切/分位影调/边缘噪声代理）；不访问设备、不改配置。', '/auto-tune/plan', z.object({ ...experiment, ...autoTunePlanInput.shape }).strict(), { frameId: opaque, goal: { type: 'string', minLength: 1, maxLength: 2000 } }, []),
+    alias('vision_auto_tune_evaluate', '离线只读：比较本实验两张已归档相机PNG帧的客观评分、裁切与白平衡变化，输出是否值得保留与回归项；不访问设备、不代表人工画质验收。', '/auto-tune/evaluate', z.object({ ...experiment, ...autoTuneEvaluateInput.shape }).strict(), { beforeFrameId: opaque, afterFrameId: opaque, goal: { type: 'string', minLength: 1, maxLength: 2000 } }, ['beforeFrameId']),
+    alias('vision_auto_tune_run', '在线确定性多参数自动调参：探测定格并实拍前帧→一次写入多项控制并回读→复拍评分；客观评分未提升或出现裁切/亮度/白平衡回归时先按 50%/25% 回退步长重试，全部无改善再回滚并复核；最多3轮（默认2轮），优于原参数则保留最优。不替代人工画质验收。', '/auto-tune/run', z.object({ ...experiment, ...autoTuneRunInput.shape }).strict(), { goal: { type: 'string', minLength: 1, maxLength: 2000 }, maxRounds: { type: 'integer', minimum: 1, maximum: 3 } }, []),
+    alias('vision_auto_tune_preview', '离线模拟预览：基于本实验归档相机PNG帧和记录的控件范围，按近似迁移模型（含锐化反锐化掩模）渲染候选参数后的 PNG（simulated，不访问设备、不改配置），同时返回模拟前后统计、预测客观评分与回归评估；仅用于离线看方向，不代表真机复拍或人眼画质。', '/auto-tune/preview', z.object({ ...experiment, ...autoTunePreviewInput.shape }).strict(), { frameId: opaque, goal: { type: 'string', minLength: 1, maxLength: 2000 }, values: { type: 'object', additionalProperties: { type: ['number', 'boolean'] }, minProperties: 1, maxProperties: 64 } }, []),
+    alias('vision_auto_tune_review', '离线生成 A/B 盲评材料：对两张归档相机PNG帧缩放出随机左右顺序的自包含 HTML 盲评页（隐藏调前/调后）与仅组织者可见的 reveal 映射；不访问设备，投票为本地 JSON，不构成画质验收。', '/auto-tune/review', z.object({ ...experiment, ...autoTuneReviewInput.shape }).strict(), { beforeFrameId: opaque, afterFrameId: opaque }, ['beforeFrameId']),
+    alias('vision_auto_tune_review_summary', '离线汇总同一盲评的多份本地导出投票：按 reveal 纠正 A/B 为调前/调后，输出胜率、平局率、置信度加权胜率、高置信票、一致率与 Wilson 95% 区间；不访问设备、不保存原始投票，不替代多人盲测验收。', '/auto-tune/review/summary', z.object({ ...experiment, ...autoTuneReviewSummaryInput.shape }).strict(), {
+      reveal: { type: 'object', properties: { A: { type: 'string', enum: ['before', 'after'] }, B: { type: 'string', enum: ['before', 'after'] } }, required: ['A', 'B'], additionalProperties: false },
+      votes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { preference: { type: 'string', enum: ['A', 'tie', 'B'] }, confidence: { type: 'integer', minimum: 1, maximum: 5 }, notes: { type: 'string', maxLength: 500 }, reviewId: { type: 'string', maxLength: 128 }, submittedAt: { type: 'string', maxLength: 64 } }, required: ['preference'], additionalProperties: false } },
+    }, ['reveal', 'votes']),
     alias('vision_camera_probe', '探测实验所绑定的服务端相机适配器，保存非空真实facts；型号及SDK由适配配置提供。', '/device/probe', z.object(experiment).strict(), {}, []),
     alias('vision_pipeline_validate', '检查真实媒体链路；失败保存检查项并返回失败。', '/device/pipeline_validate', z.object(experiment).strict(), {}, []),
     alias('vision_camera_bringup', '使用已适配的驱动和模式启动相机，记录实际检查回执；不生成新Sensor驱动，出图须另行验证。', '/device/bringup', z.object(experiment).strict(), {}, []),
@@ -338,7 +372,14 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
     const manifest = await service().exportManifest(visionWorkshopOwner(req), String(req.params.id)); manifest.capabilities = runtimeCapabilities(req);
     res.attachment('vision-workshop-handbook.md').type('text/markdown').send(renderVisionHandbook(buildVisionHandbook(manifest.experiment, manifest.capabilities), manifest));
   });
-  const debugManager = (req: Request) => new VisionAiDebugManager(service(), requestDevices(req), options.planDebug);
+  const debugManager = (req: Request) => new VisionAiDebugManager(service(), requestDevices(req), options.planDebug, options.aiDebugDiagnosisSink ?? ((owner, experimentId, run) => {
+    const input = buildVisionPerceptionDiagnosis(experimentId, run);
+    if (!input) return;
+    // Observational receipt only: ledger failures never block or fail a debug run.
+    return getConfiguredRobotEpisodeService().ingestPerceptionDiagnosis(owner, input).then(() => undefined).catch(() => undefined);
+  }));
+  const autoTuneManager = (req: Request) => new VisionAutoTuneManager(service(), requestDevices(req));
+  const capabilityManager = (req: Request) => new VisionCameraCapabilityManager(service(), requestDevices(req));
   const requireExperimentAdapter = async (req: Request) => {
     const experiment = await service().getExperiment(visionWorkshopOwner(req), String(req.params.id));
     if (experiment.targetId) requestDevices(req).get(experiment.targetId);
@@ -389,6 +430,36 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
   get('/experiments/:id/ai-debug/runs/:runId', async (req, res) => res.json({ ok: true, run: await debugManager(req).get(visionWorkshopOwner(req), String(req.params.id), String(req.params.runId)) }));
   post('/experiments/:id/ai-debug/runs/:runId/cancel', async (req, res) => { z.object({}).strict().parse(req.body ?? {}); await requireExperimentAdapter(req); res.json({ ok: true, run: await debugManager(req).cancel(visionWorkshopOwner(req), String(req.params.id), String(req.params.runId)) }); });
   post('/experiments/:id/ai-debug/runs/:runId/restore-original', async (req, res) => { z.object({}).strict().parse(req.body ?? {}); await requireExperimentAdapter(req); res.json({ ok: true, run: await debugManager(req).restoreOriginal(visionWorkshopOwner(req), String(req.params.id), String(req.params.runId)) }); });
+  post('/experiments/:id/capabilities', async (req, res) => {
+    z.object({}).strict().parse(req.body ?? {});
+    await requireExperimentAdapter(req);
+    res.json({ ok: true, capability: await capabilityManager(req).inspect(visionWorkshopOwner(req), String(req.params.id)) });
+  });
+  post('/experiments/:id/auto-tune/plan', async (req, res) => {
+    const input = autoTunePlanInput.parse(req.body ?? {});
+    res.json({ ok: true, ...(await autoTuneManager(req).plan(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/evaluate', async (req, res) => {
+    const input = autoTuneEvaluateInput.parse(req.body ?? {});
+    res.json({ ok: true, ...(await autoTuneManager(req).evaluate(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/run', async (req, res) => {
+    const input = autoTuneRunInput.parse(req.body ?? {});
+    await requireExperimentAdapter(req);
+    res.json({ ok: true, ...(await autoTuneManager(req).run(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/preview', async (req, res) => {
+    const input = autoTunePreviewInput.parse(req.body ?? {});
+    res.json({ ok: true, ...(await autoTuneManager(req).preview(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/review', async (req, res) => {
+    const input = autoTuneReviewInput.parse(req.body ?? {});
+    res.json({ ok: true, ...(await autoTuneManager(req).review(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/review/summary', async (req, res) => {
+    const input = autoTuneReviewSummaryInput.parse(req.body ?? {});
+    res.json({ ok: true, ...(await autoTuneManager(req).summarizeReview(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
   post('/experiments/:id/baseline', async (req, res) => { const input = baselineInput.parse(req.body); res.json({ ok: true, baseline: await service().setBaseline(visionWorkshopOwner(req), String(req.params.id), { tuning: input.config as VisionJsonObject, rules: input.rules }) }); });
   post('/experiments/:id/samples', async (req, res) => {
     let filename: string | undefined; let metadata: unknown; let bytes: Buffer;

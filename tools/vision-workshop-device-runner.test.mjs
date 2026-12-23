@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createVisionDeviceRunner, VISION_RUNNER_CONTRACT } from './vision-workshop-device-runner.mjs';
@@ -66,6 +66,7 @@ if (mode === 'ignore-sigterm-child') {
       await save({ controls: { autoExposure: { value: false, writable: true, nativeLinePeriodUs: 14.8148 } } });
     } else {
       await save({ controls: { exposureUs: { value: mode === 'wrong-control-readback' ? 4900 : requested.exposureUs ?? 1000, min: 100, max: 5000, step: 100, writable: true, active: mode !== 'inactive-control-readback' }, autoExposure: { value: requested.autoExposure ?? false, writable: true } } });
+      if (mode === 'locked-job-dir') { const { chmod: lock } = await import('node:fs/promises'); await lock(jobDir, 0o500); }
     }
   } else if (request.operation === 'preview_frame' || request.operation === 'capture_frame') {
     await writeFile(join(jobDir, 'camera.png'), Buffer.from('${PNG.toString('base64')}', 'base64'));
@@ -161,6 +162,25 @@ async function waitForDead(pid) {
   try { state = execFileSync('ps', ['-o', 'pid=,ppid=,stat=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { /* process may exit during diagnostics */ }
   assert.fail('SDK process was not killed: pid=' + pid + ' state=' + state);
 }
+
+test('a temp-directory cleanup failure never fails an already verified device result', async () => {
+  const runner = await start({ modes: { controls_get: 'locked-job-dir' }, operations: ['controls_get'] });
+  try {
+    const result = await runner.request('controls_get');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.ok, true);
+    assert.equal(result.body.result.controls.exposureUs.value, 1000);
+    // The locked temp directory stays behind, but the lease is released and new work still runs.
+    assert.ok((await readdir(runner.config.jobRoot)).length >= 1);
+    const second = await runner.request('controls_get');
+    assert.equal(second.status, 200);
+    assert.equal(second.body.ok, true);
+    for (const entry of await readdir(runner.config.jobRoot)) await chmod(join(runner.config.jobRoot, entry), 0o700);
+  } finally {
+    try { for (const entry of await readdir(runner.config.jobRoot)) await chmod(join(runner.config.jobRoot, entry), 0o700); } catch { /* already removed */ }
+    await runner.close();
+  }
+});
 
 test('all endpoints require bearer auth and advertised capabilities list only configured SDK operations', async () => {
   const runner = await start({ operations: ['probe'] });

@@ -411,12 +411,19 @@ export function createVisionDeviceRunner(input, { run = runSdkCommand } = {}) {
       if (controller.signal.aborted) fail(controller.signal.reason === 'timeout' ? 'command_timeout' : 'client_disconnected', controller.signal.reason === 'timeout' ? 504 : 499);
       // A completed receipt means the device lease is ready for the next step.
       // Cleanup before the response avoids a spurious busy error on capture
-      // immediately following a successful probe.
-      await rm(jobDir, { recursive: true, force: true }); jobDir = undefined;
+      // immediately following a successful probe. A cleanup failure must not
+      // turn an already verified device result into a failure; the leftover
+      // private temp directory is left for sweeps instead.
+      try { await rm(jobDir, { recursive: true, force: true }); jobDir = undefined; }
+      catch (error) {
+        if (process.env.RDK_VISION_RUNNER_DEBUG === '1') process.stderr.write('[vision-runner] temp cleanup failed: ' + (error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error)) + '\n');
+        jobDir = undefined;
+      }
       if (controller.signal.aborted) fail(controller.signal.reason === 'timeout' ? 'command_timeout' : 'client_disconnected', controller.signal.reason === 'timeout' ? 504 : 499);
       responseJson(response, 200, { ok: true, contract: VISION_RUNNER_CONTRACT, operation: task.operation, jobId: task.context.jobId, result });
     } catch (error) {
       const known = error instanceof RunnerError;
+      if (!known && process.env.RDK_VISION_RUNNER_DEBUG === '1') process.stderr.write('[vision-runner] unexpected failure: ' + (error && typeof error === 'object' && 'stack' in error ? String(error.stack) : String(error)) + '\n');
       if (jobDir) { await rm(jobDir, { recursive: true, force: true }).catch(() => {}); jobDir = undefined; }
       responseJson(response, known ? error.status : 502, { ok: false, error: known ? error.code : 'vision_runner_execution_failed' });
     } finally {

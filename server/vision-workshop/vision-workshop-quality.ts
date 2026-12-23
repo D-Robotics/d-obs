@@ -9,10 +9,11 @@ import { crc32, deflate as deflateOnThreadPool } from 'node:zlib';
 import { promisify } from 'node:util';
 import { CodecJobError, runCodecJob } from './vision-workshop-codec-pool.js';
 import { VISION_TARGET_COLUMNS, VISION_TARGET_PATCHES, VISION_TARGET_ROWS, type PngMeasureOutcome, type VisionDebugMeasure, type VisionModelPreview, type VisionTargetAnalysis } from './vision-workshop-codec-worker.js';
-import type { VisionOutputRoi, VisionOutputStatistics } from './vision-workshop-domain-types.js';
+import type { VisionOutputRoi, VisionOutputStatistics, VisionRgbImage } from './vision-workshop-domain-types.js';
 
 export { VISION_TARGET_COLUMNS, VISION_TARGET_PATCHES, VISION_TARGET_ROWS, deltaE76, srgbToLab } from './vision-workshop-codec-worker.js';
 export type { VisionTargetAnalysis, VisionTargetPatch, VisionTargetPatchObservation } from './vision-workshop-codec-worker.js';
+export type { VisionRgbImage } from './vision-workshop-domain-types.js';
 
 // 与 deflateSync 使用相同的 zlib 默认参数，IDAT 字节不变；压缩本身改在 libuv 线程池执行。
 const deflate = promisify(deflateOnThreadPool);
@@ -128,4 +129,23 @@ export async function buildVisionTargetChartPng(): Promise<Buffer> {
 /** 目标卡客观评估：假定卡片满幅、正对、无畸变（构图要求见协议文档）；输出为与参考 sRGB 的 Lab 距离，非画质总分。 */
 export function analyzeVisionTargetChart(data: Buffer): Promise<VisionTargetAnalysis> {
   return qualityJob({ kind: 'png-target-chart', data });
+}
+
+/** Decode an opaque 8-bit PNG into tightly packed RGB bytes for deterministic local previews. */
+export function decodeVisionRgbPng(data: Buffer): Promise<VisionRgbImage> {
+  return qualityJob<VisionRgbImage>({ kind: 'png-decode-rgb', data });
+}
+
+/** Encode tightly packed 8-bit RGB bytes as a standard opaque PNG (filter 0). */
+export async function encodeVisionRgbPng(image: VisionRgbImage): Promise<Buffer> {
+  const { width, height, rgb } = image;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) return INVALID('Preview image dimensions must be positive integers');
+  if (rgb.length !== width * height * 3) return INVALID('Preview RGB buffer length does not match its dimensions');
+  const rows = Buffer.alloc((1 + width * 3) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (1 + width * 3);
+    rows[row] = 0;
+    rgb.copy(rows, row + 1, y * width * 3, (y + 1) * width * 3);
+  }
+  return encodePng(width, height, rows);
 }

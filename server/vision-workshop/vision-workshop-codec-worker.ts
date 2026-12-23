@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { isMainThread, parentPort } from 'node:worker_threads';
-import type { VisionDebugRegionStatistics, VisionOutputRoi, VisionOutputStatistics } from './vision-workshop-domain-types.js';
+import type { VisionBlockStatistic, VisionDebugRegionStatistics, VisionLumaPercentiles, VisionOutputRoi, VisionOutputStatistics, VisionRgbImage } from './vision-workshop-domain-types.js';
 
 /** Kernel refusal; the caller's module rebuilds this as its own error class. */
 export class CodecRejection extends Error {
@@ -35,6 +35,7 @@ export type CodecJob =
   | { kind: 'png-dimensions'; data: Buffer }
   | { kind: 'png-statistics'; data: Buffer; roi?: unknown }
   | { kind: 'png-debug-regions'; data: Buffer }
+  | { kind: 'png-decode-rgb'; data: Buffer }
   | { kind: 'png-target-chart'; data: Buffer }
   | { kind: 'png-model-preview'; source: Buffer }
   | { kind: 'raw-pixel-range'; data: Buffer; layout: { width: number; height: number; stride: number; maximum: number } }
@@ -218,6 +219,7 @@ const OBSERVATION_LIMITS = [
   'stdLuma 表示 ROI 内亮度变化，不能当作噪声或 SNR；这些统计不是画质总分。',
   'nearBlackRatio 与 nearWhiteRatio 分别使用输出亮度 ≤1/255、≥254/255，不代表 Sensor 饱和或黑电平状态。',
   'edgeGradientMean 与 flatPatchNoiseProxy 为原尺寸 8-bit 编码输出的相邻梯度与低梯度 2×2 对角高频残差辅助观测，可能混杂场景纹理，不构成校准 MTF 或 SNR。',
+  'percentiles、meanSaturation 与 blockGrid 为同一批采样码值的分位、HSV 饱和度与 3×3 分块汇总，不构成校准色度或画质总分。',
   '未进行标定，不能给出校准 SNR、MTF 或色差；仍需结合人工评价和真实场景验证。',
   '直方图为采样像素的码值占比分布，未做线性化或校准，不构成色度测量或画质总分。',
 ];
@@ -237,6 +239,13 @@ function statistics(png: PngImageHeader, roi: VisionOutputRoi, pixels: Buffer, s
   let gradSum = 0; let gradCount = 0;
   const patchStep = Math.max(1, Math.floor(sampledPixels / 4096));
   const flatSamples: Array<{ grad: number; hf: number }> = [];
+  const lumaSamples = new Float64Array(sampledPixels);
+  let saturationSum = 0;
+  let neutralR = 0; let neutralG = 0; let neutralB = 0; let neutralCount = 0;
+  const blockSumLuma = new Float64Array(9);
+  const blockCount = new Uint32Array(9);
+  const blockNearBlack = new Uint32Array(9);
+  const blockNearWhite = new Uint32Array(9);
   const lumaBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   const rBins = new Array<number>(HISTOGRAM_BINS).fill(0); const gBins = new Array<number>(HISTOGRAM_BINS).fill(0); const bBins = new Array<number>(HISTOGRAM_BINS).fill(0);
   for (let index = 0; index < sampledPixels; index++) {
@@ -250,9 +259,24 @@ function statistics(png: PngImageHeader, roi: VisionOutputRoi, pixels: Buffer, s
     // BT.709 weights applied to encoded output values, not calibrated radiance.
     const luma = (2126 * r + 7152 * g + 722 * b) / (10000 * 255);
     const difference = luma - mean; mean += difference / (index + 1); sumSquares += difference * (luma - mean);
+    lumaSamples[index] = luma;
+    const maxChannel = r >= g && r >= b ? r : g >= b ? g : b;
+    const minChannel = r <= g && r <= b ? r : g <= b ? g : b;
+    const saturation = maxChannel > 0 ? (maxChannel - minChannel) / maxChannel : 0;
+    saturationSum += saturation;
+    if (saturation <= 0.12 && luma >= 0.05 && luma <= 0.95) { neutralR += r; neutralG += g; neutralB += b; neutralCount++; }
     rSum += r; gSum += g; bSum += b;
-    if (luma <= 1 / 255) nearBlack++;
-    if (luma >= 254 / 255) nearWhite++;
+    const nearBlackPixel = luma <= 1 / 255;
+    const nearWhitePixel = luma >= 254 / 255;
+    if (nearBlackPixel) nearBlack++;
+    if (nearWhitePixel) nearWhite++;
+    const blockX = Math.min(2, Math.floor((x - roi.x) * 3 / roi.width));
+    const blockY = Math.min(2, Math.floor((y - roi.y) * 3 / roi.height));
+    const blockIndex = blockY * 3 + blockX;
+    blockSumLuma[blockIndex] = (blockSumLuma[blockIndex] ?? 0) + luma;
+    blockCount[blockIndex] = (blockCount[blockIndex] ?? 0) + 1;
+    if (nearBlackPixel) blockNearBlack[blockIndex] = (blockNearBlack[blockIndex] ?? 0) + 1;
+    if (nearWhitePixel) blockNearWhite[blockIndex] = (blockNearWhite[blockIndex] ?? 0) + 1;
     const hasRight = x + 1 < roiRight;
     const hasDown = y + 1 < roiBottom;
     if (hasRight && hasDown) {
@@ -279,6 +303,15 @@ function statistics(png: PngImageHeader, roi: VisionOutputRoi, pixels: Buffer, s
     bBins[Math.min(HISTOGRAM_BINS - 1, (b * HISTOGRAM_BINS) >> 8)]!++;
   }
   const edgeGradientMean = gradCount > 0 ? gradSum / gradCount : 0;
+  const sortedLuma = lumaSamples.slice().sort();
+  const percentile = (fraction: number) => sortedLuma[Math.min(sampledPixels - 1, Math.max(0, Math.ceil(fraction * sampledPixels) - 1))] ?? 0;
+  const percentiles: VisionLumaPercentiles = { p01: percentile(0.01), p05: percentile(0.05), p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) };
+  const blocks: VisionBlockStatistic[] = [];
+  for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+    const index = row * 3 + column; const count = blockCount[index] ?? 0;
+    if (!count) continue;
+    blocks.push({ row, column, meanLuma: (blockSumLuma[index] ?? 0) / count, nearBlackRatio: (blockNearBlack[index] ?? 0) / count, nearWhiteRatio: (blockNearWhite[index] ?? 0) / count });
+  }
   let flatPatchNoiseProxy = 0;
   if (flatSamples.length > 0) {
     flatSamples.sort((a, b) => a.grad - b.grad);
@@ -288,12 +321,15 @@ function statistics(png: PngImageHeader, roi: VisionOutputRoi, pixels: Buffer, s
     flatPatchNoiseProxy = hfSum / flatCount;
   }
   const limitations = [...OBSERVATION_LIMITS];
+  limitations.push('neutralChannelMeans 仅汇总低饱和中间调像素，属于依赖画面内容的灰世界代理，不等同于灰卡白平衡测量。');
   if (png.alpha) limitations.push('输出含 Alpha 通道；仅在全图 Alpha 均为 255 时统计，不进行背景合成。');
   if (sampledPixels < pixelCount) limitations.push('大 ROI 使用最多 ' + sampleLimit.toLocaleString('en-US') + ' 个等间距像素采样，可能遗漏局部细节或周期性结构。');
   const share = (bins: number[]) => bins.map(count => count / sampledPixels);
   return {
     pixelCount, sampledPixels, meanLuma: mean, stdLuma: Math.sqrt(Math.max(0, sumSquares / sampledPixels)),
     nearBlackRatio: nearBlack / sampledPixels, nearWhiteRatio: nearWhite / sampledPixels,
+    percentiles, meanSaturation: saturationSum / sampledPixels, blockGrid: { rows: 3, columns: 3, blocks },
+    ...(neutralCount >= 8 && neutralCount / sampledPixels >= 0.02 ? { neutralChannelMeans: { r: neutralR / neutralCount / 255, g: neutralG / neutralCount / 255, b: neutralB / neutralCount / 255 }, neutralPixelRatio: neutralCount / sampledPixels } : {}),
     edgeGradientMean, flatPatchNoiseProxy,
     channelMeans: { r: rSum / sampledPixels / 255, g: gSum / sampledPixels / 255, b: bSum / sampledPixels / 255 },
     lumaHistogram: share(lumaBins), channelHistograms: { r: share(rBins), g: share(gBins), b: share(bBins) },
@@ -510,10 +546,30 @@ export function buildStoredZipKernel(entries: Array<{ name: string; data: Buffer
   return Buffer.concat([...chunks, ...directory, end]);
 }
 
+/** Decode an opaque 8-bit PNG into tightly packed RGB bytes for deterministic local previews. */
+export function decodeRgbPngKernel(data: Buffer): VisionRgbImage {
+  const png = parsePng(data);
+  const pixels = unfilterPng(png);
+  const rgb = Buffer.alloc(png.width * png.height * 3);
+  const stride = 1 + png.width * png.channels;
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const position = y * stride + 1 + x * png.channels;
+      const out = (y * png.width + x) * 3;
+      const red = pixels[position]!;
+      rgb[out] = red;
+      rgb[out + 1] = png.channels < 3 ? red : pixels[position + 1]!;
+      rgb[out + 2] = png.channels < 3 ? red : pixels[position + 2]!;
+    }
+  }
+  return { width: png.width, height: png.height, rgb };
+}
+
 const KERNELS: { [K in CodecJob['kind']]: (job: Extract<CodecJob, { kind: K }>) => unknown } = {
   'png-dimensions': ({ data }) => pngDimensionsKernel(data),
   'png-statistics': ({ data, roi }) => measurePngStatisticsKernel(data, roi),
   'png-debug-regions': ({ data }) => measurePngDebugKernel(data),
+  'png-decode-rgb': ({ data }) => decodeRgbPngKernel(data),
   'png-target-chart': ({ data }) => analyzeTargetChartKernel(data),
   'png-model-preview': ({ source }) => renderModelPreviewKernel(source),
   'raw-pixel-range': ({ data, layout }) => rawPixelsExceedDepthKernel(data, layout),
