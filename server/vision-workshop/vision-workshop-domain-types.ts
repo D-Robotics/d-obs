@@ -22,6 +22,9 @@ export type VisionCameraContext = {
   cameraInterface?: string; cameraMode?: string;
 };
 export interface VisionOutputRoi { x: number; y: number; width: number; height: number }
+export interface VisionLumaPercentiles { p01: number; p05: number; p50: number; p95: number; p99: number }
+export interface VisionBlockStatistic { row: number; column: number; meanLuma: number; nearBlackRatio: number; nearWhiteRatio: number }
+export interface VisionBlockGrid { rows: number; columns: number; blocks: VisionBlockStatistic[] }
 export interface VisionOutputStatistics {
   pixelCount: number;
   sampledPixels: number;
@@ -29,6 +32,16 @@ export interface VisionOutputStatistics {
   stdLuma: number;
   nearBlackRatio: number;
   nearWhiteRatio: number;
+  /** Nearest-rank luma percentiles of the same sampled encoded pixels. */
+  percentiles?: VisionLumaPercentiles;
+  /** Mean HSV saturation (0..1) of sampled encoded pixels; an observation, not calibrated chroma. */
+  meanSaturation?: number;
+  /** Mean RGB of low-saturation mid-tone pixels (gray-world neutral estimate); a scene-dependent observation. */
+  neutralChannelMeans?: { r: number; g: number; b: number };
+  /** Share of sampled pixels used for neutralChannelMeans (saturation <= 0.12, luma 0.05..0.95). */
+  neutralPixelRatio?: number;
+  /** 3×3 block summary over the ROI in encoded code values; may reveal localized clipping. */
+  blockGrid?: VisionBlockGrid;
   edgeGradientMean?: number;
   flatPatchNoiseProxy?: number;
   channelMeans: { r: number; g: number; b: number };
@@ -38,6 +51,7 @@ export interface VisionOutputStatistics {
   method: 'png-output-statistics';
   limitations: string[];
 }
+export interface VisionRgbImage { width: number; height: number; rgb: Buffer }
 export interface VisionDebugRegionStatistics extends Pick<VisionOutputStatistics,
   'roi' | 'sampledPixels' | 'meanLuma' | 'nearBlackRatio' | 'nearWhiteRatio' | 'edgeGradientMean' | 'flatPatchNoiseProxy'> {
   /** Zero-based row and column from the top-left of the encoded image. */
@@ -210,7 +224,7 @@ const captureSchema = z.object({
   illuminationUniformity: z.object({ method: z.literal('independent_meter_grid'), luxSamples: z.array(finite.positive()).min(5).max(256) }).strict().optional(),
 }).strict();
 const blackLevels = z.object({ R: finite.min(0).max(65534), Gr: finite.min(0).max(65534), Gb: finite.min(0).max(65534), B: finite.min(0).max(65534) }).strict();
-const optionsSchema = z.object({
+export const optionsSchema = z.object({
   blackLevels: blackLevels.optional(), grid: z.object({ rows: z.number().int().min(2).max(33), cols: z.number().int().min(2).max(33) }).strict().optional(),
   maxDarkFraction: finite.min(.001).max(.5).optional(), maxFrameDriftCodes: finite.min(0).max(65535).optional(),
   maxIlluminationRelativeSpread: finite.min(.001).max(.5).optional(), maxGain: finite.min(1).max(32).optional(),

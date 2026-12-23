@@ -14,6 +14,8 @@ import { visionDeviceLedgerReceipt as receipt } from './vision-workshop-device-r
 
 type NativeAdjustmentDirection = { path: string; lastValue: number; direction: 'increase' | 'decrease' };
 export type VisionAiDebugPlanner = (input: VisionAiDebugInput) => Promise<VisionAiDebugDecision>;
+/** Optional diagnostic receipt sink (e.g. robot-episode perception diagnoses); failures never affect the run. */
+export type VisionPerceptionSink = (owner: string, experimentId: string, run: VisionAiDebugRun) => void | Promise<void>;
 const running = new Map<string, AbortController>();
 const requiredOperations: readonly VisionDeviceOperation[] = VISION_AI_DEBUG_REQUIRED_OPERATIONS;
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -33,13 +35,28 @@ function nativeAdjustmentDirections(tuning: VisionJsonObject, rules: VisionNumer
 }
 
 export class VisionAiDebugManager {
-  constructor(private service: VisionWorkshopService, private devices: VisionDeviceRegistry, private planner: VisionAiDebugPlanner = planVisionCameraDebug) {}
+  constructor(
+    private service: VisionWorkshopService,
+    private devices: VisionDeviceRegistry,
+    private planner: VisionAiDebugPlanner = planVisionCameraDebug,
+    private perceptionSink?: VisionPerceptionSink,
+  ) {}
+
+  private async emitPerceptionReceipt(owner: string, experimentId: string, run: VisionAiDebugRun): Promise<void> {
+    if (!this.perceptionSink) return;
+    try {
+      await this.perceptionSink(owner, experimentId, structuredClone(run));
+    } catch {
+      // A diagnosis receipt is observational evidence and must never fail or block a debug run.
+    }
+  }
 
   async get(owner: string, experimentId: string, runId: string): Promise<VisionAiDebugRun> {
     const run = await this.service.readAiDebugRun(owner, experimentId, runId);
     if (['queued', 'running'].includes(run.status) && !running.has(run.id)) {
       run.status = 'interrupted'; run.stopReason = 'process_interrupted_restoration_unconfirmed';
       await this.service.saveAiDebugRun(owner, experimentId, run);
+      await this.emitPerceptionReceipt(owner, experimentId, run);
     }
     return run;
   }
@@ -76,7 +93,11 @@ export class VisionAiDebugManager {
     if (['queued', 'running'].includes(run.status)) {
       run.cancelRequested = true; await this.service.saveAiDebugRun(owner, experimentId, run);
       running.get(run.id)?.abort('user_cancel');
-      if (!running.has(run.id)) { run.status = 'interrupted'; run.stopReason = 'process_interrupted_restoration_unconfirmed'; await this.service.saveAiDebugRun(owner, experimentId, run); }
+      if (!running.has(run.id)) {
+        run.status = 'interrupted'; run.stopReason = 'process_interrupted_restoration_unconfirmed';
+        await this.service.saveAiDebugRun(owner, experimentId, run);
+        await this.emitPerceptionReceipt(owner, experimentId, run);
+      }
     }
     return run;
   }
@@ -377,6 +398,7 @@ export class VisionAiDebugManager {
       run.goalSatisfied = Boolean(run.best?.assessment?.goalSatisfied && run.best.assessment.sceneUsable && !run.best.assessment.regressions?.length);
       check(); phase = 'restore'; await restore(run.best!, run.best!.hash === run.original.hash ? 'no_verified_usable_improvement_original_retained' : 'model_selected_best_retained');
       run.status = 'completed'; run.completedAt = timestamp(); await save();
+      await this.emitPerceptionReceipt(owner, experimentId, run);
     } catch (error) {
       run.cancelRequested ||= controller.signal.reason === 'user_cancel'; run.error = code(error); run.failurePhase = phase;
       // Persist the initiating failure before recovery adds its own evidence.
@@ -385,6 +407,7 @@ export class VisionAiDebugManager {
       if (run.original && !restorationAttempted) try { await restore(run.original, 'original_restored_after_' + finalStatus); } catch { /* restore preserves the uncertain recovery evidence */ }
       if (run.restorationError) run.stopReason = 'restoration_unconfirmed';
       run.status = finalStatus; run.completedAt = timestamp(); await save().catch(() => undefined);
+      await this.emitPerceptionReceipt(owner, experimentId, run);
     } finally { clearTimeout(deadline); running.delete(run.id); session.release(); }
   }
 }

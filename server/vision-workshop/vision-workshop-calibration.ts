@@ -15,7 +15,7 @@ import { requireOpsMutationGuard } from '../monitoring/observability-route-kit.j
 import { executePlatformOperation, registerPlatformOperations } from '../monitoring/platform-operations.js';
 import type { PlatformOperationMetadata } from '../monitoring/platform-operation-types.js';
 import { VISION_WORKSHOP_API } from './vision-workshop-operations.js';
-import { calibrationEngines, finite, label, roi, taskInput, uuid, type CalibrationExecutor, type TaskInput, type VisionCalibrationInput, type VisionCalibrationTask, type VisionExperiment } from './vision-workshop-domain-types.js';
+import { calibrationEngines, finite, label, optionsSchema, roi, taskInput, uuid, type CalibrationExecutor, type TaskInput, type VisionCalibrationInput, type VisionCalibrationTask, type VisionExperiment } from './vision-workshop-domain-types.js';
 import { VisionWorkshopError, type VisionWorkshopService } from './vision-workshop-service.js';
 import type { VisionDeviceRegistry } from './vision-workshop-device.js';
 import { visionCalibrationMapping } from './vision-workshop-calibration-mapping.js';
@@ -58,6 +58,25 @@ const measurementSchema = z.object({
   patches: z.array(z.object({ patchId: label, sourceArtifactId: uuid, roi, measuredLinearRgb: z.tuple([finite.min(0).lt(.995), finite.min(0).lt(.995), finite.min(0).lt(.995)]), referenceRgb: z.tuple([finite.min(0).max(1), finite.min(0).max(1), finite.min(0).max(1)]), split: z.enum(['train', 'heldout']) }).strict()).min(9).max(256),
 }).strict();
 const assetInput = z.object({ measurement: measurementSchema }).strict();
+const autoSampleList = z.object({ sampleIds: z.array(uuid).min(1).max(32), sensorMode: label.optional(), source: z.enum(['recorded-camera-artifact', 'synthetic-fixture']).optional() }).strict();
+const autoGrid = z.object({ rows: z.number().int().min(2).max(33), cols: z.number().int().min(2).max(33) }).strict();
+const autoInput = z.object({
+  materials: z.object({
+    dark: autoSampleList.extend({ lightBlocked: z.boolean().optional() }).strict().optional(),
+    flat: autoSampleList.extend({ illuminantId: label, luxSamples: z.array(finite.positive()).min(5).max(256), grid: autoGrid.optional() }).strict().optional(),
+    gray: z.object({
+      sensorMode: label.optional(), source: z.enum(['recorded-camera-artifact', 'synthetic-fixture']).optional(),
+      groups: z.array(z.object({ illuminantId: label, colorTemperatureK: finite.min(1000).max(25000), roi, sampleIds: z.array(uuid).min(1).max(32) }).strict()).min(1).max(16),
+    }).strict().optional(),
+    chart: z.object({ assetId: uuid }).strict().optional(),
+  }).strict(),
+  engines: z.object({ blc: z.enum(calibrationEngines).optional(), lsc: z.enum(calibrationEngines).optional(), ccm: z.enum(calibrationEngines).optional(), awb: z.enum(calibrationEngines).optional() }).strict().optional(),
+  options: z.object({ blc: optionsSchema.optional(), lsc: optionsSchema.optional(), ccm: optionsSchema.optional(), awb: optionsSchema.optional() }).strict().optional(),
+}).strict();
+type AutoInput = z.infer<typeof autoInput>;
+type AutoStep = { operation: TaskInput['operation']; status: 'completed' | 'failed' | 'skipped'; taskId?: string; engine?: string; method?: string; outputSha256?: string; error?: string; summary?: Record<string, unknown> };
+type CaptureMaterial = { sensorMode?: string; source?: 'recorded-camera-artifact' | 'synthetic-fixture' };
+type CaptureConditions = { target: 'lens_covered_dark' | 'neutral_uniform_flat_field' | 'neutral_gray_card'; source: string; sensorMode: string; extra?: Record<string, unknown> };
 export type VisionCalibrationAsset = { id: string; kind: 'ccm-measurement'; sha256: string; bytes: number; createdAt: string; source: 'recorded-measurements'; verification: 'unverified'; sourceArtifacts: Array<{ id: string; sha256: string; kind: string }> };
 export type VisionCalibrationResult = {
   schema: typeof RESULT_SCHEMA; datasetId: string; operation: TaskInput['operation']; executor: CalibrationExecutor; format: 'sdk-neutral-calibration-values-v1'; status: 'computed';
@@ -295,6 +314,121 @@ export class VisionCalibrationService {
     return { task, result, bytes };
   }
   async getResult(owner: string, experimentId: string, taskId: string): Promise<VisionCalibrationResult> { return this.transaction(owner, experimentId, async (store, directory) => (await this.result(store, directory, taskId)).result); }
+
+  /**
+   * One-shot BLC -> LSC -> CCM -> AWB compute over already archived materials.
+   * Reuses the same owned offline task pipeline per stage; never touches a device or SDK.
+   */
+  async autoRun(owner: string, experimentId: string, input: unknown): Promise<Record<string, unknown>> {
+    const request = autoInput.parse(input);
+    const startedAt = new Date().toISOString(); const started = Date.now();
+    const experiment = await this.config.service().getExperiment(owner, uuid.parse(experimentId));
+    const materials = request.materials;
+    if (!materials.dark && !materials.flat && !materials.gray && !materials.chart) throw new VisionWorkshopError('vision_calibration_auto_materials_required', 'Provide at least one of dark, flat, gray or chart materials', 400);
+    const options = request.options ?? {}; const engines = request.engines ?? {};
+    const steps: AutoStep[] = [];
+    const errorCode = (error: unknown) => error instanceof VisionWorkshopError ? error.code : 'vision_calibration_auto_failed';
+    const sensorMode = (material: CaptureMaterial): string => {
+      const mode = material.sensorMode ?? experiment.cameraMode;
+      if (!mode) throw new VisionWorkshopError('vision_calibration_auto_sensor_mode_required', 'Record sensorMode in the material or experiment cameraMode', 409);
+      return mode;
+    };
+    const rawInputs = (sampleIds: string[], target: CaptureConditions['target'], material: { sensorMode: string; source: string }, frame: Record<string, unknown>) => sampleIds.map(sampleId => {
+      const sample = experiment.samples.find(row => row.id === sampleId);
+      if (!sample) throw new VisionWorkshopError('vision_calibration_sample_not_found', 'Raw sample is not archived in this experiment', 404);
+      if (sample.metadata.exposureUs === undefined || sample.metadata.gain === undefined) throw new VisionWorkshopError('vision_calibration_auto_capture_metadata_required', 'Archived Raw sample lacks recorded exposure/gain metadata; recapture with metadata before calibrating', 409);
+      return { sampleId, capture: { target, source: material.source, preprocessing: 'sensor_raw_unprocessed', sensorMode: material.sensorMode,
+        exposureUs: sample.metadata.exposureUs, analogGain: sample.metadata.gain, ...frame } };
+    });
+    const summarize = (operation: TaskInput['operation'], result: VisionCalibrationResult): Record<string, unknown> => {
+      const parameters = result.parameters;
+      if (operation === 'blc') {
+        const statistics = isRecord(parameters.statistics) ? parameters.statistics : {};
+        return { values: parameters.values, statistics: Object.fromEntries(Object.entries(statistics).map(([channel, row]) => [channel,
+          isRecord(row) ? { blackLevelCodes: row.blackLevelCodes, robustSigmaCodes: row.robustSigmaCodes, frameMedianSpreadCodes: row.frameMedianSpreadCodes, outlierRatio: row.outlierRatio } : null])) };
+      }
+      if (operation === 'lsc') {
+        const channelRanges: Record<string, unknown> = {}; let coefficientCount = 0;
+        if (isRecord(parameters.values)) for (const [channel, grid] of Object.entries(parameters.values)) {
+          const list = Array.isArray(grid) ? grid.flat() : [];
+          const numbers = list.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+          if (!numbers.length) continue;
+          coefficientCount += numbers.length; let min = numbers[0], max = numbers[0], total = 0;
+          for (const value of numbers) { if (value < min) min = value; if (value > max) max = value; total += value; }
+          channelRanges[channel] = { count: numbers.length, min, max, mean: total / numbers.length };
+        }
+        return { grid: parameters.grid, blackLevels: parameters.blackLevels, channelRanges, coefficientCount };
+      }
+      if (operation === 'ccm') return { matrix: parameters.values, statistics: parameters.statistics, referenceEncoding: parameters.referenceEncoding, illuminant: parameters.illuminant };
+      return { values: parameters.values, blackLevels: parameters.blackLevels };
+    };
+    const execute = async (operation: TaskInput['operation'], build: () => Record<string, unknown>): Promise<VisionCalibrationResult | undefined> => {
+      const step: AutoStep = { operation, status: 'failed' };
+      try {
+        const created = await this.createTask(owner, experimentId, build());
+        step.taskId = created.id; step.engine = created.engine ?? 'numpy';
+        const finished = await this.runTask(owner, experimentId, created.id);
+        if (finished.status !== 'completed') { step.error = finished.error ?? 'vision_calibration_failed'; steps.push(step); return undefined; }
+        const result = await this.getResult(owner, experimentId, created.id);
+        step.status = 'completed'; step.method = result.parameters.method; step.outputSha256 = result.outputSha256; step.summary = summarize(operation, result);
+        steps.push(step); return result;
+      } catch (error) {
+        step.error = errorCode(error);
+        if (!step.taskId) delete step.taskId; if (!step.engine) delete step.engine;
+        steps.push(step); return undefined;
+      }
+    };
+    let blackLevels: { R: number; Gr: number; Gb: number; B: number } | undefined;
+    const readBlack = (result: VisionCalibrationResult) => {
+      const values = result.parameters.values;
+      if (!isRecord(values)) return undefined;
+      const keys = ['R', 'Gr', 'Gb', 'B'] as const;
+      if (!keys.every(key => typeof values[key] === 'number' && Number.isFinite(values[key] as number))) return undefined;
+      return Object.fromEntries(keys.map(key => [key, values[key]])) as { R: number; Gr: number; Gb: number; B: number };
+    };
+    if (materials.dark) {
+      const dark = materials.dark;
+      const result = await execute('blc', () => {
+        const mode = sensorMode(dark);
+        const inputs = rawInputs(dark.sampleIds, 'lens_covered_dark', { sensorMode: mode, source: dark.source ?? 'recorded-camera-artifact' }, { lightBlocked: dark.lightBlocked ?? true });
+        return { operation: 'blc', ...(engines.blc ? { engine: engines.blc } : {}), inputs, ...(options.blc ? { options: options.blc } : {}) };
+      });
+      if (result) blackLevels = readBlack(result);
+    }
+    if (materials.flat) {
+      const flat = materials.flat; const grid = flat.grid ?? options.lsc?.grid; const effective = options.lsc?.blackLevels ?? blackLevels;
+      if (!effective) steps.push({ operation: 'lsc', status: 'skipped', error: 'vision_calibration_auto_black_levels_unavailable' });
+      else if (!grid) steps.push({ operation: 'lsc', status: 'skipped', error: 'vision_calibration_auto_grid_required' });
+      else await execute('lsc', () => {
+        const mode = sensorMode(flat);
+        const inputs = rawInputs(flat.sampleIds, 'neutral_uniform_flat_field', { sensorMode: mode, source: flat.source ?? 'recorded-camera-artifact' }, { illuminantId: flat.illuminantId, illuminationUniformity: { method: 'independent_meter_grid', luxSamples: flat.luxSamples } });
+        return { operation: 'lsc', ...(engines.lsc ? { engine: engines.lsc } : {}), inputs, options: { ...options.lsc, blackLevels: effective, grid } };
+      });
+    }
+    if (materials.chart) {
+      const chart = materials.chart;
+      await execute('ccm', () => ({ operation: 'ccm', ...(engines.ccm ? { engine: engines.ccm } : {}), inputs: [{ artifactId: chart.assetId }], ...(options.ccm ? { options: options.ccm } : {}) }));
+    }
+    if (materials.gray) {
+      const gray = materials.gray; const effective = options.awb?.blackLevels ?? blackLevels;
+      if (!effective) steps.push({ operation: 'awb', status: 'skipped', error: 'vision_calibration_auto_black_levels_unavailable' });
+      else await execute('awb', () => {
+        const mode = sensorMode(gray); const source = gray.source ?? 'recorded-camera-artifact';
+        const inputs = gray.groups.flatMap(group => rawInputs(group.sampleIds, 'neutral_gray_card', { sensorMode: mode, source }, { illuminantId: group.illuminantId, colorTemperatureK: group.colorTemperatureK, roi: group.roi }));
+        return { operation: 'awb', ...(engines.awb ? { engine: engines.awb } : {}), inputs, options: { ...options.awb, blackLevels: effective } };
+      });
+    }
+    return {
+      schema: 'rdk.vision-calibration-auto.v1', experimentId, startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - started,
+      writesDevice: false, hardwareVerification: 'unverified', qualityVerification: 'unverified',
+      suppliedMaterials: Object.entries(materials).filter(([, value]) => value !== undefined).map(([key]) => key),
+      steps, ...(blackLevels ? { blackLevels } : {}),
+      notes: ['Each step runs the existing owned offline task pipeline; taskId/outputSha256 identify its full inputs and result.',
+        'LSC/AWB inherit this run\'s BLC black levels when options omit blackLevels; explicit options still take precedence.',
+        'Computed values are SDK-neutral; applying them needs a matched adapter binding and vision_calibration_apply after apply-plan.',
+        'This entry neither captures hardware frames nor proves image quality or hardware verification.'],
+    };
+  }
   /** Public owned evidence only; completed results pass the same byte/hash check as REST. */
   async exportEntries(owner: string, experimentId: string): Promise<Array<{ name: string; data: Buffer }>> {
     return this.transaction(owner, experimentId, async (store, directory) => {
@@ -464,6 +598,7 @@ export function registerVisionCalibrationRoutes(router: Router, options: VisionC
   });
   get('/tasks/:taskId/result', async (owner, exp, req) => ({ result: await calibration.getResult(owner, exp, String(req.params.taskId)) }));
   get('/tasks/:taskId/apply-plan', async (owner, exp, req) => ({ plan: await calibration.getApplyPlan(owner, exp, String(req.params.taskId), options.requestDevices?.(req)) }));
+  post('/auto', async (owner, exp, req) => ({ auto: await calibration.autoRun(owner, exp, req.body) }));
   registerPlatformOperations(router, VISION_CALIBRATION_OPERATIONS); return calibration;
 }
 
@@ -508,6 +643,20 @@ export function buildVisionCalibrationMcpTools(router: Router, req: Request, res
     maxDarkFraction: number(.001, .5), maxFrameDriftCodes: number(0, 65535), maxIlluminationRelativeSpread: number(.001, .5), maxGain: number(1, 32), maxCellRelativeMad: number(.001, .5), maxFrameRelativeSpread: number(.001, .5), maxCondition: number(1, 10000), maxRmse: number(.000001, .5),
   }, []) };
   const target = z.object({ ...exp, taskId: uuid }).strict();
+  const autoSample = (properties: Record<string, unknown>) => object({ sampleIds: { type: 'array', items: prop, minItems: 1, maxItems: 32 }, sensorMode: text,
+    source: { type: 'string', enum: ['recorded-camera-artifact', 'synthetic-fixture'] }, ...properties }, ['sampleIds']);
+  const autoProps = {
+    materials: object({
+      dark: autoSample({ lightBlocked: { type: 'boolean' } }),
+      flat: autoSample({ illuminantId: text, luxSamples: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 5, maxItems: 256 },
+        grid: object({ rows: { type: 'integer', minimum: 2, maximum: 33 }, cols: { type: 'integer', minimum: 2, maximum: 33 } }) }),
+      gray: object({ sensorMode: text, source: { type: 'string', enum: ['recorded-camera-artifact', 'synthetic-fixture'] },
+        groups: { type: 'array', minItems: 1, maxItems: 16, items: object({ illuminantId: text, colorTemperatureK: number(1000, 25000), roi: rect, sampleIds: { type: 'array', items: prop, minItems: 1, maxItems: 32 } }) } }),
+      chart: object({ assetId: prop }),
+    }),
+    engines: { type: 'object', description: 'Optional per-stage engine override (blc/lsc/ccm/awb); defaults to numpy.', additionalProperties: { type: 'string', enum: [...calibrationEngines] } },
+    options: { type: 'object', description: 'Per-stage numeric thresholds; same fields as task_create options.', additionalProperties: true },
+  };
   return [
     alias('vision_calibration_engines', '/engines', 'GET', z.object(exp).strict()),
     alias('vision_calibration_asset_import', '/assets', 'POST', z.object({ ...exp, ...assetInput.shape }).strict(), { measurement }, ['measurement']),
@@ -518,5 +667,6 @@ export function buildVisionCalibrationMcpTools(router: Router, req: Request, res
     alias('vision_calibration_task_run', '/tasks/:taskId/run', 'POST', target, { taskId: prop }, ['taskId']),
     alias('vision_calibration_task_result', '/tasks/:taskId/result', 'GET', target, { taskId: prop }, ['taskId']),
     alias('vision_calibration_apply_plan', '/tasks/:taskId/apply-plan', 'GET', target, { taskId: prop }, ['taskId']),
+    alias('vision_calibration_auto', '/auto', 'POST', z.object({ ...exp, ...autoInput.shape }).strict(), autoProps, ['materials']),
   ];
 }

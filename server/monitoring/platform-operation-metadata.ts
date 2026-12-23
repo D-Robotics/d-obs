@@ -3,6 +3,7 @@ import { PLUGIN_OPERATIONS } from './plugin-operations.js';
 import { RSI_LEARNING_OPERATIONS, RSI_FAILURE_OPERATIONS, RSI_LEARNING_EXCLUSIONS } from './rsi-learning-operations.js';
 import { ASSISTANT_EVOLUTION_OPERATIONS, ASSISTANT_EVOLUTION_EXCLUSIONS } from './assistant-evolution-operations.js';
 import { COLLECTION_WORKSPACE_OPERATIONS } from './collection-workspace-operations.js';
+import { ROBOT_EPISODE_OPERATIONS } from './robot-episode-operations.js';
 /**
  * Reviewed REST capability declarations and guidance for the operations assistant.
  *
@@ -48,6 +49,7 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   ...DATA_CENTER_OPERATIONS,
   ...DATA_CENTER_VISION_OPERATIONS,
   ...COLLECTION_WORKSPACE_OPERATIONS,
+  ...ROBOT_EPISODE_OPERATIONS,
   ...PLUGIN_OPERATIONS,
   'GET /api/ops/observability/access': {
     tenantAccessible: false,

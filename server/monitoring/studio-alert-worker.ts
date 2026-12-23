@@ -12,7 +12,11 @@ import {
   type AlertConfig,
   type AlertRuleKey,
 } from './alert-config.js';
-import { ensureOpsEventSchema, sanitizeOpsSummary } from './ops-event-store.js';
+import {
+  ensureOpsEventSchema,
+  opsEventOccurrenceCountSql,
+  sanitizeOpsSummary,
+} from './ops-event-store.js';
 import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
 import { remediationPlaybooksForRule, requestRemediation } from './alert-remediation.js';
 import { ensureObservabilityActionSchema } from './observability-action-schema.js';
@@ -565,14 +569,16 @@ async function collectDatabaseObservations(
              where occurred_at >= now() - make_interval(mins => $1::int)
                and ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error'
            )::int login_errors,
-           count(*) filter (
-             where occurred_at >= now() - make_interval(mins => $2::int)
-               and event_code = 'http_5xx' and outcome = 'error'
-               and not (
-                 coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
-                 and coalesce(metadata->>'status', '') in ('503', '504')
-               )
-           )::int api_errors,
+           coalesce(sum(
+             case when occurred_at >= now() - make_interval(mins => $2::int)
+                       and event_code = 'http_5xx' and outcome = 'error'
+                       and not (
+                         coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
+                         and coalesce(metadata->>'status', '') in ('503', '504')
+                       )
+                  then ${opsEventOccurrenceCountSql()}
+                  else 0 end
+           ), 0)::int api_errors,
            coalesce(sum(
              case when occurred_at >= now() - make_interval(mins => $2::int)
                         and event_code = 'client_error' and outcome = 'error'

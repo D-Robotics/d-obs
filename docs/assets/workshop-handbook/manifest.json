@@ -1,0 +1,156 @@
+{
+  "updated": "2026-10-20",
+  "images": [
+    {
+      "file": "assets/workshop-handbook/four-hour-course.svg",
+      "sha256": "cd2fa0990480aced34c5f084833abf15b72760caf59258270bcfcede33033419"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-mcp-two-tools.png",
+      "sha256": "a67135abc8b689356b6f6decb8caadce3c435804bf67e55cccead4135fc76da9"
+    },
+    {
+      "file": "assets/workshop-handbook/workshop-eight-stages.svg",
+      "sha256": "ee25f3aba0c20d1960911229e05f8bc73c13b546718e43560ea16e23832f7bf4"
+    },
+    {
+      "file": "assets/workshop-handbook/connection-layers.svg",
+      "sha256": "7de1bc935c8a87933c174d55050a959942f70cf19d55878d0d86e2b7dff3b934"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-device-terminal.jpg",
+      "sha256": "1461282e540b3315cc5eee3eda324923d0d786bdb7821b8e8884b7841fb5e2ee"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-native-workspace.png",
+      "sha256": "f9767637661bd1bd49b7c9670849fa83de79ddc71167cda077ec9b40a6e8cd29"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-acceptance-plan.jpg",
+      "sha256": "ddd047db484d3d4520c8461cbea79f58aabbf5cc68fed6877ee6b9f3975f5096"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-stage-cards-fixture.png",
+      "sha256": "021d9bfcdb80c58ef3f3c98daad1e6174c3599efb595921c11ef90a236c5dacc"
+    },
+    {
+      "file": "assets/workshop-handbook/gamma-a1-b-a2.png",
+      "sha256": "f6f227a0454308ed8284ab4f5c367ed19c93d2905ec6c3b93c22571412d525ec"
+    },
+    {
+      "file": "assets/workshop-handbook/wb-a1-b-a2.png",
+      "sha256": "a03a539cf4a3c431883c4761a6f87e5b879f180683d148aa8089d837b2be990d"
+    },
+    {
+      "file": "assets/workshop-handbook/real-model-letters.png",
+      "sha256": "f2b34976e6b351fc1f267132bc6a8c789c0a22dbfefb4d946cb0d5750c769179"
+    },
+    {
+      "file": "assets/workshop-handbook/aba-evidence.svg",
+      "sha256": "f3a463dccbcf287fd1c694b221bd1289aa8bf6c8ab63fac9603722bd417a549c"
+    },
+    {
+      "file": "assets/workshop-handbook/studio-aba-ui-fixture.png",
+      "sha256": "bb372e015d9274f0d911fed36b659ece1ab6396e7591d264556b7b4bf4e3771d"
+    },
+    {
+      "file": "assets/workshop-handbook/factory-hotload-noise.png",
+      "sha256": "30ca2cbda3590681f06325b616056ab9a3140da1397db7c900d7813f4b648014"
+    },
+    {
+      "file": "assets/workshop-handbook/model-artifact-chain.svg",
+      "sha256": "0803ed83fd53451cff100ea478346a23c0da041bcd9e5083d72113ca0b169d9a"
+    },
+    {
+      "file": "assets/workshop-handbook/tuning-to-inference.svg",
+      "sha256": "31ad17cd89fd7ab40ea667cf486e8dbf323dac6c0bca52324a8a55d2549de38c"
+    }
+  ],
+  "sources": [
+    {
+      "file": "assets/workshop-handbook/sources/source-bad451d0a985-vision-workshop-plugin-validation-2026-10-20.md",
+      "sha256": "043a044acf8217ddfc21c5a48fe1437aca95c4c1109f62026974c995c8fb79b3"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-e5eecc749412-README.md",
+      "sha256": "f5a6b4f24ea5809e9d53da31c3a7bac2f9eb220c9ed899bdb9bc5588bbe09a18"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-3bf02b58a319-vision-workshop-e2e-rehearsal-2026-10-20.md",
+      "sha256": "c1ed7a894af0b8f90782e49e213f359d229fb34d3ef3afa3dde51615df4fd094"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-290578ffafd7-vision-workshop-optimization-2026-10-19.md",
+      "sha256": "66b5e2b8e363a54473adc7bbd7d1286bdd31771a5f1321e9f3f009d2f7aa33d6"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-1ab1f59b0c8e-report.md",
+      "sha256": "6910ecf9b5dce1ebf94b96bad0712705606cdd7fa598028a12c3b283ee8b9e62"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-3232d940f28a-report.md",
+      "sha256": "454b06904c0aa3fedb718ed3958082167ebf7ef7453a4e8866e2751dfd66b4f0"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-1a5ba24534f4-studio-plugin.md",
+      "sha256": "e51865c7511ed8b2eb747e6f057050ef32273b7717ec87f44aa4d4ba616b615b"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-0efc4a4fa70d-imx415-compatibility-and-recovery.md",
+      "sha256": "e5f60bec0232627fe39908765980bcd943358dcc5346c48fe62c790cfeb8c904"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-d6d6d312b63b-2026-10-15-camera-studio-onboarding-validation.md",
+      "sha256": "eeff42836d69d6b7185f2022d3ccfe373365331ea5f64eb4d89ed3f0229c67c9"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-575b1960cfac-README.md",
+      "sha256": "b2e7f3dd22cc5259cfb4cc84f1f0a4942b35cd6ef2331ad181bcd153ef8fd084"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-5f2081c99fd6-2026-10-15-studio-camera-native.md",
+      "sha256": "801a5556836065b0421d0116246023bca9fb27458cd74668ad5f1989a8d3e733"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-8b7630879ea0-systematic-isp-search.md",
+      "sha256": "fab16326480d4f36e1474f9369241795d86ebb518bf0f03a421ba9b064dd703b"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-8e81bb3c3580-isp-tuning-journal-20261016.md",
+      "sha256": "f02b31cc0d2e801e3698f9189429ec73e8bdffa8423d38f5fd0e5a51fc772446"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-505839beb60d-vision-workshop-workshop2.md",
+      "sha256": "a5e3b85923a8cd7dcbf52a5869825bf0ac30679e10640566c5fecc012acfb2ad"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-ae0651dd59d2-vision-workshop-x5-native.md",
+      "sha256": "a0323f03e1a8b5ad3f50df9198f3632e7c6e03dcd649cfb0c78f27325a213876"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-5d61ae47b69d-new-sensor-ai-workflow.md",
+      "sha256": "3a20fe283a5a15ad3aa4c79f4746ef1f852a51f947af5ba29d3f0a83f77abbe3"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-27b3001093a2-workshop-ai-native-demo-runbook.md",
+      "sha256": "3a047b77855f677543efb5da76ea70a2858cf820cd82927790ea97353f938d89"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-6856543aaea8-report.md",
+      "sha256": "5018f9ef1e816abf2c0bfe0bb405fd504170e96509dd957a6fed6da4c77202c0"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-27348024fde4-report.md",
+      "sha256": "5f30d26179a959f5da71fccb5489be532237b050b9c94c782ade13bce59b2fcb"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-cc098c104520-SKILL.md",
+      "sha256": "3929717d1de57728a3515a41ab42bf57f4faf9ebf621e91e46a87f366df704ad"
+    },
+    {
+      "file": "assets/workshop-handbook/sources/source-69f78632b7e9-SKILL.md",
+      "sha256": "9431adeec13eadfd13c12c2620467b0c7532c9d8eb8bd2fe771fbb05fde3401a"
+    }
+  ],
+  "note": "Screenshots preserve their historical scope; fixture images are labeled in captions."
+}

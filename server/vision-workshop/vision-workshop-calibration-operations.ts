@@ -13,4 +13,5 @@ export const VISION_CALIBRATION_OPERATIONS: Record<string, PlatformOperationMeta
   ['POST ' + VISION_CALIBRATION_API + '/tasks/:taskId/run']: meta('由固定服务器Python算法执行离线标定，重新校验实际输入字节；失败/缺NumPy明确记录，不伪造结果，最长120秒。', {}),
   ['GET ' + VISION_CALIBRATION_API + '/tasks/:taskId/result']: meta('读取经过文件哈希核对的SDK中性标定值、统计及输入profile；平台独立对照原任务。MCP大表返回明确哈希摘要与完整鉴权REST地址，摘要不能作系数；应用直接引用taskId。旧归档缺profile保持未知，硬件及画质均unverified。'),
   ['GET ' + VISION_CALIBRATION_API + '/tasks/:taskId/apply-plan']: meta('生成身份、输入/输出lineage和SDK转换约束规划，按最近同设备/SDK探测逐项报告绑定。MCP大表只返回哈希摘要与完整鉴权REST地址；应用引用taskId。规划不写设备，旧回执缺字段保持unknown，声明不代表SDK资格。'),
+  ['POST ' + VISION_CALIBRATION_API + '/auto']: meta('按 BLC→LSC→CCM→AWB 顺序一键执行本实验已归档素材的离线标定链，逐项返回任务ID、结果摘要与失败原因；不连接设备、不写硬件、不代表画质验收。', { materials: 'dark/flat/gray/chart 素材分组；曝光与增益取自已归档 Raw 元数据，sensorMode 缺省取实验 cameraMode。', engines: '可选各步骤引擎，缺省 numpy。', options: '各步骤数值门限；LSC 网格可用 materials.flat.grid；LSC/AWB 黑电平缺省自动沿用本链 BLC 结果。' }),
 };

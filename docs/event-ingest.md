@@ -106,6 +106,28 @@ request_bytes_limit）；单条身份/枚举字段非法只丢弃该条并计入
 - 正文、摘要、metadata 全部经 `sanitizeOpsSummary`/`safeMetadata` 消毒：
   凭据形状内容、邮箱/手机号直接标识一律打码后才落库。
 
+## 事件风暴收敛
+
+同一故障被轮询客户端放大时（例如 `/api/agent-rules/stable` 持续 503 被每秒
+轮询），逐请求插行会在短时间内写出数万条同指纹事件。存储层对此做按桶聚合：
+
+- 范围：`http_5xx`（outcome=error）与 `dependency_unavailable`
+  （outcome=degraded）默认启用；其它事件可显式传 `aggregateWithinMs`
+  （上限 1h），传 `0` 可关闭。
+- 窗口：**60 秒**（`OPS_EVENT_STORM_AGGREGATE_MS`），同一
+  `租户 + 指纹 + user_id` 在窗口内只保留一行；新事件不插入，而是把已有行的
+  `metadata.occurrence_count` 加 1，并刷新 `metadata.last_seen_at`。首行缺省
+  `occurrence_count = 1`。
+- 指纹：摄取入口对风暴事件使用语义维度
+  `[method, route, status, code]`（而不是每次请求唯一的 `eventId`），否则无法
+  归并；这类事件的 `eventId` 幂等去重让位于计数聚合。同一批内相同语义键的
+  事件还会先在内存中合并（`occurrenceCount`），一次写入只触发一次 SQL。
+- 读取口径：`api_5xx` / `api_errors`、错误摘要、告警证据等计数一律用
+  `opsEventOccurrenceCountSql()` 对 `occurrence_count` 求和，保证 10 分钟窗口
+  内的告警阈值按真实发生次数判断，不会因聚合而低估。
+- 效果：1 次/秒 的同一 503 从 3600 行/小时降到约 60 行/小时（60×），响应耗时、
+  告警阈值语义不变。
+
 ## event_code 惯例
 
 总览的错误率/登录组件按固定 `event_code` 聚合，接入方应沿用：

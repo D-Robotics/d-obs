@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { VisionAiDebugManager, type VisionAiDebugPlanner } from './vision-workshop-ai-debug.js';
+import { VisionAiDebugManager, type VisionAiDebugPlanner, type VisionPerceptionSink } from './vision-workshop-ai-debug.js';
 import type { VisionCameraControls, VisionDeviceProfile, VisionAiDebugDecision } from './vision-workshop-domain-types.js';
 import { VisionDeviceExecutionError, VisionDeviceRegistry } from './vision-workshop-device.js';
 import { VisionWorkshopService } from './vision-workshop-service.js';
@@ -21,7 +21,7 @@ function png(value: number) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }
 const decision = (action: VisionAiDebugDecision['action'], improved = false, values?: Record<string, number | boolean>): VisionAiDebugDecision => ({ source: 'model', model: 'explicit-visual-fixture', modelInput: 'camera_images_controls_and_history', action, ...(values ? { values } : {}), notes: '明确的本机视觉决策fixture，不能作为真实模型画质证明', assessment: { improved, sceneUsable: true, goalSatisfied: improved, issue: improved ? 'acceptable' : 'exposure', reason: '模型fixture按测试安排判断当前与历史画面' }, done: action !== 'adjust' });
-async function fixture(planner: VisionAiDebugPlanner, probeFacts: Record<string, unknown> = {}, native?: { applySupported?: boolean; exportSupported?: boolean; missingRules?: boolean; payloadNodes?: number; rebindProbe?: boolean; coldStart?: boolean; controlModes?: boolean; modeWritable?: boolean; wrongNativeMode?: boolean; rulesDriftAfterMode?: boolean; reboundGamma?: boolean; gammaBandDrift?: boolean; exposureMode?: boolean; modeWriteFailure?: boolean; unrelatedChangeAfterMode?: boolean }, captureData?: Buffer, maxExperimentBytes?: number) {
+async function fixture(planner: VisionAiDebugPlanner, probeFacts: Record<string, unknown> = {}, native?: { applySupported?: boolean; exportSupported?: boolean; missingRules?: boolean; payloadNodes?: number; rebindProbe?: boolean; coldStart?: boolean; controlModes?: boolean; modeWritable?: boolean; wrongNativeMode?: boolean; rulesDriftAfterMode?: boolean; reboundGamma?: boolean; gammaBandDrift?: boolean; exposureMode?: boolean; modeWriteFailure?: boolean; unrelatedChangeAfterMode?: boolean }, captureData?: Buffer, maxExperimentBytes?: number, perceptionSink?: VisionPerceptionSink) {
   const dir = await mkdtemp(join(tmpdir(), 'vision-ai-debug-'));
   const service = new VisionWorkshopService({ dataDir: dir, maxExperimentBytes });
   const controls: VisionCameraControls = { gamma: { value: 100, min: 72, max: 500, step: 1, writable: true, active: true }, exposureUs: { value: 1000, min: 100, max: 5000, step: 100, writable: true, active: true }, autoExposure: { value: false, writable: true } };
@@ -129,7 +129,7 @@ async function fixture(planner: VisionAiDebugPlanner, probeFacts: Record<string,
     return { filename: 'actual-fixture.png', mimeType: 'image/png', contentBase64: data.toString('base64'), sha256: digest(data), controls: structuredClone(controls), tuningHash: captureCount === badTuningCaptureAt ? '0'.repeat(64) : digest(JSON.stringify(tuning())), capturedAt: new Date().toISOString() };
   } }]);
   const experiment = await service.createExperiment('alice', { title: 'Explicit autonomous camera fixture', goal: '验收受限模型调用协议', targetId: profile.id, board: profile.board, sensorModel: profile.sensorModel, sdkVersion: profile.sdkVersion, cameraInterface: profile.cameraInterface, cameraMode: profile.cameraMode });
-  const manager = new VisionAiDebugManager(service, devices, planner);
+  const manager = new VisionAiDebugManager(service, devices, planner, perceptionSink);
   const wait = async (runId: string) => { for (let i = 0; i < (nativePayload ? 1000 : 400); i++) { const run = await manager.get('alice', experiment.id, runId); if (!['queued', 'running'].includes(run.status)) return run; await new Promise(done => setTimeout(done, 10)); } throw new Error('fixture run did not finish'); };
   return { manager, service, controls, devices, profile, experiment, calls, wait, appliedTunings, nativeSigma: () => sigma, setApplyFailure: () => { applyFailure = true; }, setBadApplyHash: () => { badApplyHash = true; }, setBadTuningCapture: (index: number) => { badTuningCaptureAt = index; }, setBadRestore: (value = true) => { badRestore = value; }, setRestoreFailure: () => { restoreFailure = true; }, setRestoreObserver: (observer: () => Promise<void>) => { restoreObserver = observer; }, setBadCapture: (index: number) => { badCaptureAt = index; }, setStreamFailure: (index: number) => { streamFailureAt = index; }, setBadProbe: () => { badProbe = true; }, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -777,4 +777,35 @@ test('the admitted six-round run can verify every improved best and retain its f
   const exp=await env.service.getExperiment('alice',env.experiment.id);assert.equal(exp.deviceRuns.length,129);assert.equal(exp.cameraFrames.length,8);
   assert.equal(exp.deviceRuns.at(-1)?.operation,'restore_tuning');assert.equal(exp.deviceRuns.at(-1)?.status,'completed');
  } finally {await env.cleanup();}
+});
+
+test('terminal AI debug runs emit a perception diagnosis receipt and sink failures stay isolated', async () => {
+  const receipts: Array<{ owner: string; experimentId: string; status: string; goalSatisfied?: boolean }> = [];
+  const env = await fixture(async () => decision('keep'), {}, undefined, undefined, undefined, async (owner, experimentId, run) => {
+    receipts.push({ owner, experimentId, status: run.status, goalSatisfied: run.goalSatisfied });
+  });
+  try {
+    const started = await env.manager.start('alice', env.experiment.id, '感知诊断回执', 1);
+    const final = await env.wait(started.id);
+    assert.equal(final.status, 'completed');
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0]!.owner, 'alice');
+    assert.equal(receipts[0]!.experimentId, env.experiment.id);
+    assert.equal(receipts[0]!.status, 'completed');
+    assert.equal(typeof receipts[0]!.goalSatisfied, 'boolean');
+  } finally {
+    await env.cleanup();
+  }
+
+  const failing = await fixture(async () => decision('keep'), {}, undefined, undefined, undefined, () => {
+    throw new Error('ledger unavailable');
+  });
+  try {
+    const started = await failing.manager.start('alice', failing.experiment.id, '回执失败不影响调试', 1);
+    const final = await failing.wait(started.id);
+    assert.equal(final.status, 'completed');
+    assert.equal(final.final?.restored, true);
+  } finally {
+    await failing.cleanup();
+  }
 });

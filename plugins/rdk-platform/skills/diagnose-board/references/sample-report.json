@@ -1,0 +1,592 @@
+{
+  "title": "MicroDuck 行走策略真机步态异常诊断",
+  "kind": "sim2real",
+  "generatedAt": "2026-12-22T07:40:00.000Z",
+  "subject": {
+    "runId": "run_8f3a2c",
+    "projectId": "3f525619-108b-434a-8abf-87c1ca6cedb4",
+    "modelId": "microduck-walk-policy-v3",
+    "artifactId": "art_onnx_5d1e",
+    "deviceId": "x5-lab-02",
+    "target": "RDK X5 · MicroDuck",
+    "timeWindow": {
+      "from": "2026-12-22T06:10:00.000Z",
+      "to": "2026-12-22T07:10:00.000Z"
+    }
+  },
+  "verdict": {
+    "level": "warning",
+    "headline": "建议重训：动作误差、终止占比与全零观测均超过建议阈值",
+    "summary": "板端回放样本充足（480 条），三项建议信号同时超阈。证据指向两类问题叠加：推理侧观测快照陈旧（36% 全零观测）导致策略输入失真，以及真机步态终止率偏高。尚未取得 d-obs 指标与 GPU Worker 日志，根因置信度中等。",
+    "confidence": "medium"
+  },
+  "signals": [
+    {
+      "id": "action-mae",
+      "label": "板端动作 MAE（对参考轨迹）",
+      "value": 0.41,
+      "threshold": 0.25,
+      "direction": "above",
+      "breached": true,
+      "evidence": "评测计算于 2026-12-22T07:05:00Z，参考样本 480 条；board-agent 回放来源。",
+      "source": "rdk_retraining_advice",
+      "history": [
+        0.22,
+        0.26,
+        0.31,
+        0.38,
+        0.41,
+        0.41
+      ],
+      "refs": [
+        "series:action-mae",
+        "evidence:1",
+        "action:3"
+      ]
+    },
+    {
+      "id": "done-ratio",
+      "label": "板端终止占比（done / fall）",
+      "value": 0.62,
+      "threshold": 0.5,
+      "direction": "above",
+      "breached": true,
+      "evidence": "480 条遥测样本中 298 条标记 done；集中出现在第 2 段直线行走。",
+      "source": "rdk_telemetry_list",
+      "unit": "ratio",
+      "history": [
+        0.34,
+        0.41,
+        0.52,
+        0.58,
+        0.62,
+        0.62
+      ],
+      "refs": [
+        "series:done-ratio",
+        "evidence:3"
+      ]
+    },
+    {
+      "id": "stale-observation-ratio",
+      "label": "全零观测占比（陈旧快照足迹）",
+      "value": 0.36,
+      "threshold": 0.3,
+      "direction": "above",
+      "breached": true,
+      "evidence": "480 条样本中约 36% 的 observation 向量全为 0；与板端推理间隔抖动时间吻合。",
+      "source": "rdk_runs_replay",
+      "unit": "ratio",
+      "history": [
+        0.12,
+        0.19,
+        0.27,
+        0.33,
+        0.36,
+        0.36
+      ],
+      "refs": [
+        "series:stale-obs",
+        "hypothesis:1",
+        "action:2"
+      ]
+    },
+    {
+      "id": "board-samples",
+      "label": "板端回放样本数",
+      "value": 480,
+      "threshold": 120,
+      "direction": "below",
+      "breached": false,
+      "evidence": "board-agent 回放样本 480 条，达到 120 条最低证据门槛。",
+      "source": "rdk_retraining_advice",
+      "refs": [
+        "evidence:5",
+        "gap:1"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-22T06:12:00Z",
+      "title": "训练任务启动",
+      "detail": "run_8f3a2c 进入本地训练队列，profile=standard，算法 PPO。",
+      "source": "rdk_runs_list",
+      "kind": "info",
+      "refs": [
+        "evidence:1"
+      ],
+      "until": "2026-12-22T06:48:00Z"
+    },
+    {
+      "at": "2026-12-22T06:48:00Z",
+      "title": "训练完成并导出 ONNX 制品",
+      "detail": "art_onnx_5d1e 生成，SHA-256 已登记；训练侧 reward 曲线收敛。",
+      "source": "rdk_artifacts_list",
+      "kind": "ok",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T06:55:00Z",
+      "title": "部署预检通过并加载到 X5",
+      "detail": "deployment_preflight 无阻塞项；策略暂存并加载到 x5-lab-02。",
+      "source": "rdk_deployment_preflight",
+      "kind": "ok",
+      "refs": [
+        "signal:action-mae"
+      ]
+    },
+    {
+      "at": "2026-12-22T07:02:00Z",
+      "title": "真机步态出现连续终止",
+      "detail": "第 2 段直线行走开始频繁触发 done/fall，板端遥测终止占比升至 0.62。",
+      "source": "rdk_board_station_status",
+      "kind": "warn",
+      "refs": [],
+      "until": "2026-12-22T07:06:00Z"
+    },
+    {
+      "at": "2026-12-22T07:06:00Z",
+      "title": "遥测回传与回放完成",
+      "detail": "board-agent 回传 480 条回放样本；d-obs 设备心跳正常，无过温或低电告警。",
+      "source": "dobs_query devices",
+      "kind": "info",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T07:08:00Z",
+      "title": "重训建议生成",
+      "detail": "rdk_retraining_advice 返回 retrain-recommended；动作 MAE 0.41、终止占比 0.62、全零观测 0.36。",
+      "source": "rdk_retraining_advice",
+      "kind": "error",
+      "refs": []
+    }
+  ],
+  "evidence": [
+    {
+      "source": "学习平台",
+      "tool": "rdk_retraining_advice(run_8f3a2c)",
+      "time": "2026-12-22T07:08:00Z",
+      "summary": "verdict=retrain-recommended，三项信号超阈，给出 suggestedTraining 请求体。",
+      "detail": "{\n  \"verdict\": \"retrain-recommended\",\n  \"boardSamples\": 480,\n  \"signals\": [\n    { \"id\": \"action-mae\", \"value\": 0.41, \"threshold\": 0.25, \"breached\": true },\n    { \"id\": \"done-ratio\", \"value\": 0.62, \"threshold\": 0.5, \"breached\": true },\n    { \"id\": \"stale-observation-ratio\", \"value\": 0.36, \"threshold\": 0.3, \"breached\": true }\n  ],\n  \"suggestedTraining\": { \"taskId\": \"microduck-walk\", \"backend\": \"local\", \"training\": { \"profile\": \"standard\", \"algorithm\": \"ppo\" } }\n}",
+      "status": "ok",
+      "refs": [
+        "signal:action-mae",
+        "action:3"
+      ]
+    },
+    {
+      "source": "学习平台",
+      "tool": "rdk_run_logs(run_8f3a2c)",
+      "time": "2026-12-22T06:48:00Z",
+      "summary": "训练日志尾部无异常；reward 在最后 20% 步数趋稳，未出现 NaN 或梯度爆炸。",
+      "detail": "[06:47:12] step=184320 reward=412.8 entropy=0.031 kl=0.008\n[06:47:40] step=186880 reward=415.2 entropy=0.030 kl=0.009\n[06:48:01] export onnx -> artifacts/art_onnx_5d1e/model.onnx\n[06:48:02] export complete sha256=9c1f…a7d2",
+      "status": "ok"
+    },
+    {
+      "source": "学习平台",
+      "tool": "rdk_telemetry_list(run_8f3a2c)",
+      "time": "2026-12-22T07:06:00Z",
+      "summary": "3 个遥测分片共 480 条样本；第 2 分片 done 比例明显偏高。",
+      "detail": "shard-1: 160 samples, done=18, stale=9\nshard-2: 160 samples, done=142, stale=84\nshard-3: 160 samples, done=138, stale=80",
+      "status": "ok",
+      "refs": [
+        "signal:stale-observation-ratio",
+        "hypothesis:1"
+      ]
+    },
+    {
+      "source": "学习平台",
+      "tool": "rdk_board_health(x5-lab-02)",
+      "time": "2026-12-22T07:06:30Z",
+      "summary": "板端在线，CPU 温度 58°C、磁盘余量 41%、内存占用 62%，无过温/低电异常。",
+      "detail": "{ \"online\": true, \"cpuTempC\": 58, \"diskFreePct\": 41, \"memUsedPct\": 62, \"battery\": null, \"watchdog\": \"ok\" }",
+      "status": "ok",
+      "refs": [
+        "signal:board-samples"
+      ]
+    },
+    {
+      "source": "d-obs",
+      "tool": "GET /api/ops/observability/devices/x5-lab-02/samples",
+      "time": "2026-12-22T07:07:00Z",
+      "summary": "设备心跳连续，采样周期 60s；无离线、过温、低电告警。",
+      "detail": "samples=42 window=1h offlineMinutes=5 lastHeartbeat=2026-12-22T07:06:40Z alerts=[]",
+      "status": "ok",
+      "refs": [
+        "signal:board-samples",
+        "gap:1"
+      ]
+    },
+    {
+      "source": "d-obs",
+      "tool": "GET /api/ops/observability/logs?q=x5-lab-02",
+      "time": "2026-12-22T07:07:10Z",
+      "summary": "未查询到板端推理进程日志；d-obs 尚未接入学习平台 OTLP 日志。",
+      "detail": "",
+      "status": "missing",
+      "refs": [
+        "gap:2"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "title": "板端推理观测快照陈旧，策略输入失真导致步态漂移",
+      "confidence": 0.62,
+      "basis": [
+        "36% 的观测向量全零，集中在第 2、3 遥测分片，与 done 激增时间吻合",
+        "训练日志 reward 收敛、无 NaN，训练侧本身未见过拟合信号",
+        "板端健康正常，排除过温、低电与看门狗复位"
+      ],
+      "missing": [
+        "板端推理进程日志与单帧推理耗时",
+        "d-obs 的 BPU / 推理延迟指标（未配置 Prometheus）"
+      ],
+      "nextCheck": "在板端以只读方式检查推理循环耗时与相机帧时间戳，确认是否发生推理间隔抖动；对比全零观测时间窗与 done 事件是否一一对应。",
+      "refs": [
+        "signal:stale-observation-ratio",
+        "evidence:3",
+        "action:2"
+      ]
+    },
+    {
+      "title": "仿真到真机的观测分布偏移（sim2real gap）",
+      "confidence": 0.38,
+      "basis": [
+        "动作 MAE 0.41 显著高于阈值，且集中在直线行走第 2 段",
+        "训练侧指标健康，说明差异更可能来自真机观测/执行器特性"
+      ],
+      "missing": [
+        "仿真与真机观测分布的对照统计",
+        "执行器延迟与舵机回差标定数据"
+      ],
+      "nextCheck": "用同一段参考轨迹对比仿真回放与板端回放的 observation / action 分布，检查是否存在系统性偏移。",
+      "refs": [
+        "signal:action-mae",
+        "evidence:1",
+        "action:3"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "title": "确认遥测分片与全零观测时间窗",
+      "detail": "只读调用 rdk_runs_replay 与 rdk_telemetry_list，核对第 2 分片全零观测与 done 事件是否同一时间窗，排除遥测采集本身丢帧。",
+      "risk": "read-only",
+      "requiresConfirmation": false,
+      "command": "rdk_runs_replay { runId: \"run_8f3a2c\" }",
+      "status": "recommended",
+      "refs": [
+        "signal:stale-observation-ratio",
+        "evidence:3"
+      ]
+    },
+    {
+      "title": "检查板端推理循环与相机帧时间戳",
+      "detail": "通过 rdk_board_station_command 白名单只读命令查看推理耗时与帧时间戳，确认是否存在推理间隔抖动。",
+      "risk": "read-only",
+      "requiresConfirmation": false,
+      "command": "rdk_board_station_command { deviceId: \"x5-lab-02\", command: \"inference-timing\" }",
+      "status": "recommended",
+      "refs": [
+        "hypothesis:1",
+        "evidence:4"
+      ]
+    },
+    {
+      "title": "确认后提交重训（建议先修观测陈旧问题再重训）",
+      "detail": "平台给出 suggestedTraining（backend=local, profile=standard, algorithm=ppo）。提交前需你确认；重训只解决策略侧，若推理陈旧是主因，需同时修复板端推理链路。",
+      "risk": "write",
+      "requiresConfirmation": true,
+      "command": "rdk_training_submit { taskId: \"microduck-walk\", backend: \"local\", training: { profile: \"standard\", algorithm: \"ppo\" } }",
+      "status": "pending-confirmation",
+      "refs": [
+        "signal:action-mae",
+        "hypothesis:2"
+      ]
+    },
+    {
+      "title": "重训后评测门禁与部署预检",
+      "detail": "用 rdk_evaluation_summarize 检查新 run 的评测证据；通过后执行 rdk_deployment_preflight，再决定是否部署到 x5-lab-02。",
+      "risk": "deploy",
+      "requiresConfirmation": true,
+      "command": "rdk_deployment_preflight { modelId: \"microduck-walk-policy-v3\", deviceId: \"x5-lab-02\", runId: \"<new-run-id>\" }",
+      "status": "blocked-by-retrain",
+      "refs": [
+        "action:3"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "text": "d-obs 未配置 Prometheus：无法查询 BPU 利用率、推理延迟等指标（prom/query 返回 prometheus_not_configured）。",
+      "refs": [
+        "signal:board-samples",
+        "evidence:4"
+      ]
+    },
+    {
+      "text": "学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失。",
+      "refs": [
+        "evidence:6"
+      ]
+    },
+    {
+      "text": "未取得仿真与真机观测分布的对照统计，sim2real gap 假设置信度偏低。",
+      "refs": []
+    }
+  ],
+  "sources": [
+    {
+      "name": "学习平台",
+      "connected": true,
+      "note": "63 个 rdk_* 工具可用，本地 standalone 模式"
+    },
+    {
+      "name": "d-obs",
+      "connected": true,
+      "note": "只读 134 个操作；Prometheus 未配置"
+    }
+  ],
+  "series": [
+    {
+      "id": "action-mae",
+      "label": "动作 MAE（分段）",
+      "unit": "",
+      "threshold": 0.25,
+      "direction": "above",
+      "source": "rdk_runs_replay",
+      "note": "第 2 段直线行走开始抬升",
+      "points": [
+        {
+          "t": "2026-12-22T06:10:00Z",
+          "v": 0.22
+        },
+        {
+          "t": "2026-12-22T06:20:00Z",
+          "v": 0.26
+        },
+        {
+          "t": "2026-12-22T06:30:00Z",
+          "v": 0.31
+        },
+        {
+          "t": "2026-12-22T06:40:00Z",
+          "v": 0.38
+        },
+        {
+          "t": "2026-12-22T06:50:00Z",
+          "v": 0.41
+        },
+        {
+          "t": "2026-12-22T07:00:00Z",
+          "v": 0.41
+        }
+      ],
+      "signalId": "action-mae"
+    },
+    {
+      "id": "done-ratio",
+      "label": "终止占比（分段）",
+      "unit": "ratio",
+      "threshold": 0.5,
+      "direction": "above",
+      "source": "rdk_telemetry_list",
+      "points": [
+        {
+          "t": "2026-12-22T06:10:00Z",
+          "v": 0.34
+        },
+        {
+          "t": "2026-12-22T06:20:00Z",
+          "v": 0.41
+        },
+        {
+          "t": "2026-12-22T06:30:00Z",
+          "v": 0.52
+        },
+        {
+          "t": "2026-12-22T06:40:00Z",
+          "v": 0.58
+        },
+        {
+          "t": "2026-12-22T06:50:00Z",
+          "v": 0.62
+        },
+        {
+          "t": "2026-12-22T07:00:00Z",
+          "v": 0.62
+        }
+      ],
+      "signalId": "done-ratio"
+    },
+    {
+      "id": "stale-obs",
+      "label": "全零观测占比（分段）",
+      "unit": "ratio",
+      "threshold": 0.3,
+      "direction": "above",
+      "source": "rdk_runs_replay",
+      "points": [
+        {
+          "t": "2026-12-22T06:10:00Z",
+          "v": 0.12
+        },
+        {
+          "t": "2026-12-22T06:20:00Z",
+          "v": 0.19
+        },
+        {
+          "t": "2026-12-22T06:30:00Z",
+          "v": 0.27
+        },
+        {
+          "t": "2026-12-22T06:40:00Z",
+          "v": 0.33
+        },
+        {
+          "t": "2026-12-22T06:50:00Z",
+          "v": 0.36
+        },
+        {
+          "t": "2026-12-22T07:00:00Z",
+          "v": 0.36
+        }
+      ],
+      "signalId": "stale-observation-ratio"
+    }
+  ],
+  "topology": {
+    "title": "策略链路",
+    "nodes": [
+      {
+        "id": "train",
+        "label": "训练 run",
+        "role": "run_8f3a2c · microduck-walk-policy-v3",
+        "detail": "评测 480 条回放样本",
+        "icon": "platform",
+        "status": "ok",
+        "target": "layer:signals",
+        "metrics": [
+          {
+            "label": "回放样本",
+            "value": "480",
+            "tone": "ok"
+          },
+          {
+            "label": "训练时长",
+            "value": "36 分钟",
+            "tone": "ok"
+          },
+          {
+            "label": "评测",
+            "value": "已完成",
+            "tone": "ok"
+          }
+        ]
+      },
+      {
+        "id": "artifact",
+        "label": "ONNX 产物",
+        "role": "art_onnx_5d1e",
+        "detail": "动作误差与终止占比同时超阈",
+        "icon": "raw",
+        "status": "warn",
+        "target": "hypothesis:1",
+        "metrics": [
+          {
+            "label": "动作 MAE",
+            "value": "0.41",
+            "tone": "danger"
+          },
+          {
+            "label": "终止占比",
+            "value": "62%",
+            "tone": "danger"
+          },
+          {
+            "label": "格式",
+            "value": "ONNX",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "id": "board",
+        "label": "X5 板端推理",
+        "role": "x5-lab-02 · board-agent",
+        "detail": "观测快照陈旧，36% 全零观测",
+        "icon": "board",
+        "status": "danger",
+        "target": "evidence:4",
+        "metrics": [
+          {
+            "label": "全零观测",
+            "value": "36%",
+            "tone": "danger"
+          },
+          {
+            "label": "观测快照",
+            "value": "陈旧",
+            "tone": "danger"
+          },
+          {
+            "label": "样本数",
+            "value": "22",
+            "tone": "warn"
+          }
+        ]
+      },
+      {
+        "id": "dobs",
+        "label": "d-obs",
+        "role": "未接入",
+        "detail": "缺少板端指标与 GPU Worker 日志",
+        "icon": "cloud",
+        "status": "muted",
+        "target": "gap:2",
+        "metrics": [
+          {
+            "label": "板端指标",
+            "value": "缺失",
+            "tone": "muted"
+          },
+          {
+            "label": "GPU 日志",
+            "value": "缺失",
+            "tone": "muted"
+          },
+          {
+            "label": "接入",
+            "value": "未接入",
+            "tone": "muted"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "from": "train",
+        "to": "artifact",
+        "label": "导出",
+        "status": "ok"
+      },
+      {
+        "from": "artifact",
+        "to": "board",
+        "label": "部署",
+        "status": "warn"
+      },
+      {
+        "from": "board",
+        "to": "dobs",
+        "label": "未打通",
+        "status": "muted"
+      }
+    ]
+  },
+  "health": {
+    "note": "由超阈信号、证据缺口与结论置信度折算，非平台官方 SLA"
+  }
+}

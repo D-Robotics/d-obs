@@ -134,7 +134,7 @@ test('server 源码导入图无循环依赖', () => {
 
 const VISION_WORKSHOP_DIR = 'vision-workshop/';
 
-/** 视觉工作台可以引用的外部模块：守卫、操作目录、MCP 分派与模型通道。 */
+/** 视觉工作台可以引用的外部模块：守卫、操作目录、MCP 分派、模型通道与感知诊断回执写入。 */
 const VISION_WORKSHOP_MAY_IMPORT = new Set([
   'model-chat-port.ts',
   'monitoring/observability-route-kit.ts',
@@ -142,6 +142,7 @@ const VISION_WORKSHOP_MAY_IMPORT = new Set([
   'monitoring/platform-operation-types.ts',
   'monitoring/platform-operations.ts',
   'monitoring/rdk-log-evidence.ts',
+  'monitoring/robot-episode-service.ts',
   'monitoring/ssh-log-routes.ts',
   'observability/agent-mcp.ts',
   'observability/copilot-model.ts',

@@ -837,6 +837,16 @@ export const OPS_OBSERVABILITY_CONSOLIDATION_SCRIPT = String.raw`
             appendEl(visionLink, 'span', 'obs-ext-hint', '↗');
             infraItems.appendChild(visionLink);
           }
+          if (infraItems && !document.getElementById('robotEpisodeShortcutLink')) {
+            const robotLink = createEl('a', 'module-tab obs-space-shortcut', '机器人执行');
+            robotLink.id = 'robotEpisodeShortcutLink';
+            robotLink.title = '打开机器人技能契约与 Episode 执行回执工作台';
+            const pathname = typeof location !== 'undefined' && location.pathname ? location.pathname.replace(/\/$/, '') : './ops-observability';
+            robotLink.href = pathname + '/robot-episodes';
+            robotLink.setAttribute('data-obs-space', 'ops');
+            appendEl(robotLink, 'span', 'obs-ext-hint', '↗');
+            infraItems.appendChild(robotLink);
+          }
           const dataItems = document.getElementById('nav-group-data-items');
           if (dataItems && !document.getElementById('accountActivityShortcutBtn')) {
             const accBtn = createEl('button', 'module-tab obs-space-shortcut', '账号行为审计');

@@ -1,6 +1,7 @@
 import { registerCollectionWorkspaceRoutes } from './collection-workspace-routes.js';
 import { registerRsiLearningRoutes } from './rsi-learning-routes.js';
 import { registerRsiFailureRoutes } from './rsi-failure-routes.js';
+import { registerRobotEpisodeRoutes } from './robot-episode-routes.js';
 import { registerAssistantEvolutionRoutes } from './assistant-evolution-routes.js';
 /**
  * 生产可观测看板 API。数据是跨租户聚合运维信号，因此复用增长看板的运营 allowlist：
@@ -473,6 +474,7 @@ export function createOpsObservabilityRouter(): Router {
   registerCollectionWorkspaceRoutes(router);
   registerRsiLearningRoutes(router);
   registerRsiFailureRoutes(router);
+  registerRobotEpisodeRoutes(router);
   registerAssistantEvolutionRoutes(router);
   registerStrategyRoutes(router);
   registerSearchRoutes(router);

@@ -8,6 +8,7 @@
 import {
   ensureOpsEventSchema,
   listTenantOpsEvents,
+  opsEventOccurrenceCountSql,
   sanitizeOpsSummary,
 } from './ops-event-store.js';
 import { validTenantId } from './tenant-store.js';
@@ -1409,13 +1410,15 @@ export async function getOpsObservabilityOverview(
               count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'ok')::int login_success,
               count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'rejected')::int login_rejected,
               count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error')::int login_errors,
-              count(*) filter (
-                where event_code = 'http_5xx' and outcome = 'error'
-                  and not (
-                    coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
-                    and coalesce(metadata->>'status', '') in ('503', '504')
-                  )
-              )::int api_5xx,
+              coalesce(sum(
+                case when event_code = 'http_5xx' and outcome = 'error'
+                          and not (
+                            coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
+                            and coalesce(metadata->>'status', '') in ('503', '504')
+                          )
+                     then ${opsEventOccurrenceCountSql()}
+                     else 0 end
+              ), 0)::int api_5xx,
               count(*) filter (where event_code = 'process_unhandled_error' and outcome = 'error')::int process_errors
        from public.studio_ops_events
        where occurred_at >= now() - make_interval(hours => $1::int)
@@ -1470,13 +1473,15 @@ export async function getOpsObservabilityOverview(
                      )
                      else 0 end
               ), 0)::int client_errors,
-              count(*) filter (
-                where event_code = 'http_5xx' and outcome = 'error'
-                  and not (
-                    coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
-                    and coalesce(metadata->>'status', '') in ('503', '504')
-                  )
-              )::int api_errors,
+              coalesce(sum(
+                case when event_code = 'http_5xx' and outcome = 'error'
+                          and not (
+                            coalesce(metadata->>'route', '') ~ '^/api/devices/:id/openclaw/(health|skills)$'
+                            and coalesce(metadata->>'status', '') in ('503', '504')
+                          )
+                     then ${opsEventOccurrenceCountSql()}
+                     else 0 end
+              ), 0)::int api_errors,
               count(*) filter (where ${SSO_AUTH_EVENT_CODE_SQL} and outcome = 'error')::int login_errors
        from public.studio_ops_events
        where occurred_at >= now() - make_interval(hours => $1::int)

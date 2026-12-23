@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一个真实案例 · 帧率一卡一卡，问题到底藏在哪</title>
+<style>
+  :root{
+    --bg:#f4f3ee; --bg-2:#eceae2; --panel:#fffefb; --panel-2:#f8f7f2;
+    --ink:#151a1f; --muted:#5f6a76; --faint:#8b95a1;
+    --line:#e2e0d6; --line-strong:#cfccc0;
+    --accent:#0d7a6b; --accent-soft:#e2f2ee; --accent-ink:#075a4f;
+    --amber:#b8720c; --amber-soft:#fbf0dc;
+    --red:#b8382f; --red-soft:#fbe7e4;
+    --blue:#2a62c4; --blue-soft:#e7eefc;
+    --shadow:0 1px 2px rgba(20,25,30,.05),0 10px 30px -18px rgba(20,25,30,.25);
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+  }
+  html[data-theme="dark"]{
+    --bg:#0c1013; --bg-2:#11161a; --panel:#151c21; --panel-2:#1a2229;
+    --ink:#e8edf1; --muted:#9aa6b2; --faint:#6f7c89;
+    --line:#26313a; --line-strong:#35424d;
+    --accent:#4fd1b8; --accent-soft:#122c28; --accent-ink:#8ee6d5;
+    --amber:#e8a94a; --amber-soft:#2b2112;
+    --red:#f07f74; --red-soft:#2e1816;
+    --blue:#7ba4ff; --blue-soft:#162038;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 34px -20px rgba(0,0,0,.8);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  html{scroll-behavior:smooth;scroll-padding-top:82px}
+  body{
+    background:
+      radial-gradient(1000px 520px at 88% -10%, color-mix(in srgb,var(--accent) 9%, transparent), transparent 70%),
+      radial-gradient(700px 420px at -5% 18%, color-mix(in srgb,var(--amber) 7%, transparent), transparent 70%),
+      var(--bg);
+    color:var(--ink); font-family:var(--sans); font-size:15px; line-height:1.68;
+    -webkit-font-smoothing:antialiased; min-height:100vh;
+  }
+  a{color:var(--accent-ink)}
+  code{font:12.5px/1.5 var(--mono); background:var(--panel-2); border:1px solid var(--line); border-radius:6px; padding:1px 5px; color:var(--ink)}
+  b,strong{font-weight:650}
+
+  /* ---------- top bar ---------- */
+  .top{
+    position:sticky; top:0; z-index:30;
+    display:flex; align-items:center; gap:12px;
+    padding:12px 28px;
+    background:color-mix(in srgb,var(--bg) 84%, transparent);
+    backdrop-filter:saturate(1.4) blur(14px); -webkit-backdrop-filter:saturate(1.4) blur(14px);
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex;align-items:center;gap:10px;min-width:0}
+  .brand-mark{width:29px;height:29px;border-radius:9px;flex:none;display:grid;place-items:center;background:var(--accent);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+  html[data-theme="dark"] .brand-mark{color:#06231e}
+  .brand-mark svg{width:16px;height:16px}
+  .brand-name{font:600 13.5px/1.2 var(--mono);letter-spacing:.01em}
+  .brand-sub{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap}
+  .top-spacer{flex:1}
+  .ver{font:600 11px/1 var(--mono);color:var(--accent-ink);background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%, transparent);padding:5px 9px;border-radius:999px;white-space:nowrap}
+  .ghost{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:10px;padding:7px 10px;font-size:12.5px;cursor:pointer;transition:color .15s,border-color .15s}
+  .ghost:hover{color:var(--ink);border-color:var(--line-strong)}
+  .ghost svg{width:15px;height:15px}
+  .ghost .sun{display:none}
+  html[data-theme="dark"] .ghost .sun{display:block}
+  html[data-theme="dark"] .ghost .moon{display:none}
+
+  /* ---------- layout ---------- */
+  .wrap{max-width:1180px;margin:0 auto;padding:36px 28px 64px}
+  .hero{max-width:860px;margin-bottom:26px}
+  .kicker{display:inline-flex;align-items:center;gap:8px;font:600 11.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent-ink);margin-bottom:14px}
+  .kicker::before{content:"";width:22px;height:1px;background:var(--accent)}
+  h1{margin:0 0 14px;font-size:38px;line-height:1.22;font-weight:700;letter-spacing:-.02em}
+  h1 .hl{color:var(--accent-ink)}
+  .lede{margin:0;font-size:16.5px;color:var(--muted);max-width:760px}
+  .lede b{color:var(--ink)}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .meta span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+  .meta i{width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block}
+  .meta .warn i{background:var(--amber)}
+
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:26px 0 20px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;box-shadow:var(--shadow)}
+  .stat .n{font:600 27px/1.1 var(--mono);letter-spacing:-.02em}
+  .stat .n small{font-size:13px;color:var(--muted);font-weight:500;margin-left:2px}
+  .stat .k{font-size:12.5px;color:var(--muted);margin-top:5px}
+  .stat.warn .n{color:var(--amber)}
+  .stat.bad .n{color:var(--red)}
+
+  .verdict{
+    background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);
+    border-radius:14px;padding:18px 22px;margin-bottom:34px;box-shadow:var(--shadow);
+  }
+  .verdict .label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent-ink);margin-bottom:9px}
+  .verdict p{margin:0 0 10px;font-size:15px}
+  .verdict p:last-child{margin:0}
+  .verdict ol{margin:8px 0 2px;padding-left:20px}
+  .verdict li{margin:4px 0}
+  .verdict .sub{color:var(--muted);font-size:13px}
+
+  .layout{display:grid;grid-template-columns:196px minmax(0,1fr);gap:34px;align-items:start}
+  .rail{position:sticky;top:76px;display:flex;flex-direction:column;gap:2px;padding-top:4px}
+  .rail .rail-title{font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:10px;padding-left:10px}
+  .rail a{
+    display:flex;gap:9px;align-items:baseline;text-decoration:none;color:var(--muted);
+    padding:8px 10px;border-radius:9px;border-left:2px solid transparent;font-size:13px;line-height:1.35;
+    transition:color .15s,background .15s,border-color .15s;
+  }
+  .rail a .num{font:600 10.5px/1.4 var(--mono);color:var(--faint);flex:none}
+  .rail a:hover{color:var(--ink);background:color-mix(in srgb,var(--panel) 70%,transparent)}
+  .rail a.on{color:var(--ink);background:var(--panel);border-left-color:var(--accent);box-shadow:var(--shadow)}
+  .rail a.on .num{color:var(--accent-ink)}
+
+  .flow{min-width:0;display:flex;flex-direction:column;gap:26px}
+  .step{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px 26px 22px;box-shadow:var(--shadow);scroll-margin-top:86px}
+  .step-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:16px}
+  .step-no{
+    flex:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
+    font:600 14px/1 var(--mono);color:var(--accent-ink);background:var(--accent-soft);
+    border:1px solid color-mix(in srgb,var(--accent) 26%, transparent);
+  }
+  .step-head h2{margin:0;font-size:19.5px;line-height:1.3;letter-spacing:-.01em}
+  .step-head .hint{margin:3px 0 0;font-size:13px;color:var(--muted)}
+
+  .say{
+    display:flex;gap:10px;align-items:flex-start;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:11px;padding:11px 14px;margin:0 0 16px;font-size:14.5px;
+  }
+  .say .who{flex:none;font:600 10.5px/1.9 var(--mono);letter-spacing:.04em;color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:0 7px;margin-top:1px}
+  .say .who.agent{color:var(--blue);background:var(--blue-soft)}
+
+  .toolbar{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 14px}
+  .tool{display:inline-flex;align-items:center;gap:6px;font:12px/1 var(--mono);color:var(--muted);background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:6px 9px}
+  .tool b{color:var(--ink);font-weight:600}
+  .tool.accent{border-color:color-mix(in srgb,var(--accent) 35%, var(--line));background:var(--accent-soft);color:var(--accent-ink)}
+
+  .cmd{
+    display:block;font:12px/1.7 var(--mono);background:var(--bg-2);border:1px solid var(--line);
+    border-radius:10px;padding:10px 13px;margin:12px 0;overflow-x:auto;white-space:pre;color:var(--ink);
+  }
+  html[data-theme="dark"] .cmd{background:#0a0e11}
+
+  table{width:100%;border-collapse:collapse;margin:6px 0 4px;font-size:13.5px}
+  th{font:600 10.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--faint);text-align:left;padding:6px 10px 8px;border-bottom:1px solid var(--line)}
+  td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  td.mono{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+  td.num{font-family:var(--mono);font-size:13px;white-space:nowrap;font-weight:600}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+  .pill.ok{color:var(--accent-ink);background:var(--accent-soft)}
+  .pill.warn{color:var(--amber);background:var(--amber-soft)}
+  .pill.bad{color:var(--red);background:var(--red-soft)}
+  .pill.info{color:var(--blue);background:var(--blue-soft)}
+
+  .take{
+    margin-top:16px;padding:11px 14px;border-radius:10px;font-size:13.5px;color:var(--muted);
+    background:color-mix(in srgb,var(--accent) 5%, var(--panel-2));
+    border:1px dashed color-mix(in srgb,var(--accent) 30%, var(--line));
+  }
+  .take b{color:var(--ink)}
+  .take.warn{background:color-mix(in srgb,var(--amber) 6%, var(--panel-2));border-color:color-mix(in srgb,var(--amber) 35%, var(--line))}
+
+  /* findings */
+  .findings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .finding{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel-2)}
+  .finding .dot{flex:none;width:7px;height:7px;border-radius:50%;margin-top:7px}
+  .finding.ok .dot{background:var(--accent)}
+  .finding.warn .dot{background:var(--amber)}
+  .finding.bad .dot{background:var(--red)}
+  .finding .ft{font-size:13px;font-weight:600;line-height:1.4}
+  .finding .fd{font-size:12px;color:var(--muted);line-height:1.5;margin-top:1px;word-break:break-word}
+
+  /* timeline */
+  .tl{position:relative;margin:8px 0 4px;padding-left:6px}
+  .tl-item{position:relative;display:grid;grid-template-columns:126px 1fr;gap:14px;padding:0 0 16px 20px;border-left:1px solid var(--line);margin-left:5px}
+  .tl-item:last-child{padding-bottom:2px;border-left-color:transparent}
+  .tl-item::before{content:"";position:absolute;left:-5px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--panel);border:2px solid var(--line-strong)}
+  .tl-item.bad::before{border-color:var(--red);background:var(--red-soft)}
+  .tl-item.warn::before{border-color:var(--amber);background:var(--amber-soft)}
+  .tl-item.info::before{border-color:var(--blue);background:var(--blue-soft)}
+  .tl-item.ok::before{border-color:var(--accent);background:var(--accent-soft)}
+  .tl-time{font:12px/1.5 var(--mono);color:var(--muted);white-space:nowrap}
+  .tl-title{font-size:13.5px;font-weight:600;line-height:1.45}
+  .tl-desc{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .tl-desc code{font-size:11.5px}
+
+  /* hypotheses */
+  .hyps{display:flex;flex-direction:column;gap:10px}
+  .hyp{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--panel-2)}
+  .hyp-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+  .hyp-tag{font:600 11px/1 var(--mono);color:var(--faint)}
+  .hyp h3{margin:0;font-size:14.5px;font-weight:650;flex:1;min-width:200px}
+  .hyp p{margin:0 0 6px;font-size:13.5px}
+  .hyp .ev{font-size:12.5px;color:var(--muted)}
+  .hyp .ev b{color:var(--ink)}
+  .hyp .next{margin-top:8px;font-size:12.5px;color:var(--muted);padding-top:8px;border-top:1px dashed var(--line)}
+  .hyp .next b{color:var(--ink)}
+
+  .procs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 4px}
+  .proc{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:var(--panel-2)}
+  .proc .pn{font:600 12px/1.4 var(--mono);word-break:break-all}
+  .proc .pv{font:600 24px/1.2 var(--mono);margin:6px 0 2px}
+  .proc .pv small{font-size:11.5px;color:var(--muted);font-weight:500;margin-left:3px}
+  .proc .pd{font-size:12px;color:var(--muted)}
+
+  .actions{display:flex;flex-direction:column;gap:9px;margin:4px 0 2px}
+  .action{display:flex;gap:11px;align-items:flex-start;border:1px solid var(--line);border-radius:11px;padding:11px 13px;background:var(--panel-2)}
+  .action .pri{flex:none;font:600 10.5px/1.8 var(--mono);border-radius:5px;padding:0 7px;margin-top:1px}
+  .pri.p1{background:var(--red-soft);color:var(--red)}
+  .pri.p2{background:var(--amber-soft);color:var(--amber)}
+  .pri.p3{background:var(--blue-soft);color:var(--blue)}
+  .action .at{font-size:13.5px;font-weight:600}
+  .action .ad{font-size:12.5px;color:var(--muted);margin-top:1px}
+  .action .ad code{font-size:11.5px}
+
+  details.raw{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+  details.raw summary{cursor:pointer;font-size:12.5px;color:var(--muted);padding:9px 13px;list-style:none;display:flex;align-items:center;gap:7px}
+  details.raw summary::-webkit-details-marker{display:none}
+  details.raw summary::before{content:"▸";font-size:10px;color:var(--faint);transition:transform .15s}
+  details.raw[open] summary::before{transform:rotate(90deg)}
+  details.raw .raw-body{padding:2px 13px 12px;font:11.5px/1.7 var(--mono);color:var(--muted);overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+  details.raw .raw-body b{color:var(--red);font-weight:600}
+
+  /* compare */
+  .section-title{font-size:20px;margin:38px 0 6px;letter-spacing:-.01em}
+  .section-sub{margin:0 0 14px;font-size:13.5px;color:var(--muted)}
+  .compare{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
+  .compare table{margin:0;font-size:13.5px}
+  .compare th{padding:12px 16px;background:var(--panel-2);border-bottom:1px solid var(--line)}
+  .compare td{padding:11px 16px;border-bottom:1px solid var(--line)}
+  .compare tr:last-child td{border-bottom:none}
+  .compare td:first-child{color:var(--muted);white-space:nowrap;font-size:12.5px}
+  .compare td.good{color:var(--ink)}
+
+  .truth{margin-top:30px;border:1px solid var(--line);border-radius:14px;padding:18px 22px;background:var(--panel);box-shadow:var(--shadow)}
+  .truth h3{margin:0 0 10px;font-size:13px;font-family:var(--mono);letter-spacing:.04em;color:var(--muted);font-weight:600}
+  .truth ul{margin:0;padding-left:18px;font-size:13px;color:var(--muted)}
+  .truth li{margin:5px 0}
+  .truth li b{color:var(--ink)}
+
+  .foot{margin-top:22px;font-size:12px;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:space-between}
+
+  @media (max-width:960px){
+    .layout{grid-template-columns:1fr;gap:16px}
+    .rail{position:sticky;top:58px;z-index:20;flex-direction:row;overflow-x:auto;gap:4px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);padding:8px 2px;margin:0 -6px;border-bottom:1px solid var(--line)}
+    .rail .rail-title{display:none}
+    .rail a{flex:none;white-space:nowrap;border-left:none;border-bottom:2px solid transparent;border-radius:8px 8px 0 0;padding:6px 10px}
+    .rail a.on{border-left:none;border-bottom-color:var(--accent);box-shadow:none}
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .step{padding:20px 17px}
+    .findings,.procs{grid-template-columns:1fr}
+    h1{font-size:30px}
+  }
+  @media (max-width:560px){
+    .wrap{padding:24px 15px 48px}
+    .top{padding:10px 15px}
+    .brand-sub{display:none}
+    .step-head h2{font-size:17.5px}
+    .tl-item{grid-template-columns:1fr;gap:2px}
+    .compare{overflow-x:auto}
+    .compare table{min-width:560px}
+  }
+  @media (prefers-reduced-motion:reduce){ html{scroll-behavior:auto} }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>
+    </span>
+    <div>
+      <div class="brand-name">rdk-platform</div>
+      <div class="brand-sub">一个真实案例 · 机器人板卡排障</div>
+    </div>
+  </div>
+  <div class="top-spacer"></div>
+  <span class="ver">RDK X5 · 真机数据</span>
+  <button class="ghost" id="themeBtn" type="button" aria-label="切换深浅主题">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</header>
+
+<main class="wrap">
+
+  <section class="hero">
+    <div class="kicker">一个真实案例 · 视觉任务帧率抖动</div>
+    <h1>帧率一卡一卡，<br>问题到底藏在哪？<span class="hl">六步定位。</span></h1>
+    <p class="lede">
+      X5 上跑着 UVC 相机和视觉任务，开发者反馈「帧率抖、画面偶尔黑一下」。没有重装、没有盲猜——
+      用 <b>rdk-platform 插件</b>连上这块板子，<b>先看 60 秒心跳，再做一次 1.3 秒的深度快照</b>，
+      19 小时的板卡状态被拆成 11 条发现和一条时间线，真正的原因自己浮出来。
+    </p>
+    <div class="meta">
+      <span><i></i>RDK X5 · 192.168.128.10</span>
+      <span><i></i>2026-12-23 真机实测</span>
+      <span><i></i>全程只读 · 未改动板卡</span>
+      <span class="warn"><i></i>1 次 SSH 往返</span>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="关键数字">
+    <div class="stat"><div class="n">1.3<small>s</small></div><div class="k">一次深度快照（单次 SSH）</div></div>
+    <div class="stat warn"><div class="n">11<small>项</small></div><div class="k">发现 · 其中 5 项告警</div></div>
+    <div class="stat"><div class="n">32<small>个</small></div><div class="k">每 60 秒心跳携带的指标</div></div>
+    <div class="stat bad"><div class="n">300<small>条</small></div><div class="k">systemd 错误日志（还在刷）</div></div>
+  </section>
+
+  <section class="verdict">
+    <div class="label">先给结论 · 30 秒读完</div>
+    <p><b>不是板子性能不够。</b>8 核 CPU 只用了 13%，温度 65℃，内存 25%——系统层面很轻松。</p>
+    <p style="margin-bottom:4px">真正该先修的是三件事：</p>
+    <ol>
+      <li><b>USB 相机链路在 12-22 晚上断开重连过 3 次</b>：两次 USB reset，一次 <code>uvcvideo: Failed to resubmit video URB (-19)</code>，约 1 秒后重新枚举。60 秒一次的心跳永远看不到这 1 秒。</li>
+      <li><b>两套遥测采集同时在跑</b>：<code>board-telemetry-node.py</code>（63.5%）和 <code>vision-uvc-camera.py</code>（57.3%）各长期占住约 0.6 个核，而 BPU 利用率是 0%。</li>
+      <li><b>根分区 85%（剩 4.26GB），NTP 解析失败刷了 300 条日志</b>：噪声把真错误埋住，还持续写盘。</li>
+    </ol>
+    <p class="sub" style="margin-top:10px">下面是这六步怎么走出来的，每一步都是平台里真实返回的数据。</p>
+  </section>
+
+  <div class="layout">
+    <nav class="rail" aria-label="步骤导航">
+      <div class="rail-title">排查路径</div>
+      <a href="#s1" class="on"><span class="num">01</span><span>先看全局心跳</span></a>
+      <a href="#s2"><span class="num">02</span><span>一次深度快照</span></a>
+      <a href="#s3"><span class="num">03</span><span>把线索摊上时间线</span></a>
+      <a href="#s4"><span class="num">04</span><span>三个假设，逐个对证据</span></a>
+      <a href="#s5"><span class="num">05</span><span>修复与复测闭环</span></a>
+      <a href="#s6"><span class="num">06</span><span>交付与复用</span></a>
+    </nav>
+
+    <div class="flow">
+
+      <!-- STEP 1 -->
+      <section class="step" id="s1">
+        <div class="step-head">
+          <div class="step-no">01</div>
+          <div>
+            <h2>先看全局：板子到底累不累？</h2>
+            <p class="hint">别一上来就翻日志。先排除「性能不够」这种大方向。</p>
+          </div>
+        </div>
+
+        <div class="say"><span class="who">开发者</span>「跑视觉任务帧率一卡一卡，偶尔黑一下，是不是板子性能不够？」</div>
+
+        <div class="toolbar">
+          <span class="tool accent">d-obs 只读查询</span>
+          <span class="tool"><b>dobs_status</b></span>
+          <span class="tool"><b>设备列表</b></span>
+          <span class="tool"><b>最近 30 分钟样本</b></span>
+        </div>
+
+        <p style="margin:0 0 4px;font-size:13.5px;color:var(--muted)">近 30 分钟共 31 个样本（约 60 秒一个），最近一个样本的读数：</p>
+        <table>
+          <thead><tr><th>指标</th><th>最近值</th><th>参考</th><th>判读</th></tr></thead>
+          <tbody>
+            <tr><td><code>cpu_percent</code></td><td class="num">13.1%</td><td>8 核，&lt;70%</td><td><span class="pill ok">正常</span></td></tr>
+            <tr><td><code>mem_percent</code></td><td class="num">25.1%</td><td>&lt;90%</td><td><span class="pill ok">正常</span></td></tr>
+            <tr><td><code>temp_c</code></td><td class="num">64.9°C</td><td>&lt;80°C</td><td><span class="pill ok">正常</span></td></tr>
+            <tr><td><code>load1</code></td><td class="num">1.2</td><td>8 核</td><td><span class="pill ok">轻松</span></td></tr>
+            <tr><td><code>disk_percent</code></td><td class="num">80.8%</td><td>80% 注意 / 90% 危险</td><td><span class="pill warn">偏高</span></td></tr>
+            <tr><td><code>cpu_iowait</code></td><td class="num">0%</td><td>—</td><td><span class="pill ok">正常</span></td></tr>
+          </tbody>
+        </table>
+
+        <div class="take"><b>这一层的价值：排除大方向。</b>系统没打满、没过热、没在等 IO ——「性能不够」基本可以划掉，该往「局部链路」和「瞬时事件」里找。但注意：<b>这些是 60 秒的平均值</b>，而且磁盘 80.8% 已经贴着注意线，得拿真实值核对。</div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="step" id="s2">
+        <div class="step-head">
+          <div class="step-no">02</div>
+          <div>
+            <h2>一次 SSH，1.3 秒把板子“翻个底朝天”</h2>
+            <p class="hint">平均值看不到的东西，去现场拿原文。</p>
+          </div>
+        </div>
+
+        <div class="say"><span class="who agent">对助手说</span>「帮我把这块板子深度快照一下，看看到底哪里不对。」</div>
+
+        <span class="cmd">node scripts/edge-setup.mjs snapshot --host 192.168.128.10 --json</span>
+
+        <div class="toolbar">
+          <span class="tool accent">edge-setup snapshot</span>
+          <span class="tool">耗时 <b>1.3s</b></span>
+          <span class="tool">只读 · 不改板卡</span>
+          <span class="tool">输出 <b>11 项 findings</b></span>
+        </div>
+
+        <div class="findings">
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">高 CPU 进程</div><div class="fd">board-telemetry-node.py 占 63.5% 单核 · RSS 29.9MB</div></div></div>
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">高 CPU 进程（并列）</div><div class="fd">vision-uvc-camera.py 占 57.3% 单核 · RSS 72.2MB</div></div></div>
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">内核日志异常</div><div class="fd">dmesg 命中 162 条（含正常枚举行）</div></div></div>
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">systemd 错误日志</div><div class="fd">300 条：ntpd DNS 解析失败循环 + apt 源切换服务失败</div></div></div>
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">根分区容量</div><div class="fd">已用 85%（剩 4.26GB）· inode 14%</div></div></div>
+          <div class="finding warn"><span class="dot"></span><div><div class="ft">NTP 未同步</div><div class="fd">ntp 服务 inactive，NTPSynchronized=no</div></div></div>
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">温度 / 内存 / OOM</div><div class="fd">DDR 67.4°C · CPU 67°C · 内存 24.6% · 无 OOM</div></div></div>
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">Node / 时钟 / 网络</div><div class="fd">node v22.12.0 · 偏差 3 秒 · 网卡无收发错误</div></div></div>
+        </div>
+
+        <div class="procs">
+          <div class="proc">
+            <div class="pn">board-telemetry-node.py</div>
+            <div class="pv">63.5<small>% 单核</small></div>
+            <div class="pd">RSS 29.9MB · 与 rdk-board-agent 一起算第二套采集</div>
+          </div>
+          <div class="proc">
+            <div class="pn">vision-uvc-camera.py --config uvc-camera.json</div>
+            <div class="pv">57.3<small>% 单核</small></div>
+            <div class="pd">RSS 72.2MB · rdk-uvc-camera.service 正在跑</div>
+          </div>
+        </div>
+
+        <div class="take"><b>这一层的价值：把“猜测”换成“原文”。</b>一次调用同时拿到分区温度、CPU 频率、三档负载、磁盘、BPU、网卡计数、Top 进程完整命令行、dmesg、journal、服务状态。注意磁盘：心跳说 <b>80.8%</b>，现场 <code>df</code> 实测 <b>85%</b> —— 采样有偏差，快照才是准的。</div>
+      </section>
+
+      <!-- STEP 3 -->
+      <section class="step" id="s3">
+        <div class="step-head">
+          <div class="step-no">03</div>
+          <div>
+            <h2>把线索按时间摊开，问题自己会说话</h2>
+            <p class="hint">关键不是“有什么”，而是“什么时候、连着发生的”。</p>
+          </div>
+        </div>
+
+        <div class="say"><span class="who">开发者</span>「黑屏是随机的吧？我每次看日志都好好的。」</div>
+
+        <div class="tl">
+          <div class="tl-item info">
+            <div class="tl-time">12-22 19:22:57</div>
+            <div><div class="tl-title">UVC 相机插入并枚举成功</div><div class="tl-desc">Integrated_Webcam_HD (0c45:64ab) 识别为 <code>usb 1-1.2</code></div></div>
+          </div>
+          <div class="tl-item warn">
+            <div class="tl-time">12-22 19:49:35</div>
+            <div><div class="tl-title">USB reset #1</div><div class="tl-desc"><code>usb 1-1.2: reset high-speed USB device number 9 using xhci-hcd</code></div></div>
+          </div>
+          <div class="tl-item warn">
+            <div class="tl-time">12-22 19:49:49</div>
+            <div><div class="tl-title">USB reset #2（14 秒后再次）</div><div class="tl-desc">同一设备再次 reset —— 链路不稳的信号</div></div>
+          </div>
+          <div class="tl-item bad">
+            <div class="tl-time">12-22 20:12:13</div>
+            <div><div class="tl-title">相机断开，UVC 提交视频请求失败</div><div class="tl-desc"><code>usb 1-1.2: USB disconnect, device number 9</code><br><code>uvcvideo 1-1.2:1.1: Failed to resubmit video URB (-19).</code></div></div>
+          </div>
+          <div class="tl-item ok">
+            <div class="tl-time">12-22 20:12:14</div>
+            <div><div class="tl-title">约 1 秒后重新枚举成功</div><div class="tl-desc">设备号从 9 变成 10 —— 如果你盯着实时画面，这就是那“黑一下”</div></div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-time">12-23 11:39</div>
+            <div><div class="tl-title">NTP 仍在刷错</div><div class="tl-desc"><code>ntpd: error resolving pool 2.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)</code>，一天内累计 300 条</div></div>
+          </div>
+          <div class="tl-item info">
+            <div class="tl-time">12-23 14:03</div>
+            <div><div class="tl-title">本次快照 · 1.3 秒</div><div class="tl-desc">距最早一条 USB 异常已过去约 18 小时后，dmesg 仍完整保留着当时的记录</div></div>
+          </div>
+        </div>
+
+        <details class="raw">
+          <summary>展开原始 dmesg 记录（现场原文，未加工）</summary>
+          <div class="raw-body">[Tue Dec 22 19:22:57 2026] usb 1-1.2: Found UVC 1.00 device Integrated_Webcam_HD (0c45:64ab)
+[Tue Dec 22 19:49:35 2026] usb 1-1.2: reset high-speed USB device number 9 using xhci-hcd
+[Tue Dec 22 19:49:49 2026] usb 1-1.2: reset high-speed USB device number 9 using xhci-hcd
+<b>[Tue Dec 22 20:12:13 2026] usb 1-1.2: USB disconnect, device number 9</b>
+<b>[Tue Dec 22 20:12:13 2026] uvcvideo 1-1.2:1.1: Failed to resubmit video URB (-19).</b>
+[Tue Dec 22 20:12:14 2026] usb 1-1.2: new high-speed USB device number 10 using xhci-hcd
+[Tue Dec 22 20:12:14 2026] usb 1-1.2: New USB device found, idVendor=0c45, idProduct=64ab, bcdDevice= 4.25</div>
+        </details>
+
+        <div class="take warn"><b>为什么 60 秒心跳抓不到：</b>心跳是每 60 秒一个的“平均快照”，一次 1 秒级别的断连会被直接抹平；dmesg 和 systemd 日志保留的是带时间戳的原文。两样合起来，才有“19:49 两次 reset → 20:12 断开 → 1 秒后重连”这条完整链。另一个细节：dmesg 命中 162 条里多数是正常的 USB 枚举行，工具给的是“值得看的窗口”，<b>判断仍需读原文</b>，报告里也要如实这么写。</div>
+
+        <div class="take"><b>两个采集进程的读数怎么算：</b><code>ps</code> 的 %CPU 是单核口径。63.5% + 57.3% ≈ 1.2 个核，摊到 8 核约 15%，和心跳里的 13.1% 对得上。所以它们没有把机器打满，但长期占住了相机链路旁的 CPU 余量；同时 <code>rdk-board-agent</code> 和 <code>rdk-edge-agent</code> 都在跑，意味着本来只需要一套的遥测采集装了两套。</div>
+      </section>
+
+      <!-- STEP 4 -->
+      <section class="step" id="s4">
+        <div class="step-head">
+          <div class="step-no">04</div>
+          <div>
+            <h2>三个假设，逐个对证据</h2>
+            <p class="hint">不挑一个“看起来最像”的，而是把每条假设的证据强弱和验证方法写清楚。</p>
+          </div>
+        </div>
+
+        <div class="hyps">
+          <div class="hyp">
+            <div class="hyp-top">
+              <span class="hyp-tag">H1</span>
+              <h3>USB 相机链路不稳，导致画面断流</h3>
+              <span class="pill warn">证据较强</span>
+            </div>
+            <p>dmesg 里两次 reset、一次 disconnect、一次 <code>Failed to resubmit video URB (-19)</code>，且 1 秒后自动重新枚举 —— 与“偶尔黑一下”的现象完全对得上。</p>
+            <div class="ev"><b>证据：</b>dmesg 时间线（12-22 19:49 / 20:12）· 来源：board-snapshot</div>
+            <div class="next"><b>怎么验证：</b>换一根短线 / 换 USB 口或加供电 HUB，跑同一任务 2 小时，再快照一次看 reset 计数是否归零。</div>
+          </div>
+
+          <div class="hyp">
+            <div class="hyp-top">
+              <span class="hyp-tag">H2</span>
+              <h3>CPU 被两套采集抢走，视觉线程被挤压</h3>
+              <span class="pill info">证据中等</span>
+            </div>
+            <p>两个 Python 进程分别长期占 63.5% 和 57.3% 单核，BPU 利用率却是 0%（视觉处理没走 BPU）；两套遥测并存属于冗余负载。</p>
+            <div class="ev"><b>证据：</b>Top 进程 · BPU ratio 0 · 服务列表里 board-agent 与 edge-agent 同时 active · 来源：board-snapshot</div>
+            <div class="next"><b>怎么验证：</b>停掉重复的 <code>board-telemetry-node.py</code> 后跑同一段视觉任务，看帧率与推理耗时变化；用 1Hz 突发抓拍对比停前停后的 CPU 曲线。</div>
+          </div>
+
+          <div class="hyp">
+            <div class="hyp-top">
+              <span class="hyp-tag">H3</span>
+              <h3>磁盘与日志噪声：慢性风险，不是本次主因</h3>
+              <span class="pill info">证据明确但非直接原因</span>
+            </div>
+            <p>根分区 85%（剩 4.26GB），距离 90% 告警线只差 5 个点；journal 一天 300 条错误，绝大多数是 NTP 解析失败循环，既写盘又淹没真正错误。</p>
+            <div class="ev"><b>证据：</b>df 实测 85% · journal 300 条 · 来源：board-snapshot</div>
+            <div class="next"><b>怎么验证：</b>清 <code>journalctl --vacuum-size=200M</code>、修通 NTP 后，看 24 小时内错误计数是否回落到个位数。</div>
+          </div>
+        </div>
+
+        <div class="take"><b>这一层的价值：结论带置信度和缺口。</b>每条假设都写清“支持它的证据 / 还缺什么 / 下一步怎么验”，而不是一句“应该是 USB 的问题”。真正没拿到的证据（比如没有帧率曲线、没有同型号良品对比）会被列为缺口，不会被编出来。</div>
+      </section>
+
+      <!-- STEP 5 -->
+      <section class="step" id="s5">
+        <div class="step-head">
+          <div class="step-no">05</div>
+          <div>
+            <h2>修复下发 + 复测闭环</h2>
+            <p class="hint">远程命令走白名单、留回执；验证不靠感觉，靠复测同一组指标。</p>
+          </div>
+        </div>
+
+        <div class="say"><span class="who agent">对助手说</span>「先停掉重复的采集，10 秒后抓一次突发，再给我重拍一张快照。」</div>
+
+        <div class="actions">
+          <div class="action">
+            <span class="pri p1">立刻</span>
+            <div>
+              <div class="at">把 USB 相机链路当首要嫌疑：换线 / 换口，或给相机加独立供电 HUB</div>
+              <div class="ad">物理层的问题优先用物理手段排除；之后对照 dmesg 看 reset 与 <code>URB (-19)</code> 是否消失。</div>
+            </div>
+          </div>
+          <div class="action">
+            <span class="pri p2">今天</span>
+            <div>
+              <div class="at">停掉重复的遥测采集（board-telemetry-node.py），只保留 rdk-edge-agent</div>
+              <div class="ad">通过远端命令通道下发：<code>restart-service</code>（白名单限定 <code>rdk-*</code> / <code>d-obs-*</code> / <code>systemd-timesyncd</code>），设备认领后回执 ok/failed，不提供任意 shell。</div>
+            </div>
+          </div>
+          <div class="action">
+            <span class="pri p2">今天</span>
+            <div>
+              <div class="at">释放磁盘 + 止住日志洪水</div>
+              <div class="ad">清旧 journal，修 NTP/DNS 或停掉刷错的 ntpd 服务，把根分区从 85% 拉回安全区。</div>
+            </div>
+          </div>
+          <div class="action">
+            <span class="pri p3">需要时</span>
+            <div>
+              <div class="at">量化帧率：接上应用埋点，让“黑一下”变成曲线</div>
+              <div class="ad">应用写 <code>/run/rdk-edge-agent/app-metrics.json</code>（如 <code>fps=29.5 infer_ms=12.3</code>），agent 合并成 <code>app_*</code>；配合 <code>capture-burst 10</code> 做 1Hz 抓拍，就能把 <code>app_fps</code> 的凹口和 USB 断连时间点对齐。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cmd">POST /api/ops/observability/collection-workspace/receivers/device-heartbeat/rdk-x5-01/commands
+{ "type": "capture-burst", "payload": { "seconds": 10 } }</div>
+
+        <div class="take"><b>复测闭环（同一套口径，前后对比）：</b>重拍一张 <code>snapshot</code> → 看 findings 里 dmesg/reset 计数、Top 进程、disk 百分比是否变好；d-obs 曲线上看 <code>temp_c</code> / <code>cpu_percent</code> / <code>disk_percent</code> 的趋势；有时间点要核对时，用 1Hz 突发样本和 dmesg 时间戳互相印证。</div>
+
+        <div class="take warn"><b>边界要说清：</b>本页是「只读排查」的真实记录。修复动作（改板卡服务、清日志、换线）在演示里<b>没有自动执行</b>——涉及改板卡的操作由你确认后再做；应用帧率埋点也尚未在这块板上接入，属于下一步验证手段，不是已经测到的数字。</div>
+      </section>
+
+      <!-- STEP 6 -->
+      <section class="step" id="s6">
+        <div class="step-head">
+          <div class="step-no">06</div>
+          <div>
+            <h2>沉淀：一份能发给同事的报告</h2>
+            <p class="hint">排障的价值不止“这次修好”，而是下次更快。</p>
+          </div>
+        </div>
+
+        <p style="margin:0 0 10px;font-size:14px">把快照结果直接传进诊断渲染器，<b>findings 自动变成报告里的证据与带阈值信号</b>，不用手抄：</p>
+
+        <span class="cmd">node scripts/render-diagnosis.mjs --input diagnosis.json --snapshot x5-snap.json --out report.html</span>
+
+        <div class="findings">
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">自动合并</div><div class="fd">11 条 findings → evidence（来源 board-snapshot），温度/磁盘/内存/负载/最高 CPU 进程 → 带阈值 signals</div></div></div>
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">缺口不藏</div><div class="fd">PSI 未支持、无帧率数据等缺失项自动列入 gaps，不编造</div></div></div>
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">可跳转</div><div class="fd">假设 × 证据矩阵、证据编号、时间线密度条，点哪条证据跳到哪条</div></div></div>
+          <div class="finding ok"><span class="dot"></span><div><div class="ft">同款可复用</div><div class="fd">接入自检、隐患巡检、sim2real 诊断、训练/部署排障，同一套六步法</div></div></div>
+        </div>
+
+        <p style="margin:14px 0 0;font-size:13.5px;color:var(--muted)">同一条路径换个问题照样走：<a href="scenarios.html#s01">板卡接不进来</a> · <a href="scenarios.html#s02">能跑但有隐患</a> · <a href="scenarios.html#s04">真机走两步就摔</a> · <a href="scenarios.html#s05">训练/部署是哪一环坏了</a>（见 <code>scenarios.html</code>）。</p>
+      </section>
+
+    </div>
+  </div>
+
+  <h2 class="section-title">同一件事，人肉做和用平台做的差别</h2>
+  <p class="section-sub">不是快几秒的问题，而是“平均值看不到的东西”和“结论能不能复现”。</p>
+  <div class="compare">
+    <table>
+      <thead><tr><th></th><th>传统人肉排查</th><th>用 rdk-platform</th></tr></thead>
+      <tbody>
+        <tr><td>找线索</td><td>ssh 上去逐条敲 df / ps / dmesg / journalctl / sensors，翻好几轮</td><td class="good">快照 1 次 SSH、1.3 秒，11 项发现按告警排序</td></tr>
+        <tr><td>时间对齐</td><td>日志时间靠眼睛对，跨文件很容易漏</td><td class="good">dmesg / journal / 心跳 / 服务状态同一条时间线</td></tr>
+        <tr><td>瞬时问题</td><td>60 秒采样看不到，事后只剩印象</td><td class="good">dmesg 原文留痕 + 1Hz 突发抓拍 + 阈值自动触发</td></tr>
+        <tr><td>结论可信度</td><td>“应该是 USB 问题”</td><td class="good">假设 × 证据 + 置信度 + 明确缺口 + 验证方法</td></tr>
+        <tr><td>留存与协作</td><td>聊天记录或截图，过一周无从追溯</td><td class="good">自包含 HTML 报告，证据带编号可跳转</td></tr>
+        <tr><td>复测对比</td><td>重来一遍，口径还可能不一致</td><td class="good">同一命令重拍快照，同一份报告前后对比</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section class="truth">
+    <h3>关于这些数据 · 如实说明</h3>
+    <ul>
+      <li><b>来源真实：</b>所有数字来自 2026-12-23 对 RDK X5（<code>192.168.128.10</code>）的 <code>edge-setup snapshot</code> 输出与 d-obs 心跳查询（近 30 分钟 31 个样本、32 个指标）。原文中的 dmesg、journal 行均保留时间戳。</li>
+      <li><b>只读排查：</b>快照耗时 1.3 秒，未修改板卡任何配置与服务。修复建议未自动执行。</li>
+      <li><b>尚未量化：</b>“帧率掉了多少”需要接上应用埋点（<code>app_fps</code> / <code>app_infer_ms</code>）和 1Hz 抓拍后才有曲线；目前“黑一下”的时间点由 dmesg 的断开/重连记录佐证。</li>
+      <li><b>工具会筛不会判：</b>dmesg 命中 162 条包含正常枚举行，快照做的是“把窗口缩小”，最终判断来自读原文。</li>
+      <li><b>采样偏差：</b>心跳 <code>disk_percent</code> 80.8% 与现场 <code>df</code> 85% 存在差异，以快照实测为准。</li>
+    </ul>
+  </section>
+
+  <div class="foot">
+    <span>rdk-platform 插件 · 端侧 edge-setup / d-obs 只读桥 / diagnose-board 报告渲染</span>
+    <span>案例生成于 2026-12-23 · 可离线打开</span>
+  </div>
+</main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var KEY = 'rdk-x5-case-theme';
+  try {
+    var saved = localStorage.getItem(KEY);
+    if (saved === 'dark' || saved === 'light') root.setAttribute('data-theme', saved);
+  } catch (e) {}
+  var btn = document.getElementById('themeBtn');
+  btn.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem(KEY, next); } catch (e) {}
+  });
+
+  var links = Array.prototype.slice.call(document.querySelectorAll('.rail a'));
+  var sections = links.map(function (a) { return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  function setActive(id) {
+    links.forEach(function (a) { a.classList.toggle('on', a.getAttribute('href') === '#' + id); });
+  }
+  if ('IntersectionObserver' in window && sections.length) {
+    var visible = {};
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { visible[en.target.id] = en.isIntersecting; });
+      for (var i = 0; i < sections.length; i++) {
+        if (visible[sections[i].id]) { setActive(sections[i].id); break; }
+      }
+    }, { rootMargin: '-15% 0px -65% 0px', threshold: 0 });
+    sections.forEach(function (s) { io.observe(s); });
+  }
+  links.forEach(function (a) {
+    a.addEventListener('click', function () { setActive(a.getAttribute('href').slice(1)); });
+  });
+})();
+</script>
+</body>
+</html>

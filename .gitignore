@@ -12,3 +12,7 @@ node_modules
 __pycache__/
 artifacts/
 tmp/
+
+# Local agent workspace and Miora design artifacts
+.workbuddy/
+*.miora

@@ -23,6 +23,7 @@ import {
 } from './external-probe-ingest.js';
 import {
   isOpsEventStoreConfigured,
+  isStormAggregatedOpsEvent,
   recordOpsEvent,
   type OpsEventCorrelation,
   type OpsEventInput,
@@ -149,6 +150,27 @@ function normalizeCorrelation(value: unknown): OpsEventCorrelation | undefined {
   return any ? out : undefined;
 }
 
+/** 风暴聚合事件按语义维度归并，不能把每次请求唯一的 eventId 放进指纹。 */
+function stormFingerprintParts(event: IngestedOpsEvent): string[] {
+  const meta = event.metadata ?? {};
+  const part = (key: string) => {
+    const value = meta[key];
+    return value === undefined || value === null ? '' : String(value);
+  };
+  return [part('method'), part('route'), part('status'), part('code')];
+}
+
+/** 批内风暴聚合键：除指纹维度外，还要区分用户（store 聚合桶带 user_id）。 */
+function stormCoalesceKey(event: IngestedOpsEvent): string {
+  return JSON.stringify([
+    event.component,
+    event.eventCode,
+    event.outcome,
+    ...stormFingerprintParts(event),
+    event.correlation?.userId ?? '',
+  ]);
+}
+
 function clampDedupeMs(value: unknown): number | undefined {
   if (value === undefined || value === null) return undefined;
   const n = Number(value);
@@ -249,9 +271,27 @@ export function createOpsEventIngestRouter(options: OpsEventIngestOptions = {}):
         res.status(status).json({ ok: false, reason: parsed.reason });
         return;
       }
+      // 批内先按风暴语义键合并，避免同一批 64 条同指纹 5xx 打 64 次 UPDATE。
+      const jobs: Array<{ event: IngestedOpsEvent; occurrences: number }> = [];
+      const stormJobs = new Map<string, number>();
+      for (const event of parsed.events) {
+        if (!isStormAggregatedOpsEvent(event.eventCode, event.outcome)) {
+          jobs.push({ event, occurrences: 1 });
+          continue;
+        }
+        const key = stormCoalesceKey(event);
+        const existing = stormJobs.get(key);
+        if (existing !== undefined) {
+          jobs[existing].occurrences += 1;
+          continue;
+        }
+        stormJobs.set(key, jobs.length);
+        jobs.push({ event, occurrences: 1 });
+      }
       let accepted = 0;
       let failed = 0;
-      for (const event of parsed.events) {
+      for (const { event, occurrences } of jobs) {
+        const stormAggregated = isStormAggregatedOpsEvent(event.eventCode, event.outcome);
         const written = await recordEvent({
           // 归属租户取 token 解析出的身份（不是正文里的声明）：平台规则与看板按
           // tenant_id 过滤，租户上报的事件不会再被当成平台信号。
@@ -264,12 +304,18 @@ export function createOpsEventIngestRouter(options: OpsEventIngestOptions = {}):
           ...(event.metadata ? { metadata: event.metadata } : {}),
           ...(event.correlation ? { correlation: event.correlation } : {}),
           ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
-          // eventId 进指纹 + 默认 1h 去重窗口：客户端按 eventId 重试天然幂等。
-          fingerprintParts: [event.eventId],
-          dedupeWithinMs: event.dedupeWithinMs ?? DEFAULT_DEDUPE_MS,
+          ...(occurrences > 1 ? { occurrenceCount: occurrences } : {}),
+          // 5xx/依赖不可用等风暴事件按方法+路由+状态+错误码归并成一行并累积
+          // occurrence_count；其它事件仍用 eventId 做幂等指纹 + 默认 1h 去重。
+          fingerprintParts: stormAggregated
+            ? stormFingerprintParts(event)
+            : [event.eventId],
+          ...(stormAggregated
+            ? {}
+            : { dedupeWithinMs: event.dedupeWithinMs ?? DEFAULT_DEDUPE_MS }),
         });
-        if (written) accepted += 1;
-        else failed += 1;
+        if (written) accepted += occurrences;
+        else failed += occurrences;
       }
       if (parsed.events.length > 0 && accepted === 0) {
         // 预检通过但一条都没写进去：中心库中途不可用，让客户端稍后重试。

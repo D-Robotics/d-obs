@@ -10,6 +10,8 @@
  * 全部只读、逐源 fail-soft（表不存在/库异常显式标 unavailable，不拖垮整体）；
  * 不返回对话正文与消息内容，只返回行为元数据。
  */
+import { opsEventOccurrenceCountSql } from './ops-event-store.js';
+
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 type Pool = {
   query: (text: string, params?: unknown[]) => Promise<PgQueryResult>;
@@ -370,7 +372,7 @@ export async function getAccountEventLog(
     .filter(Boolean);
   const codesResult = await sources.query(
     'eventCodes',
-    `select event_code, count(*)::int total
+    `select event_code, coalesce(sum(${opsEventOccurrenceCountSql()}), 0)::int total
        from public.studio_ops_events
       where occurred_at >= $2::timestamptz and occurred_at <= $3::timestamptz
         and (metadata->>'sso_user_id' = any($1::text[])

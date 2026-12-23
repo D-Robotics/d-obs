@@ -9,7 +9,7 @@ import path from 'node:path';
 import { SSO_AUTH_EVENT_CODE_SQL } from './sso-observability.js';
 import { CLIENT_ERROR_NON_ACTIONABLE_API_CODES } from '../../shared/client-error-telemetry.js';
 import { loadAlertConfig, type AlertConfig } from './alert-config.js';
-import { sanitizeOpsSummary } from './ops-event-store.js';
+import { opsEventOccurrenceCountSql, sanitizeOpsSummary } from './ops-event-store.js';
 import { installNodeConsoleErrorTelemetry } from './node-console-error-telemetry.js';
 import { ensureAlertHistorySchema, sendAlertWebhookWithRetry } from './studio-alert-delivery.js';
 import { analyzeFeishuOps, feishuDigestFacts, withFeishuOpsAnalysis } from './feishu-ops-analysis.js';
@@ -151,6 +151,7 @@ export async function collectDailyErrorDigest(
       p.query(
         `with recent_errors as (
          select occurred_at, component, event_code, severity_hint, fingerprint, safe_summary,
+                ${opsEventOccurrenceCountSql()}::int weight,
                 case
                   when event_code = 'http_5xx' then 'api'
                   when event_code = 'tool_call' then 'tool'
@@ -208,9 +209,9 @@ export async function collectDailyErrorDigest(
        ), grouped_errors as (
          select component,
                 event_code,
-                count(*)::int event_count,
+                coalesce(sum(weight), 0)::int event_count,
                 count(distinct fingerprint)::int fingerprint_count,
-                count(*) filter (where severity_hint = 'critical')::int critical_count,
+                coalesce(sum(weight) filter (where severity_hint = 'critical'), 0)::int critical_count,
                 max(occurred_at) latest_at,
                 (array_agg(safe_summary order by occurred_at desc)
                    filter (where nullif(safe_summary, '') is not null))[1] latest_summary
@@ -218,9 +219,9 @@ export async function collectDailyErrorDigest(
          group by component, event_code
        ), category_summary as (
          select error_category,
-                count(*)::int event_count,
+                coalesce(sum(weight), 0)::int event_count,
                 count(distinct fingerprint)::int fingerprint_count,
-                count(*) filter (where severity_hint = 'critical')::int critical_count
+                coalesce(sum(weight) filter (where severity_hint = 'critical'), 0)::int critical_count
          from recent_errors
          group by error_category
        ), top_errors as (
@@ -229,7 +230,7 @@ export async function collectDailyErrorDigest(
          order by event_count desc, latest_at desc
          limit 10
        )
-       select count(*)::int total_events,
+       select coalesce(sum(weight), 0)::int total_events,
               count(distinct fingerprint)::int distinct_fingerprints,
               count(distinct component)::int affected_components,
               coalesce(

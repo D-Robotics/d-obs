@@ -335,3 +335,95 @@ test('HTTP：真实 fail-closed 鉴权——无 token / 错 token 一律 401', a
     else delete process.env.RDK_EXTERNAL_PROBE_TOKEN_PATH;
   }
 });
+
+test('HTTP：http_5xx 风暴事件按语义指纹归并，eventId 不进指纹、不带私密去重窗口', async () => {
+  const recorded: OpsEventInput[] = [];
+  const batch = {
+    ...baseBatch(),
+    events: [
+      {
+        ...baseEvent(),
+        eventId: 'req-1',
+        component: 'http-api',
+        eventCode: 'http_5xx',
+        outcome: 'error',
+        severityHint: 'critical',
+        safeSummary: 'GET /api/agent-rules/stable 返回 HTTP 503',
+        metadata: { method: 'GET', route: '/api/agent-rules/stable', status: 503, code: '' },
+      },
+      {
+        ...baseEvent(),
+        eventId: 'req-2',
+        component: 'http-api',
+        eventCode: 'dependency_unavailable',
+        outcome: 'degraded',
+        severityHint: 'info',
+        metadata: { method: 'GET', route: '/api/agent-rules/stable', status: 503 },
+      },
+      {
+        ...baseEvent(),
+        eventId: 'req-3',
+        component: 'http-api',
+        eventCode: 'http_5xx',
+        outcome: 'error',
+        metadata: { method: 'POST', route: '/api/other', status: 500, code: 'UPSTREAM' },
+      },
+    ],
+  };
+  await withTestApp(
+    {
+      resolveIdentity: async () => ({ scopeId: 'platform', source: 'probe' }),
+      storeConfigured: () => true,
+      recordEvent: async (input) => {
+        recorded.push(input);
+        return true;
+      },
+    },
+    async (baseUrl) => {
+      const response = await postJson(baseUrl, batch);
+      assert.equal(response.status, 202);
+    },
+  );
+  assert.equal(recorded.length, 3);
+  assert.deepEqual(recorded[0].fingerprintParts, ['GET', '/api/agent-rules/stable', '503', '']);
+  assert.equal(recorded[0].dedupeWithinMs, undefined);
+  assert.equal(recorded[0].aggregateWithinMs, undefined);
+  // 相同语义指纹可跨事件共享（由 store 的 60s 聚合桶累加 occurrence_count）。
+  assert.deepEqual(recorded[1].fingerprintParts, ['GET', '/api/agent-rules/stable', '503', '']);
+  assert.deepEqual(recorded[2].fingerprintParts, ['POST', '/api/other', '500', 'UPSTREAM']);
+});
+
+test('HTTP：同一批内相同风暴语义键先合并为一次写入并携带 occurrenceCount', async () => {
+  const recorded: OpsEventInput[] = [];
+  const event = (id: string) => ({
+    ...baseEvent(),
+    eventId: id,
+    component: 'http-api',
+    eventCode: 'http_5xx',
+    outcome: 'error',
+    severityHint: 'critical',
+    metadata: { method: 'GET', route: '/api/agent-rules/stable', status: 503, code: '' },
+  });
+  await withTestApp(
+    {
+      resolveIdentity: async () => ({ scopeId: 'platform', source: 'probe' }),
+      storeConfigured: () => true,
+      recordEvent: async (input) => {
+        recorded.push(input);
+        return true;
+      },
+    },
+    async (baseUrl) => {
+      const response = await postJson(baseUrl, {
+        ...baseBatch(),
+        events: [event('a'), event('b'), event('c'), { ...baseEvent(), eventId: 'd' }],
+      });
+      assert.equal(response.status, 202);
+      const body = (await response.json()) as Record<string, unknown>;
+      assert.equal(body.accepted, 4);
+    },
+  );
+  assert.equal(recorded.length, 2, '3 条同键 5xx 合并为 1 次写入 + 1 条普通事件');
+  assert.equal(recorded[0].occurrenceCount, 3);
+  assert.deepEqual(recorded[1].fingerprintParts, ['d']);
+});

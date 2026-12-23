@@ -2,6 +2,8 @@
 """Explicit local protocol fixtures only; no camera, V4L2 or ISP hardware claims."""
 import copy
 import importlib.util
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -141,6 +143,86 @@ class CameraContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "clos|shut"):
             camera.execute("preview_start", {})
         self.assertEqual(camera.controls(), original)
+
+    def test_median_frame_ignores_a_single_transient_frame(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy unavailable")
+        frames = [np.full((2, 2, 3), value, dtype=np.uint8) for value in (40, 40, 200)]
+        result = camera_module.median_frame(frames)
+        self.assertTrue((result == 40).all())
+        single = frames[0]
+        self.assertIs(camera_module.median_frame([single]), single)
+
+    def test_control_write_and_stream_open_open_a_settle_window(self):
+        camera = FixtureCamera()
+        self.assertEqual(camera.settle_ms, 400)
+        self.assertEqual(camera.median_frames, 3)
+        camera.settle_until = 0.0
+        before = time.monotonic()
+        camera.set_values({"gamma": 84})
+        self.assertGreater(camera.settle_until, before)
+        first = camera.settle_until
+        camera.mark_settle()
+        self.assertGreaterEqual(camera.settle_until, first)
+        self.assertEqual(camera.settle_ms, max(0, min(2000, int(camera.config.get("settleMs", 400)))))
+
+    def test_stable_frames_waits_for_settled_frames_and_rejects_transients(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy unavailable")
+        camera = FixtureCamera()
+        # 250 is a transient (auto-exposure still converging); 10s are settled frames.
+        published = [np.full((2, 2, 3), value, dtype=np.uint8) for value in (10, 250, 10, 10, 10)]
+        started = threading.Event()
+
+        def producer():
+            started.set()
+            for frame in published:
+                time.sleep(0.02)
+                with camera.condition:
+                    camera.frame = frame
+                    camera.sequence += 1
+                    camera.captured_at = "seq-%d" % camera.sequence
+                    camera.condition.notify_all()
+
+        # One pre-existing frame must not be reused: only strictly newer frames count.
+        camera.frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        camera.sequence = 1
+        camera.captured_at = "stale"
+        worker = threading.Thread(target=producer, daemon=True)
+        worker.start()
+        self.assertTrue(started.wait(1))
+        frame, captured_at = camera.stable_frames(3, timeout=3)
+        worker.join(2)
+        self.assertEqual(captured_at, "seq-6")
+        self.assertTrue((frame == 10).all())
+
+    def test_stable_frames_times_out_when_frames_never_settle(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy unavailable")
+        camera = FixtureCamera()
+        camera.sequence = 1
+        camera.frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        values = iter(range(1, 200))
+
+        def producer():
+            for value in values:
+                time.sleep(0.01)
+                with camera.condition:
+                    camera.frame = np.full((2, 2, 3), value, dtype=np.uint8)
+                    camera.sequence += 1
+                    camera.captured_at = "seq-%d" % camera.sequence
+                    camera.condition.notify_all()
+
+        worker = threading.Thread(target=producer, daemon=True)
+        worker.start()
+        with self.assertRaisesRegex(ValueError, "camera_frame_timeout"):
+            camera.stable_frames(3, timeout=0.25)
 
     def test_inactive_controls_are_not_numeric_ai_rules(self):
         camera = FixtureCamera()
