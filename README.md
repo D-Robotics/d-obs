@@ -432,6 +432,9 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | `RDK_FLYWHEEL_ADMIN_USER_IDS` |  | SSO admin 用户 ID 逗号表（与业务站共用身份时用）。**不配 = 任何 SSO 账号都不是管理员，行动环对所有人 403** |
 | `RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS` |  | OTLP logs / OTLP metric 样本 / 设备样本的保留天数（默认 14，1–365）；每 30 分钟周期清理 |
 | `RDK_DEVICE_OFFLINE_MINUTES` |  | 边缘设备心跳超时多少分钟判为离线（默认 5，1–120） |
+| `RDK_DEVICE_TSDB_URL` |  | 设备指标时序库（VictoriaMetrics 单机版）基地址，如 `http://127.0.0.1:8428`；配置后设备样本异步写一份到 TSDB，样本历史查询优先读它，失败/无数据回退 PostgreSQL；不配 = 维持 PostgreSQL-only |
+| `RDK_DEVICE_TSDB_WRITE_URL` / `RDK_DEVICE_TSDB_QUERY_URL` |  | 覆盖写入/查询地址（集群：`http://127.0.0.1:8480/insert/0/api/v1/import` 与 `http://127.0.0.1:8481/select/0/prometheus`） |
+| `RDK_DEVICE_TSDB_TIMEOUT_MS` / `RDK_DEVICE_TSDB_DISABLED` |  | 单次请求超时（默认 3000，200–30000）/ `1` = 关闭时序库接入 |
 | `RDK_COPILOT_MODEL_ENABLED` |  | `1` = 事故副驾启用模型研判通道（需同时配置 `GATEWAY_ADMIN_KEY` 可用的模型池）；未配 = 只用确定性证据引擎，行为与以前一致 |
 | `RDK_ALERT_CONFIG_PG` |  | `0` = 关闭告警配置的 PG 读源/同步，完全回到本地 JSON 文件行为；默认（配了中心库即启用）读顺序为 PG → 文件 → 安全默认 |
 | `RDK_CAMERA_MCP_PAUSED` |  | `1` = 服务器侧暂停 Camera AI MCP：视觉工作台的 MCP 入口恒返回 503 `vision_workshop_mcp_paused`，平台 MCP 的能力目录隐藏并拒绝视觉工作台操作；REST 工作台与 Studio 桥接不受影响。该开关在进程启动时读取，恢复须移除变量后重启，不随代码发布自动改变 |
@@ -569,6 +572,8 @@ POST 到飞书/Webhook——这条通知路径不经过 d-obs**；持续失败�
 | `portal/` | 项目介绍页及静态资源 |
 | `ops/grafana/` | Grafana 数据源、看板和 provisioning 配置 |
 | `server/main.ts` | 独立入口 |
+| `benchmarks/` | 可复跑真机实验：10 个故障注入案例（插件路径 vs 手工 SSH）+ 板端开销（edge-agent vs Netdata），报告见 `benchmarks/report.md` |
+| `standards/` | 开放约定与 schema：事件包、只读工具契约、MCAP 导出、诊断报告 |
 
 更多运维细节（API 清单、告警规则语义、行动环流程、故障排查）见
 [docs/operations.md](docs/operations.md)。

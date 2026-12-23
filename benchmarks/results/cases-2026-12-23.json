@@ -1,0 +1,1446 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-23T13:28:35.820Z",
+    "board": "192.168.128.10",
+    "device": "rdk-x5-01",
+    "dobsUrl": "http://127.0.0.1:47110",
+    "baseline": {
+      "systemd_degraded": 1,
+      "net_tx_kbps": 1.4,
+      "proc_running": 4,
+      "mem_percent": 27.5,
+      "disk_total_gb": 28.92,
+      "disk_write_kbps": 47.1,
+      "disk_percent": 80.7,
+      "dmesg_errors": 140,
+      "cpu_percent": 33.5,
+      "load1": 2.15,
+      "ring_last_age_s": 1,
+      "coredumps": 0,
+      "cpu_cores": 8,
+      "disk_used_gb": 23.33,
+      "cpu_freq_max_mhz": 1500,
+      "watchdog_present": 1,
+      "bpu0_ratio": 0,
+      "journal_errors": 100,
+      "temp_cpu_c": 62.5,
+      "edge_restarts": 0,
+      "mem_used_mb": 842,
+      "net_rx_kbps": 7.5,
+      "cpu_freq_mhz": 1500,
+      "uptime_s": 105700.2,
+      "cpu_iowait": 0,
+      "load5": 2.03,
+      "outbox_pending": 0,
+      "oops_count": 3,
+      "disk_read_kbps": 0,
+      "tcp_conn": 10,
+      "tcp_tw": 1,
+      "proc_blocked": 0,
+      "temp_ddr_c": 63,
+      "mem_total_mb": 3062,
+      "load15": 1.88,
+      "net_errs": 0,
+      "open_fds": 5120,
+      "ctxt_per_s": 1425,
+      "failed_units": 4,
+      "oom_kill": 3,
+      "temp_c": 63,
+      "sock_used": 486
+    },
+    "agentVersion": "1.5.0",
+    "mergedReruns": {
+      "note": "同一真机、同一轮环境补测（最终代码 edge-agent 1.5.0 + 解耦/回填 + freshness）。net-isolation 替换为回填窗口加宽后的完整记录；oom-kill/disk-full 的 burst 字段替换为「重启 agent 清空 10 分钟告警冷却 + 等待 15s burst 落库」后的复测值（disk-full 同轮被冷却跳过、oom 首测读取过早）。",
+      "cases": [
+        "net-isolation",
+        "oom-kill",
+        "disk-full"
+      ]
+    }
+  },
+  "summary": {
+    "total": 10,
+    "completed": 10,
+    "pluginLiveDetected": 10,
+    "remoteResolved": 10,
+    "remoteResolveRate": 1,
+    "avgDetectLatencyMs": 3854,
+    "maxDetectLatencyMs": 12197,
+    "avgSnapshotLatencyMs": 3549,
+    "avgManualCommands": 2.1,
+    "avgManualMs": 2531,
+    "avgRecoveryMs": 6518
+  },
+  "cases": [
+    {
+      "id": "cpu-overload",
+      "title": "CPU 过载（4 核忙循环）",
+      "expect": [
+        "cpu_percent ≥ 40%（4 核忙循环；load1 同步上升）"
+      ],
+      "baseline": {
+        "ts": 1798032208549,
+        "cpu_percent": 20.5,
+        "load1": 2.14,
+        "mem_percent": 27,
+        "oom_kill": 3,
+        "disk_percent": 85,
+        "disk_write_kbps": 4571.4,
+        "cpu_iowait": 13.6,
+        "failed_units": 4,
+        "open_fds": 5120,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032214414,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 4551,
+        "pollLatencyMs": 8829,
+        "hitMetrics": {
+          "cpu_percent": 100,
+          "load1": 2.37,
+          "load5": 2.08,
+          "cpu_cores": 8,
+          "proc_running": 10,
+          "ctxt_per_s": 9065
+        },
+        "freshness": null,
+        "pollElapsedMs": 9238
+      },
+      "snapshot": {
+        "issuedAt": 1798032215657,
+        "commandId": "5e9cc698-8f43-4b22-a816-eab5fdfb8f63",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=140([Wed Dec 23 16:12:43 2026] Out of memory: Killed process 1523892 (python3) total-vm:237886); systemd=degraded; journal=100(Dec 23 21:23:36 ubuntu ntpd[1021]: error resolving pool 0.ubuntu.pool.ntp.org: Temporary f); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032220486,
+        "latencyMs": 4829,
+        "sampleTs": 1798032219013,
+        "sample": {
+          "uptime_s": 105715.7,
+          "cpu_iowait": 0,
+          "journal_errors": 100,
+          "load5": 2.08,
+          "outbox_pending": 0,
+          "oops_count": 3,
+          "disk_read_kbps": 0,
+          "tcp_tw": 1,
+          "net_errs": 0,
+          "dmesg_errors": 140,
+          "ctxt_per_s": 10531,
+          "edge_restarts": 0,
+          "temp_c": 67,
+          "temp_ddr_c": 66,
+          "mem_total_mb": 3062,
+          "load15": 1.9,
+          "open_fds": 5152,
+          "cpu_percent": 92.9,
+          "sock_used": 486,
+          "mem_used_mb": 869,
+          "cpu_freq_mhz": 1500,
+          "disk_write_kbps": 1280,
+          "mem_percent": 28.4,
+          "load1": 2.37,
+          "oom_kill": 3,
+          "proc_running": 9,
+          "systemd_degraded": 1,
+          "net_tx_kbps": 254.9,
+          "tcp_conn": 10,
+          "proc_blocked": 0,
+          "disk_percent": 85,
+          "failed_units": 4,
+          "disk_total_gb": 28.92,
+          "ring_last_age_s": 0,
+          "coredumps": 0,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.33,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "net_rx_kbps": 132.9,
+          "temp_cpu_c": 67
+        },
+        "metrics": {
+          "cpu_percent": 92.9,
+          "load1": 2.37,
+          "load5": 2.08,
+          "cpu_cores": 8,
+          "proc_running": 9,
+          "ctxt_per_s": 10531
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "top -bn1 | head -12",
+            "ms": 607,
+            "ok": true,
+            "bytes": 849,
+            "hit": true,
+            "outputHead": "top - 21:23:44 up 1 day,  5:22,  1 user,  load average: 2.98, 2.21, 1.94 | Tasks: 274 total,   6 running, 268 sleeping,   0 stopped,   0 zombie | %Cpu(s): 77.2 us,  3.2 sy,  0.0 ni, 19.0 id,  0.0 wa,  0.0 hi,  0.6 si,  0.0 st"
+          },
+          {
+            "cmd": "cat /proc/loadavg",
+            "ms": 385,
+            "ok": true,
+            "bytes": 29,
+            "hit": true,
+            "outputHead": "3.22 2.27 1.96 6/446 1886035"
+          }
+        ],
+        "count": 2,
+        "totalMs": 992,
+        "hitCount": 2
+      },
+      "tCleanup": 1798032225887,
+      "cleanupOk": true,
+      "recoveryMs": 14164,
+      "recoveryMetrics": {
+        "cpu_percent": 27.8,
+        "load1": 2.87,
+        "load5": 2.24,
+        "cpu_cores": 8,
+        "proc_running": 3,
+        "ctxt_per_s": 7917
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 992,
+        "pluginEvidenceLatencyMs": 4551,
+        "snapshotLatencyMs": 4829
+      }
+    },
+    {
+      "id": "mem-pressure",
+      "title": "内存压力（占用 1.8GB）",
+      "expect": [
+        "mem_percent ≥ 70%"
+      ],
+      "baseline": {
+        "ts": 1798032245401,
+        "cpu_percent": 35.2,
+        "load1": 2.88,
+        "mem_percent": 28.2,
+        "oom_kill": 3,
+        "disk_percent": 80.7,
+        "disk_write_kbps": 467.6,
+        "cpu_iowait": 0.3,
+        "failed_units": 4,
+        "open_fds": 5152,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032249912,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 5589,
+        "pollLatencyMs": 9300,
+        "hitMetrics": {
+          "mem_percent": 86.6,
+          "mem_used_mb": 2651,
+          "mem_total_mb": 3062
+        },
+        "freshness": null,
+        "pollElapsedMs": 9808
+      },
+      "snapshot": {
+        "issuedAt": 1798032251626,
+        "commandId": "a7a2a31f-a42a-4032-97ce-d6bc5731b85e",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=140([Wed Dec 23 16:12:43 2026] Out of memory: Killed process 1523892 (python3) total-vm:237886); systemd=degraded; journal=100(Dec 23 21:24:05 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network On); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032257028,
+        "latencyMs": 5402,
+        "sampleTs": 1798032255547,
+        "sample": {
+          "temp_ddr_c": 63.4,
+          "mem_total_mb": 3062,
+          "load15": 1.98,
+          "net_errs": 0,
+          "open_fds": 5152,
+          "disk_percent": 85,
+          "dmesg_errors": 140,
+          "cpu_percent": 30.8,
+          "ring_last_age_s": 1,
+          "coredumps": 0,
+          "disk_used_gb": 23.33,
+          "temp_cpu_c": 62.6,
+          "mem_used_mb": 2653,
+          "systemd_degraded": 1,
+          "net_tx_kbps": 271.7,
+          "tcp_conn": 10,
+          "tcp_tw": 0,
+          "proc_blocked": 0,
+          "ctxt_per_s": 9800,
+          "failed_units": 4,
+          "cpu_cores": 8,
+          "journal_errors": 100,
+          "cpu_freq_mhz": 1500,
+          "outbox_pending": 0,
+          "disk_read_kbps": 3043.5,
+          "load5": 2.28,
+          "disk_write_kbps": 1913,
+          "net_rx_kbps": 141.6,
+          "mem_percent": 86.6,
+          "load1": 2.88,
+          "oom_kill": 3,
+          "proc_running": 3,
+          "oops_count": 3,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "sock_used": 486,
+          "temp_c": 63.4,
+          "uptime_s": 105752.3,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "cpu_iowait": 2.6
+        },
+        "metrics": {
+          "mem_percent": 86.6,
+          "mem_used_mb": 2653,
+          "mem_total_mb": 3062
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "free -m",
+            "ms": 429,
+            "ok": true,
+            "bytes": 207,
+            "hit": true,
+            "outputHead": "total        used        free      shared  buff/cache   available | Mem:            3062        2619          35           2         407         397 | Swap:              0           0           0"
+          },
+          {
+            "cmd": "ps -eo pid,rss,comm --sort=-rss | head -5",
+            "ms": 421,
+            "ok": true,
+            "bytes": 106,
+            "hit": true,
+            "outputHead": "PID   RSS COMMAND | 1886686 1851264 python3 | 1360883 98872 python3"
+          }
+        ],
+        "count": 2,
+        "totalMs": 850,
+        "hitCount": 2
+      },
+      "tCleanup": 1798032262284,
+      "cleanupOk": true,
+      "recoveryMs": 3759,
+      "recoveryMetrics": {
+        "mem_percent": 27.3,
+        "mem_used_mb": 835,
+        "mem_total_mb": 3062
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 850,
+        "pluginEvidenceLatencyMs": 5589,
+        "snapshotLatencyMs": 5402
+      }
+    },
+    {
+      "id": "oom-kill",
+      "title": "内核 OOM 杀进程",
+      "expect": [
+        "oom_kill 计数 +1（Δ>0）"
+      ],
+      "baseline": {
+        "ts": 1798032271384,
+        "cpu_percent": 24.1,
+        "load1": 2.68,
+        "mem_percent": 27.5,
+        "oom_kill": 3,
+        "disk_percent": 80.7,
+        "disk_write_kbps": 1108.5,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5088,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032275923,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 5752,
+        "pollLatencyMs": 10964,
+        "hitMetrics": {
+          "oom_kill": 4,
+          "mem_percent": 27.4,
+          "mem_used_mb": 840
+        },
+        "freshness": null,
+        "pollElapsedMs": 15159
+      },
+      "snapshot": {
+        "issuedAt": 1798032277762,
+        "commandId": "baec8ea9-9e03-47d5-abe8-2788b01ee714",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:24:43 ubuntu ntpd[1021]: error resolving pool 0.ubuntu.pool.ntp.org: Temporary f); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032288508,
+        "latencyMs": 10746,
+        "sampleTs": 1798032281744,
+        "sample": {
+          "load5": 2.51,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "disk_read_kbps": 18882.4,
+          "net_tx_kbps": 184.6,
+          "tcp_tw": 0,
+          "proc_blocked": 0,
+          "mem_total_mb": 3062,
+          "net_errs": 0,
+          "open_fds": 5088,
+          "ctxt_per_s": 11235,
+          "oom_kill": 4,
+          "temp_c": 63.6,
+          "sock_used": 486,
+          "ring_last_age_s": 1,
+          "coredumps": 0,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.33,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "journal_errors": 100,
+          "temp_cpu_c": 62.8,
+          "temp_ddr_c": 63.6,
+          "mem_percent": 27.5,
+          "systemd_degraded": 1,
+          "tcp_conn": 10,
+          "load15": 2.06,
+          "cpu_percent": 22.2,
+          "disk_write_kbps": 0,
+          "disk_percent": 85,
+          "dmesg_errors": 144,
+          "failed_units": 4,
+          "load1": 3.77,
+          "uptime_s": 105778.5,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "cpu_iowait": 9.3,
+          "proc_running": 3,
+          "mem_used_mb": 841,
+          "net_rx_kbps": 95.8,
+          "cpu_freq_mhz": 1500
+        },
+        "metrics": {
+          "oom_kill": 4,
+          "mem_percent": 27.5,
+          "mem_used_mb": 841,
+          "dmesg_errors": 144,
+          "coredumps": 0
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "dmesg | grep -i -E \"out of memory|oom-kill|killed process\" | tail -4",
+            "ms": 404,
+            "ok": true,
+            "bytes": 664,
+            "hit": true,
+            "outputHead": "[87060.423670] Out of memory: Killed process 1523892 (python3) total-vm:2378864kB, anon-rss:2338596kB, file-rss:1456kB, shmem-rss:0kB, UID:0 pgtables:4640kB oom_score_adj:1000 | [105775.303722] python3 invoked oom-killer: gfp_mask=0x140cca("
+          },
+          {
+            "cmd": "grep oom_kill /proc/vmstat",
+            "ms": 403,
+            "ok": true,
+            "bytes": 11,
+            "hit": true,
+            "outputHead": "oom_kill 4"
+          }
+        ],
+        "count": 2,
+        "totalMs": 807,
+        "hitCount": 2
+      },
+      "burst": {
+        "samplesInWindow": 107,
+        "minGapMs": 12,
+        "preTriggerSamples": 75,
+        "dbRaw": {
+          "rows": 107,
+          "maxGapMs": 5331,
+          "minGapMs": 12
+        },
+        "dbRawSamplesAfterInject": 30
+      },
+      "tCleanup": 1798032293816,
+      "cleanupOk": true,
+      "recoveryMs": 8352,
+      "recoveryMetrics": {
+        "oom_kill": 4,
+        "mem_percent": 28,
+        "mem_used_mb": 857,
+        "dmesg_errors": 144,
+        "coredumps": 0
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 807,
+        "pluginEvidenceLatencyMs": 5752,
+        "snapshotLatencyMs": 10746
+      },
+      "burstRerun": {
+        "samplesInWindow": 107,
+        "preTriggerSamples": 75,
+        "dbRaw": {
+          "rows": 107,
+          "maxGapMs": 5331,
+          "minGapMs": 12
+        },
+        "dbRawSamplesAfterInject": 30
+      }
+    },
+    {
+      "id": "disk-full",
+      "title": "根分区写满到 >90%",
+      "expect": [
+        "disk_percent ≥ 90%（触发告警 → pre-trigger+burst 回填）"
+      ],
+      "baseline": {
+        "ts": 1798032307569,
+        "cpu_percent": 31.6,
+        "load1": 3.11,
+        "mem_percent": 28,
+        "oom_kill": 4,
+        "disk_percent": 80.7,
+        "disk_write_kbps": 383.4,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5120,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032312090,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 530,
+        "pollLatencyMs": 4679,
+        "hitMetrics": {
+          "disk_percent": 92.1,
+          "disk_used_gb": 26.65,
+          "disk_total_gb": 28.92
+        },
+        "freshness": null,
+        "pollElapsedMs": 5871
+      },
+      "snapshot": {
+        "issuedAt": 1798032312652,
+        "commandId": "3bd29e46-6e73-4796-bb39-15fd87e8d568",
+        "commandStatus": "ok",
+        "commandResult": "7 warnings; metrics=42; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:24:58 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network On); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032314111,
+        "latencyMs": 1459,
+        "sampleTs": 1798032312684,
+        "sample": {
+          "load5": 2.45,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "disk_read_kbps": 0,
+          "tcp_tw": 0,
+          "mem_total_mb": 3062,
+          "net_errs": 0,
+          "open_fds": 5152,
+          "dmesg_errors": 144,
+          "cpu_percent": 61.2,
+          "mem_used_mb": 853,
+          "net_rx_kbps": 863.2,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "journal_errors": 100,
+          "temp_cpu_c": 63.1,
+          "mem_percent": 27.8,
+          "ctxt_per_s": 15000,
+          "failed_units": 4,
+          "load1": 3.02,
+          "coredumps": 0,
+          "disk_used_gb": 26.65,
+          "bpu0_ratio": 0,
+          "cpu_freq_mhz": 1500,
+          "disk_write_kbps": 0,
+          "cpu_iowait": 0,
+          "ring_last_age_s": 0,
+          "cpu_cores": 8,
+          "sock_used": 498,
+          "oom_kill": 4,
+          "proc_running": 6,
+          "temp_c": 63.3,
+          "uptime_s": 105809.4,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "systemd_degraded": 1,
+          "net_tx_kbps": 488.5,
+          "tcp_conn": 12,
+          "proc_blocked": 0,
+          "load15": 2.06,
+          "disk_percent": 97,
+          "temp_ddr_c": 63.3
+        },
+        "metrics": {
+          "disk_percent": 97,
+          "disk_used_gb": 26.65,
+          "disk_total_gb": 28.92
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "df -h /",
+            "ms": 401,
+            "ok": true,
+            "bytes": 89,
+            "hit": true,
+            "outputHead": "Filesystem      Size  Used Avail Use% Mounted on | /dev/root        29G   27G 1013M  97% /"
+          },
+          {
+            "cmd": "du -xh --max-depth=1 /tmp 2>/dev/null | sort -h | tail -4",
+            "ms": 413,
+            "ok": true,
+            "bytes": 280,
+            "hit": true,
+            "outputHead": "8.0K\t/tmp/systemd-private-da5ed15a1eee44e59f963036dd6c9ae6-rdk-board-agent.service-KxUOmN | 8.0K\t/tmp/systemd-private-da5ed15a1eee44e59f963036dd6c9ae6-systemd-logind.service-dBM8VA | 8.0K\t/tmp/systemd-private-da5ed15a1eee44e59f963036dd6c9ae"
+          }
+        ],
+        "count": 2,
+        "totalMs": 814,
+        "hitCount": 2
+      },
+      "burst": {
+        "samplesInWindow": 101,
+        "minGapMs": 3,
+        "preTriggerSamples": 76,
+        "dbRaw": {
+          "rows": 98,
+          "maxGapMs": 5104,
+          "minGapMs": 3
+        },
+        "dbRawSamplesAfterInject": 17
+      },
+      "tCleanup": 1798032319424,
+      "cleanupOk": true,
+      "recoveryMs": 3731,
+      "recoveryMetrics": {
+        "disk_percent": 85,
+        "disk_used_gb": 23.33,
+        "disk_total_gb": 28.92
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 814,
+        "pluginEvidenceLatencyMs": 530,
+        "snapshotLatencyMs": 1459
+      }
+    },
+    {
+      "id": "io-pressure",
+      "title": "存储 I/O 压力（fsync 写循环）",
+      "expect": [
+        "disk_write_kbps ≥ 5000 或 cpu_iowait ≥ 10"
+      ],
+      "baseline": {
+        "ts": 1798032328558,
+        "cpu_percent": 39.1,
+        "load1": 3.23,
+        "mem_percent": 27.6,
+        "oom_kill": 4,
+        "disk_percent": 80.7,
+        "disk_write_kbps": 0,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5152,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032333084,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 530,
+        "pollLatencyMs": 3960,
+        "hitMetrics": {
+          "disk_write_kbps": 19376.1,
+          "disk_read_kbps": 0,
+          "cpu_iowait": 10.2,
+          "load1": 3.22,
+          "disk_percent": 81.1
+        },
+        "freshness": null,
+        "pollElapsedMs": 5510
+      },
+      "snapshot": {
+        "issuedAt": 1798032333994,
+        "commandId": "3c5a16c3-facc-45bc-bf08-2ce484fb28b2",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:25:31 ubuntu ntpd[1021]: error resolving pool 1.ubuntu.pool.ntp.org: Temporary f); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032335095,
+        "latencyMs": 1101,
+        "sampleTs": 1798032333661,
+        "sample": {
+          "mem_percent": 27.5,
+          "ctxt_per_s": 8569,
+          "uptime_s": 105830.4,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "net_errs": 0,
+          "mem_used_mb": 841,
+          "net_rx_kbps": 127.7,
+          "sock_used": 486,
+          "oom_kill": 4,
+          "proc_running": 2,
+          "temp_c": 63.8,
+          "temp_ddr_c": 63.8,
+          "mem_total_mb": 3062,
+          "failed_units": 4,
+          "disk_write_kbps": 20078.4,
+          "disk_percent": 85,
+          "dmesg_errors": 144,
+          "cpu_percent": 34.2,
+          "load5": 2.54,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "disk_read_kbps": 0,
+          "systemd_degraded": 1,
+          "net_tx_kbps": 246.3,
+          "tcp_conn": 10,
+          "tcp_tw": 0,
+          "proc_blocked": 1,
+          "load15": 2.09,
+          "open_fds": 5088,
+          "load1": 3.22,
+          "cpu_freq_max_mhz": 1500,
+          "journal_errors": 100,
+          "cpu_freq_mhz": 1500,
+          "ring_last_age_s": 0,
+          "coredumps": 0,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.45,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "temp_cpu_c": 63,
+          "cpu_iowait": 10.5
+        },
+        "metrics": {
+          "disk_write_kbps": 20078.4,
+          "disk_read_kbps": 0,
+          "cpu_iowait": 10.5,
+          "load1": 3.22,
+          "disk_percent": 85
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "cat /proc/loadavg; vmstat 1 3",
+            "ms": 4307,
+            "ok": true,
+            "bytes": 437,
+            "hit": true,
+            "outputHead": "3.44 2.59 2.12 4/451 1888820 | procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu----- |  r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st"
+          },
+          {
+            "cmd": "iostat -x 1 2 2>/dev/null | tail -8",
+            "ms": 11697,
+            "ok": true,
+            "bytes": 512,
+            "hit": true,
+            "outputHead": "avg-cpu:  %user   %nice %system %iowait  %steal   %idle |           11.97    0.00    4.11   37.78    0.00   46.13 | "
+          }
+        ],
+        "count": 2,
+        "totalMs": 16004,
+        "hitCount": 2
+      },
+      "tCleanup": 1798032355508,
+      "cleanupOk": true,
+      "recoveryMs": 14053,
+      "recoveryMetrics": {
+        "disk_write_kbps": 0,
+        "disk_read_kbps": 0,
+        "cpu_iowait": 0,
+        "load1": 4.25,
+        "disk_percent": 85
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 16004,
+        "pluginEvidenceLatencyMs": 530,
+        "snapshotLatencyMs": 1101
+      }
+    },
+    {
+      "id": "failed-unit",
+      "title": "服务启动失败（failed unit +1）",
+      "expect": [
+        "failed_units 比基线 +1"
+      ],
+      "baseline": {
+        "ts": 1798032374942,
+        "cpu_percent": 35.7,
+        "load1": 3.97,
+        "mem_percent": 26.8,
+        "oom_kill": 4,
+        "disk_percent": 81.1,
+        "disk_write_kbps": 0,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5152,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032379615,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 819,
+        "pollLatencyMs": 5596,
+        "hitMetrics": {
+          "failed_units": 5,
+          "systemd_degraded": 1,
+          "journal_errors": 100,
+          "dmesg_errors": 144,
+          "oom_kill": 4
+        },
+        "freshness": null,
+        "pollElapsedMs": 6020
+      },
+      "snapshot": {
+        "issuedAt": 1798032381056,
+        "commandId": "9594393a-5f1f-4fd4-a695-2e4de17276c5",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:26:19 ubuntu systemd[1]: Failed to start Bench crash unit.); failed_units=apt-show-versions.service,auto_update_miniboot.service,benc",
+        "doneAt": 1798032382661,
+        "latencyMs": 1605,
+        "sampleTs": 1798032380434,
+        "sample": {
+          "oom_kill": 4,
+          "proc_running": 4,
+          "temp_c": 63.7,
+          "cpu_freq_mhz": 1500,
+          "ctxt_per_s": 9612,
+          "failed_units": 5,
+          "load1": 3.82,
+          "temp_cpu_c": 63.2,
+          "disk_total_gb": 28.92,
+          "uptime_s": 105877.2,
+          "edge_restarts": 0,
+          "cpu_iowait": 0,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "journal_errors": 100,
+          "mem_used_mb": 828,
+          "net_rx_kbps": 135.7,
+          "disk_write_kbps": 2449,
+          "disk_percent": 85,
+          "dmesg_errors": 144,
+          "cpu_percent": 36.8,
+          "mem_percent": 27.1,
+          "ring_last_age_s": 1,
+          "coredumps": 0,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.45,
+          "sock_used": 486,
+          "load5": 2.87,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "disk_read_kbps": 0,
+          "tcp_tw": 0,
+          "proc_blocked": 0,
+          "mem_total_mb": 3062,
+          "load15": 2.24,
+          "net_errs": 0,
+          "open_fds": 5152,
+          "temp_ddr_c": 63.7,
+          "systemd_degraded": 1,
+          "net_tx_kbps": 261.5,
+          "tcp_conn": 10
+        },
+        "metrics": {
+          "failed_units": 5,
+          "systemd_degraded": 1,
+          "journal_errors": 100,
+          "dmesg_errors": 144,
+          "oom_kill": 4
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "systemctl --failed --no-pager --no-legend",
+            "ms": 387,
+            "ok": true,
+            "bytes": 413,
+            "hit": true,
+            "outputHead": "● apt-show-versions.service    loaded failed failed Daily apt-show-versions index rebuild | ● auto_update_miniboot.service loaded failed failed Auto update miniboot | ● bench-crash.service          loaded failed failed Bench crash unit"
+          },
+          {
+            "cmd": "systemctl status bench-crash.service --no-pager | head -8",
+            "ms": 766,
+            "ok": true,
+            "bytes": 409,
+            "hit": true,
+            "outputHead": "× bench-crash.service - Bench crash unit |      Loaded: loaded (/etc/systemd/system/bench-crash.service; static) |      Active: failed (Result: exit-code) since Wed 2026-12-23 21:26:19 CST; 6s ago"
+          }
+        ],
+        "count": 2,
+        "totalMs": 1153,
+        "hitCount": 2
+      },
+      "tCleanup": 1798032388229,
+      "cleanupOk": true,
+      "recoveryMs": 3458,
+      "recoveryMetrics": {
+        "failed_units": 4,
+        "systemd_degraded": 1,
+        "journal_errors": 100,
+        "dmesg_errors": 144,
+        "oom_kill": 4
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 1153,
+        "pluginEvidenceLatencyMs": 819,
+        "snapshotLatencyMs": 1605
+      }
+    },
+    {
+      "id": "proc-storm",
+      "title": "进程风暴（600 个子进程 → 句柄告急）",
+      "expect": [
+        "open_fds 比基线 +800 以上"
+      ],
+      "baseline": {
+        "ts": 1798032397051,
+        "cpu_percent": 34.9,
+        "load1": 3.88,
+        "mem_percent": 28,
+        "oom_kill": 4,
+        "disk_percent": 81.1,
+        "disk_write_kbps": 1963,
+        "cpu_iowait": 1.2,
+        "failed_units": 4,
+        "open_fds": 5184,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032401588,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 523,
+        "pollLatencyMs": 5594,
+        "hitMetrics": {
+          "open_fds": 8672,
+          "proc_running": 2,
+          "proc_blocked": 0,
+          "ctxt_per_s": 4713,
+          "mem_percent": 30.4
+        },
+        "freshness": null,
+        "pollElapsedMs": 8915
+      },
+      "snapshot": {
+        "issuedAt": 1798032404129,
+        "commandId": "16f91730-125a-42e1-86ab-4cf77afa79e1",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=42; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:26:45 ubuntu ntpd[1021]: error resolving pool ntp.ubuntu.com: Temporary failure ); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032408625,
+        "latencyMs": 4496,
+        "sampleTs": 1798032407193,
+        "sample": {
+          "systemd_degraded": 1,
+          "net_tx_kbps": 277.2,
+          "tcp_conn": 10,
+          "tcp_tw": 0,
+          "temp_ddr_c": 63.1,
+          "mem_total_mb": 3062,
+          "load15": 2.27,
+          "disk_percent": 85,
+          "mem_percent": 30.6,
+          "ring_last_age_s": 1,
+          "coredumps": 0,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.45,
+          "cpu_freq_max_mhz": 1500,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "journal_errors": 100,
+          "mem_used_mb": 936,
+          "net_rx_kbps": 144.7,
+          "cpu_freq_mhz": 1500,
+          "temp_cpu_c": 62.4,
+          "uptime_s": 105903.9,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "cpu_iowait": 0,
+          "oom_kill": 4,
+          "proc_running": 2,
+          "temp_c": 63.1,
+          "sock_used": 486,
+          "load5": 2.91,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "disk_read_kbps": 0,
+          "proc_blocked": 0,
+          "net_errs": 0,
+          "open_fds": 8704,
+          "disk_write_kbps": 0,
+          "dmesg_errors": 144,
+          "cpu_percent": 29.7,
+          "ctxt_per_s": 8545,
+          "failed_units": 4,
+          "load1": 3.59
+        },
+        "metrics": {
+          "open_fds": 8704,
+          "proc_running": 2,
+          "proc_blocked": 0,
+          "ctxt_per_s": 8545,
+          "mem_percent": 30.6
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "ps -e --no-headers | wc -l",
+            "ms": 524,
+            "ok": true,
+            "bytes": 4,
+            "hit": true,
+            "outputHead": "875"
+          },
+          {
+            "cmd": "cat /proc/sys/fs/file-nr",
+            "ms": 410,
+            "ok": true,
+            "bytes": 27,
+            "hit": true,
+            "outputHead": "8736\t0\t9223372036854775807"
+          }
+        ],
+        "count": 2,
+        "totalMs": 934,
+        "hitCount": 2
+      },
+      "tCleanup": 1798032413978,
+      "cleanupOk": true,
+      "recoveryMs": 3701,
+      "recoveryMetrics": {
+        "open_fds": 5120,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "ctxt_per_s": 73217,
+        "mem_percent": 27.1
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 934,
+        "pluginEvidenceLatencyMs": 523,
+        "snapshotLatencyMs": 4496
+      }
+    },
+    {
+      "id": "robot-battery-low",
+      "title": "机器人本体指标：电池电量 4%",
+      "expect": [
+        "样本出现 robot_battery_percent ≤ 5"
+      ],
+      "baseline": {
+        "ts": 1798032423006,
+        "cpu_percent": 33.3,
+        "load1": 3.3,
+        "mem_percent": 26.9,
+        "oom_kill": 4,
+        "disk_percent": 81.1,
+        "disk_write_kbps": 0,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5088,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032427544,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 515,
+        "pollLatencyMs": 5483,
+        "hitMetrics": {
+          "robot_battery_percent": 4,
+          "robot_battery_voltage": 10.4,
+          "robot_error_code": 7
+        },
+        "freshness": null,
+        "pollElapsedMs": 6029
+      },
+      "snapshot": {
+        "issuedAt": 1798032427926,
+        "commandId": "09fc015f-4a4e-47d0-a2e0-7fd68fb5237e",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=45; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:27:06 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network On); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032429546,
+        "latencyMs": 1620,
+        "sampleTs": 1798032428104,
+        "sample": {
+          "proc_running": 3,
+          "sock_used": 484,
+          "outbox_pending": 0,
+          "oops_count": 4,
+          "robot_battery_percent": 4,
+          "mem_total_mb": 3062,
+          "tcp_tw": 0,
+          "load15": 2.29,
+          "disk_write_kbps": 0,
+          "ring_last_age_s": 0,
+          "ctxt_per_s": 10591,
+          "dmesg_errors": 144,
+          "cpu_percent": 30.6,
+          "open_fds": 5056,
+          "robot_battery_voltage": 10.4,
+          "coredumps": 0,
+          "failed_units": 4,
+          "load1": 3.52,
+          "cpu_cores": 8,
+          "watchdog_present": 1,
+          "bpu0_ratio": 0,
+          "uptime_s": 105924.8,
+          "temp_cpu_c": 63.4,
+          "mem_percent": 27,
+          "net_errs": 0,
+          "oom_kill": 4,
+          "edge_restarts": 0,
+          "disk_total_gb": 28.92,
+          "cpu_iowait": 0,
+          "systemd_degraded": 1,
+          "load5": 2.93,
+          "temp_c": 63.9,
+          "net_tx_kbps": 296.9,
+          "tcp_conn": 10,
+          "disk_read_kbps": 0,
+          "proc_blocked": 0,
+          "robot_error_code": 7,
+          "disk_used_gb": 23.45,
+          "journal_errors": 100,
+          "net_rx_kbps": 148,
+          "mem_used_mb": 828,
+          "temp_ddr_c": 63.9,
+          "disk_percent": 85,
+          "cpu_freq_max_mhz": 1500,
+          "cpu_freq_mhz": 1500
+        },
+        "metrics": {
+          "robot_battery_percent": 4,
+          "robot_battery_voltage": 10.4,
+          "robot_error_code": 7
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "cat /run/rdk-edge-agent/robot-metrics.json",
+            "ms": 388,
+            "ok": true,
+            "bytes": 90,
+            "hit": true,
+            "outputHead": "{\"ts\":1798032427544,\"metrics\":{\"battery_percent\":4,\"battery_voltage\":10.4,\"error_code\":7}}"
+          },
+          {
+            "cmd": "ls /sys/class/power_supply/ 2>/dev/null || echo none",
+            "ms": 384,
+            "ok": true,
+            "bytes": 0,
+            "hit": false,
+            "outputHead": ""
+          }
+        ],
+        "count": 2,
+        "totalMs": 772,
+        "hitCount": 1
+      },
+      "tCleanup": 1798032434728,
+      "cleanupOk": true,
+      "recoveryMs": 3825,
+      "recoveryMetrics": {
+        "robot_video_devices": 2
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 772,
+        "pluginEvidenceLatencyMs": 515,
+        "snapshotLatencyMs": 1620
+      }
+    },
+    {
+      "id": "net-isolation",
+      "title": "网络隔离（上报通道被丢包）",
+      "expect": [
+        "在线期：samples API freshness.stale=true 且 ageMs ≥ 12s（心跳缺口可见）",
+        "恢复后：ring/outbox 回填，窗口内 1Hz 不断档"
+      ],
+      "baseline": {
+        "ts": 1798032729193,
+        "cpu_percent": 21.3,
+        "load1": 1.71,
+        "mem_percent": 25.8,
+        "oom_kill": 4,
+        "disk_percent": 85,
+        "disk_write_kbps": 0,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5088,
+        "robot_video_devices": 2,
+        "dmesg_errors": 146
+      },
+      "t0": 1798032735074,
+      "detection": {
+        "liveHit": true,
+        "via": "freshness",
+        "sampleLatencyMs": 12197,
+        "pollLatencyMs": 12197,
+        "hitMetrics": {
+          "lastSampleTs": 1798032734524,
+          "ageMs": 12738,
+          "expectedIntervalMs": 5000,
+          "staleAfterMs": 12500,
+          "missedBeats": 1,
+          "stale": true
+        },
+        "freshness": {
+          "lastSampleTs": 1798032734524,
+          "ageMs": 12738,
+          "expectedIntervalMs": 5000,
+          "staleAfterMs": 12500,
+          "missedBeats": 1,
+          "stale": true
+        },
+        "pollElapsedMs": 15186
+      },
+      "snapshot": {
+        "issuedAt": 1798032737057,
+        "commandId": "9a3f34fc-f5bc-45dc-a3c3-fe7888809f23",
+        "commandStatus": "pending",
+        "commandResult": null,
+        "doneAt": null,
+        "latencyMs": null,
+        "sampleTs": null,
+        "sample": null
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "ping -c 2 -W 2 192.168.128.100 | tail -3",
+            "ms": 1433,
+            "ok": true,
+            "bytes": 153,
+            "hit": true,
+            "outputHead": "--- 192.168.128.100 ping statistics --- | 2 packets transmitted, 2 received, 0% packet loss, time 1060ms | rtt min/avg/max/mdev = 0.734/0.758/0.782/0.024 ms"
+          },
+          {
+            "cmd": "wc -l < /var/lib/rdk-edge-agent/outbox.jsonl",
+            "ms": 363,
+            "ok": true,
+            "bytes": 2,
+            "hit": true,
+            "outputHead": "0"
+          },
+          {
+            "cmd": "journalctl -u rdk-edge-agent@rdk-x5-01 -n 6 --no-pager -q 2>/dev/null | tail -4 || true",
+            "ms": 451,
+            "ok": true,
+            "bytes": 730,
+            "hit": true,
+            "outputHead": "Dec 23 21:32:09 ubuntu env[1897612]: [edge-agent] dev=rdk-x5-01 samples=1 report=ok status=202 outbox=0 | Dec 23 21:32:09 ubuntu env[1897612]: [edge-agent] dev=rdk-x5-01 command=snapshot ok 6 warnings; metrics=43; dmesg=146([Wed Dec 23 21:2"
+          }
+        ],
+        "count": 3,
+        "totalMs": 2247,
+        "hitCount": 3
+      },
+      "tCleanup": 1798032754492,
+      "cleanupOk": true,
+      "recoveryMs": 5853,
+      "recoveryMetrics": {
+        "net_rx_kbps": 26.9,
+        "net_tx_kbps": 68.5,
+        "cpu_percent": 28.3,
+        "oom_kill": 4
+      },
+      "postRecovery": {
+        "samplesInWindow": 28,
+        "apiGapsOver4s": [],
+        "outboxLinesAfter": 0,
+        "dbRawInWindow": {
+          "rows": 28,
+          "maxGapMs": 1002,
+          "minGapMs": 318
+        }
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": false,
+        "remoteResolved": true,
+        "manualCommands": 3,
+        "manualTotalMs": 2247,
+        "pluginEvidenceLatencyMs": 12197,
+        "snapshotLatencyMs": null
+      }
+    },
+    {
+      "id": "camera-offline",
+      "title": "摄像头掉线（USB 解绑 UVC）",
+      "expect": [
+        "robot_video_devices 2 → 0",
+        "dmesg_errors 升高（USB disconnect）"
+      ],
+      "baseline": {
+        "ts": 1798032480317,
+        "cpu_percent": 34.7,
+        "load1": 2.71,
+        "mem_percent": 27.1,
+        "oom_kill": 4,
+        "disk_percent": 81.1,
+        "disk_write_kbps": 0,
+        "cpu_iowait": 0,
+        "failed_units": 4,
+        "open_fds": 5152,
+        "robot_video_devices": 2,
+        "dmesg_errors": 140
+      },
+      "t0": 1798032488278,
+      "detection": {
+        "liveHit": true,
+        "via": "heartbeat",
+        "sampleLatencyMs": 7530,
+        "pollLatencyMs": 12663,
+        "hitMetrics": {
+          "robot_video_devices": 0
+        },
+        "freshness": null,
+        "pollElapsedMs": 9726
+      },
+      "snapshot": {
+        "issuedAt": 1798032491214,
+        "commandId": "b8203e1f-1532-4e46-87c1-e5bdd5a39a53",
+        "commandStatus": "ok",
+        "commandResult": "6 warnings; metrics=43; dmesg=144([Wed Dec 23 21:24:38 2026] Out of memory: Killed process 1887306 (python3) total-vm:231332); systemd=degraded; journal=100(Dec 23 21:28:09 ubuntu systemd-udevd[333]: /etc/udev/rules.d/99-hobot-group-management.rul); failed_units=apt-show-versions.service,auto_update",
+        "doneAt": 1798032491897,
+        "latencyMs": 683,
+        "sampleTs": 1798032490462,
+        "sample": {
+          "cpu_freq_max_mhz": 1500,
+          "failed_units": 4,
+          "load1": 3.27,
+          "disk_write_kbps": 6978.7,
+          "mem_total_mb": 3062,
+          "tcp_conn": 11,
+          "oops_count": 4,
+          "mem_percent": 27.2,
+          "load15": 2.32,
+          "tcp_tw": 1,
+          "ring_last_age_s": 1,
+          "ctxt_per_s": 13833,
+          "dmesg_errors": 144,
+          "uptime_s": 105987.2,
+          "systemd_degraded": 1,
+          "load5": 2.91,
+          "proc_running": 2,
+          "outbox_pending": 0,
+          "temp_c": 63.3,
+          "oom_kill": 4,
+          "edge_restarts": 0,
+          "cpu_freq_mhz": 1500,
+          "temp_cpu_c": 62.5,
+          "disk_total_gb": 28.92,
+          "cpu_iowait": 11.4,
+          "sock_used": 490,
+          "proc_blocked": 1,
+          "journal_errors": 100,
+          "disk_percent": 85,
+          "disk_read_kbps": 0,
+          "net_errs": 0,
+          "coredumps": 0,
+          "robot_video_devices": 2,
+          "cpu_percent": 22.9,
+          "open_fds": 5216,
+          "bpu0_ratio": 0,
+          "mem_used_mb": 833,
+          "watchdog_present": 1,
+          "cpu_cores": 8,
+          "disk_used_gb": 23.45,
+          "net_rx_kbps": 132.9,
+          "temp_ddr_c": 63.3,
+          "net_tx_kbps": 260.1
+        },
+        "metrics": {
+          "robot_video_devices": 2,
+          "dmesg_errors": 144,
+          "coredumps": 0,
+          "failed_units": 4
+        }
+      },
+      "manual": {
+        "commands": [
+          {
+            "cmd": "ls /sys/class/video4linux/ 2>/dev/null | tr \"\\n\" \" \"; echo",
+            "ms": 340,
+            "ok": true,
+            "bytes": 1,
+            "hit": true,
+            "outputHead": ""
+          },
+          {
+            "cmd": "dmesg | tail -8 | grep -i usb",
+            "ms": 397,
+            "ok": false,
+            "bytes": 0,
+            "hit": false,
+            "outputHead": ""
+          }
+        ],
+        "count": 2,
+        "totalMs": 737,
+        "hitCount": 1
+      },
+      "tCleanup": 1798032501678,
+      "cleanupOk": true,
+      "recoveryMs": 4279,
+      "recoveryMetrics": {
+        "robot_video_devices": 2,
+        "dmesg_errors": 146,
+        "coredumps": 0,
+        "failed_units": 4
+      },
+      "grade": {
+        "pluginLiveDetected": true,
+        "snapshotIncluded": true,
+        "remoteResolved": true,
+        "manualCommands": 2,
+        "manualTotalMs": 737,
+        "pluginEvidenceLatencyMs": 7530,
+        "snapshotLatencyMs": 683
+      }
+    }
+  ]
+}
