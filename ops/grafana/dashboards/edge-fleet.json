@@ -1,68 +1,608 @@
 {
   "title": "边缘设备 · RDK 板卡",
   "uid": "rdk-edge-fleet",
-  "tags": ["d-obs", "edge", "rdk"],
+  "tags": [
+    "d-obs",
+    "edge",
+    "rdk"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "refresh": "1m",
-  "time": { "from": "now-24h", "to": "now" },
-  "templating": { "list": [] },
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "label": "设备",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "victoriametrics"
+        },
+        "query": "label_values(rdk_device_cpu_percent, device)",
+        "definition": "label_values(rdk_device_cpu_percent, device)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
   "panels": [
     {
-      "id": 1, "type": "stat", "title": "在线设备",
-      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] } }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "max(rdk_edge_devices_online_total)", "legendFormat": "在线" } ]
+      "id": 1,
+      "type": "stat",
+      "title": "在线设备",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rdk_edge_devices_online_total)",
+          "legendFormat": "在线"
+        }
+      ]
     },
     {
-      "id": 2, "type": "stat", "title": "登记设备",
-      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "max(rdk_edge_devices_total)", "legendFormat": "总数" } ]
+      "id": 2,
+      "type": "stat",
+      "title": "登记设备",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rdk_edge_devices_total)",
+          "legendFormat": "总数"
+        }
+      ]
     },
     {
-      "id": 3, "type": "gauge", "title": "在线率",
-      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 50 }, { "color": "green", "value": 90 } ] } }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "100 * max(rdk_edge_devices_online_total) / clamp_min(max(rdk_edge_devices_total), 1)", "legendFormat": "在线率" } ]
+      "id": 3,
+      "type": "gauge",
+      "title": "在线率",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max(rdk_edge_devices_online_total) / clamp_min(max(rdk_edge_devices_total), 1)",
+          "legendFormat": "在线率"
+        }
+      ]
     },
     {
-      "id": 4, "type": "stat", "title": "最旧采样年龄",
-      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "s", "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 300 }, { "color": "red", "value": 900 } ] } }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "max(rdk_edge_device_sample_age_seconds)", "legendFormat": "最旧采样" } ]
+      "id": 4,
+      "type": "stat",
+      "title": "最旧采样年龄",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 300
+              },
+              {
+                "color": "red",
+                "value": 900
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rdk_edge_device_sample_age_seconds)",
+          "legendFormat": "最旧采样"
+        }
+      ]
     },
     {
-      "id": 5, "type": "timeseries", "title": "设备在线状态（1=在线）",
-      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "max": 1 }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "rdk_edge_device_online", "legendFormat": "{{instance}}" } ]
+      "id": 5,
+      "type": "timeseries",
+      "title": "设备在线状态（1=在线）",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_edge_device_online",
+          "legendFormat": "{{instance}}"
+        }
+      ]
     },
     {
-      "id": 6, "type": "timeseries", "title": "采样年龄（秒）",
-      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "rdk_edge_device_sample_age_seconds", "legendFormat": "{{instance}}" } ]
+      "id": 6,
+      "type": "timeseries",
+      "title": "采样年龄（秒）",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_edge_device_sample_age_seconds",
+          "legendFormat": "{{instance}}"
+        }
+      ]
     },
     {
-      "id": 7, "type": "stat", "title": "上游部署拨测",
-      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short", "mappings": [ { "type": "value", "options": { "1": { "text": "正常", "color": "green" }, "0": { "text": "异常", "color": "red" } } } ] }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "max(rdk_upstream_deploy_smoke)", "legendFormat": "部署拨测" } ]
+      "id": 7,
+      "type": "stat",
+      "title": "上游部署拨测",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "正常",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "异常",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rdk_upstream_deploy_smoke)",
+          "legendFormat": "部署拨测"
+        }
+      ]
     },
     {
-      "id": 8, "type": "stat", "title": "观测链路自检",
-      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 5 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short", "mappings": [ { "type": "value", "options": { "1": { "text": "通过", "color": "green" }, "0": { "text": "失败", "color": "red" } } } ] }, "overrides": [] },
-      "targets": [ { "refId": "A", "expr": "max(rdk_upstream_rdk_obs_selftest)", "legendFormat": "自检" } ]
+      "id": 8,
+      "type": "stat",
+      "title": "观测链路自检",
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "通过",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "失败",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rdk_upstream_rdk_obs_selftest)",
+          "legendFormat": "自检"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "CPU 使用率（%）",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_device_cpu_percent{device=~\"$device\"}",
+          "legendFormat": "{{device}} · CPU"
+        },
+        {
+          "refId": "B",
+          "expr": "rdk_device_cpu_iowait{device=~\"$device\"}",
+          "legendFormat": "{{device}} · iowait"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "板卡温度（°C）",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_device_temp_c{device=~\"$device\"}",
+          "legendFormat": "{{device}} · 最高"
+        },
+        {
+          "refId": "B",
+          "expr": "rdk_device_temp_cpu_c{device=~\"$device\"}",
+          "legendFormat": "{{device}} · CPU"
+        },
+        {
+          "refId": "C",
+          "expr": "rdk_device_temp_ddr_c{device=~\"$device\"}",
+          "legendFormat": "{{device}} · DDR"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "内存 / 磁盘 / swap（%）",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_device_mem_percent{device=~\"$device\"}",
+          "legendFormat": "{{device}} · 内存"
+        },
+        {
+          "refId": "B",
+          "expr": "rdk_device_disk_percent{device=~\"$device\"}",
+          "legendFormat": "{{device}} · 磁盘"
+        },
+        {
+          "refId": "C",
+          "expr": "rdk_device_swap_percent{device=~\"$device\"}",
+          "legendFormat": "{{device}} · swap"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "BPU 利用率（%）",
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{__name__=~\"rdk_device_bpu.*_util\",device=~\"$device\"}",
+          "legendFormat": "{{device}} · {{metric}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "网络吞吐（kbps）",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Kbits"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_device_net_rx_kbps{device=~\"$device\"}",
+          "legendFormat": "{{device}} · rx"
+        },
+        {
+          "refId": "B",
+          "expr": "rdk_device_net_tx_kbps{device=~\"$device\"}",
+          "legendFormat": "{{device}} · tx"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "负载与 PSI",
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rdk_device_load1{device=~\"$device\"}",
+          "legendFormat": "{{device}} · load1"
+        },
+        {
+          "refId": "B",
+          "expr": "rdk_device_psi_cpu_some{device=~\"$device\"}",
+          "legendFormat": "{{device}} · psi cpu"
+        },
+        {
+          "refId": "C",
+          "expr": "rdk_device_psi_io_some{device=~\"$device\"}",
+          "legendFormat": "{{device}} · psi io"
+        },
+        {
+          "refId": "D",
+          "expr": "rdk_device_psi_mem_some{device=~\"$device\"}",
+          "legendFormat": "{{device}} · psi mem"
+        }
+      ]
     }
   ]
 }

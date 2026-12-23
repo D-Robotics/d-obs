@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# 设备指标时序面（rdk_device_*）：d-obs 将边缘设备样本写入 VictoriaMetrics，
+# 集群部署时 8481 为 vmselect（HAProxy）入口；单机版改为 http://127.0.0.1:8428 。
+datasources:
+  - name: VictoriaMetrics
+    uid: victoriametrics
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:8481/select/0/prometheus
+    isDefault: false
+    editable: false
+    jsonData:
+      timeInterval: 5s

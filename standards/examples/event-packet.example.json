@@ -1,0 +1,1688 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "edge-event-packet",
+  "packetId": "rdk-x5-01-20261223T073157Z",
+  "createdAt": "2026-12-23T07:32:14.598Z",
+  "device": {
+    "id": "rdk-x5-01",
+    "model": "D-Robotics RDK X5 V1.0",
+    "firmware": "3.5.0",
+    "agentVersion": "1.4.0"
+  },
+  "trigger": {
+    "source": "manual",
+    "at": 1798011117593,
+    "reasons": [
+      "demo:capture-window"
+    ]
+  },
+  "window": {
+    "from": 1798011043344,
+    "to": 1798011117593,
+    "sampleCount": 60,
+    "intervalHintSeconds": 1,
+    "preSeconds": 60
+  },
+  "samples": [
+    {
+      "ts": 1798011043344,
+      "metrics": {
+        "cpu_percent": 16,
+        "cpu_iowait": 0.1,
+        "mem_percent": 25.3,
+        "load1": 1.69,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 64,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 10,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.7,
+        "net_tx_kbps": 12.2,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 57,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011044359,
+      "metrics": {
+        "cpu_percent": 14.3,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.69,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.2,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011045396,
+      "metrics": {
+        "cpu_percent": 7.5,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.69,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011046409,
+      "metrics": {
+        "cpu_percent": 13.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.69,
+        "temp_ddr_c": 64.5,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.5,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0.8,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 7.9,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011048403,
+      "metrics": {
+        "cpu_percent": 10.5,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.63,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 62.9,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.5,
+        "net_tx_kbps": 12,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 67.2,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011049438,
+      "metrics": {
+        "cpu_percent": 12.6,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.63,
+        "temp_ddr_c": 64.6,
+        "temp_cpu_c": 64.2,
+        "temp_c": 64.6,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011050454,
+      "metrics": {
+        "cpu_percent": 25.2,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.63,
+        "temp_ddr_c": 64.9,
+        "temp_cpu_c": 64.2,
+        "temp_c": 64.9,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011051468,
+      "metrics": {
+        "cpu_percent": 32.4,
+        "cpu_iowait": 0,
+        "mem_percent": 25.8,
+        "load1": 1.63,
+        "temp_ddr_c": 65.1,
+        "temp_cpu_c": 64.7,
+        "temp_c": 65.1,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 7.9,
+        "sock_used": 484,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011053582,
+      "metrics": {
+        "cpu_percent": 10,
+        "cpu_iowait": 3.4,
+        "mem_percent": 25,
+        "load1": 1.66,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 7.7,
+        "net_tx_kbps": 10.9,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 434.3,
+        "sock_used": 484,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011054596,
+      "metrics": {
+        "cpu_percent": 12.7,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.66,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 63.8,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 484,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011055608,
+      "metrics": {
+        "cpu_percent": 20.5,
+        "cpu_iowait": 0,
+        "mem_percent": 25.5,
+        "load1": 1.66,
+        "temp_ddr_c": 64.8,
+        "temp_cpu_c": 63.8,
+        "temp_c": 64.8,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 484,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011056620,
+      "metrics": {
+        "cpu_percent": 7.7,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.66,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 63.1,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 300,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 486,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011058643,
+      "metrics": {
+        "cpu_percent": 13.3,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.61,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.5,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.6,
+        "net_tx_kbps": 12.1,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 30,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011059657,
+      "metrics": {
+        "cpu_percent": 20.6,
+        "cpu_iowait": 0,
+        "mem_percent": 25.5,
+        "load1": 1.61,
+        "temp_ddr_c": 64.6,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.6,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011060670,
+      "metrics": {
+        "cpu_percent": 6.7,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.61,
+        "temp_ddr_c": 64.1,
+        "temp_cpu_c": 62.9,
+        "temp_c": 64.1,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011061703,
+      "metrics": {
+        "cpu_percent": 10.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.61,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.4,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0.8,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011063697,
+      "metrics": {
+        "cpu_percent": 32.5,
+        "cpu_iowait": 0.1,
+        "mem_percent": 25.7,
+        "load1": 1.56,
+        "temp_ddr_c": 65,
+        "temp_cpu_c": 64.6,
+        "temp_c": 65,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.6,
+        "net_tx_kbps": 12.1,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 87,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011064711,
+      "metrics": {
+        "cpu_percent": 19.2,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.56,
+        "temp_ddr_c": 64.8,
+        "temp_cpu_c": 64,
+        "temp_c": 64.8,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011065724,
+      "metrics": {
+        "cpu_percent": 29.3,
+        "cpu_iowait": 0,
+        "mem_percent": 25.7,
+        "load1": 1.56,
+        "temp_ddr_c": 65.3,
+        "temp_cpu_c": 64.5,
+        "temp_c": 65.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011066737,
+      "metrics": {
+        "cpu_percent": 20.5,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.56,
+        "temp_ddr_c": 65,
+        "temp_cpu_c": 64.1,
+        "temp_c": 65,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 11.8,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011068746,
+      "metrics": {
+        "cpu_percent": 6.3,
+        "cpu_iowait": 0.2,
+        "mem_percent": 24.8,
+        "load1": 1.51,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 63.1,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.5,
+        "net_tx_kbps": 12,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 71,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011069784,
+      "metrics": {
+        "cpu_percent": 10.8,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.51,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.5,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011070797,
+      "metrics": {
+        "cpu_percent": 13.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.51,
+        "temp_ddr_c": 64.5,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.5,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 11.8,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011071813,
+      "metrics": {
+        "cpu_percent": 20.7,
+        "cpu_iowait": 0,
+        "mem_percent": 25.5,
+        "load1": 1.51,
+        "temp_ddr_c": 64.6,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.6,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011073833,
+      "metrics": {
+        "cpu_percent": 11.1,
+        "cpu_iowait": 0.1,
+        "mem_percent": 24.9,
+        "load1": 1.47,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.3,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.5,
+        "net_tx_kbps": 12,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 86.4,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011074847,
+      "metrics": {
+        "cpu_percent": 13.6,
+        "cpu_iowait": 0,
+        "mem_percent": 24.8,
+        "load1": 1.47,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.4,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 300,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011075873,
+      "metrics": {
+        "cpu_percent": 19.7,
+        "cpu_iowait": 0,
+        "mem_percent": 25.6,
+        "load1": 1.47,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011076887,
+      "metrics": {
+        "cpu_percent": 12,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.47,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.4,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0.8,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011078881,
+      "metrics": {
+        "cpu_percent": 26,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.52,
+        "temp_ddr_c": 65.1,
+        "temp_cpu_c": 64.6,
+        "temp_c": 65.1,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.7,
+        "net_tx_kbps": 12.2,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 45.8,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011079895,
+      "metrics": {
+        "cpu_percent": 37.8,
+        "cpu_iowait": 0,
+        "mem_percent": 25.6,
+        "load1": 1.52,
+        "temp_ddr_c": 65.3,
+        "temp_cpu_c": 64.5,
+        "temp_c": 65.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011080907,
+      "metrics": {
+        "cpu_percent": 4.6,
+        "cpu_iowait": 0,
+        "mem_percent": 24.8,
+        "load1": 1.52,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.2,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 300,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011081952,
+      "metrics": {
+        "cpu_percent": 13.7,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.52,
+        "temp_ddr_c": 64.6,
+        "temp_cpu_c": 63.8,
+        "temp_c": 64.6,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011084047,
+      "metrics": {
+        "cpu_percent": 20.8,
+        "cpu_iowait": 2.4,
+        "mem_percent": 25.6,
+        "load1": 1.47,
+        "temp_ddr_c": 64.8,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.8,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.4,
+        "net_tx_kbps": 11.2,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 444.8,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011085061,
+      "metrics": {
+        "cpu_percent": 3.1,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.47,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 63.2,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011086072,
+      "metrics": {
+        "cpu_percent": 13,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.47,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.8,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011087086,
+      "metrics": {
+        "cpu_percent": 13,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.47,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011089104,
+      "metrics": {
+        "cpu_percent": 3.6,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.44,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 63.2,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.8,
+        "net_tx_kbps": 12.1,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 52.9,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011090116,
+      "metrics": {
+        "cpu_percent": 17,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.44,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011091129,
+      "metrics": {
+        "cpu_percent": 25.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25.1,
+        "load1": 1.44,
+        "temp_ddr_c": 64.9,
+        "temp_cpu_c": 64.4,
+        "temp_c": 64.9,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011092144,
+      "metrics": {
+        "cpu_percent": 33,
+        "cpu_iowait": 0,
+        "mem_percent": 26,
+        "load1": 1.44,
+        "temp_ddr_c": 65.2,
+        "temp_cpu_c": 64.5,
+        "temp_c": 65.2,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 2.5,
+        "net_tx_kbps": 0.8,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011094163,
+      "metrics": {
+        "cpu_percent": 17.1,
+        "cpu_iowait": 0.1,
+        "mem_percent": 25,
+        "load1": 1.48,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 64.2,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.8,
+        "net_tx_kbps": 12.1,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 215.5,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011095175,
+      "metrics": {
+        "cpu_percent": 12.7,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.48,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011096187,
+      "metrics": {
+        "cpu_percent": 20.2,
+        "cpu_iowait": 0,
+        "mem_percent": 25.6,
+        "load1": 1.48,
+        "temp_ddr_c": 64.9,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.9,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011097201,
+      "metrics": {
+        "cpu_percent": 4.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.48,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.3,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 11.9,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011099242,
+      "metrics": {
+        "cpu_percent": 13,
+        "cpu_iowait": 0.6,
+        "mem_percent": 25.1,
+        "load1": 1.44,
+        "temp_ddr_c": 64.5,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.5,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.7,
+        "net_tx_kbps": 11.9,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 211.3,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011100254,
+      "metrics": {
+        "cpu_percent": 20.8,
+        "cpu_iowait": 0,
+        "mem_percent": 25.6,
+        "load1": 1.44,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 63.5,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011101266,
+      "metrics": {
+        "cpu_percent": 3.2,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.44,
+        "temp_ddr_c": 64,
+        "temp_cpu_c": 63.2,
+        "temp_c": 64,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011102279,
+      "metrics": {
+        "cpu_percent": 13.1,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.41,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 7.9,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011104364,
+      "metrics": {
+        "cpu_percent": 29,
+        "cpu_iowait": 0.1,
+        "mem_percent": 25,
+        "load1": 1.41,
+        "temp_ddr_c": 64.8,
+        "temp_cpu_c": 64.1,
+        "temp_c": 64.8,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.3,
+        "net_tx_kbps": 11.4,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 349.4,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011105376,
+      "metrics": {
+        "cpu_percent": 16.8,
+        "cpu_iowait": 0,
+        "mem_percent": 25.1,
+        "load1": 1.41,
+        "temp_ddr_c": 64.7,
+        "temp_cpu_c": 64.2,
+        "temp_c": 64.7,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011106389,
+      "metrics": {
+        "cpu_percent": 32.3,
+        "cpu_iowait": 0,
+        "mem_percent": 25.5,
+        "load1": 1.41,
+        "temp_ddr_c": 65.1,
+        "temp_cpu_c": 64.8,
+        "temp_c": 65.1,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.5,
+        "net_tx_kbps": 0.8,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 479,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011107404,
+      "metrics": {
+        "cpu_percent": 22,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.37,
+        "temp_ddr_c": 64.9,
+        "temp_cpu_c": 64.4,
+        "temp_c": 64.9,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011109464,
+      "metrics": {
+        "cpu_percent": 6.2,
+        "cpu_iowait": 0,
+        "mem_percent": 25.1,
+        "load1": 1.37,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.6,
+        "net_tx_kbps": 11.9,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 48.2,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011110476,
+      "metrics": {
+        "cpu_percent": 12.9,
+        "cpu_iowait": 0,
+        "mem_percent": 25,
+        "load1": 1.37,
+        "temp_ddr_c": 64.6,
+        "temp_cpu_c": 63.8,
+        "temp_c": 64.6,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011111488,
+      "metrics": {
+        "cpu_percent": 13.9,
+        "cpu_iowait": 0,
+        "mem_percent": 25.2,
+        "load1": 1.37,
+        "temp_ddr_c": 64.5,
+        "temp_cpu_c": 63.7,
+        "temp_c": 64.5,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 9,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011112504,
+      "metrics": {
+        "cpu_percent": 16.5,
+        "cpu_iowait": 0,
+        "mem_percent": 24.9,
+        "load1": 1.34,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 63,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011114517,
+      "metrics": {
+        "cpu_percent": 13.8,
+        "cpu_iowait": 0.1,
+        "mem_percent": 24.8,
+        "load1": 1.34,
+        "temp_ddr_c": 64.3,
+        "temp_cpu_c": 63.3,
+        "temp_c": 64.3,
+        "cpu_freq_mhz": 1200,
+        "proc_running": 2,
+        "proc_blocked": 0,
+        "net_rx_kbps": 8.9,
+        "net_tx_kbps": 12.2,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 56.9,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011115531,
+      "metrics": {
+        "cpu_percent": 14.9,
+        "cpu_iowait": 0.1,
+        "mem_percent": 25.2,
+        "load1": 1.34,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.6,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 10,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 102.6,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011116546,
+      "metrics": {
+        "cpu_percent": 15.4,
+        "cpu_iowait": 0,
+        "mem_percent": 24.8,
+        "load1": 1.34,
+        "temp_ddr_c": 64.2,
+        "temp_cpu_c": 62.9,
+        "temp_c": 64.2,
+        "cpu_freq_mhz": 300,
+        "proc_running": 1,
+        "proc_blocked": 0,
+        "net_rx_kbps": 0.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    },
+    {
+      "ts": 1798011117593,
+      "metrics": {
+        "cpu_percent": 14.5,
+        "cpu_iowait": 0,
+        "mem_percent": 25.1,
+        "load1": 1.4,
+        "temp_ddr_c": 64.4,
+        "temp_cpu_c": 63.9,
+        "temp_c": 64.4,
+        "cpu_freq_mhz": 1500,
+        "proc_running": 3,
+        "proc_blocked": 0,
+        "net_rx_kbps": 1.2,
+        "net_tx_kbps": 0,
+        "disk_read_kbps": 0,
+        "disk_write_kbps": 0,
+        "sock_used": 481,
+        "tcp_conn": 8
+      }
+    }
+  ],
+  "snapshot": {
+    "host": "192.168.128.10",
+    "latencyMs": 1352,
+    "model": "D-Robotics RDK X5 V1.0",
+    "hostname": "ubuntu",
+    "os": "Ubuntu 22.04.5 LTS",
+    "kernel": "6.1.83",
+    "arch": "aarch64",
+    "uptimeS": 84618,
+    "node": "v22.12.0",
+    "python3": "Python 3.10.12",
+    "clockSkewSeconds": -3,
+    "cpu": {
+      "cores": 8,
+      "governor": "schedutil",
+      "freqMhz": 1500,
+      "freqMaxMhz": 1500,
+      "load1": 1.4,
+      "load5": 1.48,
+      "load15": 1.36,
+      "processesRunning": 2,
+      "processesTotal": 449
+    },
+    "memory": {
+      "totalMb": 3062,
+      "availableMb": 2295,
+      "usedPercent": 25.1,
+      "swapTotalMb": 0,
+      "swapUsedPercent": null
+    },
+    "disk": {
+      "totalGb": 28.92,
+      "usedGb": 23.38,
+      "availGb": 4.25,
+      "percent": 85,
+      "inodePercent": 14
+    },
+    "thermal": {
+      "zones": [
+        {
+          "type": "thermal-ddr",
+          "celsius": 65.3
+        },
+        {
+          "type": "thermal-cpu",
+          "celsius": 64.5
+        }
+      ],
+      "maxC": 65.3
+    },
+    "bpu": [
+      {
+        "id": "bpu0",
+        "ratio": 0
+      }
+    ],
+    "network": [
+      {
+        "name": "eth0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "down"
+      },
+      {
+        "name": "tunl0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "down"
+      },
+      {
+        "name": "sit0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "down"
+      },
+      {
+        "name": "can0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "down"
+      },
+      {
+        "name": "wlan0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "dormant"
+      },
+      {
+        "name": "usb0",
+        "rxBytes": 0,
+        "rxPackets": 0,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "up"
+      },
+      {
+        "name": "usb1",
+        "rxBytes": 124697309,
+        "rxPackets": 702709,
+        "rxErrors": 0,
+        "rxDrops": 0,
+        "txBytes": 0,
+        "txPackets": 0,
+        "txErrors": 0,
+        "txDrops": 0,
+        "state": "up"
+      }
+    ],
+    "pressure": null,
+    "topProcesses": [
+      {
+        "pid": 1360883,
+        "cpuPercent": 25.7,
+        "rssMb": 71.5,
+        "command": "/usr/bin/python3 /userdata/uvc-workshop/vision-uvc-camera.py --config /userdata/uvc-workshop/uvc-camera.json"
+      },
+      {
+        "pid": 997,
+        "cpuPercent": 2.5,
+        "rssMb": 8.7,
+        "command": "/usr/libexec/polkitd --no-debug"
+      },
+      {
+        "pid": 1461585,
+        "cpuPercent": 2.3,
+        "rssMb": 97.8,
+        "command": "node /opt/d-obs/tools/edge-agent.mjs"
+      },
+      {
+        "pid": 608,
+        "cpuPercent": 1,
+        "rssMb": 18.8,
+        "command": "/usr/sbin/NetworkManager --no-daemon"
+      },
+      {
+        "pid": 1486927,
+        "cpuPercent": 1,
+        "rssMb": 3.3,
+        "command": "bash -c set -e; source \"$1\" 2>/dev/null && source \"$2\" 2>/dev/null && exec python3 \"$3\" rdk-telemetry-node /opt/tros/humble/setup.bash /userdata/dev_ws/install/setup.bash /opt/rdk-board-agent/board-te"
+      },
+      {
+        "pid": 607,
+        "cpuPercent": 0.9,
+        "rssMb": 4.5,
+        "command": "@dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"
+      }
+    ],
+    "logs": {
+      "oomKill": 0,
+      "dmesgMatchCount": 191,
+      "dmesg": [
+        "[Wed Dec 23 11:55:27 2026] usb 1-1.2: New USB device found, idVendor=0c45, idProduct=64ab, bcdDevice= 4.25",
+        "[Wed Dec 23 11:55:27 2026] usb 1-1.2: New USB device strings: Mfr=1, Product=2, SerialNumber=0",
+        "[Wed Dec 23 11:55:27 2026] usb 1-1.2: Product: Integrated_Webcam_HD",
+        "[Wed Dec 23 11:55:27 2026] usb 1-1.2: Manufacturer: 170428-",
+        "[Wed Dec 23 11:55:27 2026] usb 1-1.2: Found UVC 1.00 device Integrated_Webcam_HD (0c45:64ab)",
+        "[Wed Dec 23 11:55:27 2026] input: Integrated_Webcam_HD: Integrate as /devices/platform/soc/35000000.hsio_apb/35100000.usb3/35100000.usb/xhci-hcd.2.auto/usb1/1-1/1-1.2/1-1.2:1.0/input/input10",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: USB disconnect, device number 12",
+        "[Wed Dec 23 13:28:46 2026] uvcvideo 1-1.2:1.1: Failed to resubmit video URB (-19).",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: new high-speed USB device number 13 using xhci-hcd",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: New USB device found, idVendor=0c45, idProduct=64ab, bcdDevice= 4.25",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: New USB device strings: Mfr=1, Product=2, SerialNumber=0",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: Product: Integrated_Webcam_HD",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: Manufacturer: 170428-",
+        "[Wed Dec 23 13:28:46 2026] usb 1-1.2: Found UVC 1.00 device Integrated_Webcam_HD (0c45:64ab)",
+        "[Wed Dec 23 13:28:46 2026] input: Integrated_Webcam_HD: Integrate as /devices/platform/soc/35000000.hsio_apb/35100000.usb3/35100000.usb/xhci-hcd.2.auto/usb1/1-1/1-1.2/1-1.2:1.0/input/input11"
+      ],
+      "journalErrorCount": 300,
+      "journal": [
+        "2026-12-23T15:30:11+0800 ubuntu ntpd[1021]: error resolving pool 0.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:30:16+0800 ubuntu ntpd[1021]: error resolving pool 2.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:30:19+0800 ubuntu sshd[1485535]: error: kex_exchange_identification: Connection closed by remote host",
+        "2026-12-23T15:30:25+0800 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network Online.",
+        "2026-12-23T15:30:25+0800 ubuntu sshd[1485781]: error: kex_exchange_identification: Connection closed by remote host",
+        "2026-12-23T15:30:48+0800 ubuntu ntpd[1021]: error resolving pool 3.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:30:50+0800 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network Online.",
+        "2026-12-23T15:31:06+0800 ubuntu ntpd[1021]: error resolving pool 1.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:31:12+0800 ubuntu ntpd[1021]: error resolving pool ntp.ubuntu.com: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:31:16+0800 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network Online.",
+        "2026-12-23T15:31:18+0800 ubuntu ntpd[1021]: error resolving pool 0.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:31:21+0800 ubuntu ntpd[1021]: error resolving pool 2.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:31:41+0800 ubuntu systemd[1]: Failed to start Auto Switch APT Source After Network Online.",
+        "2026-12-23T15:31:53+0800 ubuntu ntpd[1021]: error resolving pool 3.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)",
+        "2026-12-23T15:32:00+0800 ubuntu sshd[1486926]: error: kex_exchange_identification: Connection closed by remote host"
+      ]
+    },
+    "services": {
+      "boardAgent": "active",
+      "edgeAgent": "active",
+      "edgeAgentUnit": "rdk-edge-agent@rdk-x5-01.service",
+      "telemetryUploader": "inactive",
+      "ntpSynced": "no",
+      "ntpService": "inactive",
+      "tokenMode": "600",
+      "units": [
+        {
+          "name": "hobot-audio.service",
+          "active": "inactive",
+          "sub": "dead"
+        },
+        {
+          "name": "hobot-automount.service",
+          "active": "active",
+          "sub": "running"
+        },
+        {
+          "name": "hobot-bluetooth.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "hobot-cpu-config.service",
+          "active": "inactive",
+          "sub": "dead"
+        },
+        {
+          "name": "hobot-modules-load.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "hobot-rc.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "hobot-resizefs.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "hobot-set_led_status.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "hobot-suspend-button.service",
+          "active": "active",
+          "sub": "running"
+        },
+        {
+          "name": "hobot-switch-aptsource.service",
+          "active": "activating",
+          "sub": "start"
+        },
+        {
+          "name": "hobot-system-config.service",
+          "active": "inactive",
+          "sub": "dead"
+        },
+        {
+          "name": "hobot-usb-gadget.service",
+          "active": "inactive",
+          "sub": "dead"
+        },
+        {
+          "name": "hobot-wifi.service",
+          "active": "active",
+          "sub": "exited"
+        },
+        {
+          "name": "rdk-board-agent.service",
+          "active": "active",
+          "sub": "running"
+        },
+        {
+          "name": "rdk-camera-workshop.service",
+          "active": "inactive",
+          "sub": "dead"
+        },
+        {
+          "name": "rdk-edge-agent@rdk-x5-01.service",
+          "active": "active",
+          "sub": "running"
+        },
+        {
+          "name": "rdk-uvc-camera.service",
+          "active": "active",
+          "sub": "running"
+        }
+      ]
+    },
+    "reliability": {
+      "bootId": "da5ed15a",
+      "systemdState": "degraded",
+      "watchdog": "/dev/watchdog",
+      "coredumps": 0,
+      "oopsCount": 0,
+      "edgeRestarts": 0
+    },
+    "findings": [
+      {
+        "id": "node",
+        "status": "ok",
+        "label": "Node.js >= 22",
+        "detail": "node v22.12.0"
+      },
+      {
+        "id": "clock",
+        "status": "ok",
+        "label": "板卡时钟偏差 <= 5 分钟",
+        "detail": "偏差 慢 3 秒"
+      },
+      {
+        "id": "ntp",
+        "status": "warn",
+        "label": "NTP 已同步",
+        "detail": "NTP 未同步（ntp 服务 inactive，NTPSynchronized=no）"
+      },
+      {
+        "id": "disk",
+        "status": "warn",
+        "label": "根分区容量",
+        "detail": "根分区已用 85%（剩余 4.25 GB，inode 14%）"
+      },
+      {
+        "id": "temp",
+        "status": "ok",
+        "label": "温度 < 80°C",
+        "detail": "最高 65.3°C（thermal-ddr 65.3°C · thermal-cpu 64.5°C）"
+      },
+      {
+        "id": "memory",
+        "status": "ok",
+        "label": "内存使用率",
+        "detail": "已用 25.1%（可用 2295 MB / 共 3062 MB）"
+      },
+      {
+        "id": "oom",
+        "status": "ok",
+        "label": "OOM 杀进程",
+        "detail": "无 OOM kill 记录"
+      },
+      {
+        "id": "dmesg",
+        "status": "warn",
+        "label": "内核日志异常",
+        "detail": "匹配 191 条（显示最近 15 条），最新：[Wed Dec 23 13:28:46 2026] input: Integrated_Webcam_HD: Integrate as /devices/platform/soc/35000000.hsio_apb/35100000.usb3/35100000.usb/xhci-hcd.2.auto/usb1/1-1"
+      },
+      {
+        "id": "journal",
+        "status": "warn",
+        "label": "systemd 错误日志",
+        "detail": "NTP 时间同步失败：2026-12-23T15:30:11+0800 ubuntu ntpd[1021]: error resolving pool 0.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)"
+      },
+      {
+        "id": "network",
+        "status": "ok",
+        "label": "网络接口错误计数",
+        "detail": "2/7 个接口 up，无收发错误/丢包"
+      },
+      {
+        "id": "systemd-state",
+        "status": "warn",
+        "label": "systemd 运行状态",
+        "detail": "systemctl is-system-running = degraded"
+      },
+      {
+        "id": "watchdog",
+        "status": "ok",
+        "label": "硬件看门狗",
+        "detail": "已发现 /dev/watchdog"
+      }
+    ],
+    "warnings": 5
+  }
+}

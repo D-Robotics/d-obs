@@ -80,7 +80,7 @@ export async function collectSysfsMetrics(options = {}) {
   try {
     const devices = await readdir(devRoot);
     const videos = devices.filter((name) => /^video\d+$/.test(name));
-    if (videos.length) metrics.video_devices = videos.length;
+    metrics.video_devices = videos.length; // 0 也要上报：摄像头掉线/解绑时能看到归零
   } catch { /* 无 /dev */ }
   return metrics;
 }

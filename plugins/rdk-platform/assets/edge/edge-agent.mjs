@@ -25,6 +25,10 @@
  * 每次心跳把 outbox 里的旧样本并入 samples 一起上报——按 ts 去重，
  * 单次心跳最多 240 个样本（服务端约束），超过 7 天的旧样本直接丢弃
  *（服务端会拒），outbox 上限 5000 条、超出丢最旧。上报成功后截断 outbox。
+ * 采集与上报解耦：上报超时（15s）/失败不再阻塞 1Hz 轻量采样（独立循环）；offline 期间
+ * 轻量样本落在本地 ring，恢复后首个成功心跳把 outbox 缺失的 1Hz 样本（≤240）回填上报，
+ * 让故障窗口在数据面连续。心跳附带 intervalSeconds，服务端 samples API 返回
+ * freshness（lastSampleTs/ageMs/staleAfterMs/missedBeats/stale）用于在线识别上报中断。
  *
  * 突发抓拍（找瞬态 bug）：
  *   --burst [秒]                     以 1Hz 采集 N 秒（默认 30，上限 120）后一并上报，抓瞬态毛刺
@@ -81,7 +85,7 @@ const execFileP = promisify(execFile);
 
 const REPORT_URL = String(process.env.RDK_OBS_REPORT_URL || '').trim();
 const TOKEN_FILE = String(process.env.RDK_DEVICE_TOKEN_FILE || '').trim();
-const AGENT_VERSION = '1.4.0';
+const AGENT_VERSION = '1.5.0';
 const DEVICE_ID = String(process.env.RDK_DEVICE_ID || '').trim() || hostname();
 const INTERVAL_SECONDS = (() => {
   const value = Number(process.env.RDK_EDGE_AGENT_INTERVAL_SECONDS);
@@ -101,12 +105,15 @@ const REQUIRE_TLS = String(process.env.RDK_EDGE_REQUIRE_TLS || '').trim() === '1
 const INTERVAL_OVERRIDE_PATH = `${dirname(OUTBOX_PATH)}/interval.txt`; // 下行命令 set-interval 的持久化
 const AGENT_PATH = fileURLToPath(import.meta.url);
 let intervalSeconds = INTERVAL_SECONDS; // 运行期可被下行命令修改
+let outageStartedAt = 0; // 本轮上报失败的起始时间（恢复后用它回填本地 ring 里 1Hz 样本）
+let burstActiveUntil = 0; // 告警 burst 期间暂停独立 1Hz 轻量采样，避免与 burst 采样重复
 
 const MAX_SAMPLES_PER_HEARTBEAT = 240; // 服务端单次心跳上限
 const MAX_METRICS_PER_SAMPLE = 64; // 服务端单样本指标上限（server MAX_METRICS_PER_SAMPLE）
 const OUTBOX_MAX_ENTRIES = 5000; // 超出丢最旧
 const SAMPLE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // >7 天服务端会拒，直接丢弃
 const REPORT_TIMEOUT_MS = 15000;
+const FAST_TICK_MS = 1000; // 轻量采集节拍（与上报循环解耦）
 const BURST_INTERVAL_MS = 1000; // 突发抓拍采样间隔
 const BURST_MAX_SAMPLES = 120; // 上限 120 秒 = 120 个样本，远低于单次心跳 240 上限
 const ALERT_BURST_COOLDOWN_MS = 10 * 60 * 1000;
@@ -576,7 +583,7 @@ const METRIC_PRIORITY = [
   'proc_running', 'proc_blocked', 'ctxt_per_s', 'oom_kill', 'net_rx_kbps', 'net_tx_kbps', 'net_errs',
   'disk_read_kbps', 'disk_write_kbps', 'sock_used', 'tcp_conn', 'tcp_tw', 'open_fds', 'uptime_s',
   'coredumps', 'oops_count', 'systemd_degraded', 'edge_restarts', 'dmesg_errors', 'journal_errors', 'failed_units',
-  'watchdog_present',
+  'watchdog_present', 'outbox_pending', 'ring_last_age_s',
   'robot_', 'app_',
 ];
 
@@ -848,6 +855,21 @@ async function collectSnapshotSummary() {
     if (lines.length) parts.push(`failed_units=${lines.map((line) => line.trim().split(/\s+/)[0]).slice(0, 3).join(',')}`);
   } catch { /* systemd 不可用 */ }
 
+  try {
+    const rawOutbox = await readFile(OUTBOX_PATH, 'utf8');
+    metrics.outbox_pending = rawOutbox.split('\n').filter((line) => line.trim()).length;
+  } catch {
+    metrics.outbox_pending = 0;
+  }
+  try {
+    const rawRing = await readFile(RING_DISK_PATH, 'utf8');
+    const lastLine = rawRing.split('\n').filter((line) => line.trim()).pop();
+    const lastEntry = lastLine ? JSON.parse(lastLine) : null;
+    if (lastEntry && Number.isFinite(Number(lastEntry.ts))) {
+      metrics.ring_last_age_s = Math.max(0, Math.round((Date.now() - Number(lastEntry.ts)) / 1000));
+    }
+  } catch { /* 未启用环形日志时跳过 */ }
+
   flagged(typeof metrics.temp_c === 'number' && metrics.temp_c > 80);
   flagged(typeof metrics.disk_percent === 'number' && metrics.disk_percent > 90);
   flagged(typeof metrics.mem_percent === 'number' && metrics.mem_percent > 95);
@@ -917,7 +939,7 @@ async function reportHeartbeat(token, model, firmware, samples) {
       'x-rdk-device-token': token,
       'user-agent': `d-obs-edge-agent/${AGENT_VERSION}`,
     },
-    body: JSON.stringify({ agentVersion: AGENT_VERSION, model, firmware, samples: samples.map(({ ts, metrics }) => ({ ts, metrics })) }),
+    body: JSON.stringify({ agentVersion: AGENT_VERSION, model, firmware, intervalSeconds, samples: samples.map(({ ts, metrics }) => ({ ts, metrics })) }),
     signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
   });
   return { ok: response.status >= 200 && response.status < 300, status: response.status };
@@ -935,6 +957,20 @@ async function runRound(token, model, firmware, preSamples = []) {
   const buffered = (await loadOutbox()).filter((entry) => entry.ts >= now - SAMPLE_MAX_AGE_MS); // >7 天直接丢弃
   const byTs = new Map();
   for (const entry of buffered) byTs.set(entry.ts, entry);
+  // 断网恢复回填：offline 期间独立 1Hz 采样只写进本地 ring，恢复后的首个成功上报把它并进 payload，
+  // 让故障窗口在数据面连续（只补 outbox 缺失的 ts；正常心跳不会因此变成 1Hz 洪泛）
+  if (outageStartedAt > 0) {
+    // 从上一个正常心跳间隔前开始补，盖住「注入发生 → 首次上报失败」之间的 1Hz 采样，避免窗口开头留 5s 缝
+    const backfillFrom = outageStartedAt - Math.max(intervalSeconds, 1) * 1000;
+    let backfill = [];
+    try {
+      backfill = await loadRingDisk(Math.max(1000, now - backfillFrom + 1500));
+    } catch { /* ring 不可读时只依赖 outbox */ }
+    for (const entry of backfill) {
+      if (entry.ts < backfillFrom || entry.ts > now + 500) continue;
+      if (!byTs.has(entry.ts)) byTs.set(entry.ts, { ts: entry.ts, metrics: compactRingMetrics(entry.metrics) });
+    }
+  }
   for (const sample of fresh) byTs.set(sample.ts, sample); // 当前样本优先，覆盖同 ts 的缓冲项
   const all = [...byTs.values()].sort((a, b) => a.ts - b.ts); // 旧→新，FIFO 追平积压
   const send = all.slice(-MAX_SAMPLES_PER_HEARTBEAT); // 最多 240，最新的优先上报
@@ -945,6 +981,7 @@ async function runRound(token, model, firmware, preSamples = []) {
     if (!ok) throw new Error(`HTTP ${status}`);
     const remaining = all.filter((entry) => !sentTs.has(entry.ts)); // 成功后截断已上报样本
     await writeOutbox(remaining);
+    outageStartedAt = 0;
     await handleCommands(token, model, firmware);
     log(
       `dev=${DEVICE_ID} samples=${send.length} report=ok status=${status} outbox=${remaining.length}` +
@@ -953,6 +990,7 @@ async function runRound(token, model, firmware, preSamples = []) {
     return { sample: fresh[fresh.length - 1], samples: fresh.length };
   } catch (error) {
     // 失败：当前样本并入 outbox（未发送的旧样本原样保留，下轮再试）
+    if (!outageStartedAt) outageStartedAt = now;
     const remaining = compactOutbox(all);
     await writeOutbox(remaining);
     log(
@@ -1166,9 +1204,34 @@ async function main() {
     ring.push(sample);
     if (ring.length > RING_SECONDS) ring.splice(0, ring.length - RING_SECONDS);
   };
+  // 独立 1Hz 轻量采集循环：和上报循环解耦，上报 15s 超时 / 断网重试 / 告警 burst 都不再阻塞采样
+  const fastLoop = (async () => {
+    let nextFastAt = Date.now();
+    while (!stopping) {
+      const now = Date.now();
+      if (now < nextFastAt) {
+        await sleep(Math.min(FAST_TICK_MS, nextFastAt - now));
+        continue;
+      }
+      nextFastAt = now + FAST_TICK_MS;
+      if (Date.now() < burstActiveUntil) continue; // 告警 burst 自己按 1Hz 采全量样本，避免同秒重复
+      if (RING_SECONDS > 0 || RING_DISK_HOURS > 0) {
+        try {
+          const fast = await collectFastSample(now);
+          pushRing(fast);
+          try { await appendRingDisk(fast); } catch { /* 落盘失败不影响主循环 */ }
+        } catch { /* 轻量采集失败不影响主循环 */ }
+      }
+    }
+  })();
+
   let nextRoundAt = Date.now();
   while (!stopping) {
-    if (Date.now() >= nextRoundAt) {
+    if (Date.now() < nextRoundAt) {
+      await sleep(Math.max(200, Math.min(1000, nextRoundAt - Date.now())));
+      continue;
+    }
+    if (!stopping) {
       running = true;
       try {
         const { sample } = await runRound(token, model, firmware);
@@ -1199,6 +1262,7 @@ async function main() {
               `dev=${DEVICE_ID} alert=${reasons.join(',')} burst=${ALERT_BURST_SECONDS}s ` +
                 `pre=${pre.length}(disk=${diskPre.length}) snapshot=${snapshotSample ? 'yes' : 'no'} start`,
             );
+            burstActiveUntil = Date.now() + ALERT_BURST_SECONDS * 1000 + 1500;
             const burst = await collectBurst(ALERT_BURST_SECONDS);
             const payload = [...pre, ...burst];
             if (snapshotSample) payload.push(snapshotSample);
@@ -1216,18 +1280,9 @@ async function main() {
       const exponential = Math.min(MAX_BACKOFF_SECONDS, intervalSeconds * (2 ** Math.min(consecutiveFailures, 6)));
       const jitter = JITTER_SECONDS ? Math.floor(Math.random() * (JITTER_SECONDS + 1)) : 0;
       nextRoundAt = Date.now() + (consecutiveFailures ? exponential : intervalSeconds + jitter) * 1000;
-    } else if (RING_SECONDS > 0 || RING_DISK_HOURS > 0) {
-      // 两次心跳之间每秒做一次轻量采集（不 exec），进内存环形缓冲并追加到磁盘环形日志，不额外上报
-      try {
-        const fast = await collectFastSample(Date.now());
-        pushRing(fast);
-        try { await appendRingDisk(fast); } catch { /* 落盘失败不影响主循环 */ }
-      } catch { /* 轻量采集失败不影响主循环 */ }
     }
-    if (stopping) break;
-    const untilNext = Math.max(200, Math.min(1000, nextRoundAt - Date.now()));
-    await sleep(untilNext);
   }
+  await fastLoop;
   process.exit(0);
 }
 

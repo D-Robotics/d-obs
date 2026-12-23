@@ -11,6 +11,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { sharedPool } from '../pg-shared-pool.js';
+import { queryDeviceSamplesFromTsdb, writeDeviceSamplesToTsdb } from './device-tsdb.js';
 
 export const DEVICE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const METRIC_KEY_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$/;
@@ -94,21 +95,26 @@ create index if not exists studio_device_commands_device_idx
 let schemaReady: Promise<void> | null = null;
 async function ensureSchema(p: Pool): Promise<void> {
   if (!schemaReady) {
-    schemaReady = p.query(ENSURE_SCHEMA_SQL).then(() => undefined).catch((error) => {
+    // 建表 + 列/约束升级一次性串行完成；否则每个请求都 drop/add 约束，并发时会撞 duplicate_object
+    // 把 /commands 等接口打成 503（并发 samples/命令请求下可稳定复现）。
+    schemaReady = (async () => {
+      await p.query(ENSURE_SCHEMA_SQL);
+      // Upgrade devices created before agent version reporting was introduced.
+      await p.query(`alter table public.studio_devices add column if not exists agent_version text not null default ''`);
+      await p.query(`alter table public.studio_devices add column if not exists heartbeat_interval_seconds integer`);
+      // Upgrade command type constraint on databases created before remote capture/snapshot/restart existed.
+      await p.query(`alter table public.studio_device_commands drop constraint if exists studio_device_commands_type_check`);
+      await p.query(
+        `alter table public.studio_device_commands
+           add constraint studio_device_commands_type_check
+           check (type in ('ping', 'set-interval', 'update-agent', 'capture-burst', 'snapshot', 'restart-service'))`,
+      );
+    })().catch((error) => {
       schemaReady = null;
       throw error;
     });
   }
   await schemaReady;
-  // Upgrade devices created before agent version reporting was introduced.
-  await p.query(`alter table public.studio_devices add column if not exists agent_version text not null default ''`);
-  // Upgrade command type constraint on databases created before remote capture/snapshot/restart existed.
-  await p.query(`alter table public.studio_device_commands drop constraint if exists studio_device_commands_type_check`);
-  await p.query(
-    `alter table public.studio_device_commands
-       add constraint studio_device_commands_type_check
-       check (type in ('ping', 'set-interval', 'update-agent', 'capture-burst', 'snapshot', 'restart-service'))`,
-  );
 }
 
 function offlineMinutes(): number {
@@ -316,6 +322,8 @@ export type DeviceHeartbeat = {
   model: string;
   firmware: string;
   agentVersion: string;
+  /** agent 自报的心跳间隔（秒），用于断网新鲜度判定；旧版 agent 不传时为 null */
+  intervalSeconds: number | null;
   samples: HeartbeatSample[];
 };
 
@@ -347,10 +355,15 @@ export function parseDeviceHeartbeat(value: unknown): DeviceHeartbeat | null {
     seen.add(ts);
     samples.push({ ts, metrics });
   }
+  const intervalRaw = Number(input.intervalSeconds);
+  const intervalSeconds = Number.isFinite(intervalRaw) && intervalRaw >= 1 && intervalRaw <= 3600
+    ? Math.round(intervalRaw)
+    : null;
   return {
     model: cleanText(input.model, 80),
     firmware: cleanText(input.firmware, 80),
     agentVersion: cleanText(input.agentVersion, 40),
+    intervalSeconds,
     samples,
   };
 }
@@ -364,16 +377,19 @@ export async function recordDeviceHeartbeat(
   await ensureSchema(p);
   maybeCleanupExpiredSamples();
   const latest = heartbeat.samples.at(-1);
-  await p.query(
+  const updated = await p.query(
     `update public.studio_devices
      set last_seen_at = now(),
          last_ip = $2,
          model = case when $3 <> '' then $3 else model end,
          firmware = case when $4 <> '' then $4 else firmware end,
-         agent_version = case when $5 <> '' then $5 else agent_version end
-     where device_id = $1`,
-    [cleanText(deviceId, 64), cleanText(clientIp, 64), heartbeat.model, heartbeat.firmware, heartbeat.agentVersion],
+         agent_version = case when $5 <> '' then $5 else agent_version end,
+         heartbeat_interval_seconds = coalesce($6, heartbeat_interval_seconds)
+     where device_id = $1
+     returning tenant_id`,
+    [cleanText(deviceId, 64), cleanText(clientIp, 64), heartbeat.model, heartbeat.firmware, heartbeat.agentVersion, heartbeat.intervalSeconds],
   );
+  const tenantId = updated.rows?.[0]?.tenant_id ? String(updated.rows[0].tenant_id) : '';
   if (tokenCache.size > 4_096) tokenCache.clear();
   let accepted = 0;
   const CHUNK = 120;
@@ -389,11 +405,20 @@ export async function recordDeviceHeartbeat(
     const result = await p.query(
       `insert into public.studio_device_samples (device_id, ts_ms, metrics)
        values ${values.join(',')}
-       on conflict (device_id, ts_ms) do update set metrics = excluded.metrics`,
+       on conflict (device_id, ts_ms) do update set metrics = public.studio_device_samples.metrics || excluded.metrics`,
       params,
     );
     accepted += result.rows.length || chunk.length;
   }
+  // 时序库接入（VictoriaMetrics/Prometheus 兼容）：best-effort 异步写一份全分辨率历史，
+  // 未配置或失败时静默忽略，不影响心跳响应与 PostgreSQL 主链路。
+  void writeDeviceSamplesToTsdb(heartbeat.samples, {
+    deviceId,
+    tenantId,
+    model: heartbeat.model,
+    firmware: heartbeat.firmware,
+    agentVersion: heartbeat.agentVersion,
+  }).catch(() => undefined);
   return { accepted };
 }
 
@@ -443,10 +468,73 @@ export async function listDeviceMetricSnapshots(tenantId?: string): Promise<Devi
   });
 }
 
+export type DeviceSampleFreshness = {
+  lastSampleTs: number | null;
+  ageMs: number | null;
+  expectedIntervalMs: number | null;
+  staleAfterMs: number;
+  missedBeats: number | null;
+  stale: boolean;
+};
+
+/**
+ * 由最近样本时间戳推算心跳新鲜度（纯函数）。
+ * 数据面在断网期没有任何新样本，轮询方靠 ageMs/stale/missedBeats 就能判别「设备失联」，
+ * 不用等 5 分钟的 online 超时；expectedIntervalMs 取最近相邻间隔的中位数（抗单次卡顿）。
+ */
+export function summarizeSampleFreshness(stamps: number[], nowMs: number, preferredIntervalMs?: number | null): DeviceSampleFreshness {
+  const sorted = [...stamps].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (!sorted.length) {
+    return { lastSampleTs: null, ageMs: null, expectedIntervalMs: null, staleAfterMs: 60_000, missedBeats: null, stale: true };
+  }
+  const lastSampleTs = Math.trunc(sorted[sorted.length - 1]);
+  const gaps: number[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = sorted[i] - sorted[i - 1];
+    if (gap > 0) gaps.push(gap);
+  }
+  gaps.sort((a, b) => a - b);
+  const median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null;
+  const preferred = preferredIntervalMs && Number.isFinite(preferredIntervalMs) && preferredIntervalMs >= 1000
+    ? Math.min(3_600_000, Math.round(preferredIntervalMs))
+    : null;
+  const expectedIntervalMs = preferred ??
+    (median && median >= 1000 ? Math.min(3_600_000, Math.max(1000, Math.round(median / 1000) * 1000)) : null);
+  const ageMs = Math.max(0, Math.round(nowMs - lastSampleTs));
+  const staleAfterMs = expectedIntervalMs ? Math.max(Math.round(expectedIntervalMs * 2.5), 10_000) : 60_000;
+  const missedBeats = expectedIntervalMs ? Math.max(0, Math.floor(ageMs / expectedIntervalMs) - 1) : null;
+  return { lastSampleTs, ageMs, expectedIntervalMs, staleAfterMs, missedBeats, stale: ageMs > staleAfterMs };
+}
+
+/**
+ * 读取设备最近样本的新鲜度（按 PostgreSQL 最近 12 条样本时间戳，不走查询栅格，
+ * 避免时序库 query_range 的前值铺平掩盖心跳缺口）。
+ */
+export async function getDeviceSampleFreshness(deviceId: string, nowMs = Date.now()): Promise<DeviceSampleFreshness> {
+  const p = await pool();
+  await ensureSchema(p);
+  const id = cleanText(deviceId, 64);
+  const [result, device] = await Promise.all([
+    p.query(`select ts_ms from public.studio_device_samples where device_id = $1 order by ts_ms desc limit 12`, [id]),
+    p.query(`select heartbeat_interval_seconds from public.studio_devices where device_id = $1 limit 1`, [id]),
+  ]);
+  const stamps = (result.rows ?? []).map((row) => Number(row.ts_ms));
+  const intervalSeconds = Number(device.rows?.[0]?.heartbeat_interval_seconds);
+  const preferred = Number.isFinite(intervalSeconds) && intervalSeconds >= 1 ? intervalSeconds * 1000 : null;
+  return summarizeSampleFreshness(stamps, nowMs, preferred);
+}
+
 export async function queryDeviceSamples(
   deviceId: string,
   options: { fromMs: number; toMs: number; maxPoints?: number },
 ): Promise<DeviceSamplePoint[]> {
+  // 优先从开源时序库读全分辨率历史；未配置、无数据或查询失败时回退 PostgreSQL。
+  try {
+    const fromTsdb = await queryDeviceSamplesFromTsdb(deviceId, options);
+    if (fromTsdb && fromTsdb.length) return fromTsdb;
+  } catch {
+    // 时序库不可用时保持原有 PostgreSQL 行为
+  }
   const p = await pool();
   await ensureSchema(p);
   const maxPoints = Math.max(20, Math.min(500, Math.floor(options.maxPoints ?? 240)));

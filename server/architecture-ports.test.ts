@@ -29,6 +29,7 @@ const OUTBOUND_ADAPTERS: readonly string[] = [
   'monitoring/alert-remediation-runner.ts',
   'monitoring/alert-remediation.ts',
   'monitoring/alert-signal-hygiene.ts',
+  'monitoring/device-tsdb.ts',
   'monitoring/dsh-synthetic-probe-client.ts',
   'monitoring/edge-llm-service.ts',
   'monitoring/feishu-ops-app.ts',

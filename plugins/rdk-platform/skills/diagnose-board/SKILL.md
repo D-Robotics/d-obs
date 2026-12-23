@@ -18,6 +18,7 @@ description: 当用户要诊断真机运行异常、sim2real 效果差距、板�
 3. **d-obs 侧取证**：
    - 先 `dobs_status` 确认连接；用 `dobs_capabilities` 搜 `devices`、`incidents`、`logs`、`rdk-logs`、`runs`，以返回目录为准。
    - 用 `dobs_query` 查 `GET /api/ops/observability/devices`、`devices/:deviceId/samples`、`incidents`、`logs`、`runs/:locator`；需要板端日志时先看 `GET /api/ops/observability/rdk-logs/capabilities` 是否已配置采集目标。
+   - **在线/断网判别看 `samples` 响应的 `freshness`**：`lastSampleTs` / `ageMs` / `staleAfterMs` / `missedBeats` / `stale`（按设备自报心跳间隔计算，缺省用最近间隔中位数）。`freshness.stale=true` 即设备上报中断（断网、上报通道被丢包或 agent 卡死），此时 samples 里仍是旧样本、不代表设备正常；`missedBeats≥1` 说明已漏拍，可直接作为网络隔离/上报中断的证据。
    - d-obs 未连接或查询失败时，在报告 `gaps` 里写清缺失项，不要编造。
    - **本机可 SSH 到板卡时（USB-C 直连，典型 `192.168.128.10`）先跑深度快照**：`node <插件根目录>/scripts/edge-setup.mjs snapshot --host <板卡 IP> --json --out <snapshot.json>`（只读，单次 SSH 约 1 秒）。把 `findings` 作为证据来源 `board-snapshot` 写入报告，`logs.dmesg` / `logs.journal` / `topProcesses` / `thermal` 的原文作为证据片段，`reliability` 提供重启/看门狗/coredump/内核 Oops/edge-agent 重启次数等板级可靠性证据；这是分区温度、Top 进程命令行、内核与 systemd 错误日志的唯一入口。实测能直接抓到 `uvcvideo Failed to resubmit video URB`、USB reset、ntpd 无 DNS 持续报错、相机进程长期 50%+ CPU。**不用手工抄**：渲染时加 `--snapshot <snapshot.json>`，渲染器自动把 findings 转成 evidence、把温度/磁盘/内存/PSI/负载/最高 CPU 进程转成带阈值的 signals，并补齐 gaps 与 sources（手写条目优先）。
 4. **判读**（阈值是建议值，不是发布门禁）：

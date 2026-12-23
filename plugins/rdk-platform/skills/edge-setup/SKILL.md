@@ -56,7 +56,7 @@ node <插件根目录>/scripts/edge-setup.mjs bootstrap [--report <out.html>]
 4. **检查当前接入状态**：`node <插件根目录>/scripts/edge-setup.mjs check`。它探测学习平台 `/healthz`、d-obs 可达性（`DOBS_URL` / `DOBS_TOKEN`，没有时只报告未配置），并自动发现可达板卡做 SSH 检查（`--host` 可指定）。把结果用表格汇总：平台地址、版本、ready、板端代理配置、d-obs 是否可达、设备数、板卡检查项。
 5. **平台侧验证**：
    - 学习平台：`rdk_platform_status`、`rdk_device_discover`、`rdk_board_health`、`rdk_board_onboarding_preflight`。
-   - d-obs：`dobs_status` 后 `dobs_query` 查 `GET /api/ops/observability/devices` 与 `devices/:deviceId/samples`；确认设备在线、心跳有样本。
+   - d-obs：`dobs_status` 后 `dobs_query` 查 `GET /api/ops/observability/devices` 与 `devices/:deviceId/samples`；确认设备在线、心跳有样本，且响应里的 `freshness.stale=false`（`ageMs` 小于 `staleAfterMs`）。
    - 如果 `rdk-logs/capabilities` 显示 `targetConfiguration: unconfigured`，说明服务端 SSH 采集目标未配置；需要管理员在 d-obs 侧配置后才能用 RDK 日志调查。
 6. **失败排查**：按 `inspect` / `check` 输出的 hint 处理。实测过的真实坑：
    - **板卡没有 Node**：X5 默认镜像 `node: command not found`。离线装法：PC 下载 `node-v22.12.0-linux-arm64.tar.xz` → `scp` 到板卡 → `tar -xJf` 解压到 `/opt/node` → 软链 `/usr/local/bin/node`（`npm`/`npx` 同理），再 `node --version` 验证。

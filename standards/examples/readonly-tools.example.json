@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "readonly-tool-catalog",
+  "server": {
+    "name": "rdk-platform-dobs",
+    "version": "1.0.0",
+    "transport": "stdio",
+    "bridge": "plugins/rdk-platform/mcp/dobs-bridge.mjs"
+  },
+  "contract": {
+    "readOnlyOnly": true,
+    "capabilityProbe": "GET /api/ops/observability/assistant/capabilities -> readOnlyExecutionSupported === true && operations.every(mutating === false)",
+    "capabilityChecks": [
+      "readOnlyExecutionSupported === true",
+      "Array.isArray(operations) && operations.every(op => op.mutating === false && typeof op.id === \"string\")",
+      "dobs_query: operationId must be present in operations with mutating === false"
+    ],
+    "mutatingOperationPolicy": "写操作不通过只读 MCP 工具暴露；命令下发走 /collection-workspace/receivers/device-heartbeat/:deviceId/commands 白名单通道并回执审计。"
+  },
+  "tools": [
+    {
+      "name": "dobs_status",
+      "description": "检查 d-obs 真实连接、当前身份可见的只读查询数量与平台 AI 模型状态；未配置或鉴权失败时返回真实错误码。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "dobs_ask",
+      "description": "用中文对话查询 d-obs 平台数据，复用平台 AI 助手。支持持久化的服务用 taskId 追问；旧服务用 history 追问。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "type": "object"
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "enum": [
+                    "user",
+                    "assistant"
+                  ]
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "role",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "dobs_capabilities",
+      "description": "发现当前身份可查询的全部模块、准确 operationId 和参数说明，可按 group/search 筛选。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "minLength": 1
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "dobs_query",
+      "description": "执行目录返回的只读 operationId，查询指标、日志、链路、事件、设备、告警、事故、模型池等真实数据。禁止写入。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "type": "object"
+          },
+          "query": {
+            "type": "object"
+          },
+          "body": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "dobs_tasks",
+      "description": "列出当前身份的对话任务；提供 taskId 时恢复该任务历史和查询回执。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    }
+  ]
+}
