@@ -1,9 +1,12 @@
 /** Self-contained blind A/B review page for human preference voting on two archived camera frames. */
 import { createHash } from 'node:crypto';
 import { VISION_BLIND_REVIEW_SCHEMA } from './vision-workshop-auto-tune-preview.js';
+import { VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH, type VisionBlindReviewReveal, type VisionBlindReviewVoteRecord } from './vision-workshop-domain-types.js';
 
 export const VISION_BLIND_REVIEW_VOTE_SCHEMA = 'rdk.vision-review.vote.v1';
 export const VISION_BLIND_REVIEW_SUMMARY_SCHEMA = 'rdk.vision-review.summary.v1';
+export { VISION_BLIND_REVIEW_MAX_REVIEWS_PER_EXPERIMENT, VISION_BLIND_REVIEW_MAX_VOTES, VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH } from './vision-workshop-domain-types.js';
+export type { VisionBlindReviewImageMeta, VisionBlindReviewReveal, VisionBlindReviewVoteRecord, VisionBlindReviewRecord } from './vision-workshop-domain-types.js';
 
 export interface VisionBlindReviewSide {
   mimeType: 'image/png';
@@ -61,10 +64,11 @@ export function buildVisionBlindReviewPage(input: VisionBlindReviewPageInput): {
   .opt input:checked + span { background:var(--accent-bg); border-color:var(--accent); color:var(--accent); }
   .field { margin-bottom:12px; }
   .field label { display:block; font-size:13px; color:#3b4250; margin-bottom:6px; font-weight:600; }
-  .field select, .field textarea { width:100%; border:1px solid var(--border); border-radius:10px; padding:9px 11px; font-size:14px; font-family:inherit; background:#fff; color:var(--ink); }
+  .field select, .field textarea, .field input { width:100%; border:1px solid var(--border); border-radius:10px; padding:9px 11px; font-size:14px; font-family:inherit; background:#fff; color:var(--ink); }
   .field textarea { min-height:72px; resize:vertical; }
   .actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:6px; }
   .actions button { appearance:none; border:1px solid var(--ink); background:var(--ink); color:#fff; border-radius:10px; padding:10px 18px; font-size:14px; font-weight:700; cursor:pointer; }
+  .actions button.ghost { background:#fff; color:var(--ink); }
   .actions .hint { font-size:12.5px; color:var(--muted); }
   .out { width:100%; min-height:84px; margin-top:12px; border:1px solid var(--border); border-radius:10px; padding:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; background:#fafbfc; color:#2c3340; }
   .foot { margin-top:16px; font-size:12.5px; color:var(--muted); line-height:1.8; }
@@ -106,9 +110,14 @@ export function buildVisionBlindReviewPage(input: VisionBlindReviewPageInput): {
       <label for="notes">理由（可选）</label>
       <textarea id="notes" maxlength="500" placeholder="例如：更通透 / 亮处不刺眼 / 颜色更自然 …"></textarea>
     </div>
+    <div class="field">
+      <label for="reviewer">评审者标识（可选，便于多人统计去重）</label>
+      <input id="reviewer" maxlength="64" placeholder="例如：alice 或 评审-1；同一标识重复提交只保留最新一票">
+    </div>
     <div class="actions">
       <button type="button" id="export">生成结果 JSON</button>
-      <span class="hint">把导出的 JSON 交给组织者计分；页面不含两侧对应参数版本的信息。</span>
+      <button type="button" id="copy" class="ghost">复制结果 JSON</button>
+      <span class="hint" id="status">把导出的 JSON 交给组织者计分；页面不含两侧对应参数版本的信息。</span>
     </div>
     <textarea class="out" id="out" readonly placeholder="点击“生成结果 JSON”后显示"></textarea>
   </div>
@@ -140,17 +149,29 @@ export function buildVisionBlindReviewPage(input: VisionBlindReviewPageInput): {
   Array.prototype.forEach.call(document.querySelectorAll('.panel img'), function (img) {
     img.addEventListener('click', function () { img.classList.toggle('zoom'); });
   });
-  document.getElementById('export').addEventListener('click', function () {
+  var out = document.getElementById('out');
+  var status = document.getElementById('status');
+  function buildPayload() {
     var checked = document.querySelector('input[name="pref"]:checked');
-    if (!checked) { alert('请先选择你更喜欢的画面'); return; }
+    if (!checked) { alert('请先选择你更喜欢的画面'); return null; }
     var payload = {
       schema: SCHEMA, reviewId: REVIEW_ID, preference: checked.value,
       confidence: Number(document.getElementById('confidence').value),
       notes: document.getElementById('notes').value.slice(0, 500),
       submittedAt: new Date().toISOString()
     };
-    var text = JSON.stringify(payload, null, 2);
-    document.getElementById('out').value = text;
+    var reviewer = document.getElementById('reviewer').value.trim().slice(0, 64);
+    if (reviewer) payload.reviewerId = reviewer;
+    return JSON.stringify(payload, null, 2);
+  }
+  function copyFallback(text) {
+    out.value = text;
+    try { out.focus(); out.select(); return document.execCommand('copy'); } catch (error) { return false; }
+  }
+  document.getElementById('export').addEventListener('click', function () {
+    var text = buildPayload(); if (!text) return;
+    out.value = text;
+    status.textContent = '已生成；可点“复制结果 JSON”或从下方文本框复制后交给组织者。';
     try {
       var blob = new Blob([text], { type: 'application/json' });
       var link = document.createElement('a');
@@ -159,6 +180,14 @@ export function buildVisionBlindReviewPage(input: VisionBlindReviewPageInput): {
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
     } catch (error) {}
+  });
+  document.getElementById('copy').addEventListener('click', function () {
+    var text = out.value || buildPayload(); if (!text) return;
+    var copied = function () { status.textContent = '已复制到剪贴板，可直接粘贴给组织者。'; };
+    var failed = function () { status.textContent = copyFallback(text) ? '已复制到剪贴板，可直接粘贴给组织者。' : '自动复制被浏览器拦截，请在下方文本框全选后手动复制。'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(copied, failed);
+    } else { failed(); }
   });
 })();
 </script>
@@ -172,6 +201,8 @@ export interface VisionBlindReviewVote {
   confidence?: number;
   notes?: string;
   reviewId?: string;
+  reviewerId?: string | null;
+  voteId?: string;
   submittedAt?: string;
 }
 
@@ -198,6 +229,9 @@ export interface VisionBlindReviewSummary {
   unanimous: boolean;
   wilson95DecisiveWinRate: [number, number] | null;
   highConfidence: { total: number; afterWins: number; beforeWins: number; ties: number };
+  reviewerCount: number;
+  anonymousVotes: number;
+  duplicateVotesIgnored: number;
   limitations: string[];
 }
 
@@ -213,14 +247,50 @@ function wilsonInterval(successes: number, trials: number): [number, number] | n
   return [round4(Math.max(0, center - margin)), round4(Math.min(1, center + margin))];
 }
 
-/** Deterministic aggregation of locally exported blind-review votes; it never claims statistical significance or perceptual certification. */
+const voteTimestamp = (vote: VisionBlindReviewVote): number => {
+  const parsed = typeof vote.submittedAt === 'string' ? Date.parse(vote.submittedAt) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+};
+
+/** Deduplicate votes: one voteId counts once, a named reviewer counts once with their latest submission, anonymous votes count individually. */
+function dedupeVisionBlindReviewVotes(votes: VisionBlindReviewVote[]): { votes: VisionBlindReviewVote[]; duplicateVotesIgnored: number } {
+  const kept: VisionBlindReviewVote[] = [];
+  const byVoteId = new Map<string, number>();
+  const byReviewer = new Map<string, number>();
+  let duplicateVotesIgnored = 0;
+  for (const vote of votes) {
+    const voteId = typeof vote.voteId === 'string' ? vote.voteId.trim() : '';
+    const reviewerId = typeof vote.reviewerId === 'string' ? vote.reviewerId.trim().slice(0, VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH) : '';
+    const existingIndex = voteId && byVoteId.has(voteId) ? byVoteId.get(voteId) : reviewerId && byReviewer.has(reviewerId) ? byReviewer.get(reviewerId) : undefined;
+    if (existingIndex !== undefined) {
+      if (voteTimestamp(vote) >= voteTimestamp(kept[existingIndex]!)) {
+        kept[existingIndex] = vote;
+        if (voteId) byVoteId.set(voteId, existingIndex);
+        if (reviewerId) byReviewer.set(reviewerId, existingIndex);
+      }
+      duplicateVotesIgnored++;
+      continue;
+    }
+    const index = kept.push(vote) - 1;
+    if (voteId) byVoteId.set(voteId, index);
+    if (reviewerId) byReviewer.set(reviewerId, index);
+  }
+  return { votes: kept, duplicateVotesIgnored };
+}
+
+/** Deterministic aggregation of locally exported or server-stored blind-review votes; it never claims statistical significance or perceptual certification. */
 export function summarizeVisionBlindReviewVotes(input: VisionBlindReviewSummaryInput): VisionBlindReviewSummary {
   if (!input || !input.reveal || input.reveal.A === input.reveal.B) throw new Error('reveal must map A and B to different before/after labels');
   if (!Array.isArray(input.votes)) throw new Error('votes must be an array');
+  const { votes, duplicateVotesIgnored } = dedupeVisionBlindReviewVotes(input.votes);
   let afterWins = 0; let beforeWins = 0; let ties = 0;
   let weightedAfter = 0; let weightedBefore = 0; let confidenceSum = 0;
+  let anonymousVotes = 0;
+  const reviewers = new Set<string>();
   const high = { total: 0, afterWins: 0, beforeWins: 0, ties: 0 };
-  for (const vote of input.votes) {
+  for (const vote of votes) {
+    const reviewerId = typeof vote.reviewerId === 'string' ? vote.reviewerId.trim().slice(0, VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH) : '';
+    if (reviewerId) reviewers.add(reviewerId); else anonymousVotes++;
     const confidence = typeof vote.confidence === 'number' && Number.isFinite(vote.confidence) ? Math.min(5, Math.max(1, vote.confidence)) : 3;
     confidenceSum += confidence;
     if (vote.preference === 'tie') {
@@ -238,7 +308,7 @@ export function summarizeVisionBlindReviewVotes(input: VisionBlindReviewSummaryI
       if (confidence >= 4) { high.total++; high.beforeWins++; }
     }
   }
-  const totalVotes = input.votes.length;
+  const totalVotes = votes.length;
   const decisive = afterWins + beforeWins;
   const weightedTotal = weightedAfter + weightedBefore;
   const majority: VisionBlindReviewSummary['majority'] = decisive === 0 ? 'no_decisive_votes' : afterWins > beforeWins ? 'after' : beforeWins > afterWins ? 'before' : 'tie';
@@ -254,9 +324,12 @@ export function summarizeVisionBlindReviewVotes(input: VisionBlindReviewSummaryI
     unanimous: totalVotes > 0 && (afterWins === totalVotes || beforeWins === totalVotes),
     wilson95DecisiveWinRate: wilsonInterval(afterWins, decisive),
     highConfidence: high,
+    reviewerCount: reviewers.size,
+    anonymousVotes,
+    duplicateVotesIgnored,
     limitations: [
       '汇总只按 reveal 映射纠正 A/B 并统计偏好比例，不做显著性宣称；Wilson 区间仅作样本量参考，单人多次或窄场景不能当成普遍结论。',
-      '投票来自离线页面本地导出，服务端不保存原始投票；同一评审重复提交或未覆盖全部评审时统计会失真。',
+      '同一评审标识（reviewerId）只计最新一票，相同 voteId 的重复导入只计一次，匿名票逐票计入；评审者不是随机样本或未覆盖全部场景时统计仍会失真。',
       '主观偏好统计不替代客观测量、多人盲测方案或第三方画质验收。',
     ],
   };

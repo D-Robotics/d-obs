@@ -64,12 +64,22 @@ const autoTuneReviewVoteSchema = z.object({
   confidence: z.number().int().min(1).max(5).optional(),
   notes: z.string().max(500).optional(),
   reviewId: z.string().max(128).optional(),
+  reviewerId: z.string().trim().min(1).max(64).optional(),
+  voteId: z.string().max(128).optional(),
   submittedAt: z.string().max(64).optional(),
 }).strict();
-const autoTuneReviewSummaryInput = z.object({
-  reveal: z.object({ A: z.enum(['before', 'after']), B: z.enum(['before', 'after']) }).strict().refine(value => value.A !== value.B, 'reveal A and B must map to different labels'),
-  votes: z.array(autoTuneReviewVoteSchema).min(1).max(500),
+const autoTuneReviewSubmitInput = z.object({
+  reviewId: z.string().uuid(),
+  preference: z.enum(['A', 'tie', 'B']),
+  confidence: z.number().int().min(1).max(5).optional(),
+  notes: z.string().max(500).optional(),
+  reviewerId: z.string().trim().min(1).max(64).optional(),
 }).strict();
+const autoTuneReviewSummaryInput = z.object({
+  reviewId: z.string().uuid().optional(),
+  reveal: z.object({ A: z.enum(['before', 'after']), B: z.enum(['before', 'after']) }).strict().refine(value => value.A !== value.B, 'reveal A and B must map to different labels').optional(),
+  votes: z.array(autoTuneReviewVoteSchema).min(1).max(500).optional(),
+}).strict().refine(value => Boolean(value.reviewId) || Boolean(value.reveal && value.votes), 'provide reviewId or reveal with votes');
 const streamAnalysisInput = z.object({ runIds: z.array(id).min(1).max(128).refine(values => new Set(values).size === values.length).optional(), expectedFps: z.number().finite().positive().max(1000).optional(), tolerancePercent: z.number().finite().min(0).max(100).optional(), minimumDurationSeconds: z.number().finite().positive().max(3600).optional() }).strict();
 const streamAnalysisQuery = z.object({
   runIds: z.string().max(14000).transform(value => { try { return JSON.parse(value); } catch { return null; } }).pipe(streamAnalysisInput.shape.runIds.unwrap()).optional(),
@@ -241,11 +251,13 @@ export function buildVisionWorkshopMcpTools(router: Router, req: Request, res: R
     alias('vision_auto_tune_evaluate', '离线只读：比较本实验两张已归档相机PNG帧的客观评分、裁切与白平衡变化，输出是否值得保留与回归项；不访问设备、不代表人工画质验收。', '/auto-tune/evaluate', z.object({ ...experiment, ...autoTuneEvaluateInput.shape }).strict(), { beforeFrameId: opaque, afterFrameId: opaque, goal: { type: 'string', minLength: 1, maxLength: 2000 } }, ['beforeFrameId']),
     alias('vision_auto_tune_run', '在线确定性多参数自动调参：探测定格并实拍前帧→一次写入多项控制并回读→复拍评分；客观评分未提升或出现裁切/亮度/白平衡回归时先按 50%/25% 回退步长重试，全部无改善再回滚并复核；最多3轮（默认2轮），优于原参数则保留最优。不替代人工画质验收。', '/auto-tune/run', z.object({ ...experiment, ...autoTuneRunInput.shape }).strict(), { goal: { type: 'string', minLength: 1, maxLength: 2000 }, maxRounds: { type: 'integer', minimum: 1, maximum: 3 } }, []),
     alias('vision_auto_tune_preview', '离线模拟预览：基于本实验归档相机PNG帧和记录的控件范围，按近似迁移模型（含锐化反锐化掩模）渲染候选参数后的 PNG（simulated，不访问设备、不改配置），同时返回模拟前后统计、预测客观评分与回归评估；仅用于离线看方向，不代表真机复拍或人眼画质。', '/auto-tune/preview', z.object({ ...experiment, ...autoTunePreviewInput.shape }).strict(), { frameId: opaque, goal: { type: 'string', minLength: 1, maxLength: 2000 }, values: { type: 'object', additionalProperties: { type: ['number', 'boolean'] }, minProperties: 1, maxProperties: 64 } }, []),
-    alias('vision_auto_tune_review', '离线生成 A/B 盲评材料：对两张归档相机PNG帧缩放出随机左右顺序的自包含 HTML 盲评页（隐藏调前/调后）与仅组织者可见的 reveal 映射；不访问设备，投票为本地 JSON，不构成画质验收。', '/auto-tune/review', z.object({ ...experiment, ...autoTuneReviewInput.shape }).strict(), { beforeFrameId: opaque, afterFrameId: opaque }, ['beforeFrameId']),
-    alias('vision_auto_tune_review_summary', '离线汇总同一盲评的多份本地导出投票：按 reveal 纠正 A/B 为调前/调后，输出胜率、平局率、置信度加权胜率、高置信票、一致率与 Wilson 95% 区间；不访问设备、不保存原始投票，不替代多人盲测验收。', '/auto-tune/review/summary', z.object({ ...experiment, ...autoTuneReviewSummaryInput.shape }).strict(), {
+    alias('vision_auto_tune_review', '离线生成 A/B 盲评材料：对两张归档相机PNG帧缩放出随机左右顺序的自包含 HTML 盲评页（隐藏调前/调后）与仅组织者可见的 reveal 映射，并把盲评记录（reveal 与图像哈希）保存到服务端；不访问设备，不构成画质验收。', '/auto-tune/review', z.object({ ...experiment, ...autoTuneReviewInput.shape }).strict(), { beforeFrameId: opaque, afterFrameId: opaque }, ['beforeFrameId']),
+    alias('vision_auto_tune_review_submit', '提交一份盲评投票到服务端（盲评页导出的 JSON 或直接输入）：按已保存的 reveal 纠正 A/B，同一 reviewerId 重复提交只保留最新一票，匿名票逐票计入，并返回该盲评的最新汇总；不访问设备、不代表画质验收。', '/auto-tune/review/votes', z.object({ ...experiment, ...autoTuneReviewSubmitInput.shape }).strict(), { reviewId: { type: 'string', format: 'uuid' }, preference: { type: 'string', enum: ['A', 'tie', 'B'] }, confidence: { type: 'integer', minimum: 1, maximum: 5 }, notes: { type: 'string', maxLength: 500 }, reviewerId: { type: 'string', minLength: 1, maxLength: 64 } }, ['reviewId', 'preference']),
+    alias('vision_auto_tune_review_summary', '汇总同一盲评的投票：可按 reviewId 使用服务端已保存的 reveal 与持久化投票（并可追加导出票），或沿用 reveal+votes 离线汇总；按 reviewerId/voteId 去重，输出胜率、平局率、置信度加权胜率、高置信票、一致率、评审人数与 Wilson 95% 区间；不访问设备、不替代多人盲测验收。', '/auto-tune/review/summary', z.object({ ...experiment, ...autoTuneReviewSummaryInput.shape }).strict(), {
+      reviewId: { type: 'string', format: 'uuid' },
       reveal: { type: 'object', properties: { A: { type: 'string', enum: ['before', 'after'] }, B: { type: 'string', enum: ['before', 'after'] } }, required: ['A', 'B'], additionalProperties: false },
-      votes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { preference: { type: 'string', enum: ['A', 'tie', 'B'] }, confidence: { type: 'integer', minimum: 1, maximum: 5 }, notes: { type: 'string', maxLength: 500 }, reviewId: { type: 'string', maxLength: 128 }, submittedAt: { type: 'string', maxLength: 64 } }, required: ['preference'], additionalProperties: false } },
-    }, ['reveal', 'votes']),
+      votes: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { preference: { type: 'string', enum: ['A', 'tie', 'B'] }, confidence: { type: 'integer', minimum: 1, maximum: 5 }, notes: { type: 'string', maxLength: 500 }, reviewId: { type: 'string', maxLength: 128 }, reviewerId: { type: 'string', minLength: 1, maxLength: 64 }, voteId: { type: 'string', maxLength: 128 }, submittedAt: { type: 'string', maxLength: 64 } }, required: ['preference'], additionalProperties: false } },
+    }, []),
     alias('vision_camera_probe', '探测实验所绑定的服务端相机适配器，保存非空真实facts；型号及SDK由适配配置提供。', '/device/probe', z.object(experiment).strict(), {}, []),
     alias('vision_pipeline_validate', '检查真实媒体链路；失败保存检查项并返回失败。', '/device/pipeline_validate', z.object(experiment).strict(), {}, []),
     alias('vision_camera_bringup', '使用已适配的驱动和模式启动相机，记录实际检查回执；不生成新Sensor驱动，出图须另行验证。', '/device/bringup', z.object(experiment).strict(), {}, []),
@@ -455,6 +467,10 @@ export function registerVisionWorkshopRoutes(router: Router, options: Options = 
   post('/experiments/:id/auto-tune/review', async (req, res) => {
     const input = autoTuneReviewInput.parse(req.body ?? {});
     res.json({ ok: true, ...(await autoTuneManager(req).review(visionWorkshopOwner(req), String(req.params.id), input)) });
+  });
+  post('/experiments/:id/auto-tune/review/votes', async (req, res) => {
+    const input = autoTuneReviewSubmitInput.parse(req.body ?? {});
+    res.status(201).json({ ok: true, ...(await autoTuneManager(req).submitReviewVote(visionWorkshopOwner(req), String(req.params.id), input)) });
   });
   post('/experiments/:id/auto-tune/review/summary', async (req, res) => {
     const input = autoTuneReviewSummaryInput.parse(req.body ?? {});

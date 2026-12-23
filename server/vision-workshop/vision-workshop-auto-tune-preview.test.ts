@@ -180,7 +180,7 @@ async function harness(adapter: VisionDeviceAdapter) {
     return data;
   };
   const experiment = (await call('/experiments', { title: '离线预览与盲评', goal: '画面偏暗，提升亮度', board: adapter.profile.board, sensorVendor: adapter.profile.sensorVendor, sensorModel: adapter.profile.sensorModel, sdkVersion: adapter.profile.sdkVersion, cameraInterface: adapter.profile.cameraInterface, cameraMode: adapter.profile.cameraMode, targetId: adapter.profile.id }, 201)).experiment;
-  return { call, cleanup, origin, experiment };
+  return { call, cleanup, origin, experiment, dir, service };
 }
 
 test('offline preview and blind review routes work on archived frames without device calls and stay owner scoped', async t => {
@@ -270,10 +270,66 @@ test('offline preview and blind review routes work on archived frames without de
   const invalidSummary = await env.call(base + '/auto-tune/review/summary', { reveal: { A: 'before', B: 'before' }, votes: [{ preference: 'A' }] }, 400);
   assert.ok(invalidSummary.error);
 
+  // Blind-review sessions and votes are persisted server side and survive a service restart.
+  assert.equal(review.stored, true);
+  const firstVote = await env.call(base + '/auto-tune/review/votes', { reviewId: review.reviewId, preference: afterSide, confidence: 5, reviewerId: 'alice' }, 201);
+  assert.equal(firstVote.stored, true);
+  assert.equal(firstVote.updated, false);
+  assert.equal(firstVote.totalVotes, 1);
+  assert.equal(firstVote.summary.totalVotes, 1);
+  assert.equal(firstVote.summary.reviewerCount, 1);
+  assert.match(firstVote.vote.voteId, /^[0-9a-f-]{36}$/);
+  assert.equal(firstVote.vote.reviewerId, 'alice');
+  assert.equal(firstVote.vote.confidence, 5);
+  await env.call(base + '/auto-tune/review/votes', { reviewId: review.reviewId, preference: beforeSide, confidence: 4, reviewerId: 'bob' }, 201);
+  const replaced = await env.call(base + '/auto-tune/review/votes', { reviewId: review.reviewId, preference: afterSide, confidence: 4, reviewerId: 'alice' }, 201);
+  assert.equal(replaced.updated, true);
+  assert.equal(replaced.totalVotes, 2, 'a named reviewer replaces their earlier vote instead of appending');
+  assert.equal(replaced.vote.confidence, 4);
+  const anonymous = await env.call(base + '/auto-tune/review/votes', { reviewId: review.reviewId, preference: 'tie', notes: ' 光线复杂 ' }, 201);
+  assert.equal(anonymous.vote.reviewerId, null);
+  assert.equal(anonymous.vote.notes, '光线复杂');
+  assert.equal(anonymous.summary.totalVotes, 3);
+  assert.equal(anonymous.summary.afterWins, 1);
+  assert.equal(anonymous.summary.beforeWins, 1);
+  assert.equal(anonymous.summary.ties, 1);
+  assert.equal(anonymous.summary.reviewerCount, 2);
+  assert.equal(anonymous.summary.anonymousVotes, 1);
+
+  const storedSummary = await env.call(base + '/auto-tune/review/summary', { reviewId: review.reviewId });
+  assert.equal(storedSummary.reviewId, review.reviewId);
+  assert.equal(storedSummary.storedVotes, 3);
+  assert.equal(storedSummary.summary.totalVotes, 3);
+  assert.equal(storedSummary.summary.afterWinRate, 0.3333);
+  const mergedSummary = await env.call(base + '/auto-tune/review/summary', {
+    reviewId: review.reviewId,
+    reveal: { A: review.reveal.A, B: review.reveal.B },
+    votes: [
+      { preference: afterSide, confidence: 5, reviewerId: 'carol', voteId: 'export-1' },
+      { preference: afterSide, confidence: 5, reviewerId: 'carol', voteId: 'export-1' },
+      { preference: afterSide, confidence: 3, reviewerId: 'alice' },
+    ],
+  });
+  assert.equal(mergedSummary.storedVotes, 3);
+  assert.equal(mergedSummary.summary.totalVotes, 4);
+  assert.equal(mergedSummary.summary.duplicateVotesIgnored, 2, 'duplicate voteId and an exported duplicate of a stored reviewer vote are ignored');
+  assert.equal(mergedSummary.summary.reviewerCount, 3);
+  const mismatch = await env.call(base + '/auto-tune/review/summary', { reviewId: review.reviewId, reveal: { A: review.reveal.B, B: review.reveal.A } }, 409);
+  assert.equal(mismatch.error, 'vision_review_reveal_mismatch');
+  const missingReview = await env.call(base + '/auto-tune/review/votes', { reviewId: '00000000-0000-4000-8000-000000000000', preference: 'A' }, 404);
+  assert.equal(missingReview.error, 'not_found');
+  const invalidVote = await env.call(base + '/auto-tune/review/votes', { reviewId: review.reviewId, preference: 'A', confidence: 9 }, 400);
+  assert.ok(invalidVote.error);
+  const restarted = new VisionWorkshopService({ dataDir: env.dir });
+  const persisted = await restarted.getBlindReview('sso:preview-alice', env.experiment.id, review.reviewId);
+  assert.equal(persisted.votes.length, 3);
+  assert.deepEqual(persisted.reveal, review.reveal);
+  assert.equal((await restarted.listExperiments('sso:preview-alice'))[0]?.id, env.experiment.id, 'reviews survive manifest reload without disturbing experiments');
+
   assert.equal(fake.calls.length, callsBefore, 'offline preview/review/summary must not call the device adapter');
 
-  for (const path of ['/auto-tune/preview', '/auto-tune/review', '/auto-tune/review/summary']) {
-    const body = path.endsWith('/summary') ? { reveal: { A: 'before', B: 'after' }, votes: [{ preference: 'A' }] } : path.endsWith('/review') ? { beforeFrameId: run.original.frameId } : {};
+  for (const path of ['/auto-tune/preview', '/auto-tune/review', '/auto-tune/review/votes', '/auto-tune/review/summary']) {
+    const body = path.endsWith('/votes') ? { reviewId: review.reviewId, preference: 'A' } : path.endsWith('/summary') ? { reviewId: review.reviewId } : path.endsWith('/review') ? { beforeFrameId: run.original.frameId } : {};
     const crossOwner = await fetch(env.origin + API + base + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-fixture-owner': 'preview-bob', 'x-rdk-ops-action': 'observability' }, body: JSON.stringify(body) });
     const crossBody = await crossOwner.text();
     assert.equal(crossOwner.status, 404, path + ' ' + crossBody);
