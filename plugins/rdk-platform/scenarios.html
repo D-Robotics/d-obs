@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rdk-platform · 一个插件能解决机器人开发里的哪些问题</title>
+<style>
+  :root{
+    --bg:#f4f3ee; --bg-2:#eceae2; --panel:#fffefb; --panel-2:#f8f7f2;
+    --ink:#151a1f; --muted:#5f6a76; --faint:#8b95a1;
+    --line:#e2e0d6; --line-strong:#cfccc0;
+    --accent:#0d7a6b; --accent-soft:#e2f2ee; --accent-ink:#075a4f;
+    --amber:#b8720c; --amber-soft:#fbf0dc;
+    --red:#b8382f; --red-soft:#fbe7e4;
+    --blue:#2a62c4; --blue-soft:#e7eefc;
+    --shadow:0 1px 2px rgba(20,25,30,.05),0 10px 30px -18px rgba(20,25,30,.25);
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+    --radius:16px;
+  }
+  html[data-theme="dark"]{
+    --bg:#0c1013; --bg-2:#11161a; --panel:#151c21; --panel-2:#1a2229;
+    --ink:#e8edf1; --muted:#9aa6b2; --faint:#6f7c89;
+    --line:#26313a; --line-strong:#35424d;
+    --accent:#4fd1b8; --accent-soft:#122c28; --accent-ink:#8ee6d5;
+    --amber:#e8a94a; --amber-soft:#2b2112;
+    --red:#f07f74; --red-soft:#2e1816;
+    --blue:#7ba4ff; --blue-soft:#162038;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 34px -20px rgba(0,0,0,.8);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(1000px 520px at 88% -10%, color-mix(in srgb,var(--accent) 9%, transparent), transparent 70%),
+      radial-gradient(700px 420px at -5% 20%, color-mix(in srgb,var(--amber) 7%, transparent), transparent 70%),
+      var(--bg);
+    color:var(--ink); font-family:var(--sans); font-size:15px; line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  a{color:var(--accent-ink)}
+  button{font-family:inherit}
+
+  /* ---------- top bar ---------- */
+  .top{
+    position:sticky; top:0; z-index:20;
+    display:flex; align-items:center; gap:14px;
+    padding:12px 28px;
+    background:color-mix(in srgb,var(--bg) 82%, transparent);
+    backdrop-filter:saturate(1.4) blur(14px);
+    -webkit-backdrop-filter:saturate(1.4) blur(14px);
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex;align-items:center;gap:10px;min-width:0}
+  .brand-mark{
+    width:30px;height:30px;border-radius:9px;flex:none;
+    display:grid;place-items:center;
+    background:var(--accent); color:#fff;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);
+  }
+  html[data-theme="dark"] .brand-mark{color:#06231e}
+  .brand-mark svg{width:17px;height:17px}
+  .brand-name{font:600 14px/1.2 var(--mono);letter-spacing:.01em}
+  .brand-sub{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap}
+  .top-spacer{flex:1}
+  .ver{
+    font:600 11px/1 var(--mono);color:var(--accent-ink);
+    background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%, transparent);
+    padding:5px 8px;border-radius:999px;white-space:nowrap;
+  }
+  .ghost{
+    display:inline-flex;align-items:center;gap:6px;
+    border:1px solid var(--line);background:var(--panel);color:var(--muted);
+    border-radius:10px;padding:7px 11px;font-size:12.5px;cursor:pointer;
+    transition:color .15s,border-color .15s,background .15s;
+  }
+  .ghost:hover{color:var(--ink);border-color:var(--line-strong)}
+  .ghost svg{width:15px;height:15px}
+
+  /* ---------- layout ---------- */
+  .wrap{max-width:1180px;margin:0 auto;padding:34px 28px 60px}
+  .hero{max-width:820px;margin-bottom:26px}
+  .kicker{
+    display:inline-flex;align-items:center;gap:8px;
+    font:600 11.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+    color:var(--accent-ink);margin-bottom:14px;
+  }
+  .kicker::before{content:"";width:22px;height:1px;background:var(--accent)}
+  h1{
+    font-size:clamp(26px,3.4vw,38px);line-height:1.25;letter-spacing:-.015em;
+    margin:0 0 12px;font-weight:700;
+  }
+  h1 em{font-style:normal;color:var(--accent-ink);position:relative;white-space:nowrap}
+  .lede{font-size:15.5px;color:var(--muted);margin:0;max-width:74ch}
+  .lede b{color:var(--ink);font-weight:600}
+
+  .stats{
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;
+    margin:22px 0 18px;
+  }
+  .stat{
+    background:var(--panel);border:1px solid var(--line);border-radius:13px;
+    padding:12px 14px;min-width:0;
+  }
+  .stat b{display:block;font:600 22px/1.1 var(--mono);letter-spacing:-.02em}
+  .stat span{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+
+  /* ---------- ribbon ---------- */
+  .ribbon{
+    display:flex;align-items:stretch;gap:0;flex-wrap:wrap;
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:14px 16px;box-shadow:var(--shadow);
+  }
+  .rb{
+    flex:1;min-width:150px;display:flex;flex-direction:column;gap:3px;
+    padding:4px 14px;position:relative;
+  }
+  .rb + .rb::before{
+    content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--line);
+  }
+  .rb-tag{font:600 10.5px/1 var(--mono);letter-spacing:.06em;color:var(--faint);text-transform:uppercase}
+  .rb-name{font-size:13.5px;font-weight:600}
+  .rb-desc{font-size:12px;color:var(--muted)}
+  .rb.accent .rb-name{color:var(--accent-ink)}
+
+  /* ---------- work area ---------- */
+  .work{
+    display:grid;grid-template-columns:250px minmax(0,1fr);gap:22px;
+    margin-top:28px;align-items:start;
+  }
+  .rail{
+    position:sticky; top:74px;
+    display:flex;flex-direction:column;gap:4px;
+  }
+  .rail-label{
+    font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;
+    color:var(--faint);padding:2px 10px 8px;
+  }
+  .nav-item{
+    display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;
+    border:1px solid transparent;background:transparent;color:var(--muted);
+    padding:9px 10px;border-radius:11px;cursor:pointer;line-height:1.4;
+    transition:background .15s,color .15s,border-color .15s;
+  }
+  .nav-item:hover{background:var(--panel-2);color:var(--ink)}
+  .nav-item .no{
+    font:600 11px/1.55 var(--mono);color:var(--faint);flex:none;width:18px;
+    transition:color .15s;
+  }
+  .nav-item .nm{font-size:13.5px;font-weight:600;display:block}
+  .nav-item .ds{font-size:11.5px;color:var(--faint);display:block;margin-top:1px}
+  .nav-item[aria-current="true"]{
+    background:var(--panel);border-color:var(--line);
+    color:var(--ink);box-shadow:var(--shadow);
+  }
+  .nav-item[aria-current="true"] .no{color:var(--accent-ink)}
+  .nav-item[aria-current="true"] .ds{color:var(--muted)}
+
+  .stage{min-width:0;display:flex;flex-direction:column;gap:16px}
+  .panel{
+    display:none;flex-direction:column;gap:16px;
+    animation:rise .28s ease both;
+  }
+  .panel.on{display:flex}
+  @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+
+  .q{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:20px 22px;box-shadow:var(--shadow);position:relative;overflow:hidden;
+  }
+  .q::before{
+    content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);
+  }
+  .q-eyebrow{font:600 11px/1 var(--mono);letter-spacing:.08em;color:var(--accent-ink);margin-bottom:10px}
+  .q-text{font-size:19px;font-weight:650;line-height:1.45;margin:0}
+  .q-text::before{content:"“";color:var(--faint);font-weight:400;margin-right:1px}
+  .q-text::after{content:"”";color:var(--faint);font-weight:400;margin-left:1px}
+  .q-sub{font-size:13px;color:var(--muted);margin:8px 0 0}
+
+  .block{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:18px 22px;box-shadow:var(--shadow);min-width:0;
+  }
+  .block-h{
+    display:flex;align-items:center;gap:8px;margin-bottom:14px;
+  }
+  .block-h .label{
+    font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);
+  }
+  .block-h .pill{
+    font:600 10.5px/1 var(--mono);color:var(--muted);
+    background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:4px 8px;
+  }
+
+  /* steps */
+  .steps{display:flex;flex-direction:column;gap:0}
+  .step{
+    display:grid;grid-template-columns:26px minmax(0,1fr);gap:12px;
+    padding:10px 0;position:relative;
+  }
+  .step:not(:last-child)::after{
+    content:"";position:absolute;left:12.5px;top:28px;bottom:-2px;width:1px;
+    background:linear-gradient(var(--line-strong),var(--line));
+  }
+  .step-dot{
+    width:26px;height:26px;border-radius:8px;flex:none;
+    display:grid;place-items:center;
+    font:600 11px/1 var(--mono);
+    background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
+    position:relative;z-index:1;
+  }
+  .step-body{min-width:0;padding-top:1px}
+  .step-title{font-size:13.5px;font-weight:600;line-height:1.45}
+  .step-title code, .mono{
+    font:600 12px/1.4 var(--mono);color:var(--accent-ink);
+    background:var(--accent-soft);border-radius:5px;padding:1px 5px;
+    overflow-wrap:anywhere;
+  }
+  .step-desc{font-size:13px;color:var(--muted);margin:3px 0 0;overflow-wrap:anywhere}
+  .step-desc b{color:var(--ink);font-weight:600}
+
+  /* findings */
+  .findings{display:flex;flex-direction:column;gap:8px}
+  .finding{
+    display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:11px;align-items:start;
+    padding:9px 11px;border-radius:11px;background:var(--panel-2);
+    border:1px solid transparent;
+  }
+  .finding .bar{
+    width:8px;height:8px;border-radius:99px;margin-top:6px;background:var(--faint);
+  }
+  .finding.t-ok .bar{background:var(--accent)}
+  .finding.t-warn .bar{background:var(--amber)}
+  .finding.t-danger .bar{background:var(--red)}
+  .finding.t-info .bar{background:var(--blue)}
+  .finding .ftxt{font-size:13px;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+  .finding .ftxt b{font-weight:650}
+  .finding .ftxt .sub{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+  .finding .fval{
+    font:600 11.5px/1.5 var(--mono);white-space:nowrap;padding:3px 8px;border-radius:7px;
+    border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  }
+  .finding.t-ok .fval{color:var(--accent-ink);border-color:color-mix(in srgb,var(--accent) 28%, transparent)}
+  .finding.t-warn .fval{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 30%, transparent)}
+  .finding.t-danger .fval{color:var(--red);border-color:color-mix(in srgb,var(--red) 30%, transparent)}
+  .finding.t-info .fval{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 28%, transparent)}
+
+  /* deliverable */
+  .deliver{
+    display:flex;gap:12px;align-items:flex-start;
+    background:linear-gradient(135deg,var(--accent-soft),transparent 65%);
+    border:1px solid color-mix(in srgb,var(--accent) 25%, var(--line));
+    border-radius:13px;padding:14px 16px;
+  }
+  .deliver .ic{
+    width:32px;height:32px;border-radius:9px;flex:none;display:grid;place-items:center;
+    background:var(--panel);border:1px solid var(--line);color:var(--accent-ink);
+  }
+  .deliver .ic svg{width:17px;height:17px}
+  .deliver b{font-size:13.5px}
+  .deliver p{font-size:12.5px;color:var(--muted);margin:2px 0 0}
+  .deliver a{font-size:12.5px;font-weight:600}
+
+  .note{
+    display:flex;gap:9px;align-items:flex-start;
+    font-size:12.5px;color:var(--muted);line-height:1.6;
+    padding:0 2px;
+  }
+  .note .tag{
+    flex:none;font:600 10.5px/1.6 var(--mono);letter-spacing:.04em;
+    color:var(--amber);background:var(--amber-soft);border-radius:6px;padding:1px 7px;
+    margin-top:1px;
+  }
+
+  .pager{
+    display:flex;justify-content:space-between;align-items:center;gap:12px;
+    margin-top:2px;
+  }
+  .pager button{
+    display:inline-flex;align-items:center;gap:7px;
+    border:1px solid var(--line);background:var(--panel);color:var(--ink);
+    border-radius:11px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;
+    transition:border-color .15s,transform .1s;
+  }
+  .pager button:hover{border-color:var(--line-strong)}
+  .pager button:active{transform:translateY(1px)}
+  .pager button:disabled{opacity:.4;cursor:default}
+  .pager .pos{font:600 12px/1 var(--mono);color:var(--faint)}
+
+  footer{
+    margin-top:34px;padding-top:18px;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;
+    font-size:12.5px;color:var(--faint);
+  }
+  footer b{color:var(--muted);font-weight:600}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:880px){
+    .top{padding:10px 16px}
+    .brand-sub{display:none}
+    .wrap{padding:22px 16px 44px}
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ribbon{padding:10px 6px}
+    .rb{min-width:140px;padding:6px 12px;flex:1 1 45%}
+    .rb + .rb::before{display:none}
+    .work{grid-template-columns:1fr;gap:14px}
+    .rail{
+      position:static;flex-direction:row;gap:8px;overflow-x:auto;
+      padding-bottom:6px;margin:0 -16px;padding-left:16px;padding-right:16px;
+      scrollbar-width:none;
+    }
+    .rail::-webkit-scrollbar{display:none}
+    .rail-label{display:none}
+    .nav-item{
+      flex:0 0 auto;border:1px solid var(--line);background:var(--panel);
+      padding:8px 12px;align-items:center;gap:7px;border-radius:999px;
+    }
+    .nav-item .ds{display:none}
+    .nav-item .nm{font-size:12.5px;white-space:nowrap}
+    .q{padding:16px 16px 16px 18px}
+    .q-text{font-size:16.5px}
+    .block{padding:15px 15px}
+    .finding{grid-template-columns:10px minmax(0,1fr);}
+    .finding .fval{grid-column:2;justify-self:start;margin-top:-2px}
+    .pager .pos{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .panel{animation:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><circle cx="12" cy="12" r="2"/>
+      </svg>
+    </div>
+    <div>
+      <div class="brand-name">rdk-platform</div>
+      <div class="brand-sub">WorkBuddy 机器人平台插件 · 场景说明</div>
+    </div>
+  </div>
+  <div class="top-spacer"></div>
+  <span class="ver">v1.8.0</span>
+  <button class="ghost" id="themeBtn" type="button" aria-label="切换深浅色">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <span id="themeTxt">深色</span>
+  </button>
+</header>
+
+<div class="wrap">
+
+  <section class="hero">
+    <div class="kicker">Observability × Robot Learning</div>
+    <h1>机器人开发里最费时间的，不是写代码，<br>是<em>说不清哪里坏了</em>。</h1>
+    <p class="lede">
+      这个插件把 RDK 可观测平台（d-obs）、机器人学习平台和板卡本身接进同一个 Agent 对话里。<b>你用一句话问，它跨三端取证，最后给你一份能验证、能跳转、能执行的诊断。</b>下面 6 个场景，每个都来自已经跑通的真实链路。
+    </p>
+  </section>
+
+  <section class="stats" aria-label="插件能力数字">
+    <div class="stat"><b>134</b><span>d-obs 只读操作 · 31 分组</span></div>
+    <div class="stat"><b>63</b><span>学习平台 MCP 工具</span></div>
+    <div class="stat"><b>6</b><span>技能 SOP · 2 个连接器</span></div>
+    <div class="stat"><b>44</b><span>自动化测试通过</span></div>
+  </section>
+
+  <section class="ribbon" aria-label="插件架构">
+    <div class="rb accent">
+      <span class="rb-tag">输入</span>
+      <span class="rb-name">WorkBuddy 对话</span>
+      <span class="rb-desc">自然语言提问，或指定 run / 设备</span>
+    </div>
+    <div class="rb accent">
+      <span class="rb-tag">插件</span>
+      <span class="rb-name">rdk-platform</span>
+      <span class="rb-desc">技能编排 + 只读约束 + 报告渲染</span>
+    </div>
+    <div class="rb">
+      <span class="rb-tag">连接器 · 1</span>
+      <span class="rb-name">d-obs 只读桥</span>
+      <span class="rb-desc">指标 / 日志 / 链路 / 告警 / 事故 / 设备</span>
+    </div>
+    <div class="rb">
+      <span class="rb-tag">连接器 · 2</span>
+      <span class="rb-name">学习平台 63 工具</span>
+      <span class="rb-desc">项目 / 数据集 / 训练 / 评测 / 制品 / 部署</span>
+    </div>
+    <div class="rb">
+      <span class="rb-tag">端侧</span>
+      <span class="rb-name">板卡 SSH 只读</span>
+      <span class="rb-desc">USB-C 发现 · 心跳 · 实机检查</span>
+    </div>
+  </section>
+
+  <div class="work">
+    <nav class="rail" id="rail" aria-label="问题场景">
+      <div class="rail-label">六个典型问题</div>
+    </nav>
+    <main class="stage" id="stage"></main>
+  </div>
+
+  <footer>
+    <span><b>真实链路</b>：RDK X5（rdk-x5-01，USB-C 直连）已在线并上报心跳</span>
+    <span><b>安全</b>：d-obs 侧只读，非 GET 在客户端拦截、服务端拒绝</span>
+    <span><b>版本</b>：插件 1.8.0 · 报告 3.2.0</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var ICON = {
+    doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>',
+    send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>'
+  };
+
+  var SCENARIOS = [
+    {
+      no: '01',
+      nav: '板卡接不进来',
+      navSub: '真机接入',
+      eyebrow: '场景 01 · 真机接入',
+      question: '我把 X5 插到电脑上了，平台能看见它吗？',
+      qSub: '一个真实过程：从“插上线”到“22 条心跳上报”，中间踩的坑全部记录在案。',
+      steps: [
+        { t: '发现板卡', tool: 'edge-setup discover', d: '扫描 USB-C 网段 192.168.128.0/24 与 22 端口，命中 <b>192.168.128.10</b>。' },
+        { t: '只读体检', tool: 'edge-setup inspect', d: 'SSH 进去检查 Node、时钟、NTP、RTC、温度、磁盘、服务与 token 权限，一次列出 <b>checks / hints</b>。' },
+        { t: '修复阻塞项', tool: 'plan → 执行', d: '板卡没有 Node，离线装 <b>arm64 Node v22.12.0</b>；hwclock 停在 2000 年，手动校时。' },
+        { t: '注册并上报', tool: 'bootstrap', d: '注册时返回 <b>400 missing_ops_action_guard</b>，补上 <code>x-rdk-ops-action: observability</code> 后打通，<b>22 条心跳</b>陆续上报。' }
+      ],
+      findings: [
+        { tone: 'ok', text: '<b>心跳链路已打通</b>', sub: 'edge-agent / board-agent 均为 active，60 秒一次心跳', val: '22 条 · 08:06–08:28 UTC' },
+        { tone: 'warn', text: '<b>RTC 无电池，且没有 NTP</b>', sub: 'hwclock 停在 2000-01-01', val: '2000 年' },
+        { tone: 'warn', text: '<b>根分区接近告警线</b>', sub: 'df 实测高于心跳采样值，继续增长会触及 90% 失败阈值', val: '85% / 阈值 80%' },
+        { tone: 'ok', text: '<b>板端资源正常</b>', sub: 'SoC 温度、内存、负载、CPU 都在阈值内', val: '62.7°C · 23.1% · 3.91' }
+      ],
+      deliver: { title: '真机接入诊断报告（live-x5-report.html）', desc: '健康指数 59/100，含逐项扣分推导、5 条按风险排序的修复动作、证据缺口清单与完整时间线。', link: 'skills/diagnose-board/references/live-x5-report.html', linkText: '打开这份真实 X5 报告 →' },
+      note: { tag: '边界', text: '时钟回退会导致 TLS 校验失败、d-obs 丢弃超过 7 天的回填样本——这是代码推断，尚未做断电重启实测，报告里也如实标了这条缺口。' }
+    },
+    {
+      no: '02',
+      nav: '板卡“能跑”但有隐患',
+      navSub: '隐患巡检',
+      eyebrow: '场景 02 · 隐患巡检',
+      question: '现在能跑就行？先别，看看有没有会炸的雷。',
+      qSub: '板卡在线 ≠ 健康。插件把“能看见的现象”和“会发生的后果”分开讲。',
+      steps: [
+        { t: '拉真实心跳样本', tool: 'd-obs 只读查询', d: '读取 22 条心跳，得到温度 58.1–62.7°C、内存 22–23.1%、负载 1.6–3.91 的真实区间。' },
+        { t: '实机交叉比对', tool: 'inspect', d: '心跳说根分区 80.5%，df 实测 <b>85%</b>——采样值低于实测值，说明采样口径偏乐观。' },
+        { t: '检查告警覆盖', tool: 'd-obs 告警规则', d: '告警规则 <b>0 条</b>：磁盘 80%、时钟偏差都没有自动告警，坏了只能靠人发现。' },
+        { t: '生成风险与动作', tool: 'diagnose-board 技能', d: '按 只读 → 变更 → 部署 排序，写操作标注“需人工确认”，每条命令可复制。' }
+      ],
+      findings: [
+        { tone: 'danger', text: '<b>时钟回退的连锁后果</b>', sub: '重启后时间回到 2000 年 → TLS 校验失败 + 回填样本被丢弃，板卡会“看起来失联”', val: '假设置信 高' },
+        { tone: 'warn', text: '<b>磁盘余量只剩 5 个百分点</b>', sub: '距离 90% 失败阈值，影响模型与日志部署', val: '85% → 90%' },
+        { tone: 'info', text: '<b>学习平台侧看不到这块板卡</b>', sub: '遥测上报未启用，且没有已注册的连接', val: 'dobs 上报 未启用' },
+        { tone: 'muted', text: '<b>证据只覆盖 22 分钟</b>', sub: '缺长时温度/负载趋势与峰值，结论置信度受此限制', val: '样本边界' }
+      ],
+      deliver: { title: '健康指数 + 可展开的推导明细', desc: '“指数怎么算的”展开后列出每一项扣分与权重：超阈信号 −19.3、证据缺口 −20、置信度 −1.8，每项都能跳到对应信息层。', link: 'skills/diagnose-board/references/live-x5-report.html', linkText: '查看健康指数推导 →' },
+      note: { tag: '边界', text: '巡检能发现“规则缺失”和“采样偏差”，但告警规则包仍未内置到 d-obs 侧——这是下一步要补的。' }
+    },
+    {
+      no: '03',
+      nav: '训练/部署是哪一环坏了',
+      navSub: '跨平台取证',
+      eyebrow: '场景 03 · 跨平台取证',
+      question: '一次训练从 run 到真机，到底是哪一环坏的？',
+      qSub: '训练在平台、指标在 d-obs、现象在板卡——最耗时的就是三边对不上号。',
+      steps: [
+        { t: '锁定同一个对象', tool: '学习平台 rdk_* 工具', d: '用同一条 subject 串起 <code>runId</code> · <code>artifactId</code> · <code>deviceId</code>，避免“拿 A 次的日志看 B 次的问题”。' },
+        { t: '平台侧取证', tool: '项目 / 训练 / 评测 / 制品 / 部署', d: '拉取 run 状态、评测门禁结果、制品元数据、部署版本与板端回放状态。' },
+        { t: '可观测侧取证', tool: 'dobs_query', d: '按时间窗查指标、日志、链路与告警；数据缺失时返回明确原因（如 prometheus_not_configured），而不是空结果。' },
+        { t: '对齐证据链', tool: 'diagnose-robot-run 技能', d: '证据按来源分组并给每条编号（E1…En），假设只能引用真实存在的证据，引用解析失败直接丢弃。' }
+      ],
+      findings: [
+        { tone: 'info', text: '<b>证据按来源分组</b>', sub: '学习平台 / d-obs / 板卡 / 告警，每条带“已取得 / 部分 / 缺失”状态', val: '8 条证据' },
+        { tone: 'warn', text: '<b>证据缺口显式暴露</b>', sub: '“假设 × 证据覆盖”矩阵直接显示哪条假设证据最薄、哪些证据无人引用', val: '覆盖率 1/8 · 2/8' },
+        { tone: 'ok', text: '<b>结论有置信度且可追溯</b>', sub: '每条假设都写清“支持什么、缺什么、下一步验证什么”', val: '高 / 中 / 低' }
+      ],
+      deliver: { title: '跨平台证据诊断报告', desc: '一份自包含 HTML：8 个信息层、侧边栏两级目录、证据筛选、假设 × 证据矩阵、时间线、零死链跳转。', link: 'skills/diagnose-board/references/sample-report.html', linkText: '打开策略诊断样例报告 →' },
+      note: { tag: '边界', text: '平台侧 telemetry-uploader 与 dobs 上报未启用、rdk_device_discover 为空，端侧的跨平台关联还有空档；插件不编造缺失数据，而是把它列为缺口。' }
+    },
+    {
+      no: '04',
+      nav: '真机走两步就摔',
+      navSub: 'sim2real 诊断',
+      eyebrow: '场景 04 · sim2real 诊断',
+      question: '真机走两步就摔，是策略不行，还是观测有毛病？',
+      qSub: '真实样例：MicroDuck 行走策略 v3，板端 480 条回放样本，三项建议信号同时超阈。',
+      steps: [
+        { t: '先看信号是否超阈', tool: 'diagnose-board', d: '动作 MAE <b>0.41</b>（阈值 0.25）、终止占比 <b>62%</b>（阈值 50%）、全零观测 <b>36%</b>（阈值 30%），三项同时超阈。' },
+        { t: '形成假设并排序', tool: 'hypotheses', d: '“推理侧观测快照陈旧导致输入失真”置信 <b>0.62</b>；“仿真到真机观测分布偏移”置信 <b>0.38</b>。' },
+        { t: '用矩阵找薄弱环节', tool: '假设 × 证据覆盖', d: '每条假设引用了哪些证据、缺哪些证据一目了然；未被引用的证据单独列出。' },
+        { t: '给出先后顺序', tool: '修复计划', d: '先确认全零观测时间窗 → 再查推理循环与相机帧时间戳 → <b>先修观测陈旧，再提交重训</b>。' }
+      ],
+      findings: [
+        { tone: 'danger', text: '<b>板端动作 MAE 超阈</b>', sub: '对参考轨迹的偏差明显高于建议线', val: '0.41 / 0.25' },
+        { tone: 'danger', text: '<b>终止占比偏高</b>', sub: 'done / fall 比例过半', val: '62% / 50%' },
+        { tone: 'warn', text: '<b>全零观测占比超阈</b>', sub: '推理侧快照陈旧，策略输入实际上在“看黑屏”', val: '36% / 30%' },
+        { tone: 'ok', text: '<b>回放样本充足</b>', sub: '样本数远高于最低要求，结论不是采样不足造成的', val: '480 / 120' }
+      ],
+      deliver: { title: '策略链路诊断报告 + 重训建议', desc: '结论“建议重训”但不是盲目重训：先修观测快照陈旧，再走评测门禁与部署预检。', link: 'skills/diagnose-board/references/sample-report.html', linkText: '打开策略诊断样例报告 →' },
+      note: { tag: '边界', text: 'd-obs 未配置 Prometheus、学习平台未上报 OTLP 日志，BPU 利用率与板端推理日志缺失——这两条是平台侧接入项，不是探针能补的。' }
+    },
+    {
+      no: '05',
+      nav: '改完怎么确认没弄坏',
+      navSub: '修复闭环',
+      eyebrow: '场景 05 · 修复闭环',
+      question: '改完怎么确认没把事情弄坏？回滚得来得及吗？',
+      qSub: '诊断到“建议”为止是不够的。插件给了一条受控的修复流水线，每一步都可回退。',
+      steps: [
+        { t: '修复提案', tool: 'repair-policy 技能', d: '把诊断结论翻译成可执行的变更点，写清影响面与回退方式。' },
+        { t: '人工确认', tool: '写操作闸门', d: '任何写操作都需确认；d-obs 侧只读，非 GET 在客户端被拦截、服务端拒绝，Agent 无法擅自改平台。' },
+        { t: '重训 + 评测门禁', tool: '学习平台 rdk_* 工具', d: '提交重训，评测结果不过阈值就不进入部署环节。' },
+        { t: '部署预检 + 板端验证', tool: 'deploy / 板端回放', d: '部署前预检、部署后回读板端指标，任一环节失败即回滚。' }
+      ],
+      findings: [
+        { tone: 'ok', text: '<b>每一步都有明确闸门</b>', sub: '提案 → 确认 → 重训 → 门禁 → 预检 → 验证 → 回滚', val: '7 步' },
+        { tone: 'info', text: '<b>只读与写操作分清</b>', sub: '只读查询直接执行，写操作必须人工确认', val: '双重拦截' },
+        { tone: 'muted', text: '<b>当前是半自动</b>', sub: '不追求全自动闭环，这是有意的设计取舍', val: '半自动' }
+      ],
+      deliver: { title: '可回溯的变更记录', desc: '每次修复提案都关联诊断报告中的证据与假设编号，修完可以对照同一条证据确认是否真的改善。', link: 'skills/repair-policy/SKILL.md', linkText: '查看修复闭环技能说明 →' },
+      note: { tag: '边界', text: '回滚与部署验证依赖学习平台已有的部署工具；跨平台关联在端侧数据补齐前仍需人工确认时间窗。' }
+    },
+    {
+      no: '06',
+      nav: '帮我查日志和链路',
+      navSub: '只读查询',
+      eyebrow: '场景 06 · 只读查询',
+      question: '帮我查最近一小时 X5 的 error 日志，顺便看这条请求卡在哪。',
+      qSub: '不想开控制台、不想记 API。直接用自然语言问，查询参数可复现。',
+      steps: [
+        { t: '确认连接与能力', tool: 'dobs_status → dobs_capabilities', d: '先验证 d-obs 可达、令牌有效，再列出当前租户可用的 31 个分组与 134 个只读操作。' },
+        { t: '翻译成查询', tool: 'dobs_query', d: '把时间窗、设备、级别、关键词翻译成平台查询参数，返回原始数据与本次使用的参数。' },
+        { t: '带上下文作答', tool: 'observability-query 技能', d: '不只贴日志：关联同时间窗的告警、事故与指标，指出哪些是噪声、哪些是根因线索。' }
+      ],
+      findings: [
+        { tone: 'ok', text: '<b>沿用平台身份与租户隔离</b>', sub: '授权表单填地址与令牌，不绕过任何权限', val: 'admin / sso / tenant' },
+        { tone: 'info', text: '<b>只读，写不了</b>', sub: '客户端拦截非 GET，服务端再次拒绝写操作', val: '只读桥' },
+        { tone: 'ok', text: '<b>参数可复现</b>', sub: '回答里带上本次查询参数，换个人能复跑同一结果', val: '可复核' }
+      ],
+      deliver: { title: '直接回答 + 可复现参数', desc: '适合“先看看情况”的轻量问题；需要系统归因时，再升级到场景 03 / 04 的诊断报告。', link: 'skills/observability-query/SKILL.md', linkText: '查看只读查询技能说明 →' },
+      note: { tag: '边界', text: '查询结果受当前接入数据限制：Prometheus 未配置时无法查 BPU 利用率等指标，会明确说明原因而不是返回空。' }
+    }
+  ];
+
+  var stage = document.getElementById('stage');
+  var rail = document.getElementById('rail');
+  var current = 0;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function renderStep(step, index) {
+    return '<div class="step">' +
+      '<div class="step-dot">' + (index + 1) + '</div>' +
+      '<div class="step-body">' +
+        '<div class="step-title">' + esc(step.t) + ' <code>' + esc(step.tool) + '</code></div>' +
+        '<p class="step-desc">' + step.d + '</p>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderFinding(f) {
+    return '<div class="finding t-' + f.tone + '">' +
+      '<span class="bar" aria-hidden="true"></span>' +
+      '<div class="ftxt">' + f.text + '<span class="sub">' + f.sub + '</span></div>' +
+      '<span class="fval">' + esc(f.val) + '</span>' +
+    '</div>';
+  }
+
+  function build() {
+    var navHtml = '';
+    var panelHtml = '';
+    SCENARIOS.forEach(function (s, i) {
+      navHtml += '<button class="nav-item" type="button" data-idx="' + i + '" aria-current="' + (i === 0 ? 'true' : 'false') + '">' +
+        '<span class="no">' + s.no + '</span>' +
+        '<span><span class="nm">' + esc(s.nav) + '</span><span class="ds">' + esc(s.navSub) + '</span></span>' +
+      '</button>';
+
+      panelHtml += '<article class="panel' + (i === 0 ? ' on' : '') + '" data-idx="' + i + '" id="s' + s.no + '">' +
+        '<div class="q">' +
+          '<div class="q-eyebrow">' + esc(s.eyebrow) + '</div>' +
+          '<p class="q-text">' + esc(s.question) + '</p>' +
+          '<p class="q-sub">' + esc(s.qSub) + '</p>' +
+        '</div>' +
+        '<div class="block">' +
+          '<div class="block-h"><span class="label">Agent 实际做了什么</span><span class="pill">' + s.steps.length + ' 步</span></div>' +
+          '<div class="steps">' + s.steps.map(renderStep).join('') + '</div>' +
+        '</div>' +
+        '<div class="block">' +
+          '<div class="block-h"><span class="label">关键发现</span><span class="pill">' + s.findings.length + ' 条</span></div>' +
+          '<div class="findings">' + s.findings.map(renderFinding).join('') + '</div>' +
+        '</div>' +
+        '<div class="deliver">' +
+          '<div class="ic" aria-hidden="true">' + ICON.doc + '</div>' +
+          '<div>' +
+            '<b>' + esc(s.deliver.title) + '</b>' +
+            '<p>' + esc(s.deliver.desc) + '</p>' +
+            '<a href="' + esc(s.deliver.link) + '">' + esc(s.deliver.linkText) + '</a>' +
+          '</div>' +
+        '</div>' +
+        '<div class="note"><span class="tag">' + esc(s.note.tag) + '</span><span>' + esc(s.note.text) + '</span></div>' +
+        '<div class="pager">' +
+          '<button type="button" data-go="-1"' + (i === 0 ? ' disabled' : '') + '>← 上一个</button>' +
+          '<span class="pos">' + s.no + ' / ' + SCENARIOS[SCENARIOS.length - 1].no + '</span>' +
+          '<button type="button" data-go="1"' + (i === SCENARIOS.length - 1 ? ' disabled' : '') + '>下一个 →</button>' +
+        '</div>' +
+      '</article>';
+    });
+    rail.insertAdjacentHTML('beforeend', navHtml);
+    stage.innerHTML = panelHtml;
+  }
+
+  function show(index, pushHash) {
+    index = Math.max(0, Math.min(SCENARIOS.length - 1, index));
+    current = index;
+    rail.querySelectorAll('.nav-item').forEach(function (el) {
+      el.setAttribute('aria-current', el.getAttribute('data-idx') === String(index) ? 'true' : 'false');
+    });
+    stage.querySelectorAll('.panel').forEach(function (el) {
+      var on = el.getAttribute('data-idx') === String(index);
+      el.classList.toggle('on', on);
+      if (on) {
+        // restart the entrance animation when switching
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = '';
+      }
+    });
+    if (pushHash !== false) {
+      try { history.replaceState(null, '', '#s' + SCENARIOS[index].no); } catch (e) {}
+    }
+    if (window.matchMedia('(max-width:880px)').matches) {
+      var activeNav = rail.querySelector('.nav-item[aria-current="true"]');
+      if (activeNav && activeNav.scrollIntoView) {
+        activeNav.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+      }
+    }
+  }
+
+  rail.addEventListener('click', function (event) {
+    var btn = event.target.closest('.nav-item');
+    if (btn) show(Number(btn.getAttribute('data-idx')));
+  });
+
+  stage.addEventListener('click', function (event) {
+    var btn = event.target.closest('[data-go]');
+    if (btn && !btn.disabled) show(current + Number(btn.getAttribute('data-go')));
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.target.closest('a,button,input,textarea')) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') show(current - 1);
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') show(current + 1);
+  });
+
+  // theme
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('themeBtn');
+  var themeTxt = document.getElementById('themeTxt');
+  function applyTheme(theme) {
+    root.setAttribute('data-theme', theme);
+    themeTxt.textContent = theme === 'dark' ? '浅色' : '深色';
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('rdk-showcase-theme'); } catch (e) {}
+  applyTheme(saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  themeBtn.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try { localStorage.setItem('rdk-showcase-theme', next); } catch (e) {}
+  });
+
+  build();
+
+  var m = /^#s(\d+)$/.exec(location.hash || '');
+  if (m) {
+    var idx = SCENARIOS.findIndex(function (s) { return s.no === m[1]; });
+    show(idx >= 0 ? idx : 0, false);
+  }
+})();
+</script>
+</body>
+</html>

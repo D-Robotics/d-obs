@@ -1,0 +1,63 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rdk-platform",
+  "version": "1.13.0",
+  "description": "在 WorkBuddy 中连接 RDK 可观测平台（d-obs）与机器人学习平台，查询指标、日志、链路、告警，对训练、sim2real 与真机故障做跨平台证据诊断并生成交互式报告。",
+  "author": {
+    "name": "D-Robotics"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "rdk",
+    "robotics",
+    "observability",
+    "d-obs",
+    "robot-learning"
+  ],
+  "extensions": {
+    "ai.workbuddy": {
+      "schemaVersion": "1.0.0",
+      "display": {
+        "displayName": {
+          "zh": "RDK 机器人平台助手",
+          "en": "RDK Robotics Platform"
+        },
+        "description": {
+          "zh": "一个插件接入 RDK 可观测平台（d-obs）与机器人学习平台：查指标、日志、链路和告警，跑训练、评测、部署，对 sim2real/真机故障做证据诊断并生成交互式报告。",
+          "en": "One plugin for the RDK observability platform (d-obs) and robot learning platform: query metrics, logs, traces and alerts, run training, evaluation and deployment, diagnose sim2real and board failures with evidence, and render interactive reports."
+        }
+      },
+      "connectors": [
+        {
+          "id": "rdk-platform.d-obs",
+          "name": "d-obs",
+          "displayName": {
+            "zh": "d-obs 可观测平台",
+            "en": "d-obs Observability Platform"
+          },
+          "description": {
+            "zh": "只读查询指标、日志、链路、告警、事故、设备与模型池，复用平台身份与租户隔离。",
+            "en": "Read-only queries for metrics, logs, traces, alerts, incidents, devices and the model pool, reusing platform identity and tenant isolation."
+          },
+          "provider": "rdk-dobs",
+          "auth": {
+            "type": "token"
+          }
+        },
+        {
+          "id": "rdk-platform.robot-learning",
+          "name": "robot-learning",
+          "displayName": {
+            "zh": "机器人学习平台",
+            "en": "Robot Learning Platform"
+          },
+          "description": {
+            "zh": "读取项目、数据集、训练运行、评测、制品、部署与板端状态，并执行平台既有受控工具。",
+            "en": "Projects, datasets, training runs, evaluations, artifacts, deployments and board status through the platform's existing MCP tools."
+          },
+          "provider": "rdk-robot-learning-platform"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "title": "连接 d-obs 可观测平台",
+  "title_en": "Connect d-obs Observability Platform",
+  "description": "填写 d-obs 服务地址与访问令牌。令牌来自 d-obs 部署配置（管理员令牌、SSO 会话或租户令牌），只保存在本机，不会写入插件或对话。",
+  "description_en": "Enter the d-obs service URL and access token. The token comes from your d-obs deployment (admin token, SSO session or tenant token) and is stored locally only.",
+  "docUrl": "https://github.com/D-Robotics/d-obs",
+  "docLabel": "查看部署说明",
+  "docLabel_en": "Deployment guide",
+  "fields": [
+    {
+      "key": "DOBS_URL",
+      "label": "平台地址",
+      "label_en": "Platform URL",
+      "type": "text",
+      "required": true,
+      "placeholder": "http://127.0.0.1:47110",
+      "description": "d-obs 服务根地址（本地默认 http://127.0.0.1:47110），也可填工作台地址 http://127.0.0.1:47110/ops-observability 或完整的 /api/ops/mcp 地址；只有反向代理确实把 d-obs 挂在子路径时才带前缀。",
+      "description_en": "d-obs root URL (local default http://127.0.0.1:47110); the workbench URL /ops-observability or a full /api/ops/mcp URL is also accepted. Add a path prefix only when a reverse proxy mounts d-obs under it."
+    },
+    {
+      "key": "DOBS_TOKEN",
+      "label": "访问令牌",
+      "label_en": "Access token",
+      "type": "password",
+      "required": true,
+      "description": "管理员令牌（x-admin-token）、SSO 会话（x-rdk-sso-session）或租户令牌（x-tenant-token）",
+      "description_en": "Admin token (x-admin-token), SSO session (x-rdk-sso-session) or tenant token (x-tenant-token)"
+    },
+    {
+      "key": "DOBS_AUTH_TYPE",
+      "label": "认证方式",
+      "label_en": "Auth type",
+      "type": "text",
+      "required": false,
+      "defaultValue": "admin",
+      "description": "admin（管理员令牌，默认）/ sso（SSO 会话）/ tenant（租户令牌），可留空",
+      "description_en": "admin (default), sso or tenant. Leave blank for admin."
+    },
+    {
+      "key": "DOBS_TENANT",
+      "label": "租户 ID",
+      "label_en": "Tenant ID",
+      "type": "text",
+      "required": false,
+      "description": "仅 SSO 租户组员或租户令牌需要，可留空",
+      "description_en": "Only needed for SSO tenant members or tenant tokens; optional"
+    }
+  ]
+}

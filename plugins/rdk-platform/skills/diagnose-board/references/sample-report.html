@@ -1,0 +1,2136 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MicroDuck 行走策略真机步态异常诊断</title>
+<style>
+:root{--bg:#f1f4f9;--card:#ffffff;--card-2:#f7f9fc;--text:#111827;--muted:#667085;--border:#e1e6ef;--accent:#2f6bff;--accent-soft:#edf3ff;--ok:#067647;--ok-bg:#e9fbf1;--warn:#b54708;--warn-bg:#fff6e6;--danger:#c0261c;--danger-bg:#fdeeee;--info:#175cd3;--info-bg:#eaf3ff;--shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px -12px rgba(16,24,40,.18);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+html[data-theme="dark"]{--bg:#0a0d12;--card:#141921;--card-2:#1a212b;--text:#e9ecf1;--muted:#98a2b3;--border:#27303c;--accent:#7aa7ff;--accent-soft:#18233a;--ok:#4ade80;--ok-bg:#10241a;--warn:#fbbf24;--warn-bg:#2a200d;--danger:#f87171;--danger-bg:#2c1616;--info:#7aa7ff;--info-bg:#16213a;--shadow:0 1px 2px rgba(0,0,0,.4),0 12px 28px -14px rgba(0,0,0,.7)}
+@media (prefers-color-scheme:dark){html[data-theme="auto"]{--bg:#0a0d12;--card:#141921;--card-2:#1a212b;--text:#e9ecf1;--muted:#98a2b3;--border:#27303c;--accent:#7aa7ff;--accent-soft:#18233a;--ok:#4ade80;--ok-bg:#10241a;--warn:#fbbf24;--warn-bg:#2a200d;--danger:#f87171;--danger-bg:#2c1616;--info:#7aa7ff;--info-bg:#16213a;--shadow:0 1px 2px rgba(0,0,0,.4),0 12px 28px -14px rgba(0,0,0,.7)}}
+/* series identity colours deliberately avoid the red / green / orange status hues */
+:root{--s1:#2f6bff;--s2:#0891b2;--s3:#7c3aed;--s4:#db2777;--s5:#4f46e5;--s6:#64748b}
+html[data-theme="dark"]{--s1:#7aa7ff;--s2:#22d3ee;--s3:#a78bfa;--s4:#f472b6;--s5:#818cf8;--s6:#94a3b8}
+@media (prefers-color-scheme:dark){html[data-theme="auto"]{--s1:#7aa7ff;--s2:#22d3ee;--s3:#a78bfa;--s4:#f472b6;--s5:#818cf8;--s6:#94a3b8}}
+.s1{--series:var(--s1)}.s2{--series:var(--s2)}.s3{--series:var(--s3)}.s4{--series:var(--s4)}.s5{--series:var(--s5)}.s6{--series:var(--s6)}
+*{box-sizing:border-box}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+.ico{width:16px;height:16px;flex:none;display:block}
+.page{width:100%;max-width:1200px;margin:0 auto;padding:20px 26px 56px}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 26px;margin:0;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.crumb-no{font:600 11px/1 var(--mono);color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:5px 7px;flex:none}
+.crumb-group{font-size:11.5px;color:var(--muted);white-space:nowrap;flex:none;padding-right:8px;border-right:1px solid var(--border)}
+.crumb-label{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn.sb-toggle{display:none}
+.sb-toggle svg{width:16px;height:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:13px;color:var(--muted);letter-spacing:.02em;min-width:0}
+.brand-mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,#7c3aed));display:grid;place-items:center;flex:none;box-shadow:0 4px 12px -4px color-mix(in srgb,var(--accent) 60%,transparent)}
+.brand-mark svg{width:17px;height:17px;display:block;color:#fff}
+.top-actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:9px;padding:7px 12px;font:13px/1 var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:34px}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn svg{width:14px;height:14px}
+.btn-sm{padding:5px 10px;min-height:30px;font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 9px;font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap}
+.badge-danger{background:var(--danger-bg);color:var(--danger)}
+.badge-warn{background:var(--warn-bg);color:var(--warn)}
+.badge-ok{background:var(--ok-bg);color:var(--ok)}
+.badge-info{background:var(--info-bg);color:var(--info)}
+.badge-muted{background:var(--card-2);color:var(--muted);border:1px solid var(--border)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none;display:inline-block}
+.dot-ok{background:var(--ok)}.dot-danger{background:var(--danger)}.dot-warn{background:var(--warn)}.dot-info{background:var(--info)}
+.chip{display:inline-flex;align-items:center;border:1px solid var(--border);background:var(--card-2);border-radius:6px;padding:2px 8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.tone-ok{--tone:var(--ok)}.tone-warn{--tone:var(--warn)}.tone-danger{--tone:var(--danger)}.tone-muted{--tone:var(--muted)}.tone-info{--tone:var(--info)}
+
+/* ---------- Layer 01: verdict hero ---------- */
+.hero{position:relative;overflow:hidden;scroll-margin-top:76px;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:24px;align-items:start;background:radial-gradient(120% 140% at 0% 0%,color-mix(in srgb,var(--tone) 14%,transparent) 0%,transparent 58%),radial-gradient(90% 120% at 100% 0%,color-mix(in srgb,var(--accent) 12%,transparent) 0%,transparent 60%),var(--card);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);padding:26px;margin-bottom:18px;border-top:4px solid var(--tone,var(--border));scroll-margin-top:16px}
+.hero.level-danger{--tone:var(--danger)}.hero.level-warn{--tone:var(--warn)}.hero.level-ok{--tone:var(--ok)}.hero.level-muted{--tone:var(--muted)}
+.eyebrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.layer-chip{font:600 11px/1 var(--sans);letter-spacing:.04em;color:var(--accent);background:var(--accent-soft);padding:5px 9px;border-radius:6px}
+.kind{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:27px;line-height:1.26;margin:0 0 12px;font-weight:680;letter-spacing:-.015em;overflow-wrap:anywhere}
+.headline{font-size:17px;font-weight:600;margin:0 0 10px;line-height:1.45;overflow-wrap:anywhere;padding-left:12px;border-left:3px solid var(--tone,var(--accent))}
+.summary{color:var(--muted);margin:0;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 16px;margin:18px 0 0;padding:14px 0 0;border-top:1px solid var(--border)}
+.meta-item{min-width:0}
+.meta-item.span-2{grid-column:span 2}
+.meta-item dt{font-size:11px;color:var(--muted);letter-spacing:.03em;margin-bottom:2px;text-transform:uppercase}
+.meta-item dd{margin:0;font-size:12.5px;overflow-wrap:anywhere}
+.mono{font-family:var(--mono);font-size:12px}
+.snapshot{background:color-mix(in srgb,var(--card) 84%,transparent);border:1px solid var(--border);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.snapshot-head{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em}
+.snapshot-head .ico{color:var(--accent)}
+.health{position:relative;display:grid;grid-template-columns:104px minmax(0,1fr);gap:14px;align-items:start;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px}
+.health-ring-link{position:relative;display:block;text-decoration:none;color:inherit}
+.health-ring{width:104px;height:104px;display:block}
+.health-track{fill:none;stroke:var(--card-2);stroke-width:10}
+.health-value{fill:none;stroke:var(--tone);stroke-width:10;stroke-linecap:round}
+.health-center{position:absolute;left:14px;top:12px;width:104px;height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.health-score{font-size:30px;font-weight:700;line-height:1;letter-spacing:-.02em;color:var(--tone)}
+.health-max{font-size:11px;color:var(--muted);margin-top:2px}
+.health-meta{min-width:0}
+.health-label{font-size:11.5px;color:var(--muted);letter-spacing:.04em}
+.health-grade{display:inline-block;margin-top:4px;font-size:15px;font-weight:650;color:var(--tone)}
+.health-note{font-size:11.5px;color:var(--muted);margin-top:5px;line-height:1.5;overflow-wrap:anywhere}
+.health-why{margin-top:8px}
+.health-why summary{cursor:pointer;font-size:11.5px;color:var(--accent);list-style:none;font-weight:600;display:inline-flex;align-items:center;gap:4px}
+.health-why summary::-webkit-details-marker{display:none}
+.health-why summary::before{content:"+";font-weight:700}
+.health-why[open] summary::before{content:"−"}
+.health-why-body{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.health-bar{display:flex;height:8px;border-radius:99px;overflow:hidden;background:var(--card-2);border:1px solid var(--border)}
+.health-bar-keep{background:var(--tone);display:block;height:100%}
+.health-bar-cut{background:color-mix(in srgb,var(--danger) 55%,var(--card-2));display:block;height:100%}
+.health-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.health-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:baseline;font-size:11.5px;line-height:1.45}
+.health-row-label{color:var(--accent);text-decoration:none;font-weight:600;white-space:nowrap}
+.health-row-label:hover{text-decoration:underline}
+.health-row-detail{color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.health-row-detail em{font-style:normal;opacity:.75;margin-left:6px}
+.health-row-penalty{font:600 11.5px/1 var(--mono);color:var(--muted);white-space:nowrap}
+.health-row-penalty.hit{color:var(--danger)}
+.health-foot{font-size:11px;color:var(--muted);margin:0;line-height:1.5}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{position:relative;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:11px 13px 11px 15px;min-width:0;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--tone,var(--accent));opacity:.8}
+.kpi-label{font-size:11.5px;color:var(--muted);margin-bottom:3px}
+.kpi-value{font-size:24px;font-weight:680;line-height:1.15;letter-spacing:-.015em}
+.kpi-value small{font-size:13px;color:var(--muted);font-weight:500}
+.kpi-sub{font-size:11.5px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.confidence .kpi-label{margin-bottom:6px}
+.meter{height:6px;border-radius:99px;background:var(--card-2);border:1px solid var(--border);overflow:hidden}
+.meter span{display:block;height:100%;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 65%,transparent),var(--accent));border-radius:99px}
+.snapshot-sources{padding-top:12px;border-top:1px solid var(--border)}
+.hero-sources{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+.snapshot-label{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:8px}
+.source-list{display:flex;flex-direction:column;gap:9px}
+.source-row{display:flex;gap:8px;align-items:flex-start}
+.source-row .dot{margin-top:5px}
+.source-info{min-width:0}
+.source-name{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.source-state{font-size:11px;font-weight:500;color:var(--muted)}
+.source-note{font-size:11.5px;color:var(--muted);margin-top:1px;overflow-wrap:anywhere}
+
+/* ---------- App shell: full-height sidebar + independent content ---------- */
+.app{display:grid;grid-template-columns:272px minmax(0,1fr);align-items:start;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:16px 14px 18px;background:var(--card);border-right:1px solid var(--border);scrollbar-width:thin}
+.sb-brand{padding:0 4px}
+.sb-report{background:var(--card-2);border:1px solid var(--border);border-radius:14px;padding:12px 13px;display:flex;flex-direction:column;gap:7px}
+.sb-kind{font-size:11px;color:var(--muted);letter-spacing:.05em}
+.sb-title{font-size:13.5px;font-weight:650;line-height:1.45;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.sb-badges{display:flex;gap:6px;flex-wrap:wrap}
+.sb-health{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--border);padding-top:8px}
+.sb-health b{font:700 17px/1 var(--sans);color:var(--tone)}
+.sb-nav{display:flex;flex-direction:column;min-height:0}
+.rail-label{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;padding:0 8px;margin-bottom:6px}
+.toc{display:flex;flex-direction:column;gap:2px}
+.toc-group{display:flex;flex-direction:column}
+.toc-group-head{display:flex;align-items:center;gap:6px;width:100%;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:var(--text);font:600 13px/1.35 var(--sans);text-align:left;cursor:pointer}
+.toc-group-head:hover{background:var(--card-2)}
+.toc-group-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.toc-chev{display:inline-flex;flex:none;color:var(--muted);transition:transform .18s ease}
+.toc-chev .ico{width:13px;height:13px}
+.toc-group.open .toc-chev{transform:rotate(90deg)}
+.toc-group-label{flex:none}
+.toc-group-hint{flex:1;min-width:0;font-weight:400;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toc-group-badge{font-weight:600}
+.toc-group.open .toc-group-hint,.toc-group.open .toc-group-badge{display:none}
+.toc-group-body{display:none;flex-direction:column;gap:2px;padding:2px 0 6px 12px;margin-left:9px;border-left:1px solid var(--border)}
+.toc-group.open .toc-group-body{display:flex}
+.toc-group-body .toc-item{padding:6px 9px;font-size:12.5px}
+.toc-group-body .toc-item.active::before{left:-13px;top:6px;bottom:6px}
+.toc-item{position:relative;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:13px;border:1px solid transparent;line-height:1.35}
+.toc-item:hover{background:var(--card-2);color:var(--text)}
+.toc-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600;border-color:color-mix(in srgb,var(--accent) 24%,transparent)}
+.toc-item.active::before{content:"";position:absolute;left:-14px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.toc-no{font:600 11px/1 var(--mono);opacity:.7;flex:none}
+.toc-label{flex:1;min-width:0}
+.toc-badge{font:600 10.5px/1 var(--sans);background:var(--card);border:1px solid var(--border);border-radius:999px;padding:2px 6px;color:var(--muted);flex:none}
+.toc-item.active .toc-badge{background:var(--card);color:var(--accent);border-color:transparent}
+.rail-legend{display:flex;flex-direction:column;gap:7px;padding:12px 10px 0;border-top:1px solid var(--border);margin-top:auto}
+.rail-legend .rail-label{padding:0;margin-bottom:2px}
+.legend-row{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
+.main{min-width:0;display:block}
+.content{min-width:0;display:flex;flex-direction:column;gap:16px}
+.scrim{position:fixed;inset:0;z-index:35;background:rgba(9,13,20,.46);opacity:0;pointer-events:none;transition:opacity .2s ease}
+.scrim.show{opacity:1;pointer-events:auto}
+
+/* ---------- Layer shell ---------- */
+.layer{background:var(--card);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);padding:22px 24px;scroll-margin-top:76px}
+.layer-head{display:flex;gap:14px;align-items:flex-start;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--border)}
+.layer-no{font:600 11.5px/1 var(--mono);color:var(--accent);background:var(--accent-soft);border-radius:9px;padding:7px 8px;letter-spacing:.03em;flex:none;margin-top:2px}
+.layer-heading{flex:1;min-width:0}
+.layer-kicker{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);letter-spacing:.05em;margin-bottom:3px}
+.layer-kicker .ico{width:14px;height:14px;color:var(--accent)}
+h2{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em;line-height:1.35}
+.layer-lead{margin:4px 0 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.layer-meta{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.section-note{font-size:12px;color:var(--muted)}
+h3{font-size:14px;margin:0;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+h4{font-size:11.5px;margin:0 0 6px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.empty{color:var(--muted);font-size:13px;margin:0}
+.count-pill{font-size:11.5px;color:var(--muted);border:1px solid var(--border);background:var(--card-2);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.sub-head{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.sub-head .ico{color:var(--accent)}
+.sub-head h3{font-size:14px;white-space:nowrap}
+.trend-block{margin-bottom:20px}
+.topo-block{grid-column:1 / -1;margin-top:4px;padding-top:18px;border-top:1px solid var(--border)}
+
+/* ---------- signal mix ---------- */
+.mix{margin-bottom:18px}
+.mix-bar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--card-2);border:1px solid var(--border)}
+.mix-seg{display:block;height:100%}
+.seg-danger{background:var(--danger)}.seg-ok{background:var(--ok)}.seg-muted{background:var(--muted);opacity:.45}
+.mix-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px}
+.mix-item{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.mix-item b{color:var(--text);font-weight:650}
+.mix-item em{font-style:normal;opacity:.75}
+.mix-dot{width:8px;height:8px;border-radius:3px;display:inline-block}
+
+/* ---------- Layer 02: signals ---------- */
+.sig-group + .sig-group{margin-top:18px}
+.sig-group-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600;color:var(--muted)}
+.sig-group-head .dot{width:7px;height:7px}
+.sig-group-count{font-weight:500;opacity:.85}
+.signal-panel{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
+.signal-row{padding:14px 16px;position:relative}
+.signal-row + .signal-row{border-top:1px solid var(--border)}
+.signal-row.is-breached{box-shadow:inset 3px 0 0 var(--danger)}
+.signal-row.is-ok{box-shadow:inset 3px 0 0 var(--ok)}
+.signal-row-main{display:grid;grid-template-columns:minmax(170px,1.15fr) 152px minmax(150px,1fr) auto;gap:16px;align-items:center}
+.signal-id{min-width:0}
+.signal-source{font-size:11px;color:var(--muted);font-family:var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.signal-metric{min-width:0}
+.signal-value{font-size:23px;font-weight:680;line-height:1.15;letter-spacing:-.015em}
+.signal-threshold{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap}
+.signal-bar-cell{min-width:0}
+.signal-status{text-align:right}
+.signal-evidence{margin:8px 0 0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.bar-track{position:relative;height:8px;border-radius:99px;background:var(--card-2);border:1px solid var(--border);overflow:hidden}
+.bar-fill{height:100%;border-radius:99px}
+.bar-fill.danger{background:linear-gradient(90deg,color-mix(in srgb,var(--danger) 55%,transparent),var(--danger))}
+.bar-fill.ok{background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 50%,transparent),var(--ok))}
+.bar-threshold{position:absolute;top:-1px;bottom:-1px;width:2px;background:var(--text);opacity:.55}
+.bar-scale{position:relative;display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:4px;height:13px}
+.bar-thr-label{position:absolute;transform:translateX(-50%);color:var(--text);opacity:.8;font-weight:600}
+.bar-empty{font-size:12px;color:var(--muted)}
+.spark{display:flex;align-items:center;gap:8px;margin-top:6px}
+.spark svg{width:96px;height:24px;overflow:visible}
+.spark-line{fill:none;stroke:var(--ok);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.spark-line.danger{stroke:var(--danger)}
+.spark-dot{fill:var(--ok)}
+.spark-dot.danger{fill:var(--danger)}
+.spark-range{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.note-details{margin-top:16px;border-top:1px dashed var(--border);padding-top:12px}
+.note-details summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted)}
+.note-details summary:hover{color:var(--accent)}
+.note-details ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted)}
+.note-details li{margin-bottom:3px}
+
+/* ---------- trend charts ---------- */
+.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px}
+.chart-card{margin:0;border:1px solid var(--border);border-radius:14px;background:var(--card);padding:14px 16px;color:var(--series,var(--tone));display:flex;flex-direction:column;gap:10px;min-width:0}
+.chart-head{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:14px;align-items:center}
+.chart-title{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:650;color:var(--text);min-width:0;flex-wrap:wrap}
+.chart-title span{overflow-wrap:anywhere}
+.chart-title .ico{color:var(--series)}
+.series-dot{width:9px;height:9px;border-radius:3px;background:var(--series);flex:none;display:inline-block}
+.chart-stat{display:flex;flex-direction:column;align-items:flex-end;font-size:11px;color:var(--muted);line-height:1.35}
+.chart-stat b{font-size:13px;color:var(--text);font-weight:650;white-space:nowrap}
+.chart-body{position:relative}
+.chart{width:100%;height:auto;display:block;overflow:visible}
+.chart-grid-line,.chart-grid{stroke:var(--border);stroke-width:1;stroke-dasharray:3 4}
+.chart-base{stroke:var(--border);stroke-width:1}
+.chart-line{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+.chart-area{stroke:none}
+.chart-thr{stroke:var(--text);stroke-width:1.2;stroke-dasharray:5 4;opacity:.5}
+.chart-thr-label{font:600 10.5px var(--sans);fill:var(--muted)}
+.chart-axis{font:10.5px var(--mono);fill:var(--muted)}
+.chart-dot{fill:var(--card);stroke:currentColor;stroke-width:2;cursor:pointer}
+.chart-dot.dense{stroke-width:1.4;opacity:.85}
+.chart-dot.last{stroke-width:2.4}
+.chart-dot.is-hover{fill:currentColor;stroke:var(--card);stroke-width:2}
+.chart-cursor{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 3;opacity:0;pointer-events:none}
+.chart-card.is-synced .chart-cursor{opacity:.75}
+.chart-thr.breach{stroke:var(--danger);opacity:.85}
+.chart-thr-label.breach{fill:var(--danger)}
+.chart-readout{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chart-readout.active{color:var(--text);font-weight:600}
+.chart-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.chart-note{font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.sub-note{font-size:11.5px;color:var(--muted)}
+
+/* ---------- topology ---------- */
+.topo{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+.topo-node{flex:1 1 176px;min-width:0;display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--border);border-top:3px solid var(--tone);border-radius:12px;padding:12px 14px;position:relative}
+.topo-icon{width:32px;height:32px;border-radius:9px;background:color-mix(in srgb,var(--tone) 14%,transparent);color:var(--tone);display:grid;place-items:center;flex:none}
+.topo-icon .ico{width:18px;height:18px}
+.topo-body{min-width:0;flex:1}
+.topo-label{font-size:13px;font-weight:650;padding-right:44px;line-height:1.35}
+.topo-role{font-size:11px;color:var(--muted);font-family:var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.topo-detail{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.5;overflow-wrap:anywhere}
+.topo-status{position:absolute;right:10px;top:10px;font-size:10.5px;font-weight:600;color:var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.topo-link{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:50px;color:var(--tone);flex:none}
+.topo-line{width:26px;height:2px;border-radius:2px;background:repeating-linear-gradient(90deg,currentColor 0 5px,transparent 5px 9px);opacity:.75}
+.topo-link-label{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.topo-arrow{width:14px;height:14px}
+.topo-sums{display:inline-flex;gap:10px;flex-wrap:wrap}
+.topo-sum{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.topo-sum i{width:7px;height:7px;border-radius:2px;background:var(--tone);display:inline-block}
+.topo-metrics{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}
+.topo-metric{display:flex;flex-direction:column;gap:1px;background:var(--card-2);border:1px solid var(--border);border-left:2px solid var(--tone);border-radius:7px;padding:4px 7px;min-width:0}
+.topo-metric dt{font-size:10px;color:var(--muted);white-space:nowrap}
+.topo-metric dd{margin:0;font:600 11.5px/1.3 var(--mono);color:var(--text);white-space:nowrap}
+
+/* ---------- Layer 03: hypotheses ---------- */
+.matrix{margin-bottom:16px}
+.matrix-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--card)}
+.mx-table{border-collapse:collapse;width:100%;font-size:12px}
+.mx-table th,.mx-table td{padding:7px 8px;text-align:center;border-bottom:1px solid var(--border)}
+.mx-table thead th{font:600 11px/1 var(--mono);color:var(--muted);background:var(--card-2);white-space:nowrap}
+.mx-table thead th a{color:var(--accent);text-decoration:none}
+.mx-table thead th a:hover{text-decoration:underline}
+.mx-table tbody tr:last-child th,.mx-table tbody tr:last-child td{border-bottom:0}
+.mx-table th[scope="row"]{text-align:left;font-weight:500;min-width:180px}
+.mx-row{display:flex;align-items:center;gap:7px;color:var(--text);text-decoration:none}
+.mx-row:hover{color:var(--accent)}
+.mx-rank{font:600 11px/1 var(--mono);color:var(--muted);flex:none}
+.mx-cell{display:inline-block;width:16px;height:16px;border-radius:5px;border:1px solid var(--border);background:var(--card-2);vertical-align:middle}
+a.mx-cell.on{background:var(--accent);border-color:var(--accent)}
+a.mx-cell.on:hover{box-shadow:0 0 0 3px var(--accent-soft)}
+.mx-cover{white-space:nowrap;min-width:86px}
+.mx-cover b{font:600 11.5px/1 var(--mono);color:var(--text);display:block;margin-bottom:4px}
+.mx-bar{display:block;height:4px;border-radius:99px;background:var(--card-2);overflow:hidden}
+.mx-bar i{display:block;height:100%;background:var(--accent)}
+.mx-orphan{margin:8px 0 0;font-size:11.5px;color:var(--muted)}
+.mx-orphan a{color:var(--accent);text-decoration:none;font-family:var(--mono)}
+.mx-orphan a:hover{text-decoration:underline}
+.hyp-list{display:flex;flex-direction:column;gap:12px}
+.hyp-card{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;border:1px solid var(--border);border-radius:14px;padding:16px;background:var(--card)}
+.hyp-card.primary{border-color:color-mix(in srgb,var(--accent) 38%,var(--border));box-shadow:inset 3px 0 0 var(--accent);background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 5%,transparent),transparent 40%)}
+.hyp-rank{width:34px;height:34px;border-radius:10px;background:var(--card-2);border:1px solid var(--border);display:grid;place-items:center;font:600 12px/1 var(--mono);color:var(--muted);margin-top:1px}
+.hyp-card.primary .hyp-rank{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.hyp-body{min-width:0}
+.hyp-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:8px}
+.hyp-head h3{font-size:15px}
+.hyp-card .meter{margin-bottom:14px}
+.hyp-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hyp-cols.single{grid-template-columns:1fr}
+.hyp-col{min-width:0;background:var(--card-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.hyp-col ul{margin:0;padding:0;list-style:none;font-size:12.5px;color:var(--muted)}
+.hyp-col li{position:relative;padding-left:17px;margin-bottom:5px;overflow-wrap:anywhere;line-height:1.55}
+.hyp-col li:last-child{margin-bottom:0}
+.hyp-col li::before{position:absolute;left:0;top:0;font-weight:700;font-size:11.5px}
+.hyp-col .basis li::before{content:"✓";color:var(--ok)}
+.hyp-col .missing li::before{content:"!";color:var(--warn);left:3px}
+.hyp-col.missing-col h4{color:var(--warn)}
+.hyp-next{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;margin-top:12px;background:var(--accent-soft);border-radius:10px;padding:10px 12px}
+.hyp-next-label{font-size:11.5px;font-weight:600;color:var(--accent);white-space:nowrap;padding-top:1px}
+.hyp-next p{margin:0;font-size:12.5px;overflow-wrap:anywhere;line-height:1.55}
+details.more{margin-top:2px}
+details.more > summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent);padding:4px 0 8px}
+
+/* ---------- Layer 04: evidence ---------- */
+.ev-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.filter-row{display:flex;gap:6px;flex-wrap:wrap}
+.filter-btn{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--muted);border-radius:999px;padding:4px 11px;font:12px/1.5 var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.filter-btn:hover{color:var(--text)}
+.filter-btn.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.filter-count{font-size:11px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:0 5px;line-height:1.5;color:var(--muted)}
+.filter-btn.active .filter-count{background:var(--card);border-color:transparent;color:var(--accent)}
+.ev-group + .ev-group{margin-top:18px}
+.ev-group-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ev-group-name{font-size:13px;font-weight:650}
+.ev-group-count{font-size:11.5px;color:var(--muted)}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}
+.ev-card{border:1px solid var(--border);border-left:3px solid var(--ok);border-radius:12px;padding:12px 14px;background:var(--card);display:flex;flex-direction:column;gap:5px;min-width:0}
+.ev-card.status-warn{border-left-color:var(--warn)}
+.ev-card.status-error{border-left-color:var(--danger)}
+.ev-card.status-missing{border-left-color:var(--muted)}
+.ev-card-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.ev-tool{font:600 12px/1.45 var(--mono);overflow-wrap:anywhere;min-width:0}
+.ev-no{display:inline-block;font:600 10.5px/1 var(--mono);color:var(--muted);background:var(--card-2);border:1px solid var(--border);border-radius:5px;padding:2px 4px;margin-right:6px}
+.ev-time{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.ev-summary{margin:0;font-size:13px;overflow-wrap:anywhere;line-height:1.55}
+.ev-detail{margin-top:2px}
+.ev-detail summary{cursor:pointer;font-size:12px;color:var(--accent);list-style:none;font-weight:500}
+.ev-detail summary::-webkit-details-marker{display:none}
+.ev-detail summary::before{content:"▸ ";font-size:11px}
+.ev-detail[open] summary::before{content:"▾ "}
+.detail-pre{white-space:pre-wrap;word-break:break-word;font:12px/1.55 var(--mono);margin:8px 0 0;max-height:260px;overflow:auto;background:var(--card-2);border:1px solid var(--border);border-radius:8px;padding:10px}
+
+/* ---------- Layer 05: timeline ---------- */
+.timeline{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.tl-strip{margin-bottom:16px}
+.tl-strip-track{position:relative;height:22px;border-radius:8px;background:var(--card-2);border:1px solid var(--border)}
+.tl-tick{position:absolute;top:3px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--info);text-decoration:none}
+.tl-tick.tl-ok{background:var(--ok)}.tl-tick.tl-warn{background:var(--warn)}.tl-tick.tl-error{background:var(--danger)}
+.tl-tick:hover{box-shadow:0 0 0 3px var(--accent-soft)}
+.tl-strip-axis{display:flex;justify-content:space-between;font:10.5px/1.5 var(--mono);color:var(--muted);margin-top:5px}
+.tl-span{position:absolute;top:22px;bottom:-12px;width:6px;border-radius:3px;background:color-mix(in srgb,var(--info) 30%,transparent);left:50%;transform:translateX(-50%)}
+.tl-ok .tl-span{background:color-mix(in srgb,var(--ok) 30%,transparent)}
+.tl-warn .tl-span{background:color-mix(in srgb,var(--warn) 30%,transparent)}
+.tl-error .tl-span{background:color-mix(in srgb,var(--danger) 30%,transparent)}
+.tl-duration{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.tl-item{display:grid;grid-template-columns:88px 18px minmax(0,1fr);gap:10px;padding-bottom:12px}
+.tl-item:last-child{padding-bottom:0}
+.tl-time{font:11px/1.6 var(--mono);color:var(--muted);text-align:right;padding-top:10px;white-space:nowrap}
+.tl-rail{position:relative;display:flex;justify-content:center}
+.tl-rail::before{content:"";position:absolute;top:12px;bottom:-22px;width:2px;background:var(--border);left:50%;transform:translateX(-50%)}
+.tl-item:last-child .tl-rail::before{display:none}
+.tl-dot{width:10px;height:10px;border-radius:50%;background:var(--info);margin-top:13px;z-index:1;box-shadow:0 0 0 3px var(--card);position:relative}
+.tl-ok .tl-dot{background:var(--ok)}
+.tl-warn .tl-dot{background:var(--warn)}
+.tl-error .tl-dot{background:var(--danger)}
+.tl-card{background:var(--card-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:0}
+.tl-warn .tl-card{border-left:3px solid var(--warn)}
+.tl-error .tl-card{border-left:3px solid var(--danger)}
+.tl-ok .tl-card{border-left:3px solid var(--ok)}
+.tl-title{font-weight:600;font-size:13.5px;overflow-wrap:anywhere}
+.tl-detail{margin:4px 0 0;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;line-height:1.55}
+.tl-meta{display:flex;gap:6px;align-items:center;margin-top:7px;flex-wrap:wrap}
+.tl-kind{font-size:11px;padding:1px 7px}
+
+/* ---------- Layer 06: gaps ---------- */
+.gap-list{display:flex;flex-direction:column;gap:8px}
+.gap-item{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 22%,transparent)}
+.gap-no{width:20px;height:20px;border-radius:50%;background:var(--warn);color:var(--card);font:700 11px/20px var(--sans);text-align:center;flex:none;margin-top:1px}
+.gap-item p{margin:0;font-size:13px;overflow-wrap:anywhere;line-height:1.55}
+
+/* ---------- Layer 07: repair plan ---------- */
+.phase + .phase{margin-top:20px}
+.phase-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.phase-name{font-size:13px;font-weight:650}
+.phase-count{font-size:11px;color:var(--muted);border:1px solid var(--border);background:var(--card-2);border-radius:999px;padding:1px 8px}
+.phase-note{font-size:12px;color:var(--muted)}
+.phase-list{display:flex;flex-direction:column;gap:10px}
+.action-card{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;border:1px solid var(--border);border-left:3px solid var(--ok);border-radius:12px;padding:14px 16px;background:var(--card)}
+.action-card.risk-write{border-left-color:var(--warn)}
+.action-card.risk-deploy,.action-card.risk-hardware{border-left-color:var(--danger)}
+.action-num{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none;margin-top:1px}
+.action-body{min-width:0}
+.action-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start;margin-bottom:6px}
+.action-badges{display:flex;gap:6px;flex-wrap:wrap}
+.action-detail{margin:0 0 8px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere;line-height:1.55}
+.command-box{display:flex;gap:8px;align-items:center;background:var(--card-2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:8px}
+.command-box code{font:12px/1.5 var(--mono);flex:1;min-width:0;overflow-wrap:anywhere}
+.copy-btn{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--muted);border-radius:6px;padding:3px 8px;font:12px var(--sans);cursor:pointer;flex:none}
+.copy-btn:hover{color:var(--accent);border-color:var(--accent)}
+
+/* ---------- Layer 08: raw ---------- */
+.raw-details summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent);padding:2px 0 10px}
+.raw-pre{white-space:pre-wrap;word-break:break-word;font:12px/1.6 var(--mono);background:var(--card-2);border:1px solid var(--border);border-radius:12px;padding:14px;max-height:480px;overflow:auto;margin:0}
+.footer{margin-top:22px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,10px);background:var(--text);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:20}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- navigation: anchors, cross refs, jump chips ---------- */
+[data-anchor]{scroll-margin-top:84px}
+.is-target{outline:2px solid var(--accent);outline-offset:-2px;animation:target-fade 2.2s ease-out forwards}
+@keyframes target-fade{0%,55%{outline-color:var(--accent)}100%{outline-color:transparent}}
+.refs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ref-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);background:var(--card-2);border-radius:999px;padding:2px 9px;font-size:11.5px;line-height:1.6;color:var(--accent);text-decoration:none;max-width:100%}
+.ref-chip{max-width:min(100%,420px)}
+.ref-kind{flex:none;font-weight:600;color:var(--text);opacity:.72}
+.ref-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ref-chip .ico{width:12px;height:12px}
+.ref-chip:hover{background:var(--accent-soft);border-color:var(--accent)}
+.chip-link{color:var(--accent);text-decoration:none;cursor:pointer}
+.chip-link:hover{background:var(--accent-soft);border-color:var(--accent)}
+.signal-source.chip-link{display:inline-flex;align-items:center;gap:5px}
+.signal-source.chip-link .ico{width:11px;height:11px}
+a.kpi{display:block;text-decoration:none;color:inherit;transition:border-color .15s,box-shadow .15s,transform .15s}
+a.kpi:hover{border-color:var(--accent);box-shadow:var(--shadow);transform:translateY(-1px)}
+a.health{text-decoration:none;color:inherit;transition:border-color .15s}
+a.health:hover{border-color:var(--accent)}
+a.topo-node{text-decoration:none;color:inherit;transition:border-color .15s,box-shadow .15s}
+a.topo-node:hover{border-color:var(--accent);box-shadow:var(--shadow)}
+.topo-jump{position:absolute;right:10px;bottom:9px;display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--accent)}
+.topo-jump .ico{width:11px;height:11px}
+a.source-row{text-decoration:none;color:inherit;border-radius:8px}
+a.source-row:hover{background:var(--card-2)}
+.gap-body{min-width:0;flex:1}
+.back-top{color:var(--accent);text-decoration:none;font-weight:600}
+.back-top:hover{text-decoration:underline}
+
+@media (max-width:1020px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .sidebar{position:fixed;top:0;left:0;bottom:0;width:284px;max-width:84vw;height:100%;z-index:40;transform:translateX(-104%);transition:transform .22s ease;box-shadow:var(--shadow);border-right:1px solid var(--border)}
+  .sidebar.open{transform:none}
+  .btn.sb-toggle{display:inline-flex}
+  .topbar{padding:9px 16px}
+  .page{padding:16px 16px 44px}
+  .hero{grid-template-columns:1fr;padding:20px}
+  .content{gap:14px}
+  .topo{flex-direction:column;align-items:stretch}
+  .topo-link{min-width:0;flex-direction:row;justify-content:flex-start;padding:2px 0 2px 22px;gap:8px}
+  .topo-line{width:22px}
+}
+@media (max-width:760px){
+  .page{padding:14px 12px 40px}
+  .topbar{padding:8px 12px;gap:8px}
+  .top-actions{gap:6px}
+  .top-actions .btn span{display:none}
+  .top-actions .btn{padding:7px 9px}
+  .crumb-label{font-size:13px}
+  .crumb-group{display:none}
+  h1{font-size:22px}
+  .hero-main{min-width:0}
+  .layer{padding:18px 16px}
+  .layer-head{flex-wrap:wrap}
+  .meta-grid{grid-template-columns:1fr 1fr}
+  .meta-item.span-2{grid-column:span 2}
+  .kpis{grid-template-columns:1fr 1fr}
+  .health{grid-template-columns:88px minmax(0,1fr)}
+  .health-ring{width:88px;height:88px}
+  .health-center{width:88px;height:88px}
+  .health-score{font-size:25px}
+  .signal-row-main{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+  .signal-id{grid-column:1;grid-row:1}
+  .signal-status{grid-column:2;grid-row:1}
+  .signal-metric{grid-column:1/-1;grid-row:2;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .signal-threshold{white-space:normal}
+  .signal-bar-cell{grid-column:1/-1;grid-row:3}
+  .chart-grid{grid-template-columns:1fr}
+  .chart-head{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .chart-stat:nth-child(3),.chart-stat:nth-child(4){display:none}
+  .chart-head{grid-template-columns:minmax(0,1fr) auto auto;gap:10px}
+  .mx-table th[scope="row"]{min-width:132px}
+  .mx-table th,.mx-table td{padding:6px 5px}
+  .mx-cover{min-width:52px}
+  .mx-bar{display:none}
+  .tl-time{font-size:10.5px}
+  .hyp-card{grid-template-columns:34px minmax(0,1fr);gap:10px;padding:14px}
+  .hyp-cols{grid-template-columns:1fr}
+  .hyp-head{flex-direction:column;gap:6px}
+  .tl-item{grid-template-columns:18px minmax(0,1fr);gap:8px}
+  .tl-time{grid-column:2;grid-row:1;text-align:left;padding-top:0;margin-bottom:2px}
+  .tl-rail{grid-column:1;grid-row:1 / span 2}
+  .tl-rail::before{top:8px}
+  .tl-dot{margin-top:5px}
+  .tl-card{grid-column:2;grid-row:2}
+  .ev-grid{grid-template-columns:1fr}
+}
+@media print{
+  body{background:#fff}
+  .topbar,.sidebar,.scrim,.sb-toggle,.ev-toolbar,.copy-btn,.toast,.chart-readout,.ref-chip,.topo-jump,.back-top{display:none!important}
+  .app{display:block}
+  .page{max-width:none;padding:0}
+  .hero,.layer,.signal-panel,.hyp-card,.action-card,.ev-card,.tl-card{box-shadow:none}
+  .layer{break-inside:avoid-page;border-color:#d0d5dd}
+  .content{gap:12px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="报告导航">
+    <div class="brand sb-brand">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13h.01M15 13h.01M9 16.5c1.6 1 4.4 1 6 0"/></svg></span>
+      RDK 平台 · 诊断报告
+    </div>
+    <div class="sb-report">
+      <div class="sb-kind">Sim2Real 诊断</div>
+      <div class="sb-title">MicroDuck 行走策略真机步态异常诊断</div>
+      <div class="sb-badges"><span class="badge badge-warn">需关注</span><span class="badge badge-muted">置信度 中 · 55%</span></div>
+      <a class="sb-health tone-danger" href="#layer-signals" title="查看关键信号">健康指数 <b>45</b> / 100 · 严重</a>
+    </div>
+    <nav class="sb-nav" aria-label="报告结构">
+      <div class="rail-label">报告结构</div>
+      <div class="toc">
+        <div class="toc-group" data-group="judge">
+      <button type="button" class="toc-group-head" aria-expanded="false" aria-controls="tocg-judge" title="判断 · 发生了什么">
+        <span class="toc-chev" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
+        <span class="toc-group-label">判断</span>
+        <span class="toc-group-hint">发生了什么</span>
+        <span class="toc-badge toc-group-badge">需关注</span>
+      </button>
+      <div class="toc-group-body" id="tocg-judge"><a class="toc-item" href="#layer-verdict" data-target="layer-verdict"><span class="toc-no">01</span><span class="toc-label">结论</span><span class="toc-badge">需关注</span></a><a class="toc-item" href="#layer-signals" data-target="layer-signals"><span class="toc-no">02</span><span class="toc-label">关键信号</span><span class="toc-badge">3/4</span></a></div>
+    </div>
+        <div class="toc-group" data-group="cause">
+      <button type="button" class="toc-group-head" aria-expanded="false" aria-controls="tocg-cause" title="归因 · 为什么">
+        <span class="toc-chev" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
+        <span class="toc-group-label">归因</span>
+        <span class="toc-group-hint">为什么</span>
+        <span class="toc-badge toc-group-badge">2 假设</span>
+      </button>
+      <div class="toc-group-body" id="tocg-cause"><a class="toc-item" href="#layer-hypotheses" data-target="layer-hypotheses"><span class="toc-no">03</span><span class="toc-label">根因假设</span><span class="toc-badge">2</span></a><a class="toc-item" href="#layer-evidence" data-target="layer-evidence"><span class="toc-no">04</span><span class="toc-label">证据链</span><span class="toc-badge">6</span></a></div>
+    </div>
+        <div class="toc-group" data-group="course">
+      <button type="button" class="toc-group-head" aria-expanded="false" aria-controls="tocg-course" title="过程 · 怎么演变 · 还缺什么">
+        <span class="toc-chev" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
+        <span class="toc-group-label">过程</span>
+        <span class="toc-group-hint">怎么演变 · 还缺什么</span>
+        <span class="toc-badge toc-group-badge">6 事件</span>
+      </button>
+      <div class="toc-group-body" id="tocg-course"><a class="toc-item" href="#layer-timeline" data-target="layer-timeline"><span class="toc-no">05</span><span class="toc-label">事件时间线</span><span class="toc-badge">6</span></a><a class="toc-item" href="#layer-gaps" data-target="layer-gaps"><span class="toc-no">06</span><span class="toc-label">数据缺口</span><span class="toc-badge">3</span></a></div>
+    </div>
+        <div class="toc-group" data-group="act">
+      <button type="button" class="toc-group-head" aria-expanded="false" aria-controls="tocg-act" title="行动 · 下一步 · 可复核">
+        <span class="toc-chev" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
+        <span class="toc-group-label">行动</span>
+        <span class="toc-group-hint">下一步 · 可复核</span>
+        <span class="toc-badge toc-group-badge">4 动作</span>
+      </button>
+      <div class="toc-group-body" id="tocg-act"><a class="toc-item" href="#layer-actions" data-target="layer-actions"><span class="toc-no">07</span><span class="toc-label">修复计划</span><span class="toc-badge">4</span></a><a class="toc-item" href="#layer-raw" data-target="layer-raw"><span class="toc-no">08</span><span class="toc-label">原始数据</span><span class="toc-badge">JSON</span></a></div>
+    </div>
+      </div>
+    </nav>
+    <div class="rail-legend">
+      <div class="rail-label">图例</div>
+      <div class="legend-row"><span class="dot dot-danger"></span>超过阈值 / 异常</div>
+      <div class="legend-row"><span class="dot dot-ok"></span>阈值内 / 正常</div>
+      <div class="legend-row"><span class="dot dot-warn"></span>证据缺口 / 需确认</div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" aria-hidden="true"></div>
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="btn btn-sm sb-toggle" id="sbToggle" aria-label="打开报告导航" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="crumb" id="crumb" aria-live="polite"><span class="crumb-no">01</span><span class="crumb-group">判断</span><span class="crumb-label">结论</span></div>
+      <div class="top-actions">
+      <button type="button" class="btn" id="themeToggle" aria-label="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/><circle cx="12" cy="12" r="4"/></svg><span id="themeLabel">深色</span></button>
+      <button type="button" class="btn" id="copySummary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>复制摘要</span></button>
+      <button type="button" class="btn" id="printBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg><span>打印 / PDF</span></button>
+      </div>
+    </header>
+    <div class="page">
+  <section class="hero level-warn" id="layer-verdict" data-layer="layer-verdict" aria-label="诊断结论">
+    <div class="hero-main">
+      <div class="eyebrow">
+        <span class="layer-chip">01 · 结论</span>
+        <span class="kind">Sim2Real 诊断</span>
+        <span class="badge badge-warn">需关注</span>
+        <span class="badge badge-muted">置信度 中 · 55%</span>
+      </div>
+      <h1>MicroDuck 行走策略真机步态异常诊断</h1>
+      <p class="headline">建议重训：动作误差、终止占比与全零观测均超过建议阈值</p>
+      <p class="summary">板端回放样本充足（480 条），三项建议信号同时超阈。证据指向两类问题叠加：推理侧观测快照陈旧（36% 全零观测）导致策略输入失真，以及真机步态终止率偏高。尚未取得 d-obs 指标与 GPU Worker 日志，根因置信度中等。</p>
+      <dl class="meta-grid"><div class="meta-item"><dt>runId</dt><dd class="mono">run_8f3a2c</dd></div><div class="meta-item"><dt>projectId</dt><dd class="mono">3f525619-108b-434a-8abf-87c1ca6cedb4</dd></div><div class="meta-item"><dt>modelId</dt><dd class="mono">microduck-walk-policy-v3</dd></div><div class="meta-item"><dt>artifactId</dt><dd class="mono">art_onnx_5d1e</dd></div><div class="meta-item"><dt>deviceId</dt><dd class="mono">x5-lab-02</dd></div><div class="meta-item"><dt>目标</dt><dd>RDK X5 · MicroDuck</dd></div><div class="meta-item span-2"><dt>时间窗</dt><dd>2026-12-22 14:10:00 → 2026-12-22 15:10:00</dd></div></dl>
+      <div class="hero-sources"><div class="snapshot-label">数据源</div><div class="source-list"><a class="source-row" id="src-1" data-anchor href="#evsrc-1" title="查看 学习平台 的证据">
+      <span class="dot dot-ok" aria-hidden="true"></span>
+      <div class="source-info">
+        <div class="source-name">学习平台<span class="source-state">已连接</span></div>
+        <div class="source-note">63 个 rdk_* 工具可用，本地 standalone 模式</div>
+      </div>
+    </a><a class="source-row" id="src-d-obs" data-anchor href="#evsrc-d-obs" title="查看 d-obs 的证据">
+      <span class="dot dot-ok" aria-hidden="true"></span>
+      <div class="source-info">
+        <div class="source-name">d-obs<span class="source-state">已连接</span></div>
+        <div class="source-note">只读 134 个操作；Prometheus 未配置</div>
+      </div>
+    </a></div></div>
+    </div>
+    <aside class="snapshot" aria-label="诊断快照">
+      <div class="snapshot-head"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.4-3 7.9-7 9-4-1.1-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>诊断快照</div>
+      <div class="health tone-danger">
+    <a class="health-ring-link" href="#layer-signals" title="查看关键信号">
+      <svg class="health-ring" viewBox="0 0 132 132" role="img" aria-label="健康指数 45 / 100，严重">
+        <circle class="health-track" cx="66" cy="66" r="52"/>
+        <circle class="health-value" cx="66" cy="66" r="52" stroke-dasharray="147.0 326.7" transform="rotate(-90 66 66)"/>
+      </svg>
+      <div class="health-center">
+        <div class="health-score">45</div>
+        <div class="health-max">/ 100</div>
+      </div>
+    </a>
+    <div class="health-meta">
+      <div class="health-label">健康指数</div>
+      <div class="health-grade">严重</div>
+      <div class="health-note">由超阈信号、证据缺口与结论置信度折算，非平台官方 SLA</div>
+      <details class="health-why">
+        <summary>指数怎么算的</summary>
+        <div class="health-why-body">
+          <div class="health-bar" role="img" aria-label="满分 100，扣分合计 55">
+            <span class="health-bar-keep" style="width:45%"></span>
+            <span class="health-bar-cut" style="width:33.8%" title="超阈信号占比 −33.8"></span><span class="health-bar-cut" style="width:12%" title="证据缺口 −12"></span><span class="health-bar-cut" style="width:4%" title="低置信假设 −4"></span><span class="health-bar-cut" style="width:5.4%" title="结论置信度 −5.4"></span>
+          </div>
+          <ul class="health-rows"><li class="health-row">
+      <a class="health-row-label" href="#layer-signals" title="跳到对应信息层">超阈信号占比</a>
+      <span class="health-row-detail">3 / 4 项超过建议阈值<em>按占比 × 45 分</em></span>
+      <span class="health-row-penalty hit">−33.8</span>
+    </li><li class="health-row">
+      <a class="health-row-label" href="#layer-gaps" title="跳到对应信息层">证据缺口</a>
+      <span class="health-row-detail">3 条缺口<em>每条 4 分，最多计 5 条</em></span>
+      <span class="health-row-penalty hit">−12</span>
+    </li><li class="health-row">
+      <a class="health-row-label" href="#layer-hypotheses" title="跳到对应信息层">低置信假设</a>
+      <span class="health-row-detail">1 条置信度低于 45%<em>每条 4 分，最多计 3 条</em></span>
+      <span class="health-row-penalty hit">−4</span>
+    </li><li class="health-row">
+      <a class="health-row-label" href="#layer-verdict" title="跳到对应信息层">结论置信度</a>
+      <span class="health-row-detail">置信度 55%<em>缺口部分 × 12 分</em></span>
+      <span class="health-row-penalty hit">−5.4</span>
+    </li></ul>
+          <p class="health-foot">满分 100，逐项扣减后取整，下限 5 分。这是本报告的自评口径，不是平台官方 SLA。</p>
+        </div>
+      </details>
+    </div>
+  </div>
+      <div class="kpis">
+        <a class="kpi tone-danger" href="#layer-signals" title="跳到 02 关键信号"><div class="kpi-label">命中信号</div><div class="kpi-value">3<small> / 4</small></div><div class="kpi-sub">超过建议阈值</div></a>
+        <a class="kpi tone-ok" href="#layer-evidence" title="跳到 04 证据链"><div class="kpi-label">证据条目</div><div class="kpi-value">6</div><div class="kpi-sub">来自 2 个来源</div></a>
+        <a class="kpi tone-info" href="#layer-hypotheses" title="跳到 03 根因假设"><div class="kpi-label">根因假设</div><div class="kpi-value">2</div><div class="kpi-sub">首要：板端推理观测快照陈旧，策略输入失真导致步态漂移</div></a>
+        <a class="kpi tone-warn" href="#layer-gaps" title="跳到 06 数据缺口"><div class="kpi-label">证据缺口</div><div class="kpi-value">3</div><div class="kpi-sub">结论已标注缺口</div></a>
+      </div>
+      <div class="confidence"><div class="kpi-label">结论置信度 55%</div><div class="meter" aria-hidden="true"><span style="width:55%"></span></div></div>
+    </aside>
+    <div class="topo-block">
+    <div class="sub-head"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg><h3>策略链路</h3><span class="count-pill">4 个节点</span><span class="topo-sums"><span class="topo-sum tone-ok"><i></i>正常 1</span><span class="topo-sum tone-warn"><i></i>需关注 1</span><span class="topo-sum tone-danger"><i></i>异常 1</span><span class="topo-sum tone-muted"><i></i>未知 1</span></span></div>
+    <div class="topo"><a class="topo-node tone-ok" id="node-train" data-anchor href="#layer-signals" title="跳到章节：02 关键信号">
+      <div class="topo-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></div>
+      <div class="topo-body">
+        <div class="topo-label">训练 run</div>
+        <div class="topo-role">run_8f3a2c · microduck-walk-policy-v3</div>
+        <div class="topo-detail">评测 480 条回放样本</div>
+        <dl class="topo-metrics"><div class="topo-metric tone-ok"><dt>回放样本</dt><dd>480</dd></div><div class="topo-metric tone-ok"><dt>训练时长</dt><dd>36 分钟</dd></div><div class="topo-metric tone-ok"><dt>评测</dt><dd>已完成</dd></div></dl>
+        
+      </div>
+      <span class="topo-status">正常</span>
+      <span class="topo-jump"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>查看</span>
+    </a><div class="topo-link tone-ok" aria-hidden="true">
+      <span class="topo-link-label">导出</span>
+      <span class="topo-line"></span>
+      <svg class="ico topo-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>
+    </div><a class="topo-node tone-warn" id="node-artifact" data-anchor href="#hyp-1" title="跳到假设：板端推理观测快照陈旧，策略输入失真导致步态漂移">
+      <div class="topo-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 8l-5 4 5 4M15 8l5 4-5 4"/></svg></div>
+      <div class="topo-body">
+        <div class="topo-label">ONNX 产物</div>
+        <div class="topo-role">art_onnx_5d1e</div>
+        <div class="topo-detail">动作误差与终止占比同时超阈</div>
+        <dl class="topo-metrics"><div class="topo-metric tone-danger"><dt>动作 MAE</dt><dd>0.41</dd></div><div class="topo-metric tone-danger"><dt>终止占比</dt><dd>62%</dd></div><div class="topo-metric tone-muted"><dt>格式</dt><dd>ONNX</dd></div></dl>
+        
+      </div>
+      <span class="topo-status">需关注</span>
+      <span class="topo-jump"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>查看</span>
+    </a><div class="topo-link tone-warn" aria-hidden="true">
+      <span class="topo-link-label">部署</span>
+      <span class="topo-line"></span>
+      <svg class="ico topo-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>
+    </div><a class="topo-node tone-danger" id="node-board" data-anchor href="#ev-4" title="跳到证据：rdk_board_health(x5-lab-02)">
+      <div class="topo-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></div>
+      <div class="topo-body">
+        <div class="topo-label">X5 板端推理</div>
+        <div class="topo-role">x5-lab-02 · board-agent</div>
+        <div class="topo-detail">观测快照陈旧，36% 全零观测</div>
+        <dl class="topo-metrics"><div class="topo-metric tone-danger"><dt>全零观测</dt><dd>36%</dd></div><div class="topo-metric tone-danger"><dt>观测快照</dt><dd>陈旧</dd></div><div class="topo-metric tone-warn"><dt>样本数</dt><dd>22</dd></div></dl>
+        
+      </div>
+      <span class="topo-status">异常</span>
+      <span class="topo-jump"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>查看</span>
+    </a><div class="topo-link tone-muted" aria-hidden="true">
+      <span class="topo-link-label">未打通</span>
+      <span class="topo-line"></span>
+      <svg class="ico topo-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>
+    </div><a class="topo-node tone-muted" id="node-dobs" data-anchor href="#gap-2" title="跳到缺口：学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失…">
+      <div class="topo-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z"/></svg></div>
+      <div class="topo-body">
+        <div class="topo-label">d-obs</div>
+        <div class="topo-role">未接入</div>
+        <div class="topo-detail">缺少板端指标与 GPU Worker 日志</div>
+        <dl class="topo-metrics"><div class="topo-metric tone-muted"><dt>板端指标</dt><dd>缺失</dd></div><div class="topo-metric tone-muted"><dt>GPU 日志</dt><dd>缺失</dd></div><div class="topo-metric tone-muted"><dt>接入</dt><dd>未接入</dd></div></dl>
+        
+      </div>
+      <span class="topo-status">未知</span>
+      <span class="topo-jump"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg>查看</span>
+    </a></div>
+  </div>
+  </section>
+
+  <div class="content">
+      <section class="layer" id="layer-signals" data-layer="layer-signals">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">02</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>偏离在哪里</span></div>
+        <h2>关键信号与阈值</h2>
+        <p class="layer-lead">3 项超过建议阈值，1 项在阈值内；超阈信号带「超过阈值」标记并排在前面，曲线颜色只表示指标身份。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">4 项信号</span></div>
+    </header>
+    <div class="trend-block">
+    <div class="sub-head"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l5-6 4 3 6-8"/><path d="M15 6h4v4"/></svg><h3>指标趋势</h3><span class="count-pill">3 条曲线</span><span class="sub-note">所有曲线共用同一时间轴，任一图表移动鼠标会同步读数</span></div>
+    <div class="chart-grid"><figure class="chart-card s1 tone-danger" id="series-action-mae" data-anchor data-series="1" data-keymode="time">
+    <figcaption class="chart-head">
+      <div class="chart-title"><i class="series-dot" aria-hidden="true"></i><span>动作 MAE（分段）</span><span class="badge badge-danger">超过阈值</span></div>
+      <div class="chart-stat"><b>0.41</b><span>最新</span></div>
+      <div class="chart-stat"><span>区间</span><b>0.22 – 0.41</b></div>
+      <div class="chart-stat"><span>样本</span><b>6</b></div>
+      <div class="chart-stat"><span>阈值</span><b>超出 0.16</b></div>
+    </figcaption>
+    <div class="chart-body">
+      <svg class="chart" viewBox="0 0 560 190" role="img" aria-label="动作 MAE（分段） 趋势，6 个点，最新 0.41">
+        <defs><linearGradient id="trend-grad-0" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity=".28"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+        <line class="chart-grid-line" x1="56" x2="544" y1="147.8" y2="147.8"/><text class="chart-axis" x="48" y="150.8" text-anchor="end">0.2</text><line class="chart-grid-line" x1="56" x2="544" y1="91.0" y2="91.0"/><text class="chart-axis" x="48" y="94.0" text-anchor="end">0.3</text><line class="chart-grid-line" x1="56" x2="544" y1="34.2" y2="34.2"/><text class="chart-axis" x="48" y="37.2" text-anchor="end">0.4</text>
+        <line class="chart-base" x1="56" x2="544" y1="162.0" y2="162.0"/>
+        <path class="chart-area" fill="url(#trend-grad-0)" d="M56.0 141.7 L153.6 120.4 L251.2 93.7 L348.8 56.3 L446.4 40.3 L544.0 40.3 L544.0 162.0 L56.0 162.0 Z"/>
+        <path class="chart-line" d="M56.0 141.7 L153.6 120.4 L251.2 93.7 L348.8 56.3 L446.4 40.3 L544.0 40.3"/>
+        <line class="chart-thr breach" x1="56" x2="544" y1="125.7" y2="125.7"/>
+    <text class="chart-thr-label breach" x="542" y="119.7" text-anchor="end">阈值 0.25</text>
+        <line class="chart-cursor" x1="0" x2="0" y1="20" y2="162.0"/>
+        <circle class="chart-dot" cx="56.0" cy="141.7" r="2.8" data-r="2.8" data-key="1797919800000" data-x="56.0" data-label="14:10" data-value="0.22"><title>14:10 · 0.22</title></circle><circle class="chart-dot" cx="153.6" cy="120.4" r="2.8" data-r="2.8" data-key="1797920400000" data-x="153.6" data-label="14:20" data-value="0.26"><title>14:20 · 0.26</title></circle><circle class="chart-dot" cx="251.2" cy="93.7" r="2.8" data-r="2.8" data-key="1797921000000" data-x="251.2" data-label="14:30" data-value="0.31"><title>14:30 · 0.31</title></circle><circle class="chart-dot" cx="348.8" cy="56.3" r="2.8" data-r="2.8" data-key="1797921600000" data-x="348.8" data-label="14:40" data-value="0.38"><title>14:40 · 0.38</title></circle><circle class="chart-dot" cx="446.4" cy="40.3" r="2.8" data-r="2.8" data-key="1797922200000" data-x="446.4" data-label="14:50" data-value="0.41"><title>14:50 · 0.41</title></circle><circle class="chart-dot last" cx="544.0" cy="40.3" r="4" data-r="4" data-key="1797922800000" data-x="544.0" data-label="15:00" data-value="0.41"><title>15:00 · 0.41</title></circle>
+        <text class="chart-axis" x="56" y="182">14:10</text>
+        <text class="chart-axis" x="300" y="182" text-anchor="middle">14:35</text>
+        <text class="chart-axis" x="544" y="182" text-anchor="end">15:00</text>
+      </svg>
+    </div>
+    <div class="chart-foot">
+      <span class="chart-readout" aria-live="polite">移动鼠标或聚焦数据点读数</span>
+      <span class="chip">rdk_runs_replay</span>
+      <span class="chart-note">第 2 段直线行走开始抬升</span>
+    </div>
+    <div class="refs"><a class="ref-chip" href="#sig-action-mae" title="信号：板端动作 MAE（对参考轨迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端动作 MAE（对参考轨迹）</span></a></div>
+  </figure><figure class="chart-card s2 tone-danger" id="series-done-ratio" data-anchor data-series="2" data-keymode="time">
+    <figcaption class="chart-head">
+      <div class="chart-title"><i class="series-dot" aria-hidden="true"></i><span>终止占比（分段）</span><span class="badge badge-danger">超过阈值</span></div>
+      <div class="chart-stat"><b>62%</b><span>最新</span></div>
+      <div class="chart-stat"><span>区间</span><b>34% – 62%</b></div>
+      <div class="chart-stat"><span>样本</span><b>6</b></div>
+      <div class="chart-stat"><span>阈值</span><b>超出 12%</b></div>
+    </figcaption>
+    <div class="chart-body">
+      <svg class="chart" viewBox="0 0 560 190" role="img" aria-label="终止占比（分段） 趋势，6 个点，最新 62%">
+        <defs><linearGradient id="trend-grad-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity=".28"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+        <line class="chart-grid-line" x1="56" x2="544" y1="147.8" y2="147.8"/><text class="chart-axis" x="48" y="150.8" text-anchor="end">32.3%</text><line class="chart-grid-line" x1="56" x2="544" y1="91.0" y2="91.0"/><text class="chart-axis" x="48" y="94.0" text-anchor="end">48%</text><line class="chart-grid-line" x1="56" x2="544" y1="34.2" y2="34.2"/><text class="chart-axis" x="48" y="37.2" text-anchor="end">63.7%</text>
+        <line class="chart-base" x1="56" x2="544" y1="162.0" y2="162.0"/>
+        <path class="chart-area" fill="url(#trend-grad-1)" d="M56.0 141.7 L153.6 116.4 L251.2 76.5 L348.8 54.8 L446.4 40.3 L544.0 40.3 L544.0 162.0 L56.0 162.0 Z"/>
+        <path class="chart-line" d="M56.0 141.7 L153.6 116.4 L251.2 76.5 L348.8 54.8 L446.4 40.3 L544.0 40.3"/>
+        <line class="chart-thr breach" x1="56" x2="544" y1="83.8" y2="83.8"/>
+    <text class="chart-thr-label breach" x="542" y="77.8" text-anchor="end">阈值 50%</text>
+        <line class="chart-cursor" x1="0" x2="0" y1="20" y2="162.0"/>
+        <circle class="chart-dot" cx="56.0" cy="141.7" r="2.8" data-r="2.8" data-key="1797919800000" data-x="56.0" data-label="14:10" data-value="34%"><title>14:10 · 34%</title></circle><circle class="chart-dot" cx="153.6" cy="116.4" r="2.8" data-r="2.8" data-key="1797920400000" data-x="153.6" data-label="14:20" data-value="41%"><title>14:20 · 41%</title></circle><circle class="chart-dot" cx="251.2" cy="76.5" r="2.8" data-r="2.8" data-key="1797921000000" data-x="251.2" data-label="14:30" data-value="52%"><title>14:30 · 52%</title></circle><circle class="chart-dot" cx="348.8" cy="54.8" r="2.8" data-r="2.8" data-key="1797921600000" data-x="348.8" data-label="14:40" data-value="58%"><title>14:40 · 58%</title></circle><circle class="chart-dot" cx="446.4" cy="40.3" r="2.8" data-r="2.8" data-key="1797922200000" data-x="446.4" data-label="14:50" data-value="62%"><title>14:50 · 62%</title></circle><circle class="chart-dot last" cx="544.0" cy="40.3" r="4" data-r="4" data-key="1797922800000" data-x="544.0" data-label="15:00" data-value="62%"><title>15:00 · 62%</title></circle>
+        <text class="chart-axis" x="56" y="182">14:10</text>
+        <text class="chart-axis" x="300" y="182" text-anchor="middle">14:35</text>
+        <text class="chart-axis" x="544" y="182" text-anchor="end">15:00</text>
+      </svg>
+    </div>
+    <div class="chart-foot">
+      <span class="chart-readout" aria-live="polite">移动鼠标或聚焦数据点读数</span>
+      <a class="chip chip-link" href="#ev-3" title="跳到证据：rdk_telemetry_list(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span>rdk_telemetry_list</span></a>
+      
+    </div>
+    <div class="refs"><a class="ref-chip" href="#sig-done-ratio" title="信号：板端终止占比（done / fall）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端终止占比（done / fall）</span></a></div>
+  </figure><figure class="chart-card s3 tone-danger" id="series-stale-obs" data-anchor data-series="3" data-keymode="time">
+    <figcaption class="chart-head">
+      <div class="chart-title"><i class="series-dot" aria-hidden="true"></i><span>全零观测占比（分段）</span><span class="badge badge-danger">超过阈值</span></div>
+      <div class="chart-stat"><b>36%</b><span>最新</span></div>
+      <div class="chart-stat"><span>区间</span><b>12% – 36%</b></div>
+      <div class="chart-stat"><span>样本</span><b>6</b></div>
+      <div class="chart-stat"><span>阈值</span><b>超出 6%</b></div>
+    </figcaption>
+    <div class="chart-body">
+      <svg class="chart" viewBox="0 0 560 190" role="img" aria-label="全零观测占比（分段） 趋势，6 个点，最新 36%">
+        <defs><linearGradient id="trend-grad-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity=".28"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+        <line class="chart-grid-line" x1="56" x2="544" y1="147.8" y2="147.8"/><text class="chart-axis" x="48" y="150.8" text-anchor="end">10.6%</text><line class="chart-grid-line" x1="56" x2="544" y1="91.0" y2="91.0"/><text class="chart-axis" x="48" y="94.0" text-anchor="end">24%</text><line class="chart-grid-line" x1="56" x2="544" y1="34.2" y2="34.2"/><text class="chart-axis" x="48" y="37.2" text-anchor="end">37.4%</text>
+        <line class="chart-base" x1="56" x2="544" y1="162.0" y2="162.0"/>
+        <path class="chart-area" fill="url(#trend-grad-2)" d="M56.0 141.7 L153.6 112.1 L251.2 78.3 L348.8 53.0 L446.4 40.3 L544.0 40.3 L544.0 162.0 L56.0 162.0 Z"/>
+        <path class="chart-line" d="M56.0 141.7 L153.6 112.1 L251.2 78.3 L348.8 53.0 L446.4 40.3 L544.0 40.3"/>
+        <line class="chart-thr breach" x1="56" x2="544" y1="65.6" y2="65.6"/>
+    <text class="chart-thr-label breach" x="542" y="59.6" text-anchor="end">阈值 30%</text>
+        <line class="chart-cursor" x1="0" x2="0" y1="20" y2="162.0"/>
+        <circle class="chart-dot" cx="56.0" cy="141.7" r="2.8" data-r="2.8" data-key="1797919800000" data-x="56.0" data-label="14:10" data-value="12%"><title>14:10 · 12%</title></circle><circle class="chart-dot" cx="153.6" cy="112.1" r="2.8" data-r="2.8" data-key="1797920400000" data-x="153.6" data-label="14:20" data-value="19%"><title>14:20 · 19%</title></circle><circle class="chart-dot" cx="251.2" cy="78.3" r="2.8" data-r="2.8" data-key="1797921000000" data-x="251.2" data-label="14:30" data-value="27%"><title>14:30 · 27%</title></circle><circle class="chart-dot" cx="348.8" cy="53.0" r="2.8" data-r="2.8" data-key="1797921600000" data-x="348.8" data-label="14:40" data-value="33%"><title>14:40 · 33%</title></circle><circle class="chart-dot" cx="446.4" cy="40.3" r="2.8" data-r="2.8" data-key="1797922200000" data-x="446.4" data-label="14:50" data-value="36%"><title>14:50 · 36%</title></circle><circle class="chart-dot last" cx="544.0" cy="40.3" r="4" data-r="4" data-key="1797922800000" data-x="544.0" data-label="15:00" data-value="36%"><title>15:00 · 36%</title></circle>
+        <text class="chart-axis" x="56" y="182">14:10</text>
+        <text class="chart-axis" x="300" y="182" text-anchor="middle">14:35</text>
+        <text class="chart-axis" x="544" y="182" text-anchor="end">15:00</text>
+      </svg>
+    </div>
+    <div class="chart-foot">
+      <span class="chart-readout" aria-live="polite">移动鼠标或聚焦数据点读数</span>
+      <span class="chip">rdk_runs_replay</span>
+      
+    </div>
+    <div class="refs"><a class="ref-chip" href="#sig-stale-observation-ratio" title="信号：全零观测占比（陈旧快照足迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">全零观测占比（陈旧快照足迹）</span></a></div>
+  </figure></div>
+  </div><div class="mix" role="img" aria-label="信号分布：超阈 3，阈值内 1，未取得 0">
+    <div class="mix-bar"><span class="mix-seg seg-danger" style="width:75.0%" title="超阈 3 项"></span><span class="mix-seg seg-ok" style="width:25.0%" title="阈值内 1 项"></span></div>
+    <div class="mix-legend"><span class="mix-item"><i class="mix-dot seg-danger"></i>超阈<b>3</b><em>75%</em></span><span class="mix-item"><i class="mix-dot seg-ok"></i>阈值内<b>1</b><em>25%</em></span></div>
+  </div><section class="sig-group">
+      <div class="sig-group-head"><span class="dot dot-danger" aria-hidden="true"></span>超过建议阈值<span class="sig-group-count">3 项</span></div>
+      <div class="signal-panel"><article class="signal-row is-breached" id="sig-action-mae" data-anchor>
+    <div class="signal-row-main">
+      <div class="signal-id">
+        <h3>板端动作 MAE（对参考轨迹）</h3>
+        <a class="signal-source chip-link" href="#ev-1" title="跳到证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span>rdk_retraining_advice</span></a>
+      </div>
+      <div class="signal-metric">
+        <div class="signal-value">0.41</div>
+        <div class="signal-threshold">建议阈值 0.25 · 超出阈值 0.16</div>
+      </div>
+      <div class="signal-bar-cell"><div class="bar" role="img" aria-label="当前值 0.41，阈值 0.25">
+    <div class="bar-track"><div class="bar-fill danger" style="width:80.0%"></div><div class="bar-threshold" style="left:48.8%"></div></div>
+    <div class="bar-scale"><span>0</span><span class="bar-thr-label" style="left:48.8%">0.25</span><span>0.513</span></div>
+  </div><div class="spark" title="最近 6 个值：0.22 – 0.41">
+    <svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
+      <polyline class="spark-line danger" points="3.0,27.0 25.8,21.9 48.6,15.6 71.4,6.8 94.2,3.0 117.0,3.0"/>
+      <circle class="spark-dot danger" cx="117.0" cy="3.0" r="2.6"/>
+    </svg>
+    <span class="spark-range">0.22–0.41</span>
+  </div></div>
+      <div class="signal-status"><span class="badge badge-danger">超过阈值</span></div>
+    </div>
+    <p class="signal-evidence">评测计算于 2026-12-22T07:05:00Z，参考样本 480 条；board-agent 回放来源。</p>
+    <div class="refs"><a class="ref-chip" href="#series-action-mae" title="趋势：动作 MAE（分段）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">趋势</span><span class="ref-text">动作 MAE（分段）</span></a><a class="ref-chip" href="#ev-1" title="证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_retraining_advice(run_8f3a2c)</span></a><a class="ref-chip" href="#act-3" title="动作：确认后提交重训（建议先修观测陈旧问题再重训）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">确认后提交重训（建议先修观测陈旧问题再重训）</span></a></div>
+  </article><article class="signal-row is-breached" id="sig-done-ratio" data-anchor>
+    <div class="signal-row-main">
+      <div class="signal-id">
+        <h3>板端终止占比（done / fall）</h3>
+        <a class="signal-source chip-link" href="#ev-3" title="跳到证据：rdk_telemetry_list(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span>rdk_telemetry_list</span></a>
+      </div>
+      <div class="signal-metric">
+        <div class="signal-value">62%</div>
+        <div class="signal-threshold">建议阈值 50% · 超出阈值 12%</div>
+      </div>
+      <div class="signal-bar-cell"><div class="bar" role="img" aria-label="当前值 62%，阈值 50%">
+    <div class="bar-track"><div class="bar-fill danger" style="width:80.0%"></div><div class="bar-threshold" style="left:64.5%"></div></div>
+    <div class="bar-scale"><span>0</span><span class="bar-thr-label" style="left:64.5%">50%</span><span>77.5%</span></div>
+  </div><div class="spark" title="最近 6 个值：0.34 – 0.62">
+    <svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
+      <polyline class="spark-line danger" points="3.0,27.0 25.8,21.0 48.6,11.6 71.4,6.4 94.2,3.0 117.0,3.0"/>
+      <circle class="spark-dot danger" cx="117.0" cy="3.0" r="2.6"/>
+    </svg>
+    <span class="spark-range">0.34–0.62</span>
+  </div></div>
+      <div class="signal-status"><span class="badge badge-danger">超过阈值</span></div>
+    </div>
+    <p class="signal-evidence">480 条遥测样本中 298 条标记 done；集中出现在第 2 段直线行走。</p>
+    <div class="refs"><a class="ref-chip" href="#series-done-ratio" title="趋势：终止占比（分段）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">趋势</span><span class="ref-text">终止占比（分段）</span></a><a class="ref-chip" href="#ev-3" title="证据：rdk_telemetry_list(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_telemetry_list(run_8f3a2c)</span></a></div>
+  </article><article class="signal-row is-breached" id="sig-stale-observation-ratio" data-anchor>
+    <div class="signal-row-main">
+      <div class="signal-id">
+        <h3>全零观测占比（陈旧快照足迹）</h3>
+        <span class="signal-source">rdk_runs_replay</span>
+      </div>
+      <div class="signal-metric">
+        <div class="signal-value">36%</div>
+        <div class="signal-threshold">建议阈值 30% · 超出阈值 6%</div>
+      </div>
+      <div class="signal-bar-cell"><div class="bar" role="img" aria-label="当前值 36%，阈值 30%">
+    <div class="bar-track"><div class="bar-fill danger" style="width:80.0%"></div><div class="bar-threshold" style="left:66.7%"></div></div>
+    <div class="bar-scale"><span>0</span><span class="bar-thr-label" style="left:66.7%">30%</span><span>45%</span></div>
+  </div><div class="spark" title="最近 6 个值：0.12 – 0.36">
+    <svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
+      <polyline class="spark-line danger" points="3.0,27.0 25.8,20.0 48.6,12.0 71.4,6.0 94.2,3.0 117.0,3.0"/>
+      <circle class="spark-dot danger" cx="117.0" cy="3.0" r="2.6"/>
+    </svg>
+    <span class="spark-range">0.12–0.36</span>
+  </div></div>
+      <div class="signal-status"><span class="badge badge-danger">超过阈值</span></div>
+    </div>
+    <p class="signal-evidence">480 条样本中约 36% 的 observation 向量全为 0；与板端推理间隔抖动时间吻合。</p>
+    <div class="refs"><a class="ref-chip" href="#series-stale-obs" title="趋势：全零观测占比（分段）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">趋势</span><span class="ref-text">全零观测占比（分段）</span></a><a class="ref-chip" href="#hyp-1" title="假设：板端推理观测快照陈旧，策略输入失真导致步态漂移"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">假设</span><span class="ref-text">板端推理观测快照陈旧，策略输入失真导致步态漂移</span></a><a class="ref-chip" href="#act-2" title="动作：检查板端推理循环与相机帧时间戳"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">检查板端推理循环与相机帧时间戳</span></a></div>
+  </article></div>
+    </section><section class="sig-group">
+      <div class="sig-group-head"><span class="dot dot-ok" aria-hidden="true"></span>阈值内<span class="sig-group-count">1 项</span></div>
+      <div class="signal-panel"><article class="signal-row is-ok" id="sig-board-samples" data-anchor>
+    <div class="signal-row-main">
+      <div class="signal-id">
+        <h3>板端回放样本数</h3>
+        <a class="signal-source chip-link" href="#ev-1" title="跳到证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span>rdk_retraining_advice</span></a>
+      </div>
+      <div class="signal-metric">
+        <div class="signal-value">480</div>
+        <div class="signal-threshold">建议阈值 120 · 高于门槛 360</div>
+      </div>
+      <div class="signal-bar-cell"><div class="bar" role="img" aria-label="当前值 480，阈值 120">
+    <div class="bar-track"><div class="bar-fill ok" style="width:80.0%"></div><div class="bar-threshold" style="left:20.0%"></div></div>
+    <div class="bar-scale"><span>0</span><span class="bar-thr-label" style="left:20.0%">120</span><span>600</span></div>
+  </div></div>
+      <div class="signal-status"><span class="badge badge-ok">阈值内</span></div>
+    </div>
+    <p class="signal-evidence">board-agent 回放样本 480 条，达到 120 条最低证据门槛。</p>
+    <div class="refs"><a class="ref-chip" href="#ev-5" title="证据：GET /api/ops/observability/devices/x5-lab-02/samples"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">GET /api/ops/observability/devices/x5-lab-02/samples</span></a><a class="ref-chip" href="#gap-1" title="缺口：d-obs 未配置 Prometheus：无法查询 BPU 利用率、…"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">缺口</span><span class="ref-text">d-obs 未配置 Prometheus：无法查询 BPU 利用率、…</span></a></div>
+  </article></div>
+    </section><details class="note-details"><summary>判读口径</summary><ul><li>动作 MAE 建议阈值 0.25；终止（done/fall）占比建议阈值 0.5；全零观测占比建议阈值 0.3。</li><li>板端回放样本少于 120 条时结论应为“证据不足”，不要据此重训。</li><li>数值来自工具返回；未取得的信号显示“—”，不会用推测填充。</li></ul></details>
+  </section>
+      <section class="layer" id="layer-hypotheses" data-layer="layer-hypotheses">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">03</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3z"/><path d="M9.5 19h5M10.5 22h3"/></svg><span>为什么会这样</span></div>
+        <h2>根因假设</h2>
+        <p class="layer-lead">按可能性从高到低排列；首要假设展开，支持依据与缺失证据分开标注。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">2 条假设</span></div>
+    </header>
+    <div class="matrix">
+    <div class="sub-head"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><h3>假设 × 证据覆盖</h3><span class="count-pill">2 × 2</span><span class="sub-note">实心格表示该假设显式引用了这条证据；覆盖率按全部 6 条证据计</span></div>
+    <div class="matrix-scroll">
+      <table class="mx-table">
+        <thead><tr><th scope="col">假设</th><th scope="col"><a href="#ev-1" title="rdk_retraining_advice(run_8f3a2c)">E1</a></th><th scope="col"><a href="#ev-3" title="rdk_telemetry_list(run_8f3a2c)">E3</a></th><th scope="col">覆盖</th></tr></thead>
+        <tbody><tr>
+      <th scope="row"><a class="mx-row" href="#hyp-1"><span class="mx-rank">#1</span><span>板端推理观测快照陈旧，策略输入失真导致步态漂移</span></a></th>
+      <td><span class="mx-cell" aria-hidden="true"></span></td><td><a class="mx-cell on" href="#ev-3" title="证据 E3 · rdk_telemetry_list(run_8f3a2c)" aria-label="假设 1 引用了证据 E3"></a></td>
+      <td class="mx-cover"><b>1/6</b><span class="mx-bar" aria-hidden="true"><i style="width:17%"></i></span></td>
+    </tr><tr>
+      <th scope="row"><a class="mx-row" href="#hyp-2"><span class="mx-rank">#2</span><span>仿真到真机的观测分布偏移（sim2real gap）</span></a></th>
+      <td><a class="mx-cell on" href="#ev-1" title="证据 E1 · rdk_retraining_advice(run_8f3a2c)" aria-label="假设 2 引用了证据 E1"></a></td><td><span class="mx-cell" aria-hidden="true"></span></td>
+      <td class="mx-cover"><b>1/6</b><span class="mx-bar" aria-hidden="true"><i style="width:17%"></i></span></td>
+    </tr></tbody>
+      </table>
+    </div>
+    <p class="mx-orphan">未被任何假设引用：<a href="#ev-2" title="rdk_run_logs(run_8f3a2c)">E2</a>、<a href="#ev-4" title="rdk_board_health(x5-lab-02)">E4</a>、<a href="#ev-5" title="GET /api/ops/observability/devices/x5-lab-02/samples">E5</a>、<a href="#ev-6" title="GET /api/ops/observability/logs?q=x5-lab-02">E6</a></p>
+  </div><div class="hyp-list"><article class="hyp-card primary" id="hyp-1" data-anchor>
+    <div class="hyp-rank" aria-hidden="true">#1</div>
+    <div class="hyp-body">
+      <div class="hyp-head">
+        <h3>板端推理观测快照陈旧，策略输入失真导致步态漂移</h3>
+        <span class="badge badge-info">置信度 中 · 62%</span>
+      </div>
+      <div class="meter" aria-hidden="true"><span style="width:62%"></span></div>
+      <div class="hyp-cols">
+        <div class="hyp-col"><h4>支持依据</h4><ul class="basis"><li>36% 的观测向量全零，集中在第 2、3 遥测分片，与 done 激增时间吻合</li><li>训练日志 reward 收敛、无 NaN，训练侧本身未见过拟合信号</li><li>板端健康正常，排除过温、低电与看门狗复位</li></ul></div>
+        <div class="hyp-col missing-col"><h4>缺失证据</h4><ul class="missing"><li>板端推理进程日志与单帧推理耗时</li><li>d-obs 的 BPU / 推理延迟指标（未配置 Prometheus）</li></ul></div>
+      </div>
+      <div class="hyp-next"><span class="hyp-next-label">下一步验证</span><p>在板端以只读方式检查推理循环耗时与相机帧时间戳，确认是否发生推理间隔抖动；对比全零观测时间窗与 done 事件是否一一对应。</p></div>
+      <div class="refs"><a class="ref-chip" href="#sig-stale-observation-ratio" title="信号：全零观测占比（陈旧快照足迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">全零观测占比（陈旧快照足迹）</span></a><a class="ref-chip" href="#ev-3" title="证据：rdk_telemetry_list(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_telemetry_list(run_8f3a2c)</span></a><a class="ref-chip" href="#act-2" title="动作：检查板端推理循环与相机帧时间戳"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">检查板端推理循环与相机帧时间戳</span></a></div>
+    </div>
+  </article><article class="hyp-card" id="hyp-2" data-anchor>
+    <div class="hyp-rank" aria-hidden="true">#2</div>
+    <div class="hyp-body">
+      <div class="hyp-head">
+        <h3>仿真到真机的观测分布偏移（sim2real gap）</h3>
+        <span class="badge badge-info">置信度 低 · 38%</span>
+      </div>
+      <div class="meter" aria-hidden="true"><span style="width:38%"></span></div>
+      <div class="hyp-cols">
+        <div class="hyp-col"><h4>支持依据</h4><ul class="basis"><li>动作 MAE 0.41 显著高于阈值，且集中在直线行走第 2 段</li><li>训练侧指标健康，说明差异更可能来自真机观测/执行器特性</li></ul></div>
+        <div class="hyp-col missing-col"><h4>缺失证据</h4><ul class="missing"><li>仿真与真机观测分布的对照统计</li><li>执行器延迟与舵机回差标定数据</li></ul></div>
+      </div>
+      <div class="hyp-next"><span class="hyp-next-label">下一步验证</span><p>用同一段参考轨迹对比仿真回放与板端回放的 observation / action 分布，检查是否存在系统性偏移。</p></div>
+      <div class="refs"><a class="ref-chip" href="#sig-action-mae" title="信号：板端动作 MAE（对参考轨迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端动作 MAE（对参考轨迹）</span></a><a class="ref-chip" href="#ev-1" title="证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_retraining_advice(run_8f3a2c)</span></a><a class="ref-chip" href="#act-3" title="动作：确认后提交重训（建议先修观测陈旧问题再重训）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">确认后提交重训（建议先修观测陈旧问题再重训）</span></a></div>
+    </div>
+  </article></div>
+  </section>
+      <section class="layer" id="layer-evidence" data-layer="layer-evidence">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">04</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg><span>凭什么判断</span></div>
+        <h2>证据链</h2>
+        <p class="layer-lead">按来源分组，先看摘要；需要核对时再展开原始片段。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">6 条证据</span></div>
+    </header>
+    <div class="ev-toolbar">
+      <div class="filter-row" role="group" aria-label="按来源筛选证据">
+        <button type="button" class="filter-btn active" data-evidence-filter="全部">全部<span class="filter-count">6</span></button><button type="button" class="filter-btn" data-evidence-filter="学习平台">学习平台<span class="filter-count">4</span></button><button type="button" class="filter-btn" data-evidence-filter="d-obs">d-obs<span class="filter-count">2</span></button>
+      </div>
+      <span class="section-note">共 6 条 · 来自 2 个来源</span>
+    </div>
+    <div class="ev-groups"><section class="ev-group" id="evsrc-1" data-anchor data-source="学习平台">
+      <header class="ev-group-head"><span class="ev-group-name">学习平台</span><span class="ev-group-count">4 条</span></header>
+      <div class="ev-grid">
+        <article class="ev-card status-ok" id="ev-1" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E1</span>rdk_retraining_advice(run_8f3a2c)</code>
+            <span class="badge badge-ok">已取得</span>
+          </div>
+          <div class="ev-time">2026-12-22 15:08:00</div>
+          <p class="ev-summary">verdict=retrain-recommended，三项信号超阈，给出 suggestedTraining 请求体。</p>
+          <details class="ev-detail"><summary>查看原始片段</summary><pre class="detail-pre">{
+  &quot;verdict&quot;: &quot;retrain-recommended&quot;,
+  &quot;boardSamples&quot;: 480,
+  &quot;signals&quot;: [
+    { &quot;id&quot;: &quot;action-mae&quot;, &quot;value&quot;: 0.41, &quot;threshold&quot;: 0.25, &quot;breached&quot;: true },
+    { &quot;id&quot;: &quot;done-ratio&quot;, &quot;value&quot;: 0.62, &quot;threshold&quot;: 0.5, &quot;breached&quot;: true },
+    { &quot;id&quot;: &quot;stale-observation-ratio&quot;, &quot;value&quot;: 0.36, &quot;threshold&quot;: 0.3, &quot;breached&quot;: true }
+  ],
+  &quot;suggestedTraining&quot;: { &quot;taskId&quot;: &quot;microduck-walk&quot;, &quot;backend&quot;: &quot;local&quot;, &quot;training&quot;: { &quot;profile&quot;: &quot;standard&quot;, &quot;algorithm&quot;: &quot;ppo&quot; } }
+}</pre></details>
+          <div class="refs"><a class="ref-chip" href="#sig-action-mae" title="信号：板端动作 MAE（对参考轨迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端动作 MAE（对参考轨迹）</span></a><a class="ref-chip" href="#act-3" title="动作：确认后提交重训（建议先修观测陈旧问题再重训）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">确认后提交重训（建议先修观测陈旧问题再重训）</span></a></div>
+        </article>
+        <article class="ev-card status-ok" id="ev-2" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E2</span>rdk_run_logs(run_8f3a2c)</code>
+            <span class="badge badge-ok">已取得</span>
+          </div>
+          <div class="ev-time">2026-12-22 14:48:00</div>
+          <p class="ev-summary">训练日志尾部无异常；reward 在最后 20% 步数趋稳，未出现 NaN 或梯度爆炸。</p>
+          <details class="ev-detail"><summary>查看原始片段</summary><pre class="detail-pre">[06:47:12] step=184320 reward=412.8 entropy=0.031 kl=0.008
+[06:47:40] step=186880 reward=415.2 entropy=0.030 kl=0.009
+[06:48:01] export onnx -&gt; artifacts/art_onnx_5d1e/model.onnx
+[06:48:02] export complete sha256=9c1f…a7d2</pre></details>
+          
+        </article>
+        <article class="ev-card status-ok" id="ev-3" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E3</span>rdk_telemetry_list(run_8f3a2c)</code>
+            <span class="badge badge-ok">已取得</span>
+          </div>
+          <div class="ev-time">2026-12-22 15:06:00</div>
+          <p class="ev-summary">3 个遥测分片共 480 条样本；第 2 分片 done 比例明显偏高。</p>
+          <details class="ev-detail"><summary>查看原始片段</summary><pre class="detail-pre">shard-1: 160 samples, done=18, stale=9
+shard-2: 160 samples, done=142, stale=84
+shard-3: 160 samples, done=138, stale=80</pre></details>
+          <div class="refs"><a class="ref-chip" href="#sig-stale-observation-ratio" title="信号：全零观测占比（陈旧快照足迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">全零观测占比（陈旧快照足迹）</span></a><a class="ref-chip" href="#hyp-1" title="假设：板端推理观测快照陈旧，策略输入失真导致步态漂移"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">假设</span><span class="ref-text">板端推理观测快照陈旧，策略输入失真导致步态漂移</span></a></div>
+        </article>
+        <article class="ev-card status-ok" id="ev-4" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E4</span>rdk_board_health(x5-lab-02)</code>
+            <span class="badge badge-ok">已取得</span>
+          </div>
+          <div class="ev-time">2026-12-22 15:06:30</div>
+          <p class="ev-summary">板端在线，CPU 温度 58°C、磁盘余量 41%、内存占用 62%，无过温/低电异常。</p>
+          <details class="ev-detail"><summary>查看原始片段</summary><pre class="detail-pre">{ &quot;online&quot;: true, &quot;cpuTempC&quot;: 58, &quot;diskFreePct&quot;: 41, &quot;memUsedPct&quot;: 62, &quot;battery&quot;: null, &quot;watchdog&quot;: &quot;ok&quot; }</pre></details>
+          <div class="refs"><a class="ref-chip" href="#sig-board-samples" title="信号：板端回放样本数"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端回放样本数</span></a></div>
+        </article></div>
+    </section><section class="ev-group" id="evsrc-d-obs" data-anchor data-source="d-obs">
+      <header class="ev-group-head"><span class="ev-group-name">d-obs</span><span class="ev-group-count">2 条</span></header>
+      <div class="ev-grid">
+        <article class="ev-card status-ok" id="ev-5" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E5</span>GET /api/ops/observability/devices/x5-lab-02/samples</code>
+            <span class="badge badge-ok">已取得</span>
+          </div>
+          <div class="ev-time">2026-12-22 15:07:00</div>
+          <p class="ev-summary">设备心跳连续，采样周期 60s；无离线、过温、低电告警。</p>
+          <details class="ev-detail"><summary>查看原始片段</summary><pre class="detail-pre">samples=42 window=1h offlineMinutes=5 lastHeartbeat=2026-12-22T07:06:40Z alerts=[]</pre></details>
+          <div class="refs"><a class="ref-chip" href="#sig-board-samples" title="信号：板端回放样本数"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端回放样本数</span></a><a class="ref-chip" href="#gap-1" title="缺口：d-obs 未配置 Prometheus：无法查询 BPU 利用率、…"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">缺口</span><span class="ref-text">d-obs 未配置 Prometheus：无法查询 BPU 利用率、…</span></a></div>
+        </article>
+        <article class="ev-card status-missing" id="ev-6" data-anchor>
+          <div class="ev-card-head">
+            <code class="ev-tool"><span class="ev-no">E6</span>GET /api/ops/observability/logs?q=x5-lab-02</code>
+            <span class="badge badge-muted">缺失</span>
+          </div>
+          <div class="ev-time">2026-12-22 15:07:10</div>
+          <p class="ev-summary">未查询到板端推理进程日志；d-obs 尚未接入学习平台 OTLP 日志。</p>
+          
+          <div class="refs"><a class="ref-chip" href="#gap-2" title="缺口：学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失…"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">缺口</span><span class="ref-text">学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失…</span></a></div>
+        </article></div>
+    </section></div>
+  </section>
+      <section class="layer" id="layer-timeline" data-layer="layer-timeline">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">05</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>如何演变</span></div>
+        <h2>事件时间线</h2>
+        <p class="layer-lead">平台侧与可观测侧按时间对齐，左侧为时间，右侧为事件与来源。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">6 个事件</span></div>
+    </header>
+    <div class="tl-strip" role="img" aria-label="6 个事件在时间窗内的分布">
+      <div class="tl-strip-track"><a class="tl-tick tl-info" href="#tl-1" style="left:3.33%" title="12-22 14:12 训练任务启动"></a><a class="tl-tick tl-ok" href="#tl-2" style="left:63.33%" title="12-22 14:48 训练完成并导出 ONNX 制品"></a><a class="tl-tick tl-ok" href="#tl-3" style="left:75.00%" title="12-22 14:55 部署预检通过并加载到 X5"></a><a class="tl-tick tl-warn" href="#tl-4" style="left:86.67%" title="12-22 15:02 真机步态出现连续终止"></a><a class="tl-tick tl-info" href="#tl-5" style="left:93.33%" title="12-22 15:06 遥测回传与回放完成"></a><a class="tl-tick tl-error" href="#tl-6" style="left:96.67%" title="12-22 15:08 重训建议生成"></a></div>
+      <div class="tl-strip-axis"><span>12-22 14:10</span><span>6 个事件</span><span>12-22 15:10</span></div>
+    </div><ol class="timeline"><li class="tl-item tl-info" id="tl-1" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T06:12:00Z">12-22 14:12</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-span" style="height:calc(100% - 18px)"></span><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">训练任务启动</div>
+        <p class="tl-detail">run_8f3a2c 进入本地训练队列，profile=standard，算法 PPO。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">信息</span><span class="tl-duration">持续 36 分钟</span><span class="chip">rdk_runs_list</span></div>
+        <div class="refs"><a class="ref-chip" href="#ev-1" title="证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_retraining_advice(run_8f3a2c)</span></a></div>
+      </div>
+    </li><li class="tl-item tl-ok" id="tl-2" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T06:48:00Z">12-22 14:48</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-span" style="height:calc(100% - 18px)"></span><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">训练完成并导出 ONNX 制品</div>
+        <p class="tl-detail">art_onnx_5d1e 生成，SHA-256 已登记；训练侧 reward 曲线收敛。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">正常</span><span class="tl-duration">至下一事件 7 分钟</span><span class="chip">rdk_artifacts_list</span></div>
+        
+      </div>
+    </li><li class="tl-item tl-ok" id="tl-3" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T06:55:00Z">12-22 14:55</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-span" style="height:calc(100% - 18px)"></span><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">部署预检通过并加载到 X5</div>
+        <p class="tl-detail">deployment_preflight 无阻塞项；策略暂存并加载到 x5-lab-02。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">正常</span><span class="tl-duration">至下一事件 7 分钟</span><span class="chip">rdk_deployment_preflight</span></div>
+        <div class="refs"><a class="ref-chip" href="#sig-action-mae" title="信号：板端动作 MAE（对参考轨迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端动作 MAE（对参考轨迹）</span></a></div>
+      </div>
+    </li><li class="tl-item tl-warn" id="tl-4" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T07:02:00Z">12-22 15:02</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-span" style="height:calc(100% - 18px)"></span><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">真机步态出现连续终止</div>
+        <p class="tl-detail">第 2 段直线行走开始频繁触发 done/fall，板端遥测终止占比升至 0.62。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">注意</span><span class="tl-duration">持续 4 分钟</span><span class="chip">rdk_board_station_status</span></div>
+        
+      </div>
+    </li><li class="tl-item tl-info" id="tl-5" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T07:06:00Z">12-22 15:06</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-span" style="height:calc(100% - 18px)"></span><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">遥测回传与回放完成</div>
+        <p class="tl-detail">board-agent 回传 480 条回放样本；d-obs 设备心跳正常，无过温或低电告警。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">信息</span><span class="tl-duration">至下一事件 2 分钟</span><span class="chip">dobs_query devices</span></div>
+        
+      </div>
+    </li><li class="tl-item tl-error" id="tl-6" data-anchor>
+      <time class="tl-time" datetime="2026-12-22T07:08:00Z">12-22 15:08</time>
+      <div class="tl-rail" aria-hidden="true"><span class="tl-dot"></span></div>
+      <div class="tl-card">
+        <div class="tl-title">重训建议生成</div>
+        <p class="tl-detail">rdk_retraining_advice 返回 retrain-recommended；动作 MAE 0.41、终止占比 0.62、全零观测 0.36。</p>
+        <div class="tl-meta"><span class="badge badge-muted tl-kind">异常</span><a class="chip chip-link" href="#ev-1" title="跳到证据：rdk_retraining_advice(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span>rdk_retraining_advice</span></a></div>
+        
+      </div>
+    </li></ol>
+  </section>
+      <section class="layer" id="layer-gaps" data-layer="layer-gaps">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">06</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l8.5 15h-17z"/><path d="M12 10v4M12 17h.01"/></svg><span>还缺什么</span></div>
+        <h2>数据缺口</h2>
+        <p class="layer-lead">这些缺口会降低结论置信度；补齐前不要把假设当成定论。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">3 项缺口</span></div>
+    </header>
+    <div class="gap-list"><div class="gap-item" id="gap-1" data-anchor><span class="gap-no" aria-hidden="true">1</span><div class="gap-body"><p>d-obs 未配置 Prometheus：无法查询 BPU 利用率、推理延迟等指标（prom/query 返回 prometheus_not_configured）。</p><div class="refs"><a class="ref-chip" href="#sig-board-samples" title="信号：板端回放样本数"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端回放样本数</span></a><a class="ref-chip" href="#ev-4" title="证据：rdk_board_health(x5-lab-02)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_board_health(x5-lab-02)</span></a></div></div></div><div class="gap-item" id="gap-2" data-anchor><span class="gap-no" aria-hidden="true">2</span><div class="gap-body"><p>学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失。</p><div class="refs"><a class="ref-chip" href="#ev-6" title="证据：GET /api/ops/observability/logs?q=x5-lab-02"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">GET /api/ops/observability/logs?q=x5-lab-02</span></a></div></div></div><div class="gap-item" id="gap-3" data-anchor><span class="gap-no" aria-hidden="true">3</span><div class="gap-body"><p>未取得仿真与真机观测分布的对照统计，sim2real gap 假设置信度偏低。</p></div></div></div>
+  </section>
+      <section class="layer" id="layer-actions" data-layer="layer-actions">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">07</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2L7.5 11M4 18l1.2 1.2L7.5 17"/></svg><span>下一步做什么</span></div>
+        <h2>修复与验证计划</h2>
+        <p class="layer-lead">按阶段推进：先只读排查，再经你确认后变更、部署与真机验证。</p>
+      </div>
+      <div class="layer-meta"><span class="count-pill">4 个步骤</span></div>
+    </header>
+    <section class="phase">
+      <header class="phase-head">
+        <h3 class="phase-name">阶段 1 · 只读排查</h3>
+        <span class="phase-count">2 步</span>
+        <span class="phase-note">不改动平台与设备，可直接执行</span>
+      </header>
+      <div class="phase-list">
+        <article class="action-card risk-read-only" id="act-1" data-anchor>
+          <div class="action-num" aria-hidden="true">1</div>
+          <div class="action-body">
+            <div class="action-head">
+              <h3>确认遥测分片与全零观测时间窗</h3>
+              <div class="action-badges">
+                <span class="badge badge-ok">只读检查</span>
+                <span class="badge badge-ok">可直接执行</span>
+              </div>
+            </div>
+            <p class="action-detail">只读调用 rdk_runs_replay 与 rdk_telemetry_list，核对第 2 分片全零观测与 done 事件是否同一时间窗，排除遥测采集本身丢帧。</p>
+            <div class="command-box"><code>rdk_runs_replay { runId: &quot;run_8f3a2c&quot; }</code><button type="button" class="copy-btn" data-copy="rdk_runs_replay { runId: &quot;run_8f3a2c&quot; }">复制</button></div>
+            <div class="refs"><a class="ref-chip" href="#sig-stale-observation-ratio" title="信号：全零观测占比（陈旧快照足迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">全零观测占比（陈旧快照足迹）</span></a><a class="ref-chip" href="#ev-3" title="证据：rdk_telemetry_list(run_8f3a2c)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_telemetry_list(run_8f3a2c)</span></a></div>
+          </div>
+        </article>
+        <article class="action-card risk-read-only" id="act-2" data-anchor>
+          <div class="action-num" aria-hidden="true">2</div>
+          <div class="action-body">
+            <div class="action-head">
+              <h3>检查板端推理循环与相机帧时间戳</h3>
+              <div class="action-badges">
+                <span class="badge badge-ok">只读检查</span>
+                <span class="badge badge-ok">可直接执行</span>
+              </div>
+            </div>
+            <p class="action-detail">通过 rdk_board_station_command 白名单只读命令查看推理耗时与帧时间戳，确认是否存在推理间隔抖动。</p>
+            <div class="command-box"><code>rdk_board_station_command { deviceId: &quot;x5-lab-02&quot;, command: &quot;inference-timing&quot; }</code><button type="button" class="copy-btn" data-copy="rdk_board_station_command { deviceId: &quot;x5-lab-02&quot;, command: &quot;inference-timing&quot; }">复制</button></div>
+            <div class="refs"><a class="ref-chip" href="#hyp-1" title="假设：板端推理观测快照陈旧，策略输入失真导致步态漂移"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">假设</span><span class="ref-text">板端推理观测快照陈旧，策略输入失真导致步态漂移</span></a><a class="ref-chip" href="#ev-4" title="证据：rdk_board_health(x5-lab-02)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">证据</span><span class="ref-text">rdk_board_health(x5-lab-02)</span></a></div>
+          </div>
+        </article></div>
+    </section><section class="phase">
+      <header class="phase-head">
+        <h3 class="phase-name">阶段 2 · 变更操作</h3>
+        <span class="phase-count">1 步</span>
+        <span class="phase-note">写操作必须经你确认后再提交</span>
+      </header>
+      <div class="phase-list">
+        <article class="action-card risk-write" id="act-3" data-anchor>
+          <div class="action-num" aria-hidden="true">3</div>
+          <div class="action-body">
+            <div class="action-head">
+              <h3>确认后提交重训（建议先修观测陈旧问题再重训）</h3>
+              <div class="action-badges">
+                <span class="badge badge-warn">写操作</span>
+                <span class="badge badge-warn">需人工确认</span>
+              </div>
+            </div>
+            <p class="action-detail">平台给出 suggestedTraining（backend=local, profile=standard, algorithm=ppo）。提交前需你确认；重训只解决策略侧，若推理陈旧是主因，需同时修复板端推理链路。</p>
+            <div class="command-box"><code>rdk_training_submit { taskId: &quot;microduck-walk&quot;, backend: &quot;local&quot;, training: { profile: &quot;standard&quot;, algorithm: &quot;ppo&quot; } }</code><button type="button" class="copy-btn" data-copy="rdk_training_submit { taskId: &quot;microduck-walk&quot;, backend: &quot;local&quot;, training: { profile: &quot;standard&quot;, algorithm: &quot;ppo&quot; } }">复制</button></div>
+            <div class="refs"><a class="ref-chip" href="#sig-action-mae" title="信号：板端动作 MAE（对参考轨迹）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">信号</span><span class="ref-text">板端动作 MAE（对参考轨迹）</span></a><a class="ref-chip" href="#hyp-2" title="假设：仿真到真机的观测分布偏移（sim2real gap）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">假设</span><span class="ref-text">仿真到真机的观测分布偏移（sim2real gap）</span></a></div>
+          </div>
+        </article></div>
+    </section><section class="phase">
+      <header class="phase-head">
+        <h3 class="phase-name">阶段 3 · 部署与真机验证</h3>
+        <span class="phase-count">1 步</span>
+        <span class="phase-note">部署与硬件动作必须经你确认</span>
+      </header>
+      <div class="phase-list">
+        <article class="action-card risk-deploy" id="act-4" data-anchor>
+          <div class="action-num" aria-hidden="true">4</div>
+          <div class="action-body">
+            <div class="action-head">
+              <h3>重训后评测门禁与部署预检</h3>
+              <div class="action-badges">
+                <span class="badge badge-danger">部署</span>
+                <span class="badge badge-warn">需人工确认</span>
+              </div>
+            </div>
+            <p class="action-detail">用 rdk_evaluation_summarize 检查新 run 的评测证据；通过后执行 rdk_deployment_preflight，再决定是否部署到 x5-lab-02。</p>
+            <div class="command-box"><code>rdk_deployment_preflight { modelId: &quot;microduck-walk-policy-v3&quot;, deviceId: &quot;x5-lab-02&quot;, runId: &quot;&lt;new-run-id&gt;&quot; }</code><button type="button" class="copy-btn" data-copy="rdk_deployment_preflight { modelId: &quot;microduck-walk-policy-v3&quot;, deviceId: &quot;x5-lab-02&quot;, runId: &quot;&lt;new-run-id&gt;&quot; }">复制</button></div>
+            <div class="refs"><a class="ref-chip" href="#act-3" title="动作：确认后提交重训（建议先修观测陈旧问题再重训）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h13M12 7l5 5-5 5"/></svg><span class="ref-kind">动作</span><span class="ref-text">确认后提交重训（建议先修观测陈旧问题再重训）</span></a></div>
+          </div>
+        </article></div>
+    </section>
+  </section>
+      <section class="layer" id="layer-raw" data-layer="layer-raw">
+    <header class="layer-head">
+      <span class="layer-no" aria-hidden="true">08</span>
+      <div class="layer-heading">
+        <div class="layer-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 8l-5 4 5 4M15 8l5 4-5 4"/></svg><span>可复核</span></div>
+        <h2>原始诊断数据</h2>
+        <p class="layer-lead">报告归一化后的完整 JSON，可用于复核或再次渲染。</p>
+      </div>
+      <div class="layer-meta"><button type="button" class="btn btn-sm" id="copyRaw">复制 JSON</button></div>
+    </header>
+    <details class="raw-details"><summary>展开完整诊断 JSON</summary><pre class="raw-pre" id="rawJson">{
+  &quot;title&quot;: &quot;MicroDuck 行走策略真机步态异常诊断&quot;,
+  &quot;kind&quot;: &quot;sim2real&quot;,
+  &quot;generatedAt&quot;: &quot;2026-12-22T07:40:00.000Z&quot;,
+  &quot;subject&quot;: {
+    &quot;runId&quot;: &quot;run_8f3a2c&quot;,
+    &quot;projectId&quot;: &quot;3f525619-108b-434a-8abf-87c1ca6cedb4&quot;,
+    &quot;modelId&quot;: &quot;microduck-walk-policy-v3&quot;,
+    &quot;artifactId&quot;: &quot;art_onnx_5d1e&quot;,
+    &quot;deviceId&quot;: &quot;x5-lab-02&quot;,
+    &quot;target&quot;: &quot;RDK X5 · MicroDuck&quot;,
+    &quot;from&quot;: &quot;2026-12-22T06:10:00.000Z&quot;,
+    &quot;to&quot;: &quot;2026-12-22T07:10:00.000Z&quot;
+  },
+  &quot;verdict&quot;: {
+    &quot;level&quot;: &quot;warning&quot;,
+    &quot;headline&quot;: &quot;建议重训：动作误差、终止占比与全零观测均超过建议阈值&quot;,
+    &quot;summary&quot;: &quot;板端回放样本充足（480 条），三项建议信号同时超阈。证据指向两类问题叠加：推理侧观测快照陈旧（36% 全零观测）导致策略输入失真，以及真机步态终止率偏高。尚未取得 d-obs 指标与 GPU Worker 日志，根因置信度中等。&quot;,
+    &quot;confidence&quot;: 0.55
+  },
+  &quot;signals&quot;: [
+    {
+      &quot;id&quot;: &quot;action-mae&quot;,
+      &quot;label&quot;: &quot;板端动作 MAE（对参考轨迹）&quot;,
+      &quot;value&quot;: 0.41,
+      &quot;threshold&quot;: 0.25,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;breached&quot;: true,
+      &quot;unit&quot;: &quot;&quot;,
+      &quot;ratio&quot;: false,
+      &quot;evidence&quot;: &quot;评测计算于 2026-12-22T07:05:00Z，参考样本 480 条；board-agent 回放来源。&quot;,
+      &quot;source&quot;: &quot;rdk_retraining_advice&quot;,
+      &quot;display&quot;: &quot;&quot;,
+      &quot;history&quot;: [
+        0.22,
+        0.26,
+        0.31,
+        0.38,
+        0.41,
+        0.41
+      ],
+      &quot;refs&quot;: [
+        &quot;series:action-mae&quot;,
+        &quot;evidence:1&quot;,
+        &quot;action:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;sig-action-mae&quot;
+    },
+    {
+      &quot;id&quot;: &quot;done-ratio&quot;,
+      &quot;label&quot;: &quot;板端终止占比（done / fall）&quot;,
+      &quot;value&quot;: 0.62,
+      &quot;threshold&quot;: 0.5,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;breached&quot;: true,
+      &quot;unit&quot;: &quot;ratio&quot;,
+      &quot;ratio&quot;: true,
+      &quot;evidence&quot;: &quot;480 条遥测样本中 298 条标记 done；集中出现在第 2 段直线行走。&quot;,
+      &quot;source&quot;: &quot;rdk_telemetry_list&quot;,
+      &quot;display&quot;: &quot;&quot;,
+      &quot;history&quot;: [
+        0.34,
+        0.41,
+        0.52,
+        0.58,
+        0.62,
+        0.62
+      ],
+      &quot;refs&quot;: [
+        &quot;series:done-ratio&quot;,
+        &quot;evidence:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;sig-done-ratio&quot;
+    },
+    {
+      &quot;id&quot;: &quot;stale-observation-ratio&quot;,
+      &quot;label&quot;: &quot;全零观测占比（陈旧快照足迹）&quot;,
+      &quot;value&quot;: 0.36,
+      &quot;threshold&quot;: 0.3,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;breached&quot;: true,
+      &quot;unit&quot;: &quot;ratio&quot;,
+      &quot;ratio&quot;: true,
+      &quot;evidence&quot;: &quot;480 条样本中约 36% 的 observation 向量全为 0；与板端推理间隔抖动时间吻合。&quot;,
+      &quot;source&quot;: &quot;rdk_runs_replay&quot;,
+      &quot;display&quot;: &quot;&quot;,
+      &quot;history&quot;: [
+        0.12,
+        0.19,
+        0.27,
+        0.33,
+        0.36,
+        0.36
+      ],
+      &quot;refs&quot;: [
+        &quot;series:stale-obs&quot;,
+        &quot;hypothesis:1&quot;,
+        &quot;action:2&quot;
+      ],
+      &quot;anchor&quot;: &quot;sig-stale-observation-ratio&quot;
+    },
+    {
+      &quot;id&quot;: &quot;board-samples&quot;,
+      &quot;label&quot;: &quot;板端回放样本数&quot;,
+      &quot;value&quot;: 480,
+      &quot;threshold&quot;: 120,
+      &quot;direction&quot;: &quot;below&quot;,
+      &quot;breached&quot;: false,
+      &quot;unit&quot;: &quot;&quot;,
+      &quot;ratio&quot;: false,
+      &quot;evidence&quot;: &quot;board-agent 回放样本 480 条，达到 120 条最低证据门槛。&quot;,
+      &quot;source&quot;: &quot;rdk_retraining_advice&quot;,
+      &quot;display&quot;: &quot;&quot;,
+      &quot;history&quot;: [],
+      &quot;refs&quot;: [
+        &quot;evidence:5&quot;,
+        &quot;gap:1&quot;
+      ],
+      &quot;anchor&quot;: &quot;sig-board-samples&quot;
+    }
+  ],
+  &quot;timeline&quot;: [
+    {
+      &quot;at&quot;: &quot;2026-12-22T06:12:00Z&quot;,
+      &quot;until&quot;: &quot;2026-12-22T06:48:00Z&quot;,
+      &quot;title&quot;: &quot;训练任务启动&quot;,
+      &quot;detail&quot;: &quot;run_8f3a2c 进入本地训练队列，profile=standard，算法 PPO。&quot;,
+      &quot;source&quot;: &quot;rdk_runs_list&quot;,
+      &quot;kind&quot;: &quot;info&quot;,
+      &quot;refs&quot;: [
+        &quot;evidence:1&quot;
+      ],
+      &quot;anchor&quot;: &quot;tl-1&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-12-22T06:48:00Z&quot;,
+      &quot;until&quot;: &quot;&quot;,
+      &quot;title&quot;: &quot;训练完成并导出 ONNX 制品&quot;,
+      &quot;detail&quot;: &quot;art_onnx_5d1e 生成，SHA-256 已登记；训练侧 reward 曲线收敛。&quot;,
+      &quot;source&quot;: &quot;rdk_artifacts_list&quot;,
+      &quot;kind&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;tl-2&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-12-22T06:55:00Z&quot;,
+      &quot;until&quot;: &quot;&quot;,
+      &quot;title&quot;: &quot;部署预检通过并加载到 X5&quot;,
+      &quot;detail&quot;: &quot;deployment_preflight 无阻塞项；策略暂存并加载到 x5-lab-02。&quot;,
+      &quot;source&quot;: &quot;rdk_deployment_preflight&quot;,
+      &quot;kind&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:action-mae&quot;
+      ],
+      &quot;anchor&quot;: &quot;tl-3&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-12-22T07:02:00Z&quot;,
+      &quot;until&quot;: &quot;2026-12-22T07:06:00Z&quot;,
+      &quot;title&quot;: &quot;真机步态出现连续终止&quot;,
+      &quot;detail&quot;: &quot;第 2 段直线行走开始频繁触发 done/fall，板端遥测终止占比升至 0.62。&quot;,
+      &quot;source&quot;: &quot;rdk_board_station_status&quot;,
+      &quot;kind&quot;: &quot;warn&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;tl-4&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-12-22T07:06:00Z&quot;,
+      &quot;until&quot;: &quot;&quot;,
+      &quot;title&quot;: &quot;遥测回传与回放完成&quot;,
+      &quot;detail&quot;: &quot;board-agent 回传 480 条回放样本；d-obs 设备心跳正常，无过温或低电告警。&quot;,
+      &quot;source&quot;: &quot;dobs_query devices&quot;,
+      &quot;kind&quot;: &quot;info&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;tl-5&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-12-22T07:08:00Z&quot;,
+      &quot;until&quot;: &quot;&quot;,
+      &quot;title&quot;: &quot;重训建议生成&quot;,
+      &quot;detail&quot;: &quot;rdk_retraining_advice 返回 retrain-recommended；动作 MAE 0.41、终止占比 0.62、全零观测 0.36。&quot;,
+      &quot;source&quot;: &quot;rdk_retraining_advice&quot;,
+      &quot;kind&quot;: &quot;error&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;tl-6&quot;
+    }
+  ],
+  &quot;evidence&quot;: [
+    {
+      &quot;source&quot;: &quot;学习平台&quot;,
+      &quot;tool&quot;: &quot;rdk_retraining_advice(run_8f3a2c)&quot;,
+      &quot;time&quot;: &quot;2026-12-22T07:08:00Z&quot;,
+      &quot;summary&quot;: &quot;verdict=retrain-recommended，三项信号超阈，给出 suggestedTraining 请求体。&quot;,
+      &quot;detail&quot;: &quot;{\n  \&quot;verdict\&quot;: \&quot;retrain-recommended\&quot;,\n  \&quot;boardSamples\&quot;: 480,\n  \&quot;signals\&quot;: [\n    { \&quot;id\&quot;: \&quot;action-mae\&quot;, \&quot;value\&quot;: 0.41, \&quot;threshold\&quot;: 0.25, \&quot;breached\&quot;: true },\n    { \&quot;id\&quot;: \&quot;done-ratio\&quot;, \&quot;value\&quot;: 0.62, \&quot;threshold\&quot;: 0.5, \&quot;breached\&quot;: true },\n    { \&quot;id\&quot;: \&quot;stale-observation-ratio\&quot;, \&quot;value\&quot;: 0.36, \&quot;threshold\&quot;: 0.3, \&quot;breached\&quot;: true }\n  ],\n  \&quot;suggestedTraining\&quot;: { \&quot;taskId\&quot;: \&quot;microduck-walk\&quot;, \&quot;backend\&quot;: \&quot;local\&quot;, \&quot;training\&quot;: { \&quot;profile\&quot;: \&quot;standard\&quot;, \&quot;algorithm\&quot;: \&quot;ppo\&quot; } }\n}&quot;,
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:action-mae&quot;,
+        &quot;action:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;ev-1&quot;
+    },
+    {
+      &quot;source&quot;: &quot;学习平台&quot;,
+      &quot;tool&quot;: &quot;rdk_run_logs(run_8f3a2c)&quot;,
+      &quot;time&quot;: &quot;2026-12-22T06:48:00Z&quot;,
+      &quot;summary&quot;: &quot;训练日志尾部无异常；reward 在最后 20% 步数趋稳，未出现 NaN 或梯度爆炸。&quot;,
+      &quot;detail&quot;: &quot;[06:47:12] step=184320 reward=412.8 entropy=0.031 kl=0.008\n[06:47:40] step=186880 reward=415.2 entropy=0.030 kl=0.009\n[06:48:01] export onnx -&gt; artifacts/art_onnx_5d1e/model.onnx\n[06:48:02] export complete sha256=9c1f…a7d2&quot;,
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;ev-2&quot;
+    },
+    {
+      &quot;source&quot;: &quot;学习平台&quot;,
+      &quot;tool&quot;: &quot;rdk_telemetry_list(run_8f3a2c)&quot;,
+      &quot;time&quot;: &quot;2026-12-22T07:06:00Z&quot;,
+      &quot;summary&quot;: &quot;3 个遥测分片共 480 条样本；第 2 分片 done 比例明显偏高。&quot;,
+      &quot;detail&quot;: &quot;shard-1: 160 samples, done=18, stale=9\nshard-2: 160 samples, done=142, stale=84\nshard-3: 160 samples, done=138, stale=80&quot;,
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:stale-observation-ratio&quot;,
+        &quot;hypothesis:1&quot;
+      ],
+      &quot;anchor&quot;: &quot;ev-3&quot;
+    },
+    {
+      &quot;source&quot;: &quot;学习平台&quot;,
+      &quot;tool&quot;: &quot;rdk_board_health(x5-lab-02)&quot;,
+      &quot;time&quot;: &quot;2026-12-22T07:06:30Z&quot;,
+      &quot;summary&quot;: &quot;板端在线，CPU 温度 58°C、磁盘余量 41%、内存占用 62%，无过温/低电异常。&quot;,
+      &quot;detail&quot;: &quot;{ \&quot;online\&quot;: true, \&quot;cpuTempC\&quot;: 58, \&quot;diskFreePct\&quot;: 41, \&quot;memUsedPct\&quot;: 62, \&quot;battery\&quot;: null, \&quot;watchdog\&quot;: \&quot;ok\&quot; }&quot;,
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:board-samples&quot;
+      ],
+      &quot;anchor&quot;: &quot;ev-4&quot;
+    },
+    {
+      &quot;source&quot;: &quot;d-obs&quot;,
+      &quot;tool&quot;: &quot;GET /api/ops/observability/devices/x5-lab-02/samples&quot;,
+      &quot;time&quot;: &quot;2026-12-22T07:07:00Z&quot;,
+      &quot;summary&quot;: &quot;设备心跳连续，采样周期 60s；无离线、过温、低电告警。&quot;,
+      &quot;detail&quot;: &quot;samples=42 window=1h offlineMinutes=5 lastHeartbeat=2026-12-22T07:06:40Z alerts=[]&quot;,
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:board-samples&quot;,
+        &quot;gap:1&quot;
+      ],
+      &quot;anchor&quot;: &quot;ev-5&quot;
+    },
+    {
+      &quot;source&quot;: &quot;d-obs&quot;,
+      &quot;tool&quot;: &quot;GET /api/ops/observability/logs?q=x5-lab-02&quot;,
+      &quot;time&quot;: &quot;2026-12-22T07:07:10Z&quot;,
+      &quot;summary&quot;: &quot;未查询到板端推理进程日志；d-obs 尚未接入学习平台 OTLP 日志。&quot;,
+      &quot;detail&quot;: &quot;&quot;,
+      &quot;status&quot;: &quot;missing&quot;,
+      &quot;refs&quot;: [
+        &quot;gap:2&quot;
+      ],
+      &quot;anchor&quot;: &quot;ev-6&quot;
+    }
+  ],
+  &quot;hypotheses&quot;: [
+    {
+      &quot;title&quot;: &quot;板端推理观测快照陈旧，策略输入失真导致步态漂移&quot;,
+      &quot;score&quot;: 0.62,
+      &quot;basis&quot;: [
+        &quot;36% 的观测向量全零，集中在第 2、3 遥测分片，与 done 激增时间吻合&quot;,
+        &quot;训练日志 reward 收敛、无 NaN，训练侧本身未见过拟合信号&quot;,
+        &quot;板端健康正常，排除过温、低电与看门狗复位&quot;
+      ],
+      &quot;missing&quot;: [
+        &quot;板端推理进程日志与单帧推理耗时&quot;,
+        &quot;d-obs 的 BPU / 推理延迟指标（未配置 Prometheus）&quot;
+      ],
+      &quot;nextCheck&quot;: &quot;在板端以只读方式检查推理循环耗时与相机帧时间戳，确认是否发生推理间隔抖动；对比全零观测时间窗与 done 事件是否一一对应。&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:stale-observation-ratio&quot;,
+        &quot;evidence:3&quot;,
+        &quot;action:2&quot;
+      ],
+      &quot;anchor&quot;: &quot;hyp-1&quot;
+    },
+    {
+      &quot;title&quot;: &quot;仿真到真机的观测分布偏移（sim2real gap）&quot;,
+      &quot;score&quot;: 0.38,
+      &quot;basis&quot;: [
+        &quot;动作 MAE 0.41 显著高于阈值，且集中在直线行走第 2 段&quot;,
+        &quot;训练侧指标健康，说明差异更可能来自真机观测/执行器特性&quot;
+      ],
+      &quot;missing&quot;: [
+        &quot;仿真与真机观测分布的对照统计&quot;,
+        &quot;执行器延迟与舵机回差标定数据&quot;
+      ],
+      &quot;nextCheck&quot;: &quot;用同一段参考轨迹对比仿真回放与板端回放的 observation / action 分布，检查是否存在系统性偏移。&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:action-mae&quot;,
+        &quot;evidence:1&quot;,
+        &quot;action:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;hyp-2&quot;
+    }
+  ],
+  &quot;actions&quot;: [
+    {
+      &quot;order&quot;: 1,
+      &quot;title&quot;: &quot;确认遥测分片与全零观测时间窗&quot;,
+      &quot;detail&quot;: &quot;只读调用 rdk_runs_replay 与 rdk_telemetry_list，核对第 2 分片全零观测与 done 事件是否同一时间窗，排除遥测采集本身丢帧。&quot;,
+      &quot;risk&quot;: &quot;read-only&quot;,
+      &quot;requiresConfirmation&quot;: false,
+      &quot;command&quot;: &quot;rdk_runs_replay { runId: \&quot;run_8f3a2c\&quot; }&quot;,
+      &quot;status&quot;: &quot;recommended&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:stale-observation-ratio&quot;,
+        &quot;evidence:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;act-1&quot;
+    },
+    {
+      &quot;order&quot;: 2,
+      &quot;title&quot;: &quot;检查板端推理循环与相机帧时间戳&quot;,
+      &quot;detail&quot;: &quot;通过 rdk_board_station_command 白名单只读命令查看推理耗时与帧时间戳，确认是否存在推理间隔抖动。&quot;,
+      &quot;risk&quot;: &quot;read-only&quot;,
+      &quot;requiresConfirmation&quot;: false,
+      &quot;command&quot;: &quot;rdk_board_station_command { deviceId: \&quot;x5-lab-02\&quot;, command: \&quot;inference-timing\&quot; }&quot;,
+      &quot;status&quot;: &quot;recommended&quot;,
+      &quot;refs&quot;: [
+        &quot;hypothesis:1&quot;,
+        &quot;evidence:4&quot;
+      ],
+      &quot;anchor&quot;: &quot;act-2&quot;
+    },
+    {
+      &quot;order&quot;: 3,
+      &quot;title&quot;: &quot;确认后提交重训（建议先修观测陈旧问题再重训）&quot;,
+      &quot;detail&quot;: &quot;平台给出 suggestedTraining（backend=local, profile=standard, algorithm=ppo）。提交前需你确认；重训只解决策略侧，若推理陈旧是主因，需同时修复板端推理链路。&quot;,
+      &quot;risk&quot;: &quot;write&quot;,
+      &quot;requiresConfirmation&quot;: true,
+      &quot;command&quot;: &quot;rdk_training_submit { taskId: \&quot;microduck-walk\&quot;, backend: \&quot;local\&quot;, training: { profile: \&quot;standard\&quot;, algorithm: \&quot;ppo\&quot; } }&quot;,
+      &quot;status&quot;: &quot;pending-confirmation&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:action-mae&quot;,
+        &quot;hypothesis:2&quot;
+      ],
+      &quot;anchor&quot;: &quot;act-3&quot;
+    },
+    {
+      &quot;order&quot;: 4,
+      &quot;title&quot;: &quot;重训后评测门禁与部署预检&quot;,
+      &quot;detail&quot;: &quot;用 rdk_evaluation_summarize 检查新 run 的评测证据；通过后执行 rdk_deployment_preflight，再决定是否部署到 x5-lab-02。&quot;,
+      &quot;risk&quot;: &quot;deploy&quot;,
+      &quot;requiresConfirmation&quot;: true,
+      &quot;command&quot;: &quot;rdk_deployment_preflight { modelId: \&quot;microduck-walk-policy-v3\&quot;, deviceId: \&quot;x5-lab-02\&quot;, runId: \&quot;&lt;new-run-id&gt;\&quot; }&quot;,
+      &quot;status&quot;: &quot;blocked-by-retrain&quot;,
+      &quot;refs&quot;: [
+        &quot;action:3&quot;
+      ],
+      &quot;anchor&quot;: &quot;act-4&quot;
+    }
+  ],
+  &quot;gaps&quot;: [
+    {
+      &quot;text&quot;: &quot;d-obs 未配置 Prometheus：无法查询 BPU 利用率、推理延迟等指标（prom/query 返回 prometheus_not_configured）。&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:board-samples&quot;,
+        &quot;evidence:4&quot;
+      ],
+      &quot;anchor&quot;: &quot;gap-1&quot;
+    },
+    {
+      &quot;text&quot;: &quot;学习平台尚未上报 OTLP 日志到 d-obs：板端推理进程日志缺失。&quot;,
+      &quot;refs&quot;: [
+        &quot;evidence:6&quot;
+      ],
+      &quot;anchor&quot;: &quot;gap-2&quot;
+    },
+    {
+      &quot;text&quot;: &quot;未取得仿真与真机观测分布的对照统计，sim2real gap 假设置信度偏低。&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;gap-3&quot;
+    }
+  ],
+  &quot;sources&quot;: [
+    {
+      &quot;name&quot;: &quot;学习平台&quot;,
+      &quot;connected&quot;: true,
+      &quot;note&quot;: &quot;63 个 rdk_* 工具可用，本地 standalone 模式&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;src-1&quot;
+    },
+    {
+      &quot;name&quot;: &quot;d-obs&quot;,
+      &quot;connected&quot;: true,
+      &quot;note&quot;: &quot;只读 134 个操作；Prometheus 未配置&quot;,
+      &quot;refs&quot;: [],
+      &quot;anchor&quot;: &quot;src-d-obs&quot;
+    }
+  ],
+  &quot;series&quot;: [
+    {
+      &quot;id&quot;: &quot;action-mae&quot;,
+      &quot;label&quot;: &quot;动作 MAE（分段）&quot;,
+      &quot;unit&quot;: &quot;&quot;,
+      &quot;threshold&quot;: 0.25,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;source&quot;: &quot;rdk_runs_replay&quot;,
+      &quot;note&quot;: &quot;第 2 段直线行走开始抬升&quot;,
+      &quot;signalId&quot;: &quot;action-mae&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:action-mae&quot;
+      ],
+      &quot;points&quot;: [
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:10:00Z&quot;,
+          &quot;v&quot;: 0.22
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:20:00Z&quot;,
+          &quot;v&quot;: 0.26
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:30:00Z&quot;,
+          &quot;v&quot;: 0.31
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:40:00Z&quot;,
+          &quot;v&quot;: 0.38
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:50:00Z&quot;,
+          &quot;v&quot;: 0.41
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T07:00:00Z&quot;,
+          &quot;v&quot;: 0.41
+        }
+      ],
+      &quot;anchor&quot;: &quot;series-action-mae&quot;
+    },
+    {
+      &quot;id&quot;: &quot;done-ratio&quot;,
+      &quot;label&quot;: &quot;终止占比（分段）&quot;,
+      &quot;unit&quot;: &quot;ratio&quot;,
+      &quot;threshold&quot;: 0.5,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;source&quot;: &quot;rdk_telemetry_list&quot;,
+      &quot;note&quot;: &quot;&quot;,
+      &quot;signalId&quot;: &quot;done-ratio&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:done-ratio&quot;
+      ],
+      &quot;points&quot;: [
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:10:00Z&quot;,
+          &quot;v&quot;: 0.34
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:20:00Z&quot;,
+          &quot;v&quot;: 0.41
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:30:00Z&quot;,
+          &quot;v&quot;: 0.52
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:40:00Z&quot;,
+          &quot;v&quot;: 0.58
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:50:00Z&quot;,
+          &quot;v&quot;: 0.62
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T07:00:00Z&quot;,
+          &quot;v&quot;: 0.62
+        }
+      ],
+      &quot;anchor&quot;: &quot;series-done-ratio&quot;
+    },
+    {
+      &quot;id&quot;: &quot;stale-obs&quot;,
+      &quot;label&quot;: &quot;全零观测占比（分段）&quot;,
+      &quot;unit&quot;: &quot;ratio&quot;,
+      &quot;threshold&quot;: 0.3,
+      &quot;direction&quot;: &quot;above&quot;,
+      &quot;source&quot;: &quot;rdk_runs_replay&quot;,
+      &quot;note&quot;: &quot;&quot;,
+      &quot;signalId&quot;: &quot;stale-observation-ratio&quot;,
+      &quot;refs&quot;: [
+        &quot;signal:stale-observation-ratio&quot;
+      ],
+      &quot;points&quot;: [
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:10:00Z&quot;,
+          &quot;v&quot;: 0.12
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:20:00Z&quot;,
+          &quot;v&quot;: 0.19
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:30:00Z&quot;,
+          &quot;v&quot;: 0.27
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:40:00Z&quot;,
+          &quot;v&quot;: 0.33
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T06:50:00Z&quot;,
+          &quot;v&quot;: 0.36
+        },
+        {
+          &quot;t&quot;: &quot;2026-12-22T07:00:00Z&quot;,
+          &quot;v&quot;: 0.36
+        }
+      ],
+      &quot;anchor&quot;: &quot;series-stale-obs&quot;
+    }
+  ],
+  &quot;topology&quot;: {
+    &quot;title&quot;: &quot;策略链路&quot;,
+    &quot;nodes&quot;: [
+      {
+        &quot;id&quot;: &quot;train&quot;,
+        &quot;label&quot;: &quot;训练 run&quot;,
+        &quot;role&quot;: &quot;run_8f3a2c · microduck-walk-policy-v3&quot;,
+        &quot;detail&quot;: &quot;评测 480 条回放样本&quot;,
+        &quot;icon&quot;: &quot;platform&quot;,
+        &quot;status&quot;: &quot;ok&quot;,
+        &quot;target&quot;: &quot;layer:signals&quot;,
+        &quot;metrics&quot;: [
+          {
+            &quot;label&quot;: &quot;回放样本&quot;,
+            &quot;value&quot;: &quot;480&quot;,
+            &quot;tone&quot;: &quot;ok&quot;
+          },
+          {
+            &quot;label&quot;: &quot;训练时长&quot;,
+            &quot;value&quot;: &quot;36 分钟&quot;,
+            &quot;tone&quot;: &quot;ok&quot;
+          },
+          {
+            &quot;label&quot;: &quot;评测&quot;,
+            &quot;value&quot;: &quot;已完成&quot;,
+            &quot;tone&quot;: &quot;ok&quot;
+          }
+        ],
+        &quot;refs&quot;: [],
+        &quot;anchor&quot;: &quot;node-train&quot;
+      },
+      {
+        &quot;id&quot;: &quot;artifact&quot;,
+        &quot;label&quot;: &quot;ONNX 产物&quot;,
+        &quot;role&quot;: &quot;art_onnx_5d1e&quot;,
+        &quot;detail&quot;: &quot;动作误差与终止占比同时超阈&quot;,
+        &quot;icon&quot;: &quot;raw&quot;,
+        &quot;status&quot;: &quot;warn&quot;,
+        &quot;target&quot;: &quot;hypothesis:1&quot;,
+        &quot;metrics&quot;: [
+          {
+            &quot;label&quot;: &quot;动作 MAE&quot;,
+            &quot;value&quot;: &quot;0.41&quot;,
+            &quot;tone&quot;: &quot;danger&quot;
+          },
+          {
+            &quot;label&quot;: &quot;终止占比&quot;,
+            &quot;value&quot;: &quot;62%&quot;,
+            &quot;tone&quot;: &quot;danger&quot;
+          },
+          {
+            &quot;label&quot;: &quot;格式&quot;,
+            &quot;value&quot;: &quot;ONNX&quot;,
+            &quot;tone&quot;: &quot;muted&quot;
+          }
+        ],
+        &quot;refs&quot;: [],
+        &quot;anchor&quot;: &quot;node-artifact&quot;
+      },
+      {
+        &quot;id&quot;: &quot;board&quot;,
+        &quot;label&quot;: &quot;X5 板端推理&quot;,
+        &quot;role&quot;: &quot;x5-lab-02 · board-agent&quot;,
+        &quot;detail&quot;: &quot;观测快照陈旧，36% 全零观测&quot;,
+        &quot;icon&quot;: &quot;board&quot;,
+        &quot;status&quot;: &quot;danger&quot;,
+        &quot;target&quot;: &quot;evidence:4&quot;,
+        &quot;metrics&quot;: [
+          {
+            &quot;label&quot;: &quot;全零观测&quot;,
+            &quot;value&quot;: &quot;36%&quot;,
+            &quot;tone&quot;: &quot;danger&quot;
+          },
+          {
+            &quot;label&quot;: &quot;观测快照&quot;,
+            &quot;value&quot;: &quot;陈旧&quot;,
+            &quot;tone&quot;: &quot;danger&quot;
+          },
+          {
+            &quot;label&quot;: &quot;样本数&quot;,
+            &quot;value&quot;: &quot;22&quot;,
+            &quot;tone&quot;: &quot;warn&quot;
+          }
+        ],
+        &quot;refs&quot;: [],
+        &quot;anchor&quot;: &quot;node-board&quot;
+      },
+      {
+        &quot;id&quot;: &quot;dobs&quot;,
+        &quot;label&quot;: &quot;d-obs&quot;,
+        &quot;role&quot;: &quot;未接入&quot;,
+        &quot;detail&quot;: &quot;缺少板端指标与 GPU Worker 日志&quot;,
+        &quot;icon&quot;: &quot;cloud&quot;,
+        &quot;status&quot;: &quot;muted&quot;,
+        &quot;target&quot;: &quot;gap:2&quot;,
+        &quot;metrics&quot;: [
+          {
+            &quot;label&quot;: &quot;板端指标&quot;,
+            &quot;value&quot;: &quot;缺失&quot;,
+            &quot;tone&quot;: &quot;muted&quot;
+          },
+          {
+            &quot;label&quot;: &quot;GPU 日志&quot;,
+            &quot;value&quot;: &quot;缺失&quot;,
+            &quot;tone&quot;: &quot;muted&quot;
+          },
+          {
+            &quot;label&quot;: &quot;接入&quot;,
+            &quot;value&quot;: &quot;未接入&quot;,
+            &quot;tone&quot;: &quot;muted&quot;
+          }
+        ],
+        &quot;refs&quot;: [],
+        &quot;anchor&quot;: &quot;node-dobs&quot;
+      }
+    ],
+    &quot;links&quot;: [
+      {
+        &quot;from&quot;: &quot;train&quot;,
+        &quot;to&quot;: &quot;artifact&quot;,
+        &quot;label&quot;: &quot;导出&quot;,
+        &quot;status&quot;: &quot;ok&quot;
+      },
+      {
+        &quot;from&quot;: &quot;artifact&quot;,
+        &quot;to&quot;: &quot;board&quot;,
+        &quot;label&quot;: &quot;部署&quot;,
+        &quot;status&quot;: &quot;warn&quot;
+      },
+      {
+        &quot;from&quot;: &quot;board&quot;,
+        &quot;to&quot;: &quot;dobs&quot;,
+        &quot;label&quot;: &quot;未打通&quot;,
+        &quot;status&quot;: &quot;muted&quot;
+      }
+    ]
+  },
+  &quot;health&quot;: {
+    &quot;score&quot;: null,
+    &quot;note&quot;: &quot;由超阈信号、证据缺口与结论置信度折算，非平台官方 SLA&quot;
+  },
+  &quot;evidenceSources&quot;: [
+    {
+      &quot;name&quot;: &quot;学习平台&quot;,
+      &quot;anchor&quot;: &quot;evsrc-1&quot;
+    },
+    {
+      &quot;name&quot;: &quot;d-obs&quot;,
+      &quot;anchor&quot;: &quot;evsrc-d-obs&quot;
+    }
+  ]
+}</pre></details>
+  </section>
+  </div>
+
+  <footer class="footer">
+    <span>生成于 2026-12-22 15:40:00 · 报告版本 3.2.0</span>
+    <span>只读证据汇总；写操作、部署与硬件动作必须经人工确认后执行。</span>
+    <a class="back-top" href="#layer-verdict">回到顶部</a>
+  </footer>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var root=document.documentElement;
+  var params=new URLSearchParams(location.search);
+  var stored=params.get('theme'); try{if(!stored)stored=localStorage.getItem('rdk-report-theme');}catch(e){}
+  if(stored!=='light'&&stored!=='dark'&&stored!=='auto')stored='auto';
+  function applyTheme(theme){root.setAttribute('data-theme',theme);var dark=theme==='dark'||(theme==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.getElementById('themeLabel').textContent=dark?'浅色':'深色';}
+  applyTheme(stored||'auto');
+  document.getElementById('themeToggle').addEventListener('click',function(){var dark=root.getAttribute('data-theme')==='dark'||(root.getAttribute('data-theme')==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);var next=dark?'light':'dark';try{localStorage.setItem('rdk-report-theme',next);}catch(e){}applyTheme(next);});
+  var tocLinks=[].slice.call(document.querySelectorAll('.toc-item'));
+  var tocGroups=[].slice.call(document.querySelectorAll('.toc-group'));
+  var crumbNo=document.querySelector('#crumb .crumb-no');
+  var crumbGroup=document.querySelector('#crumb .crumb-group');
+  var crumbLabel=document.querySelector('#crumb .crumb-label');
+  var pinnedGroups={};
+  function setGroupOpen(group,open){if(!group)return;group.classList.toggle('open',open);var head=group.querySelector('.toc-group-head');if(head)head.setAttribute('aria-expanded',open?'true':'false');}
+  tocGroups.forEach(function(group){
+    var head=group.querySelector('.toc-group-head'); if(!head)return;
+    head.addEventListener('click',function(){
+      var open=!group.classList.contains('open');
+      pinnedGroups[group.getAttribute('data-group')]=open;
+      setGroupOpen(group,open);
+    });
+  });
+  function setActive(id){
+    tocLinks.forEach(function(link){link.classList.toggle('active',link.getAttribute('data-target')===id);});
+    var current=tocLinks.filter(function(link){return link.getAttribute('data-target')===id;})[0];
+    if(!current)return;
+    var group=current.closest('.toc-group');
+    if(group){
+      setGroupOpen(group,true);
+      tocGroups.forEach(function(node){
+        if(node===group)return;
+        if(!pinnedGroups[node.getAttribute('data-group')])setGroupOpen(node,false);
+      });
+      if(crumbGroup){var gl=group.querySelector('.toc-group-label');if(gl)crumbGroup.textContent=gl.textContent;}
+    }
+    if(crumbNo&&crumbLabel){
+      var no=current.querySelector('.toc-no'),label=current.querySelector('.toc-label');
+      if(no)crumbNo.textContent=no.textContent;
+      if(label)crumbLabel.textContent=label.textContent;
+    }
+  }
+  setActive('layer-verdict');
+  var sidebar=document.getElementById('sidebar'),scrim=document.getElementById('scrim'),sbToggle=document.getElementById('sbToggle');
+  function setDrawer(open){
+    if(!sidebar||!scrim||!sbToggle)return;
+    sidebar.classList.toggle('open',open);
+    scrim.classList.toggle('show',open);
+    document.body.style.overflow=open?'hidden':'';
+    sbToggle.setAttribute('aria-expanded',open?'true':'false');
+    sbToggle.setAttribute('aria-label',open?'关闭报告导航':'打开报告导航');
+  }
+  if(sbToggle)sbToggle.addEventListener('click',function(){setDrawer(!sidebar.classList.contains('open'));});
+  if(scrim)scrim.addEventListener('click',function(){setDrawer(false);});
+  document.addEventListener('keydown',function(event){if(event.key==='Escape')setDrawer(false);});
+  tocLinks.forEach(function(link){link.addEventListener('click',function(){setActive(link.getAttribute('data-target'));setDrawer(false);});});
+  if('IntersectionObserver' in window){
+    var spy=new IntersectionObserver(function(entries){entries.forEach(function(entry){if(entry.isIntersecting)setActive(entry.target.id);});},{rootMargin:'-12% 0px -72% 0px',threshold:0});
+    tocLinks.forEach(function(link){var el=document.getElementById(link.getAttribute('data-target'));if(el)spy.observe(el);});
+  }
+  function openAncestors(el){var node=el;while(node&&node!==document.body){if(node.tagName==='DETAILS'&&!node.open)node.open=true;node=node.parentNode;}}
+  function setEvidenceFilter(name){
+    document.querySelectorAll('[data-evidence-filter]').forEach(function(btn){btn.classList.toggle('active',btn.getAttribute('data-evidence-filter')===name);});
+    document.querySelectorAll('.ev-group').forEach(function(group){group.hidden=!(name==='全部'||group.getAttribute('data-source')===name);});
+  }
+  function flash(el){document.querySelectorAll('.is-target').forEach(function(node){node.classList.remove('is-target');});el.classList.add('is-target');clearTimeout(flash.timer);flash.timer=setTimeout(function(){el.classList.remove('is-target');},2200);}
+  function jumpTo(id,push){
+    var el=document.getElementById(id); if(!el) return false;
+    openAncestors(el);
+    var group=el.closest('.ev-group');
+    if(group&&group.hidden) setEvidenceFilter('全部');
+    if(id.indexOf('evsrc-')===0&&group) setEvidenceFilter(group.getAttribute('data-source'));
+    var far=Math.abs(el.getBoundingClientRect().top)>2400;
+    try{el.scrollIntoView({block:'start',behavior:far?'instant':'smooth'});}catch(e){el.scrollIntoView();}
+    flash(el);
+    var layer=el.closest('[data-layer]'); if(layer) setActive(layer.id);
+    if(push!==false){try{history.replaceState(null,'','#'+id);}catch(e){}}
+    return true;
+  }
+  var tabMap={overview:'layer-verdict',signals:'layer-signals',hypotheses:'layer-hypotheses',timeline:'layer-timeline',evidence:'layer-evidence',gaps:'layer-gaps',actions:'layer-actions',raw:'layer-raw'};
+  var tab=params.get('tab');
+  if(tab&&tabMap[tab]){setTimeout(function(){jumpTo(tabMap[tab],false);},0);}
+  if(location.hash&&location.hash.length>1){setTimeout(function(){jumpTo(decodeURIComponent(location.hash.slice(1)),false);},0);}
+  window.addEventListener('hashchange',function(){if(location.hash.length>1)jumpTo(decodeURIComponent(location.hash.slice(1)),false);});
+  function toast(message){var el=document.getElementById('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(function(){el.classList.remove('show');},1600);}
+  function copy(text){if(navigator.clipboard&&navigator.clipboard.writeText){return navigator.clipboard.writeText(text).then(function(){toast('已复制');},function(){fallbackCopy(text);});}fallbackCopy(text);}
+  function fallbackCopy(text){var area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();try{document.execCommand('copy');toast('已复制');}catch(e){toast('复制失败，请手动选择');}document.body.removeChild(area);}
+  document.addEventListener('click',function(event){
+    var target=event.target.closest('[data-copy]'); if(target){copy(target.getAttribute('data-copy'));return;}
+    var filter=event.target.closest('[data-evidence-filter]'); if(filter){setEvidenceFilter(filter.getAttribute('data-evidence-filter'));return;}
+    var link=event.target.closest('a[href^="#"]'); if(link){var id=link.getAttribute('href').slice(1); if(id){event.preventDefault();jumpTo(id,true);setDrawer(false);}}
+  });
+  /* shared time cursor: hovering or focusing one point reads every chart at the same instant */
+  var chartCards=[].slice.call(document.querySelectorAll('.chart-card'));
+  function chartDots(card){return [].slice.call(card.querySelectorAll('.chart-dot'));}
+  function keyMode(card){return card.getAttribute('data-keymode')==='time'?'time':'index';}
+  function nearestDot(card,key){
+    var dots=chartDots(card),best=null,bestGap=Infinity;
+    dots.forEach(function(dot){
+      var value=parseFloat(dot.getAttribute('data-key'));
+      var gap=Math.abs(value-parseFloat(key));
+      if(!isNaN(value)&&!isNaN(gap)&&gap<bestGap){bestGap=gap;best=dot;}
+    });
+    return best;
+  }
+  function syncCharts(source,key){
+    var mode=keyMode(source);
+    var sourceDots=chartDots(source);
+    var sourceIndex=sourceDots.indexOf(nearestDot(source,key));
+    var fraction=sourceDots.length>1&&sourceIndex>=0?sourceIndex/(sourceDots.length-1):0;
+    chartCards.forEach(function(card){
+      var dot;
+      if(keyMode(card)===mode) dot=nearestDot(card,key);
+      else {var dots=chartDots(card);dot=dots.length?dots[Math.round(fraction*(dots.length-1))]:null;}
+      var cursor=card.querySelector('.chart-cursor');
+      var readout=card.querySelector('.chart-readout');
+      chartDots(card).forEach(function(node){node.classList.remove('is-hover');node.setAttribute('r',node.getAttribute('data-r')||'3');});
+      if(!dot){card.classList.remove('is-synced');if(cursor)cursor.setAttribute('opacity','0');if(readout){readout.textContent=readout.getAttribute('data-default')||'';readout.classList.remove('active');}return;}
+      dot.classList.add('is-hover'); dot.setAttribute('r','5');
+      card.classList.add('is-synced');
+      if(cursor){var x=dot.getAttribute('cx');cursor.setAttribute('x1',x);cursor.setAttribute('x2',x);cursor.setAttribute('opacity','');}
+      if(readout){readout.textContent=dot.getAttribute('data-label')+' · '+dot.getAttribute('data-value');readout.classList.add('active');}
+    });
+  }
+  function clearCharts(){
+    chartCards.forEach(function(card){
+      var cursor=card.querySelector('.chart-cursor'),readout=card.querySelector('.chart-readout');
+      card.classList.remove('is-synced');
+      chartDots(card).forEach(function(node){node.classList.remove('is-hover');node.setAttribute('r',node.getAttribute('data-r')||'3');});
+      if(cursor)cursor.setAttribute('opacity','0');
+      if(readout){readout.textContent=readout.getAttribute('data-default')||'';readout.classList.remove('active');}
+    });
+  }
+  chartCards.forEach(function(card){
+    var readout=card.querySelector('.chart-readout');
+    if(readout)readout.setAttribute('data-default',readout.textContent);
+    var svg=card.querySelector('svg.chart'); if(!svg)return;
+    chartDots(card).forEach(function(dot){
+      dot.setAttribute('tabindex','0');
+      dot.addEventListener('focus',function(){syncCharts(card,dot.getAttribute('data-key'));});
+      dot.addEventListener('blur',clearCharts);
+    });
+    card.addEventListener('mousemove',function(event){
+      var box=svg.getBoundingClientRect(); if(!box.width)return;
+      var view=svg.viewBox&&svg.viewBox.baseVal; if(!view||!view.width)return;
+      var x=(event.clientX-box.left)/box.width*view.width;
+      var dots=chartDots(card),best=null,gap=Infinity;
+      dots.forEach(function(dot){var d=Math.abs(parseFloat(dot.getAttribute('cx'))-x);if(d<gap){gap=d;best=dot;}});
+      if(!best)return;
+      syncCharts(card,best.getAttribute('data-key'));
+    });
+    card.addEventListener('mouseleave',clearCharts);
+  });
+  document.getElementById('copySummary').addEventListener('click',function(){copy("【MicroDuck 行走策略真机步态异常诊断】需关注：建议重训：动作误差、终止占比与全零观测均超过建议阈值\n板端回放样本充足（480 条），三项建议信号同时超阈。证据指向两类问题叠加：推理侧观测快照陈旧（36% 全零观测）导致策略输入失真，以及真机步态终止率偏高。尚未取得 d-obs 指标与 GPU Worker 日志，根因置信度中等。\n命中信号：板端动作 MAE（对参考轨迹） 0.41（阈值 0.25）；板端终止占比（done / fall） 62%（阈值 50%）；全零观测占比（陈旧快照足迹） 36%（阈值 30%）\n根因假设：板端推理观测快照陈旧，策略输入失真导致步态漂移（中）；仿真到真机的观测分布偏移（sim2real gap）（低）\n下一步：1. 确认遥测分片与全零观测时间窗；2. 检查板端推理循环与相机帧时间戳；3. 确认后提交重训（建议先修观测陈旧问题再重训）；4. 重训后评测门禁与部署预检");});
+  document.getElementById('copyRaw').addEventListener('click',function(){copy(document.getElementById('rawJson').textContent);});
+  document.getElementById('printBtn').addEventListener('click',function(){window.print();});
+  var opened=[];
+  window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){if(!d.open){opened.push(d);d.open=true;}});});
+  window.addEventListener('afterprint',function(){opened.forEach(function(d){d.open=false;});opened=[];});
+  window.addEventListener('widget:themechange',function(){applyTheme(stored||'auto');});
+})();
+</script>
+</body>
+</html>

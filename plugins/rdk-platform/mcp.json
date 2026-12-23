@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "d-obs": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/dobs-bridge.mjs"
+      ],
+      "env": {
+        "DOBS_URL": "",
+        "DOBS_TOKEN": "",
+        "DOBS_AUTH_TYPE": "",
+        "DOBS_TENANT": ""
+      }
+    },
+    "robot-learning": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/mcp/learning-bridge.mjs"
+      ],
+      "env": {
+        "RDK_RLP_CONFIG": "${PLUGIN_DATA}/learning.json"
+      }
+    }
+  }
+}

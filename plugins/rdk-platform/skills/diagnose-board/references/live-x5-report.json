@@ -1,0 +1,1227 @@
+{
+  "title": "RDK X5 真机接入诊断（rdk-x5-01）",
+  "kind": "board",
+  "generatedAt": "2026-12-22T08:28:00Z",
+  "subject": {
+    "deviceId": "rdk-x5-01",
+    "target": "RDK X5 V1.0（USB-C 直连 192.168.128.10）",
+    "timeWindow": {
+      "from": "2026-12-22T08:06:00Z",
+      "to": "2026-12-22T08:28:00Z"
+    }
+  },
+  "verdict": {
+    "level": "warning",
+    "headline": "板卡在线且心跳链路已打通，但根分区 85%、RTC 停在 2000 年、学习平台遥测未启用",
+    "summary": "真实 X5（192.168.128.10，USB-C 直连）已通过 edge-agent 已上报 22 条心跳（08:06–08:28 UTC），温度 58.1–62.7°C、内存 22%、负载 1.6–3.9 均正常；根分区 85%（样本 80.5%）已超过 80% 告警线；板卡无 NTP、RTC 无电池，hwclock 停在 2000-01-01，重启后时钟回退会让 TLS 校验失败、且 d-obs 会丢弃超过 7 天的回填样本；学习平台侧 dobs 上报未启用、且没有已注册的板卡连接。证据来自真实设备与本地 d-obs，置信度高；时钟回退的后果为代码推断，尚未做断电重启实测。",
+    "confidence": "high"
+  },
+  "signals": [
+    {
+      "id": "disk-percent-sample",
+      "label": "根分区使用率（心跳样本）",
+      "value": 80.5,
+      "threshold": 80,
+      "unit": "%",
+      "direction": "above",
+      "breached": true,
+      "evidence": "22 条样本 disk_used_gb 23.27 / disk_total_gb 28.92",
+      "source": "d-obs GET /api/ops/observability/devices/rdk-x5-01/samples",
+      "history": [
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5,
+        80.5
+      ],
+      "refs": [
+        "series:disk_percent",
+        "evidence:2",
+        "action:1"
+      ]
+    },
+    {
+      "id": "disk-percent-df",
+      "label": "根分区使用率（df 实测）",
+      "value": 85,
+      "threshold": 80,
+      "unit": "%",
+      "direction": "above",
+      "breached": true,
+      "evidence": "edge-setup inspect 实测 df -P /：85%，剩余 4465 MB",
+      "source": "edge-setup inspect",
+      "refs": [
+        "action:1",
+        "action:2",
+        "hypothesis:2"
+      ]
+    },
+    {
+      "id": "rtc-year",
+      "label": "RTC 年份（hwclock）",
+      "value": 2000,
+      "threshold": 2026,
+      "unit": "年",
+      "direction": "below",
+      "breached": true,
+      "evidence": "hwclock -r = 2000-01-01 08:06:55 +08:00；timedatectl NTPSynchronized=no，systemd-timesyncd inactive",
+      "source": "edge-setup inspect",
+      "refs": [
+        "hypothesis:1",
+        "action:3",
+        "action:5",
+        "evidence:6"
+      ]
+    },
+    {
+      "id": "temp-c",
+      "label": "SoC 温度",
+      "value": 62.7,
+      "threshold": 80,
+      "unit": "°C",
+      "direction": "above",
+      "breached": false,
+      "evidence": "22 条样本 58.1–62.7°C，最新 62.4°C",
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "history": [
+        58.7,
+        58.1,
+        58.7,
+        59,
+        59.9,
+        60.4,
+        61.7,
+        61.2,
+        61.2,
+        62.2,
+        61.5,
+        62.3,
+        62.1,
+        61.8,
+        62.7,
+        61.8,
+        62.3,
+        61.7,
+        62.7,
+        61.9,
+        61.7,
+        62.4
+      ],
+      "refs": [
+        "series:temp_c"
+      ]
+    },
+    {
+      "id": "mem-percent",
+      "label": "内存使用率",
+      "value": 23.1,
+      "threshold": 85,
+      "unit": "%",
+      "direction": "above",
+      "breached": false,
+      "evidence": "22 条样本 21.5–23.1%，总内存 3062 MB",
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "history": [
+        21.5,
+        22.2,
+        22.2,
+        22.3,
+        22.3,
+        22.9,
+        22.3,
+        22.7,
+        22.3,
+        22.9,
+        23.1,
+        22.8,
+        22.4,
+        22.4,
+        22.4,
+        22.4,
+        22.4,
+        22.4,
+        23.1,
+        22.3,
+        23.1,
+        23
+      ],
+      "refs": [
+        "series:mem_percent"
+      ]
+    },
+    {
+      "id": "load1",
+      "label": "1 分钟负载",
+      "value": 3.91,
+      "threshold": 8,
+      "unit": "",
+      "direction": "above",
+      "breached": false,
+      "evidence": "8 核 X5；22 条样本 1.18–3.91",
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "history": [
+        3.91,
+        2.26,
+        1.95,
+        1.61,
+        1.49,
+        1.59,
+        1.24,
+        1.18,
+        1.34,
+        1.44,
+        1.72,
+        1.3,
+        1.44,
+        1.27,
+        1.49,
+        2,
+        1.96,
+        1.93,
+        1.39,
+        1.35,
+        1.55,
+        1.56
+      ],
+      "refs": [
+        "series:load1"
+      ]
+    },
+    {
+      "id": "cpu-percent",
+      "label": "CPU 使用率",
+      "value": 18.9,
+      "threshold": 85,
+      "unit": "%",
+      "direction": "above",
+      "breached": false,
+      "evidence": "22 条样本 17.3–18.9%",
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "history": [
+        18.2,
+        18.4,
+        18,
+        18.7,
+        17.6,
+        18.7,
+        17.3,
+        18.2,
+        18.5,
+        17.4,
+        18.1,
+        18.2,
+        17.7,
+        18.5,
+        17.3,
+        18.9,
+        17.6,
+        18.4,
+        18.4,
+        18.5,
+        18.4
+      ],
+      "refs": [
+        "series:cpu_percent"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-22T16:04:40+08:00",
+      "title": "板卡无 NTP，RTC 停在 2000 年",
+      "detail": "ssh date 显示 2000-01-01 08:04；hwclock 2000-01-01；板卡无外网 DNS，无法自行对时",
+      "source": "edge-setup inspect",
+      "kind": "warn",
+      "refs": [
+        "signal:rtc-year",
+        "hypothesis:1"
+      ],
+      "until": "2026-12-22T16:06:10+08:00"
+    },
+    {
+      "at": "2026-12-22T16:05:20+08:00",
+      "title": "板卡缺少 Node 运行时",
+      "detail": "node: command not found；下载 node-v22.12.0-linux-arm64 安装到 /opt/node 并软链 /usr/local/bin",
+      "source": "edge-setup inspect",
+      "kind": "info",
+      "refs": [
+        "evidence:6"
+      ],
+      "until": "2026-12-22T16:06:10+08:00"
+    },
+    {
+      "at": "2026-12-22T16:06:10+08:00",
+      "title": "手动校时",
+      "detail": "date -s 同步到 PC 时间；hwclock 仍为 2000（RTC 无电池）",
+      "source": "ssh root@192.168.128.10",
+      "kind": "info",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T16:06:50+08:00",
+      "title": "设备注册 rdk-x5-01",
+      "detail": "修复 bootstrap.sh 缺少 x-rdk-ops-action: observability 请求头（原 400 missing_ops_action_guard）后注册成功 201",
+      "source": "POST /api/ops/observability/devices",
+      "kind": "ok",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T16:06:55+08:00",
+      "title": "rdk-edge-agent@rdk-x5-01 启动",
+      "detail": "interval=60s，report=http://192.168.128.100:47110，outbox=0",
+      "source": "journalctl -u rdk-edge-agent@rdk-x5-01",
+      "kind": "ok",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T16:06:56+08:00",
+      "title": "首轮心跳 202 accepted",
+      "detail": "samples=1，设备 online，agentVersion 1.1.0",
+      "source": "d-obs /api/edge/heartbeat",
+      "kind": "ok",
+      "refs": [
+        "evidence:6",
+        "signal:temp-c"
+      ]
+    },
+    {
+      "at": "2026-12-22T16:09:59+08:00",
+      "title": "第 4 轮心跳",
+      "detail": "lastSeenAt 08:09:59Z；样本温度 59.0°C、磁盘 80.5%、内存 22.3%",
+      "source": "d-obs /api/ops/observability/devices",
+      "kind": "ok",
+      "refs": []
+    },
+    {
+      "at": "2026-12-22T16:10:00+08:00",
+      "title": "学习平台 device_discover 为空",
+      "detail": "connections / studioDevices 均为空；telemetry-uploader inactive；dobs reporter disabled",
+      "source": "rdk_device_discover",
+      "kind": "warn",
+      "refs": [],
+      "until": "2026-12-22T16:28:00+08:00"
+    }
+  ],
+  "evidence": [
+    {
+      "source": "d-obs",
+      "tool": "GET /api/ops/observability/devices",
+      "time": "2026-12-22T08:10:08Z",
+      "summary": "rdk-x5-01 online，model X5，firmware 3.5.0，agentVersion 1.1.0，lastSeenAt 08:09:59Z",
+      "detail": "{\"deviceId\":\"rdk-x5-01\",\"displayName\":\"rdk-x5-01\",\"model\":\"X5\",\"firmware\":\"3.5.0\",\"agentVersion\":\"1.1.0\",\"status\":\"active\",\"online\":true,\"lastSeenAt\":\"2026-12-22T08:09:59.034Z\",\"offlineMinutes\":5}",
+      "status": "ok",
+      "refs": [
+        "signal:temp-c",
+        "series:temp_c"
+      ]
+    },
+    {
+      "source": "d-obs",
+      "tool": "GET /api/ops/observability/devices/rdk-x5-01/samples",
+      "time": "2026-12-22T08:10:08Z",
+      "summary": "返回 22 条心跳样本（08:06–08:28 UTC），含 temp_c / mem_percent / cpu_percent / load1 / disk_percent / uptime_s",
+      "detail": "08:06Z {load1:3.91,temp_c:58.7,mem_percent:21.5,disk_percent:80.5,uptime_s:312.9}\n08:07Z {load1:2.26,temp_c:58.1,cpu_percent:18.2,mem_percent:22.2,disk_percent:80.5,uptime_s:373.3}\n08:08Z {load1:1.95,temp_c:58.7,cpu_percent:18.4,mem_percent:22.2,disk_percent:80.5,uptime_s:433.8}\n08:09Z {load1:1.61,temp_c:59.0,cpu_percent:18.0,mem_percent:22.3,disk_percent:80.5,uptime_s:494.2}",
+      "status": "ok",
+      "refs": [
+        "signal:disk-percent-sample",
+        "series:disk_percent"
+      ]
+    },
+    {
+      "source": "d-obs",
+      "tool": "GET /api/ops/observability/overview",
+      "time": "2026-12-22T08:09:18Z",
+      "summary": "告警规则 0 条（alerting enabled，shadowMode，webhook 未配置）；openIncidents 0",
+      "detail": "{\"alerting\":{\"enabled\":true,\"webhookConfigured\":false,\"shadowMode\":true,\"status\":\"stale\"},\"summary\":{\"totalChecks\":0,\"healthyChecks\":0,\"observingChecks\":0,\"openIncidents\":0,\"criticalIncidents\":0}}",
+      "status": "warn"
+    },
+    {
+      "source": "学习平台",
+      "tool": "rdk_platform_status / healthz",
+      "time": "2026-12-22T08:10:08Z",
+      "summary": "ready=true，1.1.7；boardAgent configured=true / ready=true；dobs enabled=false / configured=false",
+      "detail": "{\"ok\":true,\"ready\":true,\"boardAgent\":{\"configured\":true,\"directConfigured\":true,\"ready\":true},\"dobs\":{\"enabled\":false,\"configured\":false,\"queued\":0,\"dropped\":0}}",
+      "status": "ok",
+      "refs": [
+        "hypothesis:3"
+      ]
+    },
+    {
+      "source": "学习平台",
+      "tool": "rdk_device_discover",
+      "time": "2026-12-22T08:10:08Z",
+      "summary": "connections=[]，studioDevices=[]，studioDesktop=unconfigured；学习平台当前没有可用的板卡连接",
+      "detail": "{\"connections\":[],\"studioDevices\":[],\"studioDesktop\":{\"state\":\"unconfigured\"}}",
+      "status": "missing",
+      "refs": [
+        "hypothesis:3",
+        "action:4"
+      ]
+    },
+    {
+      "source": "板端 SSH",
+      "tool": "edge-setup inspect --host 192.168.128.10",
+      "time": "2026-12-22T08:09:40Z",
+      "summary": "RDK X5 V1.0 / Ubuntu 22.04.5 / 6.1.83 / aarch64；Node v22.12.0（本次安装）；board-agent active，edge-agent active，telemetry-uploader inactive；NTP no；磁盘 85%；温度 57.9°C",
+      "detail": "model=D-Robotics RDK X5 V1.0\nos=Ubuntu 22.04.5 LTS kernel=6.1.83 arch=aarch64\nnode=v22.12.0 python3=Python 3.10.12\ntemp=57.9C disk=85% free=4465MB mem_total=3062MB\nboard_agent=active edge_agent=active(rdk-edge-agent@rdk-x5-01.service) telemetry_uploader=inactive\nntp_synced=no ntp_service=inactive token_mode=600",
+      "status": "warn",
+      "refs": [
+        "signal:rtc-year",
+        "hypothesis:1"
+      ]
+    },
+    {
+      "source": "板端 SSH",
+      "tool": "journalctl -u rdk-edge-agent@rdk-x5-01",
+      "time": "2026-12-22T08:06:56Z",
+      "summary": "16:06:55 started（interval=60s，report=http://192.168.128.100:47110）；16:06:56 samples=1 report=ok status=202 outbox=0",
+      "detail": "Dec 22 16:06:55 ubuntu systemd[1]: Started RDK Edge Telemetry Agent (rdk-x5-01).\nDec 22 16:06:56 ubuntu env[9262]: [edge-agent] dev=rdk-x5-01 model=\"X5\" firmware=\"3.5.0\" interval=60s report=http://192.168.128.100:47110 outbox=/var/lib/rdk-edge-agent/outbox.jsonl started\nDec 22 16:06:56 ubuntu env[9262]: [edge-agent] dev=rdk-x5-01 samples=1 report=ok status=202 outbox=0",
+      "status": "ok",
+      "refs": [
+        "timeline:6"
+      ]
+    },
+    {
+      "source": "d-obs",
+      "tool": "POST /api/ops/observability/devices",
+      "time": "2026-12-22T08:06:50Z",
+      "summary": "旧版 bootstrap.sh 未带 x-rdk-ops-action: observability 头 → 400 missing_ops_action_guard；补头后 201 注册成功",
+      "detail": "第一次：{\"ok\":false,\"error\":\"missing_ops_action_guard\"}；修复 ops/edge-agent/bootstrap.sh 后：201，返回 device rdk-x5-01 与设备 token（token 不落报告）",
+      "status": "warn"
+    }
+  ],
+  "hypotheses": [
+    {
+      "title": "重启后板卡时钟回退到 2000 年，会导致 TLS 校验失败且心跳样本被丢弃",
+      "confidence": "high",
+      "basis": [
+        "hwclock -r = 2000-01-01 08:06:55 +08:00（RTC 无电池）",
+        "NTP 未同步：timedatectl NTPSynchronized=no，systemd-timesyncd inactive",
+        "板卡无外网 DNS（curl www.baidu.com 解析失败），无法自行对时",
+        "d-obs device-registry 丢弃超过 7 天回填窗口的样本（MAX_BACKFILL_MS = 7 天），时钟回退后心跳 202 但 accepted=0"
+      ],
+      "missing": [
+        "未实际断电重启验证时钟回退",
+        "未对生产 TLS 端点验证握手失败"
+      ],
+      "nextCheck": "断电重启后 ssh root@192.168.128.10 date 与 node scripts/edge-setup.mjs inspect --host 192.168.128.10 复查",
+      "refs": [
+        "signal:rtc-year",
+        "evidence:6",
+        "gap:2",
+        "action:3"
+      ]
+    },
+    {
+      "title": "根分区 85% 继续增长会触及 90% 失败阈值，影响模型与日志部署",
+      "confidence": "medium",
+      "basis": [
+        "df -P / 85%，剩余 4465 MB",
+        "心跳样本 disk_used_gb 23.28 / disk_total_gb 28.92",
+        "镜像自带 ROS 2 与 board-agent 运行环境"
+      ],
+      "missing": [
+        "目录级占用明细（du）",
+        "待部署模型/日志包体积"
+      ],
+      "nextCheck": "ssh root@192.168.128.10 \"du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -15\"",
+      "refs": [
+        "signal:disk-percent-df",
+        "signal:disk-percent-sample",
+        "evidence:2",
+        "action:1"
+      ]
+    },
+    {
+      "title": "学习平台侧看不到板卡：遥测上报未启用且没有 Studio/连接注册",
+      "confidence": "high",
+      "basis": [
+        "学习平台 healthz dobs.enabled=false / configured=false",
+        "板端 rdk-board-telemetry-uploader inactive",
+        "rdk_device_discover 返回 connections=[]、studioDevices=[]"
+      ],
+      "missing": [
+        "学习平台遥测 URL 与 attestation token 配置",
+        "Studio Desktop / Local Bridge 连接"
+      ],
+      "nextCheck": "按 diagnose-board playbook 配置 /etc/rdk-board-agent/telemetry.env 与学习平台 dobs 配置后复查 rdk_board_health",
+      "refs": [
+        "evidence:5",
+        "evidence:4",
+        "gap:3",
+        "action:4"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "title": "查看根分区占用明细",
+      "detail": "先定位占用最大的目录，再决定清理对象，避免误删 board-agent 运行文件",
+      "risk": "read-only",
+      "requiresConfirmation": false,
+      "command": "ssh root@192.168.128.10 \"du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -15\"",
+      "status": "recommended",
+      "refs": [
+        "signal:disk-percent-df",
+        "hypothesis:2"
+      ]
+    },
+    {
+      "title": "清理 apt 缓存与旧日志",
+      "detail": "确认无待排查日志后执行：apt-get clean 与 journalctl --vacuum-size=100M；预计释放数百 MB 到 1 GB",
+      "risk": "write",
+      "requiresConfirmation": true,
+      "command": "ssh root@192.168.128.10 \"apt-get clean && journalctl --vacuum-size=100M\"",
+      "status": "recommended",
+      "refs": [
+        "signal:disk-percent-df",
+        "hypothesis:2"
+      ]
+    },
+    {
+      "title": "为板卡配置 NTP 或开机校时",
+      "detail": "有外网时启用 systemd-timesyncd/chrony；离线场景在开机脚本里用平台/PC 时间 date -s，并保留 edge-setup inspect 复查偏差",
+      "risk": "write",
+      "requiresConfirmation": true,
+      "command": "ssh root@192.168.128.10 \"timedatectl set-ntp true\"",
+      "status": "recommended",
+      "refs": [
+        "signal:rtc-year",
+        "hypothesis:1"
+      ]
+    },
+    {
+      "title": "启用学习平台遥测上报",
+      "detail": "在 /etc/rdk-board-agent/telemetry.env 填 RDK_SIM2REAL_TELEMETRY_URL / ATTESTATION_TOKEN / RUN_ID / DEVICE_ID，确认学习平台 dobs 配置后启用上传服务",
+      "risk": "deploy",
+      "requiresConfirmation": true,
+      "command": "ssh root@192.168.128.10 \"systemctl enable --now rdk-board-telemetry-uploader\"",
+      "status": "recommended",
+      "refs": [
+        "hypothesis:3",
+        "evidence:5"
+      ]
+    },
+    {
+      "title": "重启后复查时钟与心跳",
+      "detail": "断电重启 → 检查 date/hwclock 与 inspect 输出，确认 d-obs 样本 accepted > 0",
+      "risk": "read-only",
+      "requiresConfirmation": false,
+      "command": "node scripts/edge-setup.mjs inspect --host 192.168.128.10",
+      "status": "recommended",
+      "refs": [
+        "signal:rtc-year",
+        "hypothesis:1"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "text": "只有 22 条心跳样本（约 22 分钟），缺少长时间温度/负载趋势与峰值",
+      "refs": [
+        "evidence:2"
+      ]
+    },
+    {
+      "text": "学习平台工作区为空（0 run / 0 数据集），没有训练/评测关联证据",
+      "refs": [
+        "hypothesis:1",
+        "action:5"
+      ]
+    },
+    {
+      "text": "d-obs 告警规则 0 条：磁盘 80%、时钟偏差没有自动告警",
+      "refs": [
+        "evidence:5",
+        "action:4"
+      ]
+    },
+    {
+      "text": "时钟回退对 TLS 与样本窗口的影响为代码推断，未做断电重启实测",
+      "refs": [
+        "evidence:3"
+      ]
+    },
+    {
+      "text": "根分区未做目录级占用分解",
+      "refs": []
+    }
+  ],
+  "sources": [
+    {
+      "name": "d-obs",
+      "connected": true,
+      "note": "本地测试实例 127.0.0.1:47110，134 只读操作；设备 rdk-x5-01 在线，22 条真实心跳样本"
+    },
+    {
+      "name": "学习平台",
+      "connected": true,
+      "note": "1.1.7，ready；boardAgent configured/ready；工作区为空，dobs 上报未启用"
+    },
+    {
+      "name": "板端 SSH",
+      "connected": true,
+      "note": "USB-C 直连 192.168.128.10（PC 侧 192.168.128.100/24），root 免密；X5 / Ubuntu 22.04.5"
+    }
+  ],
+  "series": [
+    {
+      "id": "temp_c",
+      "label": "SoC 温度",
+      "unit": "°C",
+      "points": [
+        {
+          "t": "2026-12-22T08:06:00Z",
+          "v": 58.7
+        },
+        {
+          "t": "2026-12-22T08:07:00Z",
+          "v": 58.1
+        },
+        {
+          "t": "2026-12-22T08:08:00Z",
+          "v": 58.7
+        },
+        {
+          "t": "2026-12-22T08:09:00Z",
+          "v": 59
+        },
+        {
+          "t": "2026-12-22T08:10:00Z",
+          "v": 59.9
+        },
+        {
+          "t": "2026-12-22T08:12:00Z",
+          "v": 60.4
+        },
+        {
+          "t": "2026-12-22T08:13:00Z",
+          "v": 61.7
+        },
+        {
+          "t": "2026-12-22T08:14:00Z",
+          "v": 61.2
+        },
+        {
+          "t": "2026-12-22T08:15:00Z",
+          "v": 61.2
+        },
+        {
+          "t": "2026-12-22T08:16:00Z",
+          "v": 62.2
+        },
+        {
+          "t": "2026-12-22T08:17:00Z",
+          "v": 61.5
+        },
+        {
+          "t": "2026-12-22T08:18:00Z",
+          "v": 62.3
+        },
+        {
+          "t": "2026-12-22T08:19:00Z",
+          "v": 62.1
+        },
+        {
+          "t": "2026-12-22T08:20:00Z",
+          "v": 61.8
+        },
+        {
+          "t": "2026-12-22T08:21:00Z",
+          "v": 62.7
+        },
+        {
+          "t": "2026-12-22T08:22:00Z",
+          "v": 61.8
+        },
+        {
+          "t": "2026-12-22T08:23:00Z",
+          "v": 62.3
+        },
+        {
+          "t": "2026-12-22T08:24:00Z",
+          "v": 61.7
+        },
+        {
+          "t": "2026-12-22T08:25:00Z",
+          "v": 62.7
+        },
+        {
+          "t": "2026-12-22T08:26:00Z",
+          "v": 61.9
+        },
+        {
+          "t": "2026-12-22T08:27:00Z",
+          "v": 61.7
+        },
+        {
+          "t": "2026-12-22T08:28:00Z",
+          "v": 62.4
+        }
+      ],
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "threshold": 80,
+      "direction": "above",
+      "note": "阈值 80°C；当前稳定在 58–63°C",
+      "signalId": "temp-c"
+    },
+    {
+      "id": "mem_percent",
+      "label": "内存使用率",
+      "unit": "%",
+      "points": [
+        {
+          "t": "2026-12-22T08:06:00Z",
+          "v": 21.5
+        },
+        {
+          "t": "2026-12-22T08:07:00Z",
+          "v": 22.2
+        },
+        {
+          "t": "2026-12-22T08:08:00Z",
+          "v": 22.2
+        },
+        {
+          "t": "2026-12-22T08:09:00Z",
+          "v": 22.3
+        },
+        {
+          "t": "2026-12-22T08:10:00Z",
+          "v": 22.3
+        },
+        {
+          "t": "2026-12-22T08:12:00Z",
+          "v": 22.9
+        },
+        {
+          "t": "2026-12-22T08:13:00Z",
+          "v": 22.3
+        },
+        {
+          "t": "2026-12-22T08:14:00Z",
+          "v": 22.7
+        },
+        {
+          "t": "2026-12-22T08:15:00Z",
+          "v": 22.3
+        },
+        {
+          "t": "2026-12-22T08:16:00Z",
+          "v": 22.9
+        },
+        {
+          "t": "2026-12-22T08:17:00Z",
+          "v": 23.1
+        },
+        {
+          "t": "2026-12-22T08:18:00Z",
+          "v": 22.8
+        },
+        {
+          "t": "2026-12-22T08:19:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:20:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:21:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:22:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:23:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:24:00Z",
+          "v": 22.4
+        },
+        {
+          "t": "2026-12-22T08:25:00Z",
+          "v": 23.1
+        },
+        {
+          "t": "2026-12-22T08:26:00Z",
+          "v": 22.3
+        },
+        {
+          "t": "2026-12-22T08:27:00Z",
+          "v": 23.1
+        },
+        {
+          "t": "2026-12-22T08:28:00Z",
+          "v": 23
+        }
+      ],
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "threshold": 85,
+      "direction": "above",
+      "signalId": "mem-percent"
+    },
+    {
+      "id": "load1",
+      "label": "1 分钟负载",
+      "unit": "",
+      "points": [
+        {
+          "t": "2026-12-22T08:06:00Z",
+          "v": 3.91
+        },
+        {
+          "t": "2026-12-22T08:07:00Z",
+          "v": 2.26
+        },
+        {
+          "t": "2026-12-22T08:08:00Z",
+          "v": 1.95
+        },
+        {
+          "t": "2026-12-22T08:09:00Z",
+          "v": 1.61
+        },
+        {
+          "t": "2026-12-22T08:10:00Z",
+          "v": 1.49
+        },
+        {
+          "t": "2026-12-22T08:12:00Z",
+          "v": 1.59
+        },
+        {
+          "t": "2026-12-22T08:13:00Z",
+          "v": 1.24
+        },
+        {
+          "t": "2026-12-22T08:14:00Z",
+          "v": 1.18
+        },
+        {
+          "t": "2026-12-22T08:15:00Z",
+          "v": 1.34
+        },
+        {
+          "t": "2026-12-22T08:16:00Z",
+          "v": 1.44
+        },
+        {
+          "t": "2026-12-22T08:17:00Z",
+          "v": 1.72
+        },
+        {
+          "t": "2026-12-22T08:18:00Z",
+          "v": 1.3
+        },
+        {
+          "t": "2026-12-22T08:19:00Z",
+          "v": 1.44
+        },
+        {
+          "t": "2026-12-22T08:20:00Z",
+          "v": 1.27
+        },
+        {
+          "t": "2026-12-22T08:21:00Z",
+          "v": 1.49
+        },
+        {
+          "t": "2026-12-22T08:22:00Z",
+          "v": 2
+        },
+        {
+          "t": "2026-12-22T08:23:00Z",
+          "v": 1.96
+        },
+        {
+          "t": "2026-12-22T08:24:00Z",
+          "v": 1.93
+        },
+        {
+          "t": "2026-12-22T08:25:00Z",
+          "v": 1.39
+        },
+        {
+          "t": "2026-12-22T08:26:00Z",
+          "v": 1.35
+        },
+        {
+          "t": "2026-12-22T08:27:00Z",
+          "v": 1.55
+        },
+        {
+          "t": "2026-12-22T08:28:00Z",
+          "v": 1.56
+        }
+      ],
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "threshold": 8,
+      "direction": "above",
+      "note": "8 核 X5；阈值 8",
+      "signalId": "load1"
+    },
+    {
+      "id": "cpu_percent",
+      "label": "CPU 使用率",
+      "unit": "%",
+      "points": [
+        {
+          "t": "2026-12-22T08:07:00Z",
+          "v": 18.2
+        },
+        {
+          "t": "2026-12-22T08:08:00Z",
+          "v": 18.4
+        },
+        {
+          "t": "2026-12-22T08:09:00Z",
+          "v": 18
+        },
+        {
+          "t": "2026-12-22T08:10:00Z",
+          "v": 18.7
+        },
+        {
+          "t": "2026-12-22T08:12:00Z",
+          "v": 17.6
+        },
+        {
+          "t": "2026-12-22T08:13:00Z",
+          "v": 18.7
+        },
+        {
+          "t": "2026-12-22T08:14:00Z",
+          "v": 17.3
+        },
+        {
+          "t": "2026-12-22T08:15:00Z",
+          "v": 18.2
+        },
+        {
+          "t": "2026-12-22T08:16:00Z",
+          "v": 18.5
+        },
+        {
+          "t": "2026-12-22T08:17:00Z",
+          "v": 17.4
+        },
+        {
+          "t": "2026-12-22T08:18:00Z",
+          "v": 18.1
+        },
+        {
+          "t": "2026-12-22T08:19:00Z",
+          "v": 18.2
+        },
+        {
+          "t": "2026-12-22T08:20:00Z",
+          "v": 17.7
+        },
+        {
+          "t": "2026-12-22T08:21:00Z",
+          "v": 18.5
+        },
+        {
+          "t": "2026-12-22T08:22:00Z",
+          "v": 17.3
+        },
+        {
+          "t": "2026-12-22T08:23:00Z",
+          "v": 18.9
+        },
+        {
+          "t": "2026-12-22T08:24:00Z",
+          "v": 17.6
+        },
+        {
+          "t": "2026-12-22T08:25:00Z",
+          "v": 18.4
+        },
+        {
+          "t": "2026-12-22T08:26:00Z",
+          "v": 18.4
+        },
+        {
+          "t": "2026-12-22T08:27:00Z",
+          "v": 18.5
+        },
+        {
+          "t": "2026-12-22T08:28:00Z",
+          "v": 18.4
+        }
+      ],
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "threshold": 85,
+      "direction": "above",
+      "signalId": "cpu-percent"
+    },
+    {
+      "id": "disk_percent",
+      "label": "根分区使用率（心跳样本）",
+      "unit": "%",
+      "points": [
+        {
+          "t": "2026-12-22T08:06:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:07:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:08:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:09:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:10:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:12:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:13:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:14:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:15:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:16:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:17:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:18:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:19:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:20:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:21:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:22:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:23:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:24:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:25:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:26:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:27:00Z",
+          "v": 80.5
+        },
+        {
+          "t": "2026-12-22T08:28:00Z",
+          "v": 80.5
+        }
+      ],
+      "source": "d-obs devices/rdk-x5-01/samples",
+      "threshold": 80,
+      "direction": "above",
+      "note": "样本口径 80.5%，df 实测 85%",
+      "signalId": "disk-percent-sample"
+    }
+  ],
+  "topology": {
+    "title": "端到端链路",
+    "nodes": [
+      {
+        "id": "board",
+        "label": "RDK X5 板卡",
+        "role": "192.168.128.10 · root@ubuntu",
+        "detail": "X5 V1.0 / Ubuntu 22.04.5 / aarch64；RTC 无电池，时钟需手动校准",
+        "icon": "board",
+        "status": "warn",
+        "target": "layer:signals",
+        "metrics": [
+          {
+            "label": "系统时钟",
+            "value": "2000-01-01",
+            "tone": "danger"
+          },
+          {
+            "label": "RTC",
+            "value": "无电池",
+            "tone": "warn"
+          },
+          {
+            "label": "SoC 温度",
+            "value": "62.4 °C",
+            "tone": "ok"
+          },
+          {
+            "label": "根分区",
+            "value": "85%",
+            "tone": "danger"
+          }
+        ]
+      },
+      {
+        "id": "edge",
+        "label": "edge-agent",
+        "role": "rdk-edge-agent@rdk-x5-01",
+        "detail": "Node v22.12.0 · interval 60s · 心跳 202 accepted",
+        "icon": "agent",
+        "status": "ok",
+        "target": "evidence:7",
+        "metrics": [
+          {
+            "label": "心跳间隔",
+            "value": "60s",
+            "tone": "ok"
+          },
+          {
+            "label": "已上报",
+            "value": "22 条",
+            "tone": "ok"
+          },
+          {
+            "label": "outbox",
+            "value": "0",
+            "tone": "ok"
+          },
+          {
+            "label": "agent",
+            "value": "v1.1.0",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "id": "dobs",
+        "label": "d-obs 中心",
+        "role": "127.0.0.1:47110",
+        "detail": "设备 rdk-x5-01 在线；22 条心跳样本",
+        "icon": "cloud",
+        "status": "ok",
+        "target": "layer:evidence",
+        "metrics": [
+          {
+            "label": "设备在线",
+            "value": "是",
+            "tone": "ok"
+          },
+          {
+            "label": "心跳样本",
+            "value": "22",
+            "tone": "ok"
+          },
+          {
+            "label": "告警规则",
+            "value": "0",
+            "tone": "warn"
+          },
+          {
+            "label": "样本保留",
+            "value": "7 天",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "id": "platform",
+        "label": "学习平台",
+        "role": "127.0.0.1:18102 · v1.1.7",
+        "detail": "boardAgent ready；dobs 上报未启用，设备未注册",
+        "icon": "platform",
+        "status": "warn",
+        "target": "hypothesis:3",
+        "metrics": [
+          {
+            "label": "boardAgent",
+            "value": "ready",
+            "tone": "ok"
+          },
+          {
+            "label": "dobs 上报",
+            "value": "未启用",
+            "tone": "warn"
+          },
+          {
+            "label": "可见板卡",
+            "value": "0",
+            "tone": "danger"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "from": "board",
+        "to": "edge",
+        "label": "systemd",
+        "status": "ok"
+      },
+      {
+        "from": "edge",
+        "to": "dobs",
+        "label": "心跳 60s",
+        "status": "ok"
+      },
+      {
+        "from": "dobs",
+        "to": "platform",
+        "label": "未打通",
+        "status": "warn"
+      }
+    ]
+  },
+  "health": {
+    "note": "由超阈信号、证据缺口与结论置信度折算，非平台官方 SLA"
+  }
+}

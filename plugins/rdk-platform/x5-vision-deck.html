@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RDK X5 真实案例 · 帧率一卡一卡，问题藏在哪</title>
+<style>
+:root{
+  --ink:#15120F; --paper:#FFF7EC; --card:#FFFFFF;
+  --orange:#FF5A1F; --yellow:#FFD23F; --mint:#2EE6A6; --sky:#4CC9F0;
+  --violet:#9B7BFF; --pink:#FF7AB6;
+  --line:3px; --r:16px;
+  --sh:6px 6px 0 var(--ink); --sh-sm:4px 4px 0 var(--ink);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#2A2520;overflow:hidden;
+  font-family:"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  color:var(--ink);-webkit-font-smoothing:antialiased}
+#viewport{position:fixed;inset:0;overflow:hidden}
+#stage{width:1600px;height:900px;background:var(--paper);position:absolute;left:50%;top:50%;
+  overflow:hidden;transform-origin:center center;
+  background-image:radial-gradient(rgba(21,18,15,.10) 1.4px,transparent 1.4px);background-size:22px 22px}
+
+.slide{position:absolute;inset:0;padding:34px 56px 0;opacity:0;visibility:hidden;transition:opacity .45s}
+.slide.active{opacity:1;visibility:visible}
+.tag{display:inline-flex;align-items:center;gap:10px;border:var(--line) solid var(--ink);background:var(--yellow);
+  border-radius:999px;padding:5px 16px 5px 7px;font-weight:800;font-size:15px;box-shadow:var(--sh-sm)}
+.tag b{background:var(--ink);color:#fff;border-radius:999px;padding:2px 10px;font-size:14px;letter-spacing:.5px}
+h1{font-size:42px;line-height:1.14;font-weight:900;letter-spacing:-.5px;margin-top:12px}
+h1 em{font-style:normal;background:linear-gradient(transparent 62%,var(--yellow) 62%)}
+.sub{font-size:18px;font-weight:600;margin-top:9px;color:#4a433c;max-width:1310px;line-height:1.5}
+.sub code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;font-weight:800;background:#fff;border:2px solid var(--ink);border-radius:7px;padding:0 6px;white-space:nowrap}
+
+.st{opacity:0;transform:translateY(20px) scale(.97);transition:opacity .42s ease,transform .5s cubic-bezier(.2,.95,.3,1.25)}
+.st.in{opacity:1;transform:none}
+.st.pop{transform:scale(.6) rotate(-6deg)}
+.st.pop.in{transform:none}
+.st.slide-l{transform:translateX(-40px)}
+.st.slide-l.in{transform:none}
+
+.banner{position:absolute;left:56px;right:56px;bottom:24px;border:var(--line) solid var(--ink);border-radius:var(--r);
+  background:var(--ink);color:#fff;padding:13px 22px;display:flex;align-items:center;gap:16px;box-shadow:6px 6px 0 var(--orange);z-index:5}
+.banner .k{background:var(--yellow);color:var(--ink);border-radius:10px;padding:3px 12px;font-weight:900;font-size:17px;white-space:nowrap}
+.banner .t{font-size:21px;font-weight:800;line-height:1.3}
+.banner .t b{color:var(--yellow)}
+.bnote{margin-left:auto;font-size:12px;font-weight:700;color:#b9afa3;text-align:right;line-height:1.45;max-width:430px}
+
+.mono{font-family:ui-monospace,Menlo,Consolas,"SF Mono",monospace}
+.term{border:var(--line) solid var(--ink);border-radius:14px;background:var(--ink);color:#fff;box-shadow:var(--sh);padding:13px 17px}
+.term .th{color:var(--yellow);font-size:13px;font-weight:900;display:flex;align-items:center;gap:9px;margin-bottom:7px;font-family:ui-monospace,Menlo,monospace;letter-spacing:.2px}
+.term .th i{font-style:normal;width:9px;height:9px;border-radius:50%;background:var(--orange);display:inline-block}
+.term pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.62;color:#e9f4ff;white-space:pre-wrap;margin:0;word-break:break-word}
+.term pre b{color:#ffb199;font-weight:700}
+.term pre u{text-decoration:none;color:var(--yellow);font-weight:700}
+
+.sec-h{font-size:20px;font-weight:900;display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.sec-h .pillx{font-size:11.5px;font-weight:900;border:2px solid var(--ink);border-radius:8px;padding:2px 9px;background:var(--c,#fff);white-space:nowrap;letter-spacing:.3px}
+.note-line{font-size:13px;font-weight:700;color:#6b625a;margin-top:8px;line-height:1.5}
+.note-line b{color:var(--ink)}
+
+/* ---------- S1 ---------- */
+.stats-row{position:absolute;left:56px;top:208px;width:1488px;display:flex;gap:20px}
+.bigstat{flex:1;border:var(--line) solid var(--ink);border-radius:var(--r);background:#fff;box-shadow:var(--sh);
+  padding:16px 20px 15px;border-left:14px solid var(--c)}
+.bigstat .v{font-size:58px;font-weight:900;line-height:1;letter-spacing:-1.5px}
+.bigstat .v small{font-size:22px;font-weight:800;margin-left:5px;letter-spacing:0}
+.bigstat .l{font-size:17px;font-weight:900;margin-top:9px}
+.bigstat .d{font-size:12.5px;font-weight:700;color:#6b625a;margin-top:3px;line-height:1.4}
+.verdict-dark{position:absolute;left:56px;top:412px;width:1488px;border:var(--line) solid var(--ink);border-radius:var(--r);
+  background:var(--ink);color:#fff;box-shadow:8px 8px 0 var(--orange);padding:19px 26px;display:flex;gap:26px;align-items:center}
+.verdict-dark .lead{flex:none;width:262px;border-right:2px dashed rgba(255,255,255,.28);padding-right:22px}
+.verdict-dark .lead .k{font-size:12px;font-weight:900;letter-spacing:1.5px;color:var(--yellow);display:block;margin-bottom:5px}
+.verdict-dark .lead b{font-size:29px;font-weight:900;line-height:1.2;display:block}
+.verdict-dark .lead b i{font-style:normal;color:var(--mint)}
+.vd-item{flex:1}
+.vd-item .n{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--yellow);color:var(--ink);font-size:15px;font-weight:900;margin-bottom:6px}
+.vd-item b{display:block;font-size:17px;font-weight:900;line-height:1.25}
+.vd-item span{display:block;font-size:13.5px;font-weight:700;color:#e3d8cb;line-height:1.45;margin-top:3px}
+.path{position:absolute;left:56px;top:630px;width:1488px;display:flex;align-items:center;gap:8px}
+.path span.st{display:inline-flex;align-items:center;gap:7px;border:2.5px solid var(--ink);background:#fff;border-radius:999px;
+  padding:5px 14px 5px 7px;font-size:14px;font-weight:900;box-shadow:3px 3px 0 var(--ink);white-space:nowrap}
+.path span.st b{background:var(--ink);color:#fff;border-radius:999px;padding:1px 8px;font-size:11.5px;letter-spacing:.5px}
+.path .ar{font-size:18px;font-weight:900;color:#8a8078}
+
+/* ---------- S2 ---------- */
+.s2left{position:absolute;left:56px;top:200px;width:760px}
+.s2right{position:absolute;left:850px;top:200px;width:694px}
+.mrow{display:flex;align-items:center;gap:14px;border:var(--line) solid var(--ink);border-radius:12px;background:#fff;
+  box-shadow:var(--sh-sm);padding:8px 16px;margin-bottom:9px}
+.mrow code{font-family:ui-monospace,Menlo,monospace;font-size:15px;font-weight:800;width:210px;flex:none}
+.mrow .val{font-size:30px;font-weight:900;width:180px;flex:none;letter-spacing:-.5px;line-height:1.1}
+.mrow .ref{font-size:13px;font-weight:700;color:#6b625a;flex:1;line-height:1.3}
+.st-pill{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--ink);border-radius:999px;padding:2px 11px;
+  font-size:13px;font-weight:900;white-space:nowrap;background:var(--c)}
+.st-pill::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.darkpanel{border:var(--line) solid var(--ink);border-radius:var(--r);background:var(--ink);color:#fff;
+  box-shadow:8px 8px 0 var(--orange);padding:20px 24px}
+.darkpanel .dp-k{font-size:14px;font-weight:900;color:var(--yellow);letter-spacing:.5px;margin-bottom:8px}
+.darkpanel p{font-size:17px;font-weight:700;line-height:1.5;color:#efe6da}
+.darkpanel .dp-w{margin-top:12px;font-weight:900;font-size:17px;color:#fff}
+.dp-row{display:flex;gap:10px;align-items:flex-start;margin-top:9px;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.22);
+  border-radius:12px;padding:9px 13px}
+.dp-row b{flex:none;width:26px;height:26px;border-radius:50%;background:var(--yellow);color:var(--ink);display:grid;place-items:center;font-size:14px;font-weight:900}
+.dp-row span{font-size:14.5px;font-weight:700;line-height:1.45;color:#efe6da}
+.dp-row span em{font-style:normal;color:var(--yellow);font-weight:900}
+.handoff{margin-top:20px;border:var(--line) solid var(--ink);border-radius:var(--r);background:var(--yellow);
+  box-shadow:var(--sh);padding:13px 18px;display:flex;gap:14px;align-items:center}
+.handoff .ar{font-size:34px;font-weight:900;line-height:1}
+.handoff b{display:block;font-size:20px;font-weight:900;line-height:1.25}
+.handoff span{display:block;font-size:13.5px;font-weight:700;color:#4a433c;line-height:1.45;margin-top:2px}
+
+/* ---------- S3 ---------- */
+.s3left{position:absolute;left:56px;top:200px;width:520px}
+.s3right{position:absolute;left:612px;top:200px;width:932px}
+.proc{border:var(--line) solid var(--ink);border-radius:14px;background:#fff;box-shadow:var(--sh-sm);padding:10px 15px;display:flex;align-items:center;gap:14px;margin-top:10px}
+.proc .pn{flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;font-weight:800;line-height:1.3;word-break:break-all}
+.proc .pn i{display:block;font-style:normal;font-family:inherit;font-size:11.5px;font-weight:700;color:#6b625a;margin-top:3px;letter-spacing:0}
+.proc .pv{flex:none;font-size:40px;font-weight:900;line-height:1;letter-spacing:-1px}
+.proc .pv small{font-size:13px;font-weight:800;margin-left:2px;letter-spacing:0}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fitem{border:var(--line) solid var(--ink);border-radius:12px;background:#fff;box-shadow:var(--sh-sm);padding:9px 13px 10px}
+.fitem .fh{display:flex;align-items:center;gap:8px}
+.fitem .fdot{width:14px;height:14px;border:2px solid var(--ink);border-radius:50%;flex:none;background:var(--c)}
+.fitem .ft{font-size:15px;font-weight:900;line-height:1.25}
+.fitem .fd{font-size:12.5px;font-weight:700;color:#5b524a;line-height:1.42;margin-top:4px}
+.delta{margin-top:12px;border:var(--line) solid var(--ink);border-radius:12px;background:var(--yellow);box-shadow:var(--sh-sm);
+  padding:9px 15px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.delta b{font-size:14.5px;font-weight:900}
+.delta span{font-size:13.5px;font-weight:800;color:#3f3831}
+.delta .sep{color:#8a8078;font-weight:900}
+
+/* ---------- S4 ---------- */
+.tlrow{position:absolute;left:56px;top:202px;width:1488px;display:flex;align-items:stretch}
+.tnode{flex:1;min-width:0;border:var(--line) solid var(--ink);border-top:12px solid var(--c);border-radius:14px;background:#fff;
+  box-shadow:var(--sh-sm);padding:10px 13px 12px}
+.tarr{flex:none;width:38px;display:grid;place-items:center}
+.tarr svg{width:26px;height:20px}
+.tnode .tdate{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:800;color:#6b625a;letter-spacing:.2px}
+.tnode .ttime{font-size:23px;font-weight:900;line-height:1.15;margin:1px 0 4px;letter-spacing:-.5px}
+.tnode .ttl{font-size:15px;font-weight:900;line-height:1.25}
+.tnode .tdesc{font-size:12px;font-weight:700;color:#5b524a;line-height:1.42;margin-top:5px;word-break:break-word}
+.tnode .tdesc code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:700;background:#f2ebdf;border-radius:4px;padding:0 3px}
+.s4below{position:absolute;left:56px;top:408px;width:1488px;display:flex;gap:22px}
+.s4below .term{width:812px}
+.s4right{flex:1;min-width:0;display:flex;flex-direction:column;gap:13px}
+.bigcall{border:var(--line) solid var(--ink);border-radius:14px;background:#fff;box-shadow:var(--sh-sm);padding:11px 16px;display:flex;gap:14px;align-items:center}
+.bigcall .num{flex:none;font-size:34px;font-weight:900;line-height:1;letter-spacing:-1px;min-width:104px;text-align:center}
+.bigcall b{display:block;font-size:16.5px;font-weight:900;line-height:1.25}
+.bigcall span{display:block;font-size:13px;font-weight:700;color:#5b524a;line-height:1.45;margin-top:2px}
+.s4strip{position:absolute;left:56px;top:700px;width:1488px;border:var(--line) solid var(--ink);border-radius:12px;background:#fff;
+  box-shadow:var(--sh-sm);padding:9px 16px;font-size:13.5px;font-weight:700;color:#3f3831;display:flex;gap:12px;align-items:center;line-height:1.4}
+.s4strip b{font-size:11.5px;font-weight:900;background:var(--violet);border:2px solid var(--ink);border-radius:7px;padding:1px 8px;white-space:nowrap}
+.s4strip code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#f2ebdf;border-radius:4px;padding:0 4px}
+
+/* ---------- S5 ---------- */
+.hyprow{position:absolute;left:56px;top:202px;width:1488px;display:flex;gap:24px;align-items:stretch}
+.hypcard{flex:1;min-width:0;border:var(--line) solid var(--ink);border-left:14px solid var(--c);border-radius:var(--r);
+  background:#fff;box-shadow:var(--sh);padding:15px 18px;display:flex;flex-direction:column;min-height:536px}
+.hyp-top{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.hyp-top .h{font-size:12px;font-weight:900;letter-spacing:1px;color:#6b625a;font-family:ui-monospace,Menlo,monospace}
+.hyp-top .conf{margin-left:auto;font-size:12px;font-weight:900;border:2px solid var(--ink);border-radius:999px;padding:2px 11px;background:var(--c);white-space:nowrap}
+.hypcard h3{font-size:26px;font-weight:900;line-height:1.22;letter-spacing:-.3px;margin-bottom:9px}
+.hypcard p{font-size:15px;font-weight:600;color:#3f3831;line-height:1.55}
+.evblock{margin-top:12px;border:2px solid var(--ink);border-radius:12px;background:var(--paper);padding:9px 12px;font-size:13px;font-weight:700;color:#4a433c;line-height:1.5}
+.evblock b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:11px;font-weight:900;letter-spacing:1px;color:#8a8078;margin-bottom:4px}
+.evl{position:relative;padding-left:15px;font-size:13px;font-weight:700;line-height:1.55;color:#3f3831}
+.evl::before{content:"";position:absolute;left:2px;top:8px;width:6px;height:6px;border-radius:50%;background:var(--c,var(--orange));border:1.5px solid var(--ink)}
+.evblock i{display:block;font-style:normal;font-family:ui-monospace,Menlo,monospace;font-size:11px;font-weight:800;color:#8a8078;margin-top:5px}
+.nextblock{margin-top:auto;border:var(--line) solid var(--ink);border-radius:12px;background:var(--ink);color:#fff;padding:11px 13px}
+.nextblock b{display:block;font-size:11.5px;font-weight:900;letter-spacing:1px;color:var(--yellow);margin-bottom:3px}
+.nextblock span{font-size:13.5px;font-weight:700;line-height:1.5;color:#efe6da}
+
+/* ---------- S6 ---------- */
+.s6left{position:absolute;left:56px;top:200px;width:776px}
+.s6right{position:absolute;left:866px;top:200px;width:678px}
+.act{display:flex;gap:12px;align-items:flex-start;border:var(--line) solid var(--ink);border-radius:14px;background:#fff;
+  box-shadow:var(--sh-sm);padding:10px 14px;margin-bottom:10px}
+.act .pri{flex:none;font-size:12.5px;font-weight:900;border:2px solid var(--ink);border-radius:8px;padding:2px 9px;background:var(--c);margin-top:2px;white-space:nowrap}
+.act .at{font-size:16.5px;font-weight:900;line-height:1.25}
+.act .ad{font-size:12.5px;font-weight:700;color:#5b524a;line-height:1.45;margin-top:3px}
+.act .ad code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:#f2ebdf;border-radius:4px;padding:0 3px}
+.verify{margin-top:14px;border:var(--line) solid var(--ink);border-radius:14px;background:var(--yellow);box-shadow:var(--sh);padding:12px 16px}
+.verify h4{font-size:16px;font-weight:900;display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.verify h4 span{font-size:11px;font-weight:900;border:2px solid var(--ink);border-radius:7px;padding:1px 7px;background:#fff}
+.vstep{display:flex;gap:10px;align-items:flex-start;margin-top:6px}
+.vstep b{flex:none;width:24px;height:24px;border:2px solid var(--ink);border-radius:8px;background:#fff;display:grid;place-items:center;font-size:13px;font-weight:900}
+.vstep span{font-size:13.5px;font-weight:800;line-height:1.45;color:#2e2822}
+.caution{margin-top:12px;border:2px dashed var(--ink);border-radius:12px;background:#fff;padding:9px 13px;font-size:12.5px;font-weight:700;color:#5b524a;line-height:1.5}
+.caution b{color:var(--ink)}
+
+/* ---------- S7 ---------- */
+.pillar-row{position:absolute;left:56px;top:200px;width:1488px;display:flex;gap:22px}
+.pcard{flex:1;min-width:0;border:var(--line) solid var(--ink);border-radius:var(--r);background:#fff;box-shadow:var(--sh);
+  padding:17px 20px 15px;border-top:14px solid var(--c);display:flex;flex-direction:column;min-height:340px}
+.pcard .ptop{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.pcard .pkey{font-size:13px;font-weight:900;border:2px solid var(--ink);border-radius:8px;padding:2px 10px;background:var(--c)}
+.pcard .pbig{font-size:46px;font-weight:900;line-height:1;letter-spacing:-1.5px;white-space:nowrap}
+.pcard .pbig small{font-size:19px;font-weight:800;letter-spacing:0;margin-left:4px}
+.pcard h3{font-size:26px;font-weight:900;line-height:1.2;letter-spacing:-.3px;margin-bottom:8px}
+.pcard p{font-size:14px;font-weight:600;color:#3f3831;line-height:1.58}
+.pcard .pfoot{margin-top:auto;padding-top:10px;border-top:2px dashed rgba(21,18,15,.25);font-size:12.5px;font-weight:800;color:#5b524a;line-height:1.45}
+.closing{position:absolute;left:56px;top:568px;width:1488px}
+.closing .big{font-size:31px;font-weight:900;line-height:1.35;letter-spacing:-.5px}
+.closing .big em{font-style:normal;background:linear-gradient(transparent 60%,var(--yellow) 60%)}
+.closing .links{display:flex;gap:12px;margin-top:12px;align-items:center}
+.closing .links a{display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:var(--ink);font-size:14px;font-weight:900;
+  border:2.5px solid var(--ink);border-radius:999px;background:#fff;box-shadow:3px 3px 0 var(--ink);padding:5px 14px}
+.closing .links a b{background:var(--ink);color:#fff;border-radius:999px;padding:1px 8px;font-size:11.5px}
+.closing .links .tiny{font-size:12px;font-weight:700;color:#6b625a;margin-left:4px}
+.closing .bound{margin-top:11px;font-size:12.5px;font-weight:700;color:#6b625a;line-height:1.5}
+.closing .bound b{color:var(--ink)}
+
+/* ---------- nav ---------- */
+#nav{position:absolute;right:56px;top:34px;display:flex;align-items:center;gap:9px;z-index:30}
+#nav button{border:2px solid var(--ink);background:#fff;border-radius:9px;font-weight:900;font-size:13px;padding:4px 10px;cursor:pointer;
+  box-shadow:3px 3px 0 var(--ink);font-family:inherit}
+#nav button:hover{background:var(--yellow)}
+#nav button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+#pageNum{font-size:13px;font-weight:900;color:#4a433c;min-width:42px;text-align:center;font-family:ui-monospace,Menlo,monospace}
+#dots{display:flex;gap:7px;margin-left:4px}
+#dots button{width:14px;height:14px;border-radius:50%;padding:0;box-shadow:none;border:2px solid var(--ink);background:#fff}
+#dots button.on{background:var(--orange);width:30px;border-radius:999px}
+#btnAuto.on{background:var(--mint)}
+#btnAuto.off{background:#fff;color:#8a8078}
+#autobar{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(21,18,15,.10);z-index:40}
+#autobar i{display:block;height:100%;width:0;background:var(--orange);border-right:3px solid var(--ink)}
+#autobar.off{display:none}
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+
+<!-- ================= SLIDE 1 ================= -->
+<section class="slide" id="s1" data-title="现象与结论">
+  <div class="tag st" data-at="0"><b>01</b>真实案例 · RDK X5 · 2026-12-23</div>
+  <h1 class="st" data-at="180">机器人帧率一卡一卡，<em>问题藏在哪？</em></h1>
+  <p class="sub st" data-at="380">X5 上跑着 UVC 相机和视觉任务，开发者只说了两句话：「帧率抖、画面偶尔黑一下」。用 rdk-platform 插件连上板子，先看 60 秒心跳，再做一次 1.3 秒深度快照——<b>六步，答案自己浮出来。</b></p>
+
+  <div class="stats-row">
+    <div class="bigstat st pop" data-at="760" style="--c:var(--orange)"><div class="v">1.3<small>s</small></div><div class="l">一次深度快照</div><div class="d">单次 SSH 往返 · 只读不改板卡</div></div>
+    <div class="bigstat st pop" data-at="900" style="--c:var(--yellow)"><div class="v">11<small>项</small></div><div class="l">发现 · 5 项告警</div><div class="d">Top 进程 / dmesg / journal / 磁盘…</div></div>
+    <div class="bigstat st pop" data-at="1040" style="--c:var(--sky)"><div class="v">32<small>个</small></div><div class="l">每 60 秒心跳指标</div><div class="d">近 30 分钟 31 个样本</div></div>
+    <div class="bigstat st pop" data-at="1180" style="--c:var(--pink)"><div class="v">300<small>条</small></div><div class="l">systemd 错误日志</div><div class="d">ntpd DNS 解析失败循环</div></div>
+  </div>
+
+  <div class="verdict-dark st" data-at="1560">
+    <div class="lead"><span class="k">结论先行</span><b>不是板子<br><i>性能不够</i></b></div>
+    <div class="vd-item"><span class="n">1</span><b>USB 链路断了 3 次</b><span>两次 reset、一次 URB (-19) 断开，约 1 秒后重连——60 秒心跳看不到</span></div>
+    <div class="vd-item"><span class="n">2</span><b>两套遥测抢 CPU</b><span>两个 Python 进程各占约 0.6 核，而 BPU 利用率是 0%</span></div>
+    <div class="vd-item"><span class="n">3</span><b>磁盘 85% + NTP 刷屏</b><span>日志噪声把真错误埋住，还持续写盘</span></div>
+  </div>
+
+  <div class="path">
+    <span class="st" data-at="1900"><b>01</b>看全局</span><span class="ar st" data-at="1940">→</span>
+    <span class="st" data-at="1980"><b>02</b>深度快照</span><span class="ar st" data-at="2020">→</span>
+    <span class="st" data-at="2060"><b>03</b>时间线</span><span class="ar st" data-at="2100">→</span>
+    <span class="st" data-at="2140"><b>04</b>假设对证据</span><span class="ar st" data-at="2180">→</span>
+    <span class="st" data-at="2220"><b>05</b>修复复测</span><span class="ar st" data-at="2260">→</span>
+    <span class="st" data-at="2300"><b>06</b>交付复用</span>
+  </div>
+
+  <div class="banner st" data-at="2500"><span class="k">六步</span><span class="t">从一句「帧率抖」到三个可验证的原因，<b>全程 1 次 SSH</b></span><span class="bnote">后面每一页走一步 · 数字均为真机实测</span></div>
+</section>
+
+<!-- ================= SLIDE 2 ================= -->
+<section class="slide" id="s2" data-title="01 看全局">
+  <div class="tag st" data-at="0"><b>02</b>第 1 步 · 看全局</div>
+  <h1 class="st" data-at="180">先看全局：<em>平均值说「一切都好」</em></h1>
+  <p class="sub st" data-at="380">别一上来就翻日志。d-obs 只读查询近 30 分钟心跳：<b>31 个样本、32 个指标</b>，先把「性能不够」这种大方向排除掉。</p>
+
+  <div class="s2left">
+    <div class="sec-h"><span class="pillx" style="--c:var(--sky)">d-obs 只读查询</span>最近一个心跳样本</div>
+    <div class="mrow st" data-at="700"><code>cpu_percent</code><span class="val">13.1%</span><span class="ref">8 核，&lt; 70%</span><span class="st-pill" style="--c:var(--mint)">正常</span></div>
+    <div class="mrow st" data-at="800"><code>mem_percent</code><span class="val">25.1%</span><span class="ref">&lt; 90%</span><span class="st-pill" style="--c:var(--mint)">正常</span></div>
+    <div class="mrow st" data-at="900"><code>temp_c</code><span class="val">64.9°C</span><span class="ref">&lt; 80°C</span><span class="st-pill" style="--c:var(--mint)">正常</span></div>
+    <div class="mrow st" data-at="1000"><code>load1</code><span class="val">1.2</span><span class="ref">8 核，很轻松</span><span class="st-pill" style="--c:var(--mint)">正常</span></div>
+    <div class="mrow st" data-at="1100"><code>cpu_iowait</code><span class="val">0%</span><span class="ref">没有 IO 等待</span><span class="st-pill" style="--c:var(--mint)">正常</span></div>
+    <div class="mrow st" data-at="1200"><code>disk_percent</code><span class="val">80.8%</span><span class="ref">80% 注意 / 90% 危险</span><span class="st-pill" style="--c:var(--yellow)">贴着线</span></div>
+    <div class="note-line st" data-at="1320">判读由 agent 按阈值给出，<b>原始值全部可回查</b>；但注意，这些是 60 秒的平均值。</div>
+  </div>
+
+  <div class="s2right">
+    <div class="darkpanel st" data-at="900">
+      <div class="dp-k">平均值说「没事」</div>
+      <p>CPU 13%、内存 25%、温度 65°C、负载 1.2——8 核几乎闲着。</p>
+      <div class="dp-w">但平均值不会告诉你两件事：</div>
+      <div class="dp-row st" data-at="1300"><b>①</b><span>磁盘：心跳 80.8%，现场 <em>df 实测 85%</em> —— 采样有偏差，快照才是准的</span></div>
+      <div class="dp-row st" data-at="1480"><b>②</b><span>时间：60 秒才采一次，<em>1 秒级的断连</em>会被直接抹平</span></div>
+    </div>
+    <div class="handoff st" data-at="1700">
+      <span class="ar">→</span>
+      <div><b>所以第 2 步：去现场拿原文</b><span>1 次 SSH、1.3 秒，把温度 / 频率 / 负载 / 进程 / dmesg / journal 一次带回来</span></div>
+    </div>
+  </div>
+
+  <div class="banner st" data-at="2000"><span class="k">这一步</span><span class="t">只做一件事：排除「性能不够」，<b>把方向指向局部链路和瞬时事件</b></span><span class="bnote">数据：d-obs 设备 rdk-x5-01 · 最近一次心跳 2026-12-23</span></div>
+</section>
+
+<!-- ================= SLIDE 3 ================= -->
+<section class="slide" id="s3" data-title="02 深度快照">
+  <div class="tag st" data-at="0"><b>03</b>第 2 步 · 深度快照</div>
+  <h1 class="st" data-at="180">一次 SSH、<em>1.3 秒</em>，把板子翻个底朝天</h1>
+  <p class="sub st" data-at="380"><code>edge-setup snapshot --host 192.168.128.10 --json</code> 只读，不改板卡；11 项发现当场按告警排出来。</p>
+
+  <div class="s3left">
+    <div class="term st" data-at="700">
+      <div class="th"><i></i>edge-setup · snapshot</div>
+      <pre>$ node scripts/edge-setup.mjs snapshot \
+    --host 192.168.128.10 --json
+
+{ "ok": true, "latencyMs": 1302,
+  "warnings": 5, "findings": 11 }</pre>
+    </div>
+    <div class="proc st pop" data-at="900" style="--c:var(--orange)"><div class="pn">board-telemetry-node.py<i>pid 1348286 · RSS 29.9MB · 第二套遥测采集</i></div><div class="pv">63.5<small>% 单核</small></div></div>
+    <div class="proc st pop" data-at="1040" style="--c:var(--pink)"><div class="pn">vision-uvc-camera.py<i>pid 301391 · RSS 72.2MB · rdk-uvc-camera.service</i></div><div class="pv">57.3<small>% 单核</small></div></div>
+    <div class="note-line st" data-at="1180"><b>ps 是单核口径：</b>63.5% + 57.3% ≈ 1.2 核 ≈ 8 核的 15%，与心跳 13.1% 对得上——没打满，但相机链路旁的余量被占住了。</div>
+  </div>
+
+  <div class="s3right">
+    <div class="sec-h"><span class="pillx" style="--c:var(--yellow)">11 项 findings</span>其中 5 项告警，按风险排序</div>
+    <div class="fgrid">
+      <div class="fitem st" data-at="1100" style="--c:var(--orange)"><div class="fh"><span class="fdot"></span><span class="ft">高 CPU 进程</span></div><div class="fd">board-telemetry-node.py 占 63.5% 单核 · RSS 29.9MB</div></div>
+      <div class="fitem st" data-at="1100" style="--c:var(--pink)"><div class="fh"><span class="fdot"></span><span class="ft">高 CPU 进程（并列）</span></div><div class="fd">vision-uvc-camera.py 占 57.3% 单核 · RSS 72.2MB</div></div>
+      <div class="fitem st" data-at="1220" style="--c:var(--yellow)"><div class="fh"><span class="fdot"></span><span class="ft">内核日志异常</span></div><div class="fd">dmesg 命中 162 条（含正常枚举行）</div></div>
+      <div class="fitem st" data-at="1220" style="--c:var(--yellow)"><div class="fh"><span class="fdot"></span><span class="ft">systemd 错误日志</span></div><div class="fd">300 条：ntpd DNS 失败循环 + apt 源服务失败</div></div>
+      <div class="fitem st" data-at="1340" style="--c:var(--yellow)"><div class="fh"><span class="fdot"></span><span class="ft">根分区容量</span></div><div class="fd">已用 85%，剩 4.26 GB（inode 14%）</div></div>
+      <div class="fitem st" data-at="1340" style="--c:var(--yellow)"><div class="fh"><span class="fdot"></span><span class="ft">NTP 未同步</span></div><div class="fd">ntp 服务 inactive · NTPSynchronized=no</div></div>
+      <div class="fitem st" data-at="1460" style="--c:var(--mint)"><div class="fh"><span class="fdot"></span><span class="ft">温度 / 内存 / OOM</span></div><div class="fd">DDR 67.4°C · CPU 67°C · 内存 24.6% · 无 OOM</div></div>
+      <div class="fitem st" data-at="1460" style="--c:var(--mint)"><div class="fh"><span class="fdot"></span><span class="ft">Node / 时钟 / 网络</span></div><div class="fd">node v22.12.0 · 偏差 3 秒 · 网卡无收发错误</div></div>
+    </div>
+    <div class="delta st" data-at="1660"><b>看这里</b><span>心跳 80.8%</span><span class="sep">≠</span><span>现场实测 85%</span><span class="sep">·</span><span>BPU 0%</span><span class="sep">·</span><span>两套遥测同时 active</span></div>
+  </div>
+
+  <div class="banner st" data-at="1900"><span class="k">这一步</span><span class="t">把「猜测」换成「原文」：<b>磁盘实测 85%、两套采集、162 条内核日志</b></span><span class="bnote">dmesg 命中含正常枚举行：工具缩小窗口，判断靠读原文</span></div>
+</section>
+
+<!-- ================= SLIDE 4 ================= -->
+<section class="slide" id="s4" data-title="03 时间线">
+  <div class="tag st" data-at="0"><b>04</b>第 3 步 · 时间线</div>
+  <h1 class="st" data-at="180">把线索按时间摊开，<em>问题自己会说话</em></h1>
+  <p class="sub st" data-at="380">dmesg 与 systemd 日志都带时间戳。关键不是「有什么」，而是<b>「什么时候、连着发生的」</b>。</p>
+
+  <div class="tlrow">
+    <div class="tnode st" data-at="640" style="--c:var(--sky)"><div class="tdate">12-22 · 19:22:57</div><div class="ttime">枚举成功</div><div class="ttl">UVC 相机被识别</div><div class="tdesc">Integrated_Webcam_HD (0c45:64ab) → <code>usb 1-1.2</code>，一切正常</div></div>
+    <div class="tarr st" data-at="700"><svg viewBox="0 0 26 20"><path d="M2 10h16" stroke="#15120F" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M15 3l9 7-9 7z" fill="#15120F"/></svg></div>
+    <div class="tnode st" data-at="760" style="--c:var(--yellow)"><div class="tdate">12-22 · 19:49:35</div><div class="ttime">USB reset #1</div><div class="ttl">第一次链路复位</div><div class="tdesc"><code>reset high-speed USB device number 9</code> using xhci-hcd</div></div>
+    <div class="tarr st" data-at="820"><svg viewBox="0 0 26 20"><path d="M2 10h16" stroke="#15120F" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M15 3l9 7-9 7z" fill="#15120F"/></svg></div>
+    <div class="tnode st" data-at="880" style="--c:var(--yellow)"><div class="tdate">12-22 · 19:49:49</div><div class="ttime">USB reset #2</div><div class="ttl">14 秒后再次复位</div><div class="tdesc">同一设备再次 reset；再往后，链路彻底断开</div></div>
+    <div class="tarr st" data-at="940"><svg viewBox="0 0 26 20"><path d="M2 10h16" stroke="#15120F" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M15 3l9 7-9 7z" fill="#15120F"/></svg></div>
+    <div class="tnode st" data-at="1000" style="--c:var(--orange)"><div class="tdate">12-22 · 20:12:13</div><div class="ttime">断开 · URB 失败</div><div class="ttl">相机掉线，视频请求提交失败</div><div class="tdesc"><code>USB disconnect, device 9</code><br><code>uvcvideo: Failed to resubmit video URB (-19)</code></div></div>
+    <div class="tarr st" data-at="1060"><svg viewBox="0 0 26 20"><path d="M2 10h16" stroke="#15120F" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M15 3l9 7-9 7z" fill="#15120F"/></svg></div>
+    <div class="tnode st" data-at="1120" style="--c:var(--mint)"><div class="tdate">12-22 · 20:12:14</div><div class="ttime">+1 秒 · 重连</div><div class="ttl">设备号 9 → 10，重新枚举</div><div class="tdesc">盯着实时画面，这就是那「黑一下」</div></div>
+  </div>
+
+  <div class="s4below">
+    <div class="term st" data-at="1050">
+      <div class="th"><i></i>dmesg 原文（未加工）</div>
+      <pre>[Tue Dec 22 19:22:57 2026] usb 1-1.2: Found UVC 1.00 device Integrated_Webcam_HD (0c45:64ab)
+[Tue Dec 22 19:49:35 2026] usb 1-1.2: reset high-speed USB device number 9 using xhci-hcd
+[Tue Dec 22 19:49:49 2026] usb 1-1.2: reset high-speed USB device number 9 using xhci-hcd
+<b>[Tue Dec 22 20:12:13 2026] usb 1-1.2: USB disconnect, device number 9</b>
+<b>[Tue Dec 22 20:12:13 2026] uvcvideo 1-1.2:1.1: Failed to resubmit video URB (-19).</b>
+[Tue Dec 22 20:12:14 2026] usb 1-1.2: new high-speed USB device number 10 using xhci-hcd</pre>
+    </div>
+    <div class="s4right">
+      <div class="bigcall st" data-at="1280"><div class="num" style="color:var(--orange)">1 秒</div><div><b>为什么 60 秒心跳抓不到</b><span>心跳是每 60 秒一个的平均值，1 秒级断连会被抹平；dmesg 保留带时间戳的原文。</span></div></div>
+      <div class="bigcall st" data-at="1460"><div class="num" style="color:var(--violet)">162 ≠ 162</div><div><b>命中数不是 bug 数</b><span>多数是正常 USB 枚举行。工具给的是「值得看的窗口」，报告里也如实写「含正常枚举行」。</span></div></div>
+    </div>
+  </div>
+
+  <div class="s4strip st" data-at="1640"><b>还在刷</b><span>12-23 11:39　<code>ntpd: error resolving pool 2.ubuntu.pool.ntp.org: Temporary failure in name resolution (-3)</code>　一天累计 300 条</span></div>
+
+  <div class="banner st" data-at="1860"><span class="k">这条链</span><span class="t">19:49 两次 reset → 20:12 断开 + URB (-19) → <b>1 秒后重连</b></span><span class="bnote">断连发生在 12-22 晚，18 小时后快照仍能完整回溯</span></div>
+</section>
+
+<!-- ================= SLIDE 5 ================= -->
+<section class="slide" id="s5" data-title="04 假设对证据">
+  <div class="tag st" data-at="0"><b>05</b>第 4 步 · 假设对证据</div>
+  <h1 class="st" data-at="180">三个假设，<em>逐个对证据</em></h1>
+  <p class="sub st" data-at="380">不挑一个「看起来最像」的。每条假设写清：<b>支持它的证据、还缺什么、下一步怎么验证。</b></p>
+
+  <div class="hyprow">
+    <div class="hypcard st slide-l" data-at="660" style="--c:var(--orange)">
+      <div class="hyp-top"><span class="h">H1</span><span class="conf">证据较强</span></div>
+      <h3>USB 相机链路不稳，导致画面断流</h3>
+      <p>dmesg 里两次 reset、一次 disconnect、一次 <b>Failed to resubmit video URB (-19)</b>，且 1 秒后自动重新枚举——与「偶尔黑一下」完全对得上。</p>
+      <div class="evblock"><b>证据明细</b>
+        <div class="evl">dmesg 19:49:35 · 19:49:49 两次 USB reset</div>
+        <div class="evl">dmesg 20:12:13 disconnect + URB (-19)</div>
+        <div class="evl">dmesg 20:12:14 设备号 9 → 10，1 秒后重连</div>
+        <i>来源：board-snapshot</i></div>
+      <div class="nextblock"><b>怎么验证</b><span>换短线 / 换 USB 口或加供电 HUB，跑同一任务 2 小时，再快照一次看 reset 计数。</span></div>
+    </div>
+
+    <div class="hypcard st slide-l" data-at="880" style="--c:var(--sky)">
+      <div class="hyp-top"><span class="h">H2</span><span class="conf">证据中等</span></div>
+      <h3>CPU 余量被两套采集占住</h3>
+      <p>两个 Python 进程各长期占约 0.6 核，<b>BPU 利用率却是 0%</b>；rdk-board-agent 与 rdk-edge-agent 同时 active，遥测装了两套。</p>
+      <div class="evblock"><b>证据明细</b>
+        <div class="evl">ps：board-telemetry-node.py 63.5% 单核</div>
+        <div class="evl">ps：vision-uvc-camera.py 57.3% 单核</div>
+        <div class="evl">bpu0 ratio 0% · 两套遥测服务同时 active</div>
+        <i>来源：board-snapshot</i></div>
+      <div class="nextblock"><b>怎么验证</b><span>停掉重复的 board-telemetry-node.py，跑同一段视觉任务，用 1Hz 突发抓拍对比停前停后的 CPU。</span></div>
+    </div>
+
+    <div class="hypcard st slide-l" data-at="1100" style="--c:var(--yellow)">
+      <div class="hyp-top"><span class="h">H3</span><span class="conf">证据明确 · 非主因</span></div>
+      <h3>磁盘与日志噪声，是慢性风险</h3>
+      <p>根分区 <b>85%</b>（剩 4.26GB），离 90% 告警线只差 5 个点；journal 一天 300 条，多是 NTP 解析失败循环，既写盘又淹没真错误。</p>
+      <div class="evblock"><b>证据明细</b>
+        <div class="evl">df 实测 85%，剩 4.26 GB（inode 14%）</div>
+        <div class="evl">journal 300 条错误，多为 NTP 解析失败循环</div>
+        <div class="evl">ntpd 服务 inactive，NTP 未同步</div>
+        <i>来源：board-snapshot</i></div>
+      <div class="nextblock"><b>怎么验证</b><span>清 journal 到 200MB、修通 NTP，看 24 小时内错误计数是否回落到个位数。</span></div>
+    </div>
+  </div>
+
+  <div class="banner st" data-at="1500"><span class="k">原则</span><span class="t">结论带置信度：<b>支持证据 / 明确缺口 / 验证方法</b>，不写一句「应该是 USB 的问题」</span><span class="bnote">缺口如实列：暂无帧率曲线、无同型号良品对比</span></div>
+</section>
+
+<!-- ================= SLIDE 6 ================= -->
+<section class="slide" id="s6" data-title="05 修复与复测">
+  <div class="tag st" data-at="0"><b>06</b>第 5 步 · 修复与复测</div>
+  <h1 class="st" data-at="180">修复下发 + <em>复测闭环</em></h1>
+  <p class="sub st" data-at="380">改板卡走白名单命令通道、留回执；验证不靠感觉，<b>重拍同一组指标前后对比。</b></p>
+
+  <div class="s6left">
+    <div class="act st" data-at="640"><span class="pri" style="background:var(--orange);color:#fff">立刻</span><div><div class="at">先查物理链路：换线 / 换口，或加供电 HUB</div><div class="ad">物理层问题优先物理排除；之后对照 dmesg 看 reset 与 URB (-19) 是否消失。</div></div></div>
+    <div class="act st" data-at="790"><span class="pri" style="background:var(--yellow)">今天</span><div><div class="at">停掉重复采集，只保留 rdk-edge-agent</div><div class="ad">下发 <code>restart-service</code>（白名单限定 <code>rdk-*</code> / <code>d-obs-*</code> / <code>systemd-timesyncd</code>），设备认领后回执 ok / failed，不提供任意 shell。</div></div></div>
+    <div class="act st" data-at="940"><span class="pri" style="background:var(--yellow)">今天</span><div><div class="at">释放磁盘 + 止住日志洪水</div><div class="ad">清旧 journal、修通 NTP/DNS，把根分区从 85% 拉回安全区。</div></div></div>
+    <div class="act st" data-at="1090"><span class="pri" style="background:var(--sky)">需要时</span><div><div class="at">量化帧率：让「黑一下」变成曲线</div><div class="ad">应用写 <code>/run/rdk-edge-agent/app-metrics.json</code>（<code>fps</code>、<code>infer_ms</code>），agent 合并成 <code>app_*</code>；配合 1Hz 突发抓拍就能和 USB 断连对齐。</div></div></div>
+  </div>
+
+  <div class="s6right">
+    <div class="term st" data-at="1000">
+      <div class="th"><i></i>命令通道 · 远端下发（白名单 + 回执）</div>
+      <pre>POST /api/ops/observability/.../device-heartbeat/
+     rdk-x5-01/commands
+{ "type": "capture-burst",
+  "payload": { "seconds": 10 } }</pre>
+    </div>
+    <div class="verify st" data-at="1240">
+      <h4>复测三步 <span>同一口径 · 前后对比</span></h4>
+      <div class="vstep"><b>1</b><span>重拍 snapshot：看 dmesg / reset 计数、Top 进程、disk 是否变好</span></div>
+      <div class="vstep"><b>2</b><span>d-obs 曲线：temp_c / cpu_percent / disk_percent 的趋势</span></div>
+      <div class="vstep"><b>3</b><span>要核对时间点：1Hz 突发样本与 dmesg 时间戳互相印证</span></div>
+    </div>
+    <div class="caution st" data-at="1440"><b>边界：</b>本页是只读排查的真实记录；修复动作未自动执行，改板卡需你确认；帧率埋点是下一步验证手段，不是已测数字。</div>
+  </div>
+
+  <div class="banner st" data-at="1700"><span class="k">闭环</span><span class="t">改板卡走白名单命令，验证用同一口径：<b>快照前后对比 + 曲线趋势</b></span><span class="bnote">命令类型：capture-burst / snapshot / restart-service / set-interval</span></div>
+</section>
+
+<!-- ================= SLIDE 7 ================= -->
+<section class="slide" id="s7" data-title="平台带来什么">
+  <div class="tag st" data-at="0"><b>07</b>平台对机器人开发意味着什么</div>
+  <h1 class="st" data-at="180">不是多了一个看板，<em>是把排障变成可复现的六步</em></h1>
+  <p class="sub st" data-at="380">同一个方法，落在机器人开发最常卡住的三件事上——<b>看得见、说得清、传得下。</b></p>
+
+  <div class="pillar-row">
+    <div class="pcard st pop" data-at="660" style="--c:var(--orange)">
+      <div class="ptop"><span class="pkey">看得见</span><span class="pbig">1.3<small>s</small></span></div>
+      <h3>一次 SSH，看见现场原文</h3>
+      <p>分区温度、CPU 频率、三档负载、磁盘、BPU、网卡、Top 进程完整命令行、dmesg、journal、服务状态；常驻心跳 32 个指标 / 60 秒，突发 1Hz 抓瞬态，阈值自动触发。</p>
+      <div class="pfoot">本次实测：11 项发现、5 项告警、1 条时间线</div>
+    </div>
+    <div class="pcard st pop" data-at="880" style="--c:var(--sky)">
+      <div class="ptop"><span class="pkey">说得清</span><span class="pbig">3<small>个假设</small></span></div>
+      <h3>结论带着证据、缺口和验证方法</h3>
+      <p>假设 × 证据矩阵、带阈值信号、时间线对齐；每条假设写清支持证据、还缺什么、下一步怎么验；缺失项不编造，直接列进证据缺口。</p>
+      <div class="pfoot">本次实测：1 条较强、1 条中等、1 条慢性风险</div>
+    </div>
+    <div class="pcard st pop" data-at="1100" style="--c:var(--mint)">
+      <div class="ptop"><span class="pkey">传得下</span><span class="pbig">1<small>份报告</small></span></div>
+      <h3>findings 自动进报告，方法可复用</h3>
+      <p>快照 findings 自动合并成报告证据与信号；同一套六步法复用到接入自检、隐患巡检、sim2real 诊断、训练 / 部署排障——每次排查都留下资产。</p>
+      <div class="pfoot">本次实测：--snapshot 合并 5 signals / 12 evidence</div>
+    </div>
+  </div>
+
+  <div class="closing">
+    <div class="big st" data-at="1380">从「胶带 + 经验」，到 <em>采集 → 证据 → 假设 → 修复 → 复测</em>。</div>
+    <div class="links st" data-at="1540">
+      <a href="case-x5-vision.html"><b>阅读</b>完整图文案例</a>
+      <a href="scenarios.html"><b>更多</b>机器人开发场景</a>
+      <span class="tiny">offline · 单文件 HTML · 可随插件分发</span>
+    </div>
+    <div class="bound st" data-at="1680"><b>如实说明：</b>以上为 2026-12-23 对 RDK X5 的真机数据；只读排查未改板卡；修复动作未自动执行；帧率应用埋点待接入；其他板型未实测。</div>
+  </div>
+
+  <div class="banner st" data-at="1880"><span class="k">一句话</span><span class="t">让机器人开发里的 bug，<b>从「玄学」变成「看得到的证据」</b></span><span class="bnote">rdk-platform 插件 · edge-setup / d-obs 只读桥 / 诊断报告</span></div>
+</section>
+
+<div id="nav">
+  <button id="btnPrev" title="上一页（←）">◀</button>
+  <span id="pageNum">1 / 7</span>
+  <button id="btnNext" title="下一页（→ / 空格）">▶</button>
+  <button id="btnReplay" title="重播本页动画（R）">重播</button>
+  <button id="btnAuto" class="on" title="自动播放开关（A）">自动：开</button>
+  <div id="dots"></div>
+</div>
+<div id="autobar"><i id="autofill"></i></div>
+
+</div></div>
+
+<script>
+(function(){
+  var stage=document.getElementById('stage');
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var dots=document.getElementById('dots');
+  var pageNum=document.getElementById('pageNum');
+  var cur=0, timers=[];
+  var HOLD=5500;
+  var auto=!/[?&]auto=0/.test(location.search);
+  var autoTimer=null;
+  var fill=document.getElementById('autofill');
+  var bar=document.getElementById('autobar');
+  var btnAuto=document.getElementById('btnAuto');
+
+  function fit(){
+    var s=Math.min(window.innerWidth/1600, window.innerHeight/900);
+    stage.style.transform='translate(-50%,-50%) scale('+s+')';
+  }
+  window.addEventListener('resize',fit);
+
+  function dwellOf(slide){
+    var max=0;
+    [].slice.call(slide.querySelectorAll('.st')).forEach(function(el){
+      var a=parseInt(el.dataset.at||'0',10); if(a>max) max=a;
+    });
+    return max+HOLD;
+  }
+
+  function armAuto(){
+    if(autoTimer){clearTimeout(autoTimer);autoTimer=null;}
+    if(!auto){bar.classList.add('off');return;}
+    bar.classList.remove('off');
+    var ms=dwellOf(slides[cur]);
+    fill.style.transition='none'; fill.style.width='0%';
+    void fill.offsetWidth;
+    fill.style.transition='width '+ms+'ms linear'; fill.style.width='100%';
+    autoTimer=setTimeout(function(){ go((cur+1)%slides.length); }, ms);
+  }
+
+  function setAuto(v){
+    auto=v;
+    btnAuto.textContent='自动：'+(auto?'开':'关');
+    btnAuto.className=auto?'on':'off';
+    armAuto();
+  }
+
+  function clearTimers(){ timers.forEach(clearTimeout); timers=[]; }
+
+  function reset(slide){
+    [].slice.call(slide.querySelectorAll('.st')).forEach(function(el){ el.classList.remove('in'); });
+  }
+
+  function play(slide){
+    clearTimers();
+    [].slice.call(slide.querySelectorAll('.st')).map(function(el){
+      return { el:el, at:parseInt(el.dataset.at||'0',10) };
+    }).sort(function(a,b){ return a.at-b.at; }).forEach(function(it){
+      timers.push(setTimeout(function(){ it.el.classList.add('in'); }, it.at));
+    });
+  }
+
+  function go(i){
+    if(i<0) i=0;
+    if(i>slides.length-1) i=slides.length-1;
+    clearTimers();
+    slides.forEach(function(s){ s.classList.remove('active'); reset(s); });
+    cur=i;
+    slides[i].classList.add('active');
+    [].slice.call(dots.children).forEach(function(b,k){ b.classList.toggle('on',k===i); });
+    pageNum.textContent=(i+1)+' / '+slides.length;
+    try { history.replaceState(null,'','#'+(i+1)); } catch(e) {}
+    play(slides[i]);
+    armAuto();
+  }
+
+  slides.forEach(function(s,i){
+    var b=document.createElement('button');
+    b.title=s.dataset.title||('第'+(i+1)+'页');
+    b.setAttribute('aria-label',b.title);
+    b.onclick=function(){ go(i); };
+    dots.appendChild(b);
+  });
+
+  document.getElementById('btnPrev').onclick=function(){ go(cur-1); };
+  document.getElementById('btnNext').onclick=function(){ go(cur+1); };
+  document.getElementById('btnReplay').onclick=function(){ go(cur); };
+  btnAuto.onclick=function(){ setAuto(!auto); };
+
+  window.addEventListener('keydown',function(e){
+    if(e.key==='ArrowRight'||e.key==='PageDown'||e.key===' '){ e.preventDefault(); go(cur+1); }
+    else if(e.key==='ArrowLeft'||e.key==='PageUp'){ e.preventDefault(); go(cur-1); }
+    else if(e.key==='r'||e.key==='R'){ go(cur); }
+    else if(e.key==='a'||e.key==='A'){ setAuto(!auto); }
+    else if(e.key>='1'&&e.key<='7'){ var n=parseInt(e.key,10)-1; if(n<slides.length) go(n); }
+  });
+
+  fit();
+  var startIdx=0;
+  var m=/^#(\d+)$/.exec(location.hash||'');
+  if(m){ var n=parseInt(m[1],10)-1; if(n>=0&&n<slides.length) startIdx=n; }
+  go(startIdx);
+  setAuto(auto);
+})();
+</script>
+</body>
+</html>
