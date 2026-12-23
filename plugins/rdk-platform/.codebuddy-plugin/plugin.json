@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rdk-platform",
-  "version": "1.13.0",
+  "version": "1.15.0",
   "description": "在 WorkBuddy 中连接 RDK 可观测平台（d-obs）与机器人学习平台，查询指标、日志、链路、告警，对训练、sim2real 与真机故障做跨平台证据诊断并生成交互式报告。",
   "author": {
     "name": "D-Robotics"

@@ -195,9 +195,27 @@ node plugins/rdk-platform/mcp/learning-bridge.mjs --check
 
 测试覆盖：d-obs 环境变量配置与 URL 归一化、只读契约、凭据脱敏、错误码；应用外壳（侧边栏 / 抽屉 / 面包屑 / 布局约束）；学习平台仓库发现/校验、兜底 MCP、子进程环境映射；诊断报告字段归一化、HTML 转义防注入、交互控件、视觉层（健康指数/趋势/拓扑/迷你趋势）与 CLI；端侧 USB 候选、`discover`/`inspect` 解析、计划与连通性检查。测试使用本地 fixture 与临时目录，不代表生产 d-obs 连接或每个宿主的安装验收。
 
+## 实测 benchmark（2026-12-23，X5 真机，edge-agent 1.5.0）
+
+仓库 `benchmarks/` 下有可复跑脚本与原始数据（`benchmarks/report.md`）：
+
+- **10 个故障注入案例**（CPU/内存/OOM/磁盘写满/IO 压力/服务失败/进程风暴/机器人电量/网络隔离/摄像头掉线）：
+  插件路径（0 SSH，轮询 d-obs 样本 + `freshness` + 远程快照）**一次远程解决率 10/10**，平均检测延迟 3.85s
+  （0.52–12.20s），远程快照平均 3.55s；手工 SSH 对照平均 2.1 条命令 / 2.53s（io 压力下探针自身被拖慢到 16.0s）。
+  网络隔离靠 `samples` 响应的 `freshness.stale/ageMs/missedBeats` 在线检出（12.2s），恢复后 ring/outbox 回填 1Hz 数据
+  （库内原始行 maxGap 1002ms，无缺口）；隔离期间远程快照命令到不了板端，记 null。
+- **板端开销**（同板 60s 窗口）：edge-agent 1.5.0 平均 CPU 2.7% / RSS 78MB / 1 进程；
+  Netdata v2.13.1 默认配置 15.1% / 437MB / 18 进程（未调优，仅同板量级参考）。
+- 告警案例（OOM / 磁盘写满）实测回填了告警前约 60s 的 1Hz 环形缓冲 + 15s burst
+  （窗口 107 / 101 条样本，pre-trigger 75 / 76 条）——「模型不在场也能回看故障前 60 秒」的实测依据。
+- 1.5.0 采集与上报解耦：上报 15s 超时/失败不再阻塞 1Hz 采样；心跳自报 `intervalSeconds`，
+  `samples` API 返回 `freshness`（`lastSampleTs/ageMs/staleAfterMs/missedBeats/stale`）。
+- 注意：VictoriaMetrics 必须设 `-search.latencyOffset=2s`（默认 30s 会让新样本 30 秒后查不到，见
+  `ops/storage/victoria-metrics/README.md`）；`samples` API 优先用 `/api/v1/export` 返回真实时间戳。
+
 ## 已知限制
 
-- **板端采样与留存**：`bootstrap` 默认 5 秒一次心跳（`set-interval` / `RDK_EDGE_AGENT_INTERVAL_SECONDS` 可调 5–3600 秒）；edge-agent 单样本最多 64 个指标（超出按固定优先级截断）。每秒一次轻量采集（仅读 `/proc`、`/sys` 与本地文件）进入 pre-trigger 环形缓冲：内存保留 `RDK_EDGE_RING_SECONDS`（默认 60 秒），同时追加到本地 `ring.jsonl`（默认保留 `RDK_EDGE_RING_DISK_HOURS=24` 小时、上限 32MB，agent 重启后仍可回溯）。阈值触发时自动把磁盘里的秒级窗口 + 1Hz 抓拍（`--burst` / 默认 15 秒）+ 一次快照（dmesg/journal/OOM/coredump/Oops/失败单元）合并上报；也支持远程命令 `capture-burst` / `snapshot`。
+- **板端采样与留存**：`bootstrap` 默认 5 秒一次心跳（`set-interval` / `RDK_EDGE_AGENT_INTERVAL_SECONDS` 可调 5–3600 秒）；edge-agent 单样本最多 64 个指标（超出按固定优先级截断）。每秒一次轻量采集（仅读 `/proc`、`/sys` 与本地文件）进入 pre-trigger 环形缓冲：内存保留 `RDK_EDGE_RING_SECONDS`（默认 60 秒），同时追加到本地 `ring.jsonl`（默认保留 `RDK_EDGE_RING_DISK_HOURS=24` 小时、上限 32MB，agent 重启后仍可回溯）。阈值触发时自动把磁盘里的秒级窗口 + 1Hz 抓拍（`--burst` / 默认 15 秒）+ 一次快照（dmesg/journal/OOM/coredump/Oops/失败单元）合并上报；也支持远程命令 `capture-burst` / `snapshot`。1Hz 轻量采样与心跳上报是独立循环：上报失败/15s 超时不再阻塞采样，离线期间样本继续写入 `ring.jsonl`，恢复后首个成功心跳把 outbox 缺失的 1Hz 样本（≤240）回填上报。
 - **机器人本体指标**：电池从 `/sys/class/power_supply` 直接读（`robot_battery_*`）；相机/IMU/电机/ROS 节点等由应用或 `tools/edge-robot-metrics.mjs`（`--auto` / `--watch N --ros2` / `key=value`）写入 `/run/rdk-edge-agent/robot-metrics.json`，agent 合并为 `robot_*`（文件最多 12 键 + 电池 4 键，超过 5 分钟未更新视为过期）。应用层指标（帧率/推理耗时/ROS 节点数等）仍走 `/run/rdk-edge-agent/app-metrics.json`（助手 `tools/edge-app-metrics.mjs`），合并为 `app_*`。PSI、分区温度、cpufreq、BPU ratio 依赖内核/板卡暴露的文件，缺失时静默跳过（不影响其他指标）。阈值触发的自动抓拍默认只在温度>85℃、磁盘>90%、内存>95%、swap>80%、load1>2×核数、PSI>50 或 OOM 增长时触发，10 分钟冷却。下行命令（ping / set-interval / update-agent / capture-burst / snapshot / restart-service）均由设备下次心跳认领并回执，`restart-service` 仅允许 `rdk-*` / `d-obs-*` / `rdk-edge-agent@*` / `systemd-timesyncd` 白名单服务。
 - 学习平台连接器依赖本机存在完整仓库与 `node_modules`（`tsx`、`rdk-docs-mcp`），首次使用需要 `npm ci`；未提供仓库时只能看到 `rdk_platform_status` 的修复提示。
 - 学习平台配置写入后需要新开对话或重新启用连接器才会加载完整 63 个工具（当前进程不会自动切换）。

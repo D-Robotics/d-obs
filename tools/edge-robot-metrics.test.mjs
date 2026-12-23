@@ -54,6 +54,12 @@ test('collectSysfsMetrics reads battery sysfs and video device count', async () 
       video_devices: 3,
     });
 
+    const noCam = await collectSysfsMetrics({ sysfsRoot: join(root, 'missing'), devRoot: join(root, 'nocam') });
+    await mkdir(join(root, 'nocam'), { recursive: true });
+    const zeroCam = await collectSysfsMetrics({ sysfsRoot: join(root, 'missing'), devRoot: join(root, 'nocam') });
+    assert.deepEqual(noCam, {});
+    assert.deepEqual(zeroCam, { video_devices: 0 });
+
     const empty = await collectSysfsMetrics({ sysfsRoot: join(root, 'missing'), devRoot: join(root, 'missing') });
     assert.deepEqual(empty, {});
   } finally {
