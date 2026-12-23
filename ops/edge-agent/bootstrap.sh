@@ -56,6 +56,7 @@ PY
 
 response="$(curl -fsS -X POST "$REPORT_URL/api/ops/observability/devices" \
   -H "content-type: application/json" -H "x-admin-token: $ADMIN_TOKEN" \
+  -H "x-rdk-ops-action: observability" \
   --data "$payload")"
 token="$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 device="$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["device"]["deviceId"])')"

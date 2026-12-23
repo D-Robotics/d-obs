@@ -14,7 +14,7 @@ import { sharedPool } from '../pg-shared-pool.js';
 
 export const DEVICE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const METRIC_KEY_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$/;
-const MAX_METRICS_PER_SAMPLE = 32;
+const MAX_METRICS_PER_SAMPLE = 64;
 const MAX_SAMPLES_PER_HEARTBEAT = 240;
 /** 样本时间戳允许的最大回填窗口与未来偏移（补传/时钟漂移容忍）。 */
 const MAX_BACKFILL_MS = 7 * 24 * 60 * 60_000;
@@ -78,7 +78,7 @@ create table if not exists public.studio_device_samples (
 create table if not exists public.studio_device_commands (
   id uuid primary key default gen_random_uuid(),
   device_id text not null,
-  type text not null check (type in ('ping', 'set-interval', 'update-agent')),
+  type text not null check (type in ('ping', 'set-interval', 'update-agent', 'capture-burst', 'snapshot', 'restart-service')),
   payload jsonb not null default '{}'::jsonb,
   status text not null default 'pending' check (status in ('pending', 'delivered', 'ok', 'failed')),
   result text not null default '',
@@ -102,6 +102,13 @@ async function ensureSchema(p: Pool): Promise<void> {
   await schemaReady;
   // Upgrade devices created before agent version reporting was introduced.
   await p.query(`alter table public.studio_devices add column if not exists agent_version text not null default ''`);
+  // Upgrade command type constraint on databases created before remote capture/snapshot/restart existed.
+  await p.query(`alter table public.studio_device_commands drop constraint if exists studio_device_commands_type_check`);
+  await p.query(
+    `alter table public.studio_device_commands
+       add constraint studio_device_commands_type_check
+       check (type in ('ping', 'set-interval', 'update-agent', 'capture-burst', 'snapshot', 'restart-service'))`,
+  );
 }
 
 function offlineMinutes(): number {
@@ -148,6 +155,23 @@ function parseLabels(value: unknown): Record<string, unknown> {
     if (typeof entry === 'string') result[normalizedKey] = cleanText(entry, 120);
     else if (typeof entry === 'number' && Number.isFinite(entry)) result[normalizedKey] = entry;
     else if (typeof entry === 'boolean') result[normalizedKey] = entry;
+  }
+  return result;
+}
+
+/**
+ * 读取路径的样本指标解析：保留全部合法数值键（上限与写路径一致 64 个）。
+ * 不能用 parseLabels——它是给设备 labels 用的，最多 16 个键，会把样本指标悄悄截断。
+ */
+export function parseSampleMetrics(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.keys(result).length >= MAX_METRICS_PER_SAMPLE) break;
+    if (!METRIC_KEY_PATTERN.test(key)) continue;
+    const numeric = Number(entry);
+    if (!Number.isFinite(numeric)) continue;
+    result[key] = numeric;
   }
   return result;
 }
@@ -411,16 +435,10 @@ export async function listDeviceMetricSnapshots(tenantId?: string): Promise<Devi
     params,
   );
   return result.rows.map((row) => {
-    const metrics = parseLabels(row.sample_metrics);
-    const numericMetrics: Record<string, number> = {};
-    for (const [key, value] of Object.entries(metrics)) {
-      const numeric = Number(value);
-      if (Number.isFinite(numeric)) numericMetrics[key] = numeric;
-    }
     return {
       device: rowToDevice(row),
       sampleTs: Number.isFinite(Number(row.sample_ts)) ? Number(row.sample_ts) : null,
-      metrics: numericMetrics,
+      metrics: parseSampleMetrics(row.sample_metrics),
     };
   });
 }
@@ -434,7 +452,7 @@ export async function queryDeviceSamples(
   const maxPoints = Math.max(20, Math.min(500, Math.floor(options.maxPoints ?? 240)));
   const bucketMs = Math.max(1, Math.ceil((options.toMs - options.fromMs) / maxPoints));
   // 键级均值聚合下推到 SQL：jsonb_each_text 展开 → 按（桶,键）avg → jsonb_object_agg
-  // 还原。设备样本每行最多 32 个键，原始行先截断在 20000，组合键数有界。
+  // 还原。设备样本每行最多 64 个键，原始行先截断在 20000，组合键数有界。
   const result = await p.query(
     `with raw as (
        select (floor(ts_ms / $2::bigint) * $2::bigint)::bigint as b, metrics
@@ -455,13 +473,7 @@ export async function queryDeviceSamples(
     [cleanText(deviceId, 64), bucketMs, Math.trunc(options.fromMs), Math.trunc(options.toMs)],
   );
   return result.rows.map((row) => {
-    const metrics = parseLabels(row.metrics);
-    const points: Record<string, number> = {};
-    for (const [key, value] of Object.entries(metrics)) {
-      const numeric = Number(value);
-      if (Number.isFinite(numeric)) points[key] = numeric;
-    }
-    return { ts: Number(row.bucket_ts), metrics: points };
+    return { ts: Number(row.bucket_ts), metrics: parseSampleMetrics(row.metrics) };
   });
 }
 
@@ -472,9 +484,16 @@ export function deviceTokenMatches(presented: string, tokenHash: string): boolea
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// ---- 下行命令通道（v1：ping / set-interval / update-agent，不做任意 exec） ----
+// ---- 下行命令通道（ping / set-interval / update-agent / capture-burst / snapshot / restart-service，不做任意 exec） ----
 
-export const DEVICE_COMMAND_TYPES = ['ping', 'set-interval', 'update-agent'] as const;
+export const DEVICE_COMMAND_TYPES = [
+  'ping',
+  'set-interval',
+  'update-agent',
+  'capture-burst',
+  'snapshot',
+  'restart-service',
+] as const;
 export type DeviceCommandType = (typeof DEVICE_COMMAND_TYPES)[number];
 
 export type DeviceCommandRecord = {
@@ -490,7 +509,7 @@ export type DeviceCommandRecord = {
   doneAt: string | null;
 };
 
-function normalizeCommandPayload(
+export function normalizeCommandPayload(
   type: DeviceCommandType,
   payload: unknown,
 ): Record<string, unknown> | null {
@@ -502,6 +521,22 @@ function normalizeCommandPayload(
     const intervalSeconds = Math.trunc(Number(input.intervalSeconds));
     if (!Number.isFinite(intervalSeconds) || intervalSeconds < 5 || intervalSeconds > 3600) return null;
     return { intervalSeconds };
+  }
+  if (type === 'capture-burst') {
+    const raw = input.seconds === undefined ? 30 : Number(input.seconds);
+    if (!Number.isFinite(raw) || raw < 1 || raw > 120) return null;
+    return { seconds: Math.round(raw) };
+  }
+  if (type === 'snapshot') return {};
+  if (type === 'restart-service') {
+    const unit = typeof input.unit === 'string' ? input.unit.trim() : '';
+    // 只允许重启 RDK / d-obs 相关服务，与板端 agent 白名单保持一致；不接受任意 unit
+    const allowed = /^rdk-[a-z0-9][a-z0-9._-]{0,48}$/.test(unit)
+      || /^rdk-edge-agent@[a-z0-9][a-z0-9._-]{0,63}$/.test(unit)
+      || /^d-obs-[a-z0-9][a-z0-9._-]{0,48}$/.test(unit)
+      || unit === 'systemd-timesyncd';
+    if (!allowed) return null;
+    return { unit };
   }
   return {}; // update-agent：始终拉取服务端当前 agent 脚本，不接受客户端参数
 }

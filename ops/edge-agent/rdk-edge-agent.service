@@ -3,7 +3,8 @@
 # 部署步骤（板端，root；先在本仓库配好服务端设备 token）：
 #   1. 同步脚本到板子：
 #        ssh root@<board> mkdir -p /opt/d-obs/tools
-#        scp tools/edge-agent.mjs root@<board>:/opt/d-obs/tools/edge-agent.mjs
+#        scp tools/edge-agent.mjs tools/edge-app-metrics.mjs tools/edge-robot-metrics.mjs root@<board>:/opt/d-obs/tools/
+#      （edge-app-metrics.mjs 是应用层埋点助手；edge-robot-metrics.mjs 是机器人本体指标助手，均可选）
 #   2. 创建设备 token 文件（64 位 hex，由 d-obs 服务端签发）：
 #        ssh root@<board> mkdir -p /var/lib/rdk-edge-agent
 #        ssh root@<board> 'umask 077; cat > /var/lib/rdk-edge-agent/device-token'
@@ -12,9 +13,16 @@
 #        RDK_OBS_REPORT_URL=https://<d-obs-host>        # 必配，d-obs 基址
 #        RDK_DEVICE_TOKEN_FILE=/var/lib/rdk-edge-agent/device-token  # 必配
 #        # 可选：RDK_DEVICE_ID / RDK_EDGE_MODEL / RDK_EDGE_FIRMWARE /
-#        #       RDK_EDGE_AGENT_INTERVAL_SECONDS / RDK_EDGE_OUTBOX_PATH /
+#        #       RDK_EDGE_AGENT_INTERVAL_SECONDS=5 / RDK_EDGE_OUTBOX_PATH /
 #        #       RDK_EDGE_REQUIRE_TLS=1 / RDK_EDGE_MAX_BACKOFF_SECONDS /
-#        #       RDK_EDGE_HEARTBEAT_JITTER_SECONDS
+#        #       RDK_EDGE_HEARTBEAT_JITTER_SECONDS /
+#        #       RDK_EDGE_ALERT_BURST_SECONDS（阈值触发 1Hz 抓拍秒数，默认 15，0 关闭）/
+#        #       RDK_EDGE_RING_SECONDS（pre-trigger 环形缓冲秒数，默认 60，0 关闭内存缓冲）/
+#        #       RDK_EDGE_RING_PATH（秒级环形日志，默认 /var/lib/rdk-edge-agent/ring.jsonl）/
+#        #       RDK_EDGE_RING_DISK_HOURS（环形日志保留小时，默认 24，0 关闭落盘）/
+#        #       RDK_EDGE_RING_DISK_MAX_MB（环形日志上限，默认 32）/
+#        #       RDK_EDGE_ROBOT_METRICS_FILE（机器人本体指标 JSON，默认 /run/rdk-edge-agent/robot-metrics.json）/
+#        #       RDK_EDGE_APP_METRICS_FILE（应用指标 JSON，默认 /run/rdk-edge-agent/app-metrics.json）
 #   4. 安装并启动：
 #        scp ops/edge-agent/rdk-edge-agent.service root@<board>:/etc/systemd/system/
 #        ssh root@<board> systemctl daemon-reload
