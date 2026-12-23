@@ -245,3 +245,24 @@ export type VisionCalibrationTask = {
   result?: { sha256: string; outputSha256: string; bytes: number }; error?: string;
   execution?: { executor: CalibrationExecutor; exitCode: number | null; termination?: 'timeout' | 'output_limit' | 'process_error' }; submittedManifestSha256?: string;
 };
+
+// ---- 盲评会话与投票（blind review） ----
+/** 单实验最多保存的盲评会话数。 */
+export const VISION_BLIND_REVIEW_MAX_REVIEWS_PER_EXPERIMENT = 50;
+/** 单次盲评最多保存的投票数。 */
+export const VISION_BLIND_REVIEW_MAX_VOTES = 500;
+/** 评审者标识（reviewerId）最大长度。 */
+export const VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH = 64;
+export interface VisionBlindReviewImageMeta { width: number; height: number; sha256: string; }
+export interface VisionBlindReviewReveal { A: 'before' | 'after'; B: 'before' | 'after'; beforeFrameId: string; afterFrameId: string; }
+/** One vote persisted by the service; reviewerId is null for anonymous votes. */
+export interface VisionBlindReviewVoteRecord {
+  voteId: string; reviewerId: string | null; preference: 'A' | 'B' | 'tie';
+  confidence: number; notes: string; submittedAt: string;
+}
+/** Stored blind-review session: the reveal mapping stays server side for the organizer. */
+export interface VisionBlindReviewRecord {
+  reviewId: string; experimentId: string; createdAt: string; reveal: VisionBlindReviewReveal;
+  images: { A: VisionBlindReviewImageMeta; B: VisionBlindReviewImageMeta };
+  pageSha256: string; votes: VisionBlindReviewVoteRecord[];
+}

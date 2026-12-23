@@ -2,7 +2,7 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { analyzeVisionProcessedPng, decodeVisionRgbPng } from './vision-workshop-quality.js';
 import { fitVisionRgbPng, renderVisionAutoTunePreview, VISION_AUTO_TUNE_PREVIEW_MODEL, VISION_BLIND_REVIEW_SCHEMA } from './vision-workshop-auto-tune-preview.js';
-import { buildVisionBlindReviewPage, summarizeVisionBlindReviewVotes, type VisionBlindReviewSummaryInput } from './vision-workshop-blind-review.js';
+import { buildVisionBlindReviewPage, summarizeVisionBlindReviewVotes, VISION_BLIND_REVIEW_VOTE_SCHEMA, type VisionBlindReviewImageMeta, type VisionBlindReviewReveal, type VisionBlindReviewVote } from './vision-workshop-blind-review.js';
 import {
   VisionDeviceExecutionError,
   VisionDeviceRegistry,
@@ -669,28 +669,51 @@ export class VisionAutoTuneManager {
       sideA: { mimeType: 'image/png', ...sideA },
       sideB: { mimeType: 'image/png', ...sideB },
     });
+    const reveal: VisionBlindReviewReveal = { A: beforeOnSideA ? 'before' : 'after', B: beforeOnSideA ? 'after' : 'before', beforeFrameId: before.frame.id, afterFrameId: after.frame.id };
+    const images: { A: VisionBlindReviewImageMeta; B: VisionBlindReviewImageMeta } = {
+      A: { width: sideA.width, height: sideA.height, sha256: sideA.sha256 },
+      B: { width: sideB.width, height: sideB.height, sha256: sideB.sha256 },
+    };
+    await this.service.saveBlindReview(owner, experimentId, { reviewId, createdAt, reveal, images, pageSha256: page.pageSha256 });
     return {
-      schema: VISION_BLIND_REVIEW_SCHEMA, source: 'deterministic', offline: true, writesDevice: false, blind: true,
+      schema: VISION_BLIND_REVIEW_SCHEMA, source: 'deterministic', offline: true, writesDevice: false, blind: true, stored: true,
       reviewId, createdAt,
       page: { mimeType: 'text/html', fileName: 'vision-review-' + reviewId + '.html', sha256: page.pageSha256, content: page.pageHtml },
-      reveal: { A: beforeOnSideA ? 'before' : 'after', B: beforeOnSideA ? 'after' : 'before', beforeFrameId: before.frame.id, afterFrameId: after.frame.id },
-      images: {
-        A: { width: sideA.width, height: sideA.height, sha256: sideA.sha256 },
-        B: { width: sideB.width, height: sideB.height, sha256: sideB.sha256 },
-      },
-      scoring: '将导出的投票 JSON 中的 preference（A/B/tie）按 reveal 映射：A→before 或 after；记录 corrected 偏好用于计算调后胜率 / 平局率与平均置信度。',
+      reveal,
+      images,
+      scoring: '将导出的投票 JSON 中的 preference（A/B/tie）按 reveal 映射：A→before 或 after；提交到服务端（vision_auto_tune_review_submit）后按同一映射统计调后胜率 / 平局率与平均置信度。',
       limitations: [
         '盲评页对评审者隐藏 A/B 对应调前/调后的映射；reveal 仅给组织者保存，不要提供给评审者。页面内嵌的仍是可被查看的图片数据，属于受控盲评而非防作弊实验。',
-        '页面是离线自包含 HTML，只导出本地投票 JSON；服务端未持久化投票。',
+        '盲评页是离线自包含 HTML，只导出本地投票 JSON（可复制）；需要组织者用 vision_auto_tune_review_submit 提交后服务端才持久化投票，页面本身不联网。',
         '内嵌图像为评审缩放 PNG，不改变归档原始帧；单次偏好不构成画质验收，需要多人、多场景与双盲汇总。',
       ],
     };
   }
 
-  /** Aggregate locally exported blind-review votes for one review; owner/experiment scope is still enforced. */
-  async summarizeReview(owner: string, experimentId: string, input: VisionBlindReviewSummaryInput) {
+  /** Persist one blind-review vote (from an exported JSON or direct input) and return the updated aggregate of the stored review. */
+  async submitReviewVote(owner: string, experimentId: string, input: { reviewId: string; preference: 'A' | 'B' | 'tie'; confidence?: number; notes?: string; reviewerId?: string }) {
+    const result = await this.service.addBlindReviewVote(owner, experimentId, input);
+    const review = await this.service.getBlindReview(owner, experimentId, input.reviewId);
+    return {
+      schema: VISION_BLIND_REVIEW_VOTE_SCHEMA, source: 'deterministic', offline: true, writesDevice: false, stored: true,
+      reviewId: review.reviewId, vote: result.vote, totalVotes: result.totalVotes, updated: result.updated,
+      summary: summarizeVisionBlindReviewVotes({ reveal: { A: review.reveal.A, B: review.reveal.B }, votes: review.votes }),
+    };
+  }
+
+  /** Aggregate stored and/or exported blind-review votes for one review; owner/experiment scope is always enforced. */
+  async summarizeReview(owner: string, experimentId: string, input: { reviewId?: string; reveal?: { A: 'before' | 'after'; B: 'before' | 'after' }; votes?: VisionBlindReviewVote[] }) {
     await this.service.getExperiment(owner, experimentId);
-    return { summary: summarizeVisionBlindReviewVotes(input) };
+    if (input.reviewId) {
+      const review = await this.service.getBlindReview(owner, experimentId, input.reviewId);
+      const reveal = { A: review.reveal.A, B: review.reveal.B };
+      if (input.reveal && (input.reveal.A !== reveal.A || input.reveal.B !== reveal.B)) throw new VisionWorkshopError('vision_review_reveal_mismatch', '提供的 reveal 与已保存盲评的 A/B 映射不一致', 409);
+      const votes: VisionBlindReviewVote[] = [...review.votes, ...(input.votes ?? [])];
+      if (!votes.length) throw new VisionWorkshopError('vision_review_votes_required', '该盲评尚无投票；请先提交投票或提供导出的投票', 409);
+      return { summary: summarizeVisionBlindReviewVotes({ reveal, votes }), reviewId: review.reviewId, storedVotes: review.votes.length };
+    }
+    if (!input.reveal || !input.votes || !input.votes.length) throw new VisionWorkshopError('vision_review_input_invalid', '未指定 reviewId 时必须提供 reveal 与至少一条 votes', 400);
+    return { summary: summarizeVisionBlindReviewVotes({ reveal: input.reveal, votes: input.votes }), storedVotes: 0 };
   }
 
   async plan(owner: string, experimentId: string, input: { frameId?: string; goal?: string } = {}): Promise<{ plan: VisionAutoTunePlanResult }> {

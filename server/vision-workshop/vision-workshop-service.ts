@@ -6,6 +6,7 @@ import { CodecJobError, runCodecJob } from './vision-workshop-codec-pool.js';
 import { validateVisionBaseline, validateVisionIspPatches, applyVisionIspPatches, VISION_BASELINE_MAX_NODES, VISION_BASELINE_MAX_BYTES } from './vision-workshop-model.js';
 import { validateVisionRaw } from './vision-workshop-raw.js';
 import { visionAcceptancePlanInput, visionAcceptanceRecordInput, type VisionCameraControls, type VisionDeviceOperation, type VisionAcceptancePlan, type VisionAcceptanceRecord, type VisionAcceptanceImage, type VisionAiDebugRun, type VisionArchivedEffectLibrary, type VisionBaseline, type VisionCameraFrame, type VisionCameraIdentity, type VisionCandidate, type VisionComparison, type VisionDeviceRun, type VisionDeviceRunInput, type VisionEffectLibraryFile, type VisionEvaluation, type VisionExperiment, type VisionExperimentIndexEntry, type VisionExperimentInput, type VisionJsonObject, type VisionJsonValue, type VisionNumericRule, type VisionParameterPatch, type VisionProcessedImage, type VisionRawMetadata, type VisionRawSample, type VisionVendorArtifact } from './vision-workshop-domain-types.js';
+import { VISION_BLIND_REVIEW_MAX_REVIEWS_PER_EXPERIMENT, VISION_BLIND_REVIEW_MAX_VOTES, VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH, type VisionBlindReviewImageMeta, type VisionBlindReviewRecord, type VisionBlindReviewReveal, type VisionBlindReviewVoteRecord } from './vision-workshop-domain-types.js';
 import { evaluateVisionAcceptance, visionDeliveryTargets } from './vision-workshop-delivery.js';
 
 export interface VisionCapabilities {
@@ -52,7 +53,8 @@ export class VisionWorkshopError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 400) { super(message); this.name = 'VisionWorkshopError'; }
 }
 
-type Store = { schemaVersion: 1; experiments: Array<{ accountId: string; experiment: VisionExperiment }> };
+type StoredBlindReview = { accountId: string; review: VisionBlindReviewRecord };
+type Store = { schemaVersion: 1; experiments: Array<{ accountId: string; experiment: VisionExperiment }>; reviews: StoredBlindReview[] };
 const MIB = 1024 * 1024;
 const MAX_METADATA_BYTES = 8 * MIB;
 // One original and one best full native configuration, plus the existing bounded run history.
@@ -100,6 +102,17 @@ function id(value: unknown): string {
   return value;
 }
 function sha256(data: string | Buffer): string { return createHash('sha256').update(data).digest('hex'); }
+function isStoredBlindReview(entry: unknown): entry is StoredBlindReview {
+  if (!entry || typeof entry !== 'object') return false;
+  const { accountId, review } = entry as { accountId?: unknown; review?: Partial<VisionBlindReviewRecord> };
+  if (typeof accountId !== 'string' || !review || typeof review !== 'object') return false;
+  if (typeof review.reviewId !== 'string' || !UUID.test(review.reviewId) || typeof review.experimentId !== 'string' || !UUID.test(review.experimentId)) return false;
+  const reveal = review.reveal as Partial<VisionBlindReviewReveal> | undefined;
+  if (!reveal || (reveal.A !== 'before' && reveal.A !== 'after') || (reveal.B !== 'before' && reveal.B !== 'after') || reveal.A === reveal.B) return false;
+  if (typeof review.pageSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(review.pageSha256) || typeof review.createdAt !== 'string') return false;
+  if (!Array.isArray(review.votes)) return false;
+  return review.votes.every(vote => Boolean(vote) && typeof vote === 'object' && typeof vote.voteId === 'string' && UUID.test(vote.voteId) && (vote.preference === 'A' || vote.preference === 'B' || vote.preference === 'tie') && (vote.reviewerId === null || typeof vote.reviewerId === 'string') && typeof vote.submittedAt === 'string');
+}
 function clone<T>(value: T): T {
   if (Buffer.isBuffer(value)) return Buffer.from(value) as T;
   if (Array.isArray(value)) return value.map((entry) => clone(entry)) as T;
@@ -717,6 +730,70 @@ export class VisionWorkshopService {
     });
   }
 
+  /** Persist a blind-review session (reveal mapping stays server side) so exported votes can be submitted and aggregated later. */
+  async saveBlindReview(accountId: string, experimentId: string, input: { reviewId: string; createdAt: string; reveal: VisionBlindReviewReveal; images: { A: VisionBlindReviewImageMeta; B: VisionBlindReviewImageMeta }; pageSha256: string }): Promise<VisionBlindReviewRecord> {
+    return this.transaction(accountId, async (store, owner) => {
+      this.owned(store, owner, experimentId);
+      if (!UUID.test(input.reviewId)) fail('invalid_input', '盲评 ID 无效');
+      if (!/^[a-f0-9]{64}$/.test(input.pageSha256)) fail('invalid_input', '盲评页哈希无效');
+      const reveal = input.reveal;
+      if (!reveal || (reveal.A !== 'before' && reveal.A !== 'after') || (reveal.B !== 'before' && reveal.B !== 'after') || reveal.A === reveal.B) fail('invalid_input', 'reveal 必须把 A/B 映射到不同的 before/after');
+      for (const side of ['A', 'B'] as const) {
+        const meta = input.images?.[side];
+        if (!meta || !Number.isSafeInteger(meta.width) || !Number.isSafeInteger(meta.height) || meta.width < 1 || meta.height < 1 || !/^[a-f0-9]{64}$/.test(meta.sha256)) fail('invalid_input', '盲评图像元数据无效');
+      }
+      const existing = store.reviews.filter(entry => entry.accountId === owner && entry.review.experimentId === experimentId);
+      if (existing.some(entry => entry.review.reviewId === input.reviewId)) fail('conflict', '盲评 ID 已存在', 409);
+      if (existing.length >= VISION_BLIND_REVIEW_MAX_REVIEWS_PER_EXPERIMENT) fail('quota_exceeded', `单实验盲评数量上限为 ${VISION_BLIND_REVIEW_MAX_REVIEWS_PER_EXPERIMENT}`, 409);
+      const createdAt = typeof input.createdAt === 'string' && input.createdAt.length <= 64 && Number.isFinite(Date.parse(input.createdAt)) ? new Date(input.createdAt).toISOString() : new Date().toISOString();
+      const record: VisionBlindReviewRecord = {
+        reviewId: input.reviewId, experimentId, createdAt,
+        reveal: { A: reveal.A, B: reveal.B, beforeFrameId: String(reveal.beforeFrameId).slice(0, 100), afterFrameId: String(reveal.afterFrameId).slice(0, 100) },
+        images: { A: { width: input.images.A.width, height: input.images.A.height, sha256: input.images.A.sha256 }, B: { width: input.images.B.width, height: input.images.B.height, sha256: input.images.B.sha256 } },
+        pageSha256: input.pageSha256, votes: [],
+      };
+      store.reviews.push({ accountId: owner, review: record });
+      await this.save(store);
+      return record;
+    });
+  }
+
+  /** Record one vote for a stored review; a named reviewer replaces their earlier vote, anonymous votes always append. */
+  async addBlindReviewVote(accountId: string, experimentId: string, input: { reviewId: string; preference: 'A' | 'B' | 'tie'; confidence?: number; notes?: string; reviewerId?: string }): Promise<{ vote: VisionBlindReviewVoteRecord; totalVotes: number; updated: boolean }> {
+    return this.transaction(accountId, async (store, owner) => {
+      this.owned(store, owner, experimentId);
+      const entry = store.reviews.find(item => item.accountId === owner && item.review.experimentId === experimentId && item.review.reviewId === input.reviewId);
+      if (!entry) fail('not_found', '盲评不存在', 404);
+      if (input.preference !== 'A' && input.preference !== 'B' && input.preference !== 'tie') fail('invalid_input', 'preference 只能是 A、B 或 tie');
+      const reviewerId = text(input.reviewerId, 'reviewerId', VISION_BLIND_REVIEW_REVIEWER_MAX_LENGTH, true) ?? null;
+      const notes = text(input.notes, 'notes', 500, true) ?? '';
+      const confidence = input.confidence === undefined ? 3 : input.confidence;
+      if (!Number.isInteger(confidence) || confidence < 1 || confidence > 5) fail('invalid_input', 'confidence 必须是 1–5 的整数');
+      const review = entry.review;
+      const submittedAt = new Date().toISOString();
+      const existing = reviewerId === null ? undefined : review.votes.find(vote => vote.reviewerId === reviewerId);
+      if (existing) {
+        existing.preference = input.preference; existing.confidence = confidence; existing.notes = notes; existing.submittedAt = submittedAt;
+        await this.save(store);
+        return { vote: existing, totalVotes: review.votes.length, updated: true };
+      }
+      if (review.votes.length >= VISION_BLIND_REVIEW_MAX_VOTES) fail('quota_exceeded', `单次盲评投票上限为 ${VISION_BLIND_REVIEW_MAX_VOTES}`, 409);
+      const vote: VisionBlindReviewVoteRecord = { voteId: randomUUID(), reviewerId, preference: input.preference, confidence, notes, submittedAt };
+      review.votes.push(vote);
+      await this.save(store);
+      return { vote, totalVotes: review.votes.length, updated: false };
+    });
+  }
+
+  async getBlindReview(accountId: string, experimentId: string, reviewId: string): Promise<VisionBlindReviewRecord> {
+    return this.transaction(accountId, (store, owner) => {
+      this.owned(store, owner, experimentId);
+      const entry = store.reviews.find(item => item.accountId === owner && item.review.experimentId === experimentId && item.review.reviewId === reviewId);
+      if (!entry) fail('not_found', '盲评不存在', 404);
+      return entry.review;
+    });
+  }
+
   async exportManifest(accountId: string, experimentId: string): Promise<VisionExportManifest> {
     return this.transaction(accountId, (store, owner) => {
       const experiment = this.owned(store, owner, experimentId);
@@ -857,12 +934,14 @@ export class VisionWorkshopService {
 
   private async load(persistMigrations = true): Promise<Store> {
     let contents: string;
-    try { contents = await readFile(join(this.dataDir, 'manifest.json'), 'utf8'); } catch (error) { if (isCode(error, 'ENOENT')) return { schemaVersion: 1, experiments: [] }; throw error; }
+    try { contents = await readFile(join(this.dataDir, 'manifest.json'), 'utf8'); } catch (error) { if (isCode(error, 'ENOENT')) return { schemaVersion: 1, experiments: [], reviews: [] }; throw error; }
     let store: Store;
     let migratedDiagnosticCandidate = false;
     try {
       store = JSON.parse(contents) as Store;
       if (store.schemaVersion !== 1 || !Array.isArray(store.experiments) || store.experiments.some((entry) => typeof entry.accountId !== 'string' || !entry.experiment || !UUID.test(entry.experiment.id) || !Array.isArray(entry.experiment.samples) || !Array.isArray(entry.experiment.processedImages) || !Number.isSafeInteger(entry.experiment.bytesStored))) throw new Error('invalid store');
+      store.reviews ??= [];
+      if (!Array.isArray(store.reviews) || !store.reviews.every(isStoredBlindReview)) throw new Error('invalid store');
       for (const { experiment } of store.experiments) {
         experiment.deviceRuns ??= []; experiment.comparisons ??= []; experiment.cameraFrames ??= []; experiment.aiDebugRuns ??= [];
         for (const candidate of experiment.candidates) {
@@ -891,6 +970,8 @@ export class VisionWorkshopService {
       if (metadataBytes > MAX_METADATA_BYTES || bytes > this.limits.maxExperimentBytes) return { totalBytes, experimentExceeded: true };
       totalBytes += bytes;
     }
+    // Blind-review metadata (reveal mapping + votes) shares the global storage budget once any review exists.
+    if (store.reviews.length) totalBytes += Buffer.byteLength(JSON.stringify(store.reviews));
     return { totalBytes, experimentExceeded: false };
   }
 
