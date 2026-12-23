@@ -1,0 +1,73 @@
+{
+  "document": "workshop2-camera-bringup-isp-course-v1",
+  "version": "1.0",
+  "updated": "2026-10-20",
+  "coreMinutes": 180,
+  "stages": [
+    {
+      "start": "09:00",
+      "end": "09:15",
+      "minutes": 15,
+      "type": "lab1"
+    },
+    {
+      "start": "09:15",
+      "end": "09:45",
+      "minutes": 30,
+      "type": "lab2"
+    },
+    {
+      "start": "09:45",
+      "end": "10:15",
+      "minutes": 30,
+      "type": "lab3"
+    },
+    {
+      "start": "10:15",
+      "end": "10:25",
+      "minutes": 10,
+      "type": "break"
+    },
+    {
+      "start": "10:25",
+      "end": "11:10",
+      "minutes": 45,
+      "type": "lab4"
+    },
+    {
+      "start": "11:10",
+      "end": "11:45",
+      "minutes": 35,
+      "type": "lab5"
+    },
+    {
+      "start": "11:45",
+      "end": "12:00",
+      "minutes": 15,
+      "type": "buffer"
+    }
+  ],
+  "extendedMinutes": 240,
+  "prompts": 8,
+  "internalAnchorsChecked": 25,
+  "references": [
+    {
+      "file": "vision-workshop-workshop2.md",
+      "sha256": "a5e3b85923a8cd7dcbf52a5869825bf0ac30679e10640566c5fecc012acfb2ad"
+    },
+    {
+      "file": "vision-workshop-atomics.md",
+      "sha256": "337db6aa7b6cbd44b4cf82a0cc249cbcf2cf15307187c3285673f1afc88fec71"
+    },
+    {
+      "file": "report.md",
+      "sha256": "b6be680428e6a7ca4e0dca36d3c53773e5844010615f5039583d71b6159e20fe"
+    },
+    {
+      "file": "vision-workshop-e2e-rehearsal-2026-10-20.md",
+      "sha256": "c1ed7a894af0b8f90782e49e213f359d229fb34d3ef3afa3dde51615df4fd094"
+    }
+  ],
+  "hardwareExecutionPerformed": false,
+  "status": "draft_for_review_not_course_acceptance"
+}

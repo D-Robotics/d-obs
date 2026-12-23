@@ -1,0 +1,31 @@
+{
+  "diagrams": [
+    {
+      "file": "hardware-layout.png",
+      "type": "teaching_diagram",
+      "sha256": "c9d1c0541c5dc0333e43929b401bf5ebcaa1e2fd744ce4a7d7721ef32db09391"
+    },
+    {
+      "file": "raw-and-display.png",
+      "type": "teaching_diagram",
+      "sha256": "2c6d0e3e5118a21ee50367f48325cf496f726ff837aec16d76786fe4e005e745"
+    },
+    {
+      "file": "ai-adjust-cycle.png",
+      "type": "teaching_diagram",
+      "sha256": "d0a16760efe073d154cfaf7bc94e62aae5a457f4237701563ad57c9d5c109f7b"
+    },
+    {
+      "file": "delivery-package.png",
+      "type": "teaching_diagram",
+      "sha256": "5f7115a001823a68b67cb986f52c3363ba1be277f1ec7cce02d055b18dacd00e"
+    }
+  ],
+  "evidenceImagesUnmodified": true,
+  "sourceImages": [
+    "../workshop-handbook/studio-native-workspace.png",
+    "../workshop-handbook/wb-a1-b-a2.png",
+    "../workshop-handbook/gamma-a1-b-a2.png",
+    "studio-bpu-verified-1020.png"
+  ]
+}

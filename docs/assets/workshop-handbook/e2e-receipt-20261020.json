@@ -1,0 +1,62 @@
+{
+  "recordedAt": "2026-10-20T06:22:56.939842+00:00",
+  "overall": "blocked_incomplete",
+  "studioVersion": "1.4.4",
+  "execution": "real-user-session-and-real-X5",
+  "syntheticSso": false,
+  "coursePluginInstalled": true,
+  "otherMcpServicesPreserved": true,
+  "realStudioAgent": {
+    "runId": "7a1f4632-de69-4bb8-b5c6-c903ba41b687",
+    "status": "completed_partial",
+    "courseToolsExecuted": [
+      "mcp__rdk-vision-workshop__vision_course_plan",
+      "mcp__rdk-vision-workshop__vision_course_stage"
+    ]
+  },
+  "agentBpuAttempt": {
+    "runId": "a3ab94c5-fabb-4e1c-b5d7-ce460694a2fc",
+    "status": "completed_partial",
+    "failure": "device_exec unknown in assembled toolset; local exec seatbelt launch failure; Duck Lab board agent not configured",
+    "inferencePerformed": false
+  },
+  "studioDeviceApiBpu": {
+    "performed": true,
+    "officialPretrainedFallback": true,
+    "selfTrained": false,
+    "modelSha256": "1cbe63d90aecaf094349b8ec3199a000c7041ed7a62b5aee163673d3047024c4",
+    "resultSha256": "089e8a397852748aea3ec1cbe48f412325fb7d50638bcd1a87fd6e05442a1c20",
+    "detections": 11,
+    "singleForwardMs": 15.757041997858323,
+    "cameraOpened": false
+  },
+  "stages": {
+    "connect": "real_X5_SSH_verified",
+    "cameraBringup": "not_executed_concurrent_camera_task",
+    "isp": "not_executed_concurrent_camera_task",
+    "data": "missing_labeled_detection_dataset",
+    "train": "not_executed_no_selected_YOLO_training_environment",
+    "ptq": "not_executed_no_selected_compatible_toolchain_host",
+    "bpu": "official_pretrained_static_fallback_verified",
+    "live": "not_executed_camera_exclusive_access_and_tuning_handoff_required",
+    "deliver": "partial_evidence_saved"
+  },
+  "needs": [
+    "camera exclusive ownership handoff",
+    "GPU vision training project and labeled dataset",
+    "compatible X5 PTQ environment"
+  ],
+  "cleanup": {
+    "ownAgentRunsTerminal": true,
+    "ownCameraOrStreamingProcessesStarted": false,
+    "ownPersistentBpuProcessStarted": false,
+    "systemModelsOrExamplesModified": false,
+    "smallBoardOutputDirectoryRetained": "/tmp/vision-workshop-e2e-20261020-1420"
+  },
+  "files": {
+    "static-report.json": "a9b1864578a5de03850e198b60055db27aa1f22720852e44f6559014ea34e899",
+    "static-detections.jpg": "089e8a397852748aea3ec1cbe48f412325fb7d50638bcd1a87fd6e05442a1c20",
+    "static-execution.json": "ca5d6cdaaa90fc9e0972a1da6f122557dd43bf13eeba9da29690c0d8ae50bfd0",
+    "studio-agent-bpu-failure.json": "fe05f84a30b8152370d80d2efb7d75842271a667ffe2ade62b7b095aabb4bdc7"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "status": "planned_requires_full_rehearsal",
+  "totalMinutes": 240,
+  "break": {
+    "startMinute": 110,
+    "endMinute": 120,
+    "includedInTrainingBlock": true
+  },
+  "schedule": [
+    {
+      "start": 0,
+      "end": 15,
+      "minutes": 15,
+      "topic": "开场与最终目标"
+    },
+    {
+      "start": 15,
+      "end": 40,
+      "minutes": 25,
+      "topic": "连接点亮"
+    },
+    {
+      "start": 40,
+      "end": 80,
+      "minutes": 40,
+      "topic": "ISP与基线"
+    },
+    {
+      "start": 80,
+      "end": 100,
+      "minutes": 20,
+      "topic": "数据与标注"
+    },
+    {
+      "start": 100,
+      "end": 135,
+      "minutes": 35,
+      "topic": "GPU短程微调 含110至120休息"
+    },
+    {
+      "start": 135,
+      "end": 165,
+      "minutes": 30,
+      "topic": "导出PTQ编译"
+    },
+    {
+      "start": 165,
+      "end": 190,
+      "minutes": 25,
+      "topic": "BPU静态验证"
+    },
+    {
+      "start": 190,
+      "end": 220,
+      "minutes": 30,
+      "topic": "调优相机实时检测"
+    },
+    {
+      "start": 220,
+      "end": 230,
+      "minutes": 10,
+      "topic": "固定条件对比"
+    },
+    {
+      "start": 230,
+      "end": 240,
+      "minutes": 10,
+      "topic": "交付收尾"
+    }
+  ]
+}
