@@ -212,6 +212,7 @@ test('access-5xx-rate is appended once by the database observation pass, after t
     process: { env: {} },
     console,
     ensureOpsEventSchema: async () => undefined,
+    opsEventOccurrenceCountSql: () => 'occurrence_count',
     SSO_AUTH_EVENT_CODE_SQL: 'false',
     AI_RUN_OBSERVATION_QUERY: 'select 1',
     TOOL_FAILURE_OBSERVATION_QUERY: 'select 1',
