@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { CLIENT_ERROR_NON_ACTIONABLE_API_CODES } from '../../shared/client-error-telemetry.js';
 import {
   ALERT_RULE_DEFINITIONS,
-  loadAlertConfig,
+  loadAlertConfigStatus,
   type AlertConfig,
   type AlertRuleKey,
 } from './alert-config.js';
@@ -29,6 +29,7 @@ import { scanRecentMetricAnomalies } from '../observability/metric-anomalies.js'
 import { queryMetricSeries } from '../observability/ai-ecosystem-metrics-store.js';
 import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
 import { collectAccessLog5xxRateObservation } from './access-log-5xx-rate.js';
+import { summarizeAccessLogTemplates } from './access-log-path-template.js';
 import { collectBackupFreshnessObservation } from './backup-freshness.js';
 import {
   collectTelemetryGovernanceHealthObservation,
@@ -77,7 +78,7 @@ import {
   resolveInactiveIncidentSnapshots,
 } from './studio-alert-delivery.js';
 import {
-  createWarningReminderGroups,
+  createAlertNotificationGroups,
   deliverAndRecordTransition,
   deliverWithinAlertNotificationBudget,
   isPriorityAlertNotification,
@@ -100,8 +101,8 @@ const DEFAULT_INTERNAL_HEALTH_URL = 'http://127.0.0.1:18090/api/health';
 const DEFAULT_PUBLIC_HEALTH_URL = 'https://rdkstudio.d-robotics.cc/rdkstudio/api/health';
 const DEFAULT_SERVICE = 'rdstudio-web-opt';
 const DEFAULT_GATEWAY_TARGET_HEALTH_FILES = [
-  { port: 3100, path: '/opt/rdk-gateway/state/target-health-3100.json' },
-  { port: 3101, path: '/opt/rdk-gateway/state/target-health-3101.json' },
+  { port: 3110, path: '/var/lib/rdk-gateway-ecs/target-health-state-3110.json' },
+  { port: 3111, path: '/var/lib/rdk-gateway-ecs/target-health-state-3111.json' },
 ] as const;
 
 function ttftProbeDue(now = Date.now()): boolean {
@@ -347,7 +348,7 @@ async function collectGatewayTargetObservation(config: AlertConfig): Promise<Ale
         summary: '未找到 gateway target-health 状态文件，暂无法评估模型 target',
       });
     }
-    const primaryPort = Number(process.env.RDK_ALERT_GATEWAY_PRIMARY_PORT) || 3100;
+    const primaryPort = Number(process.env.RDK_ALERT_GATEWAY_PRIMARY_PORT) || 3110;
     const summary = summarizeGatewayTargetHealth(snapshots, {
       windowMinutes: config.rules[key].windowMinutes,
       targetPattern: /./,
@@ -1170,7 +1171,7 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
     let inspected = 0;
     let badGateway = 0;
     let deviceOfflineSkipped = 0;
-    const pathCounts = new Map<string, number>();
+    const failureEntries: Array<{ status: number; path: string }> = [];
     for (const line of String(stdout).split(/\r?\n/)) {
       const timestamp = line.match(/\[([^\]]+)\]/)?.[1];
       const status = Number(line.match(/"\s+(\d{3})\s+/)?.[1]);
@@ -1188,26 +1189,22 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
         const requestPath = (requestLine.split(/\s+/)[1] ?? requestLine)
           .split('?')[0]
           .slice(0, 80);
-        if (requestPath) pathCounts.set(requestPath, (pathCounts.get(requestPath) ?? 0) + 1);
+        if (requestPath) failureEntries.push({ status, path: requestPath });
       }
     }
     const skippedNote =
       deviceOfflineSkipped > 0 ? `，另排除设备离线 503 ${deviceOfflineSkipped} 次` : '';
-    let topPath = '';
-    let topCount = 0;
-    for (const [path, pathCount] of pathCounts) {
-      if (pathCount > topCount) {
-        topPath = path;
-        topCount = pathCount;
-      }
-    }
-    const topPathNote = topPath ? `，主要路径 ${topPath} ${topCount} 次` : '';
+    const { templates, distinct } = summarizeAccessLogTemplates(failureEntries);
+    const topTemplate = templates[0];
+    const topTemplateNote = topTemplate
+      ? `，主要模板 ${topTemplate.template} ×${topTemplate.count}${distinct > 1 ? `（共 ${distinct} 类模板）` : ''}`
+      : '';
     return ruleObservation(config, {
       key,
       title: 'Nginx 5xx 日志异常',
       severity: ruleSeverity(config, key, count),
       unhealthy: count >= config.rules[key].threshold,
-      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topPathNote}），窗口内共检查访问日志 ${inspected} 行`,
+      summary: `${config.rules[key].windowMinutes} 分钟内 Nginx 5xx ${count} 次（502/503/504 共 ${badGateway} 次${skippedNote}${topTemplateNote}），窗口内共检查访问日志 ${inspected} 行`,
     });
   } catch (error) {
     return ruleObservation(config, {
@@ -1223,19 +1220,37 @@ async function collectNginxObservation(config: AlertConfig): Promise<AlertObserv
 async function collectPostgresLogObservation(config: AlertConfig): Promise<AlertObservation> {
   const key = 'postgres-error-log' as const;
   if (!config.rules[key].enabled) return disabledObservation(config, key);
-  const container =
-    String(process.env.RDK_ALERT_POSTGRES_CONTAINER ?? '').trim() || 'rdk-credits-pg';
+  const container = String(process.env.RDK_ALERT_POSTGRES_CONTAINER ?? '').trim();
+  const logFile = String(process.env.RDK_ALERT_POSTGRES_LOG_FILE ?? '').trim();
+  if (!container && !logFile) {
+    return ruleObservation(config, {
+      key,
+      title: 'PostgreSQL 错误日志',
+      severity: 'warning',
+      unhealthy: false,
+      unknown: true,
+      summary: '未配置 PostgreSQL 日志采集源，暂无法评估',
+    });
+  }
+  const windowMinutes = config.rules[key].windowMinutes;
   try {
-    const windowMinutes = config.rules[key].windowMinutes;
-    const { stdout, stderr } = await execFileAsync(
-      'docker',
-      ['logs', '--since', `${windowMinutes}m`, container],
-      { timeout: 10_000, maxBuffer: 4_000_000 },
-    );
-    const count = countSignatures(
-      `${String(stdout)}\n${String(stderr)}`,
-      config.logSignatures.postgres,
-    );
+    let text: string;
+    if (logFile) {
+      const { stdout } = await execFileAsync(
+        'tail',
+        ['-c', '2000000', logFile],
+        { timeout: 10_000, maxBuffer: 4_000_000 },
+      );
+      text = String(stdout);
+    } else {
+      const { stdout, stderr } = await execFileAsync(
+        'docker',
+        ['logs', '--since', `${windowMinutes}m`, container],
+        { timeout: 10_000, maxBuffer: 4_000_000 },
+      );
+      text = `${String(stdout)}\n${String(stderr)}`;
+    }
+    const count = countSignatures(text, config.logSignatures.postgres);
     return ruleObservation(config, {
       key,
       title: 'PostgreSQL 错误日志',
@@ -1244,11 +1259,14 @@ async function collectPostgresLogObservation(config: AlertConfig): Promise<Alert
       summary: `${windowMinutes} 分钟内命中 ${count} 条 FATAL/PANIC/死锁/连接耗尽等错误签名`,
     });
   } catch (error) {
+    // 采集器自身不可用（容器名/路径变更、宿主机权限等）不是数据库故障：
+    // 标记 unknown 让信号可见但不制造常亮事故，避免"采集失败=业务异常"。
     return ruleObservation(config, {
       key,
       title: 'PostgreSQL 日志巡检失败',
       severity: 'warning',
-      unhealthy: true,
+      unhealthy: false,
+      unknown: true,
       summary: sanitizeOpsSummary(error, 240),
     });
   }
@@ -1338,7 +1356,16 @@ async function collectSyntheticObservations(
 
 async function runWorkerCycle(): Promise<void> {
   void registerPlatformObjects().catch(() => undefined);
-  const config = await loadAlertConfig();
+  const configStatus = await loadAlertConfigStatus();
+  if (configStatus.degraded) {
+    // 显式失败而不是拿安全默认值继续评估：错误配置下阈值、对象与通知渠道
+    // 都可能完全不同，继续跑会把事故状态写坏且所有人都不知道配置坏了。
+    console.error(
+      `[alert-worker] config degraded; refusing to evaluate: source=${configStatus.source} reason=${sanitizeOpsSummary(configStatus.reason ?? 'unknown', 500)}`,
+    );
+    throw new Error(`alert_worker_config_degraded: ${configStatus.reason ?? 'unknown'}`);
+  }
+  const config = configStatus.config;
   if (!config.global.enabled) {
     console.log('[alert-worker] disabled');
     return;
@@ -1452,8 +1479,9 @@ async function runWorkerCycle(): Promise<void> {
 
   try {
     p = await createPool();
-    const started = Date.now();
+    const dbProbeStartedAt = Date.now();
     await p.query('select 1');
+    const centralDatabaseProbeMs = Date.now() - dbProbeStartedAt;
     await ensureAlertHistorySchema(p);
     // 升级链列（幂等）+ 维护窗口抑制 + ack 超时升级，见投递编排注释。
     await ensureEscalationColumns(p).catch((error) => {
@@ -1531,9 +1559,9 @@ async function runWorkerCycle(): Promise<void> {
       ruleObservation(config, {
         key: 'central-database',
         title: '中心 PostgreSQL 不可用',
-        severity: ruleSeverity(config, 'central-database', Date.now() - started),
-        unhealthy: Date.now() - started >= config.rules['central-database'].threshold,
-        summary: `数据库连通，${Date.now() - started}ms`,
+        severity: ruleSeverity(config, 'central-database', centralDatabaseProbeMs),
+        unhealthy: centralDatabaseProbeMs >= config.rules['central-database'].threshold,
+        summary: `数据库连通，${centralDatabaseProbeMs}ms`,
       }),
     );
     observations.push(...databaseObservations);
@@ -1642,9 +1670,16 @@ async function runWorkerCycle(): Promise<void> {
     ...escalationTransitions,
     ...reconciled.transitions,
   ]);
-  const warningReminderGroups = process.env.RDK_ALERT_GROUP_WARNING_REMINDERS === '1'
-    ? createWarningReminderGroups(allTransitions, config, key => Boolean(maintenanceSuppression(key, maintenanceKeys)))
-    : undefined;
+  const alertGroupingDisabled = ['0', 'false', 'off', 'no'].includes(
+    String(process.env.RDK_ALERT_SAME_SOURCE_GROUPING ?? '').trim().toLowerCase(),
+  );
+  const alertNotificationGroups = alertGroupingDisabled
+    ? undefined
+    : createAlertNotificationGroups(
+        allTransitions,
+        config,
+        key => Boolean(maintenanceSuppression(key, maintenanceKeys)),
+      );
   // 自动转换的留痕（闭环留痕链）：投递阶段只登记，本轮全部投递结束后在下方统一落链，
   // 留痕库的快慢因此不拖慢任何一条通知的发出。
   const transitionTrail = createAlertTransitionTrailRecorder();
@@ -1669,7 +1704,7 @@ async function runWorkerCycle(): Promise<void> {
     }
     const delivery = await deliverWithAlertEvidenceSnapshot(p, transition, () => suppression
       ? Promise.resolve({ delivered: false, channel: 'suppressed', attempts: 0, error: suppression.reason })
-      : deliverAndRecordTransition(state, transition, allTransitions, config, warningReminderGroups));
+      : deliverAndRecordTransition(state, transition, allTransitions, config, alertNotificationGroups));
     if (p) {
       await recordIncident(p, transition, delivery.delivered).catch(() => {});
       await p
@@ -1917,12 +1952,23 @@ if (invokedAsScript) {
   });
   const command = process.argv.slice(2)[0];
   if (command === '--check-config') {
-    loadAlertConfig()
-      .then((config) => {
+    loadAlertConfigStatus()
+      .then((status) => {
+        if (status.degraded) {
+          console.error(
+            `[alert-worker] config degraded: source=${status.source} reason=${sanitizeOpsSummary(status.reason ?? 'unknown', 500)}`,
+          );
+          process.exitCode = 78;
+          return;
+        }
+        const config = status.config;
         // 评估器只评估自己产物里认识的规则：列出规则键，便于部署后核对新规则是否已包含在产物中。
         const ruleKeys = Object.keys(config.rules).sort();
         console.log(
-          `[alert-worker] config ok: enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
+          `[alert-worker] config ok: source=${status.source} enabled=${config.global.enabled} shadow=${config.notification.shadowMode} channel=${config.notification.channel} rules=${ruleKeys.length}`,
+        );
+        console.log(
+          `[alert-worker] notification policy: enabled=${config.notification.policies.enabled} routes=${config.notification.policies.routes.length} contactPoints=${config.notification.contactPoints.length} inhibitions=${config.notification.inhibitions.filter((rule) => rule.enabled).length} muteTimings=${config.notification.muteTimings.filter((timing) => timing.enabled).length}`,
         );
         console.log(`[alert-worker] rules: ${ruleKeys.join(', ')}`);
       })

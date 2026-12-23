@@ -15,6 +15,7 @@ import {
   ALERT_CHANNEL_WEBHOOK_FIELDS,
   ALERT_DELIVERY_CHANNELS,
   alertChannelOptions,
+  isAlertDeliveryChannel,
   type AlertDeliveryChannel,
 } from './alert-notification-channels.js';
 import {
@@ -215,7 +216,7 @@ export const ALERT_RULE_DEFINITIONS = [
     category: 'metric',
     title: '备份新鲜度',
     description:
-      '本机数据库转储与数据中心文件快照的最近一份距今的分钟数（阈值与严重阈值的单位为分钟）。只认磁盘上真实存在的最新产物，目录存在但没有产物按最严重处理；未配置相应目录的环境不评估该项。',
+      '本机数据库转储、数据中心文件快照与异地备份状态的最近一份距今的分钟数（阈值与严重阈值的单位为分钟）。只认磁盘上真实存在的最新产物/状态文件，目录存在但无产物或异地备份失败按最严重处理；未配置相应目录/异地目标的环境不评估该项。',
     fields: ['threshold', 'criticalThreshold'],
   },
   {
@@ -475,6 +476,91 @@ export type AlertNotificationChannel =
   | AlertDeliveryChannel
   | 'none';
 
+/**
+ * 通知策略标签（Alertmanager / Grafana 路由模型）：
+ * 一条转换会被投影成一组低基数标签，后续路由匹配、分组与抑制都只看这些标签，
+ * 不再散落硬编码 if。`source` 复用告警对象归属（service/…、gateway/…、host/…），
+ * 与事故中心的对象模型同源。
+ */
+export const ALERT_LABEL_NAMES = [
+  'rule',
+  'severity',
+  'source',
+  'category',
+  'environment',
+] as const;
+export type AlertLabelName = (typeof ALERT_LABEL_NAMES)[number];
+
+export const ALERT_LABEL_MATCHER_OPS = ['=', '!=', '=~', '!~'] as const;
+export type AlertLabelMatcherOp = (typeof ALERT_LABEL_MATCHER_OPS)[number];
+
+export interface AlertLabelMatcher {
+  name: AlertLabelName;
+  op: AlertLabelMatcherOp;
+  value: string;
+}
+
+/** Grafana contact point / Alertmanager receiver：命名后的投递目的地。 */
+export interface AlertContactPointConfig {
+  name: string;
+  channel: AlertDeliveryChannel;
+}
+
+/**
+ * 通知策略树节点（借鉴 Alertmanager route / Grafana notification policy）：
+ * 从根向下按顺序取第一个匹配的子树；未显式设置的 receiver / 分组 / 时间参数
+ * 继承父节点。
+ */
+export interface AlertNotificationRouteConfig {
+  name: string;
+  matchers: AlertLabelMatcher[];
+  /** 'default' 表示沿用现有规则/级别/升级渠道解析；'none' 表示静默；其余为联系人名或渠道名。 */
+  receiver?: string;
+  groupBy?: AlertLabelName[];
+  groupWaitSeconds?: number;
+  groupIntervalMinutes?: number;
+  repeatIntervalMinutes?: number;
+  routes?: AlertNotificationRouteConfig[];
+}
+
+export interface AlertNotificationPoliciesConfig {
+  enabled: boolean;
+  receiver: string;
+  groupBy: AlertLabelName[];
+  groupWaitSeconds: number;
+  groupIntervalMinutes: number;
+  repeatIntervalMinutes: number;
+  routes: AlertNotificationRouteConfig[];
+}
+
+/**
+ * 抑制规则（Alertmanager inhibit_rule）：当同组 `equal` 标签相等、且存在一条
+ * 匹配 `source` 的活跃告警时，匹配 `target` 的告警不向外投递（状态与事故照常保留）。
+ */
+export interface AlertInhibitionRuleConfig {
+  name: string;
+  enabled: boolean;
+  source: AlertLabelMatcher[];
+  target: AlertLabelMatcher[];
+  equal: AlertLabelName[];
+}
+
+/**
+ * 周期性静音时段（Grafana mute timing）：按周几 + 本地时段静音，支持跨午夜。
+ * 与一次性维护窗口（studio_alert_maintenance_windows）互补。
+ */
+export interface AlertMuteTimingConfig {
+  name: string;
+  enabled: boolean;
+  matchers: AlertLabelMatcher[];
+  /** ISO 周几：1=周一 … 7=周日 */
+  weekdays: number[];
+  /** HH:MM（24 小时制） */
+  startTime: string;
+  endTime: string;
+  timezone: string;
+}
+
 export interface AlertRuleConfig {
   enabled: boolean;
   windowMinutes: number;
@@ -536,6 +622,14 @@ export interface AlertConfig {
       channel: string;
     };
     minSeverity: 'warning' | 'critical';
+    /** Alertmanager/Grafana 风格通知策略：路由树 + 分组等待/间隔/重复周期。 */
+    policies: AlertNotificationPoliciesConfig;
+    /** 命名联系人（Grafana contact points）：路由 receiver 引用这里的 name。 */
+    contactPoints: AlertContactPointConfig[];
+    /** 抑制规则（Alertmanager inhibit_rules）。 */
+    inhibitions: AlertInhibitionRuleConfig[];
+    /** 周期性静音时段（Grafana mute timings）。 */
+    muteTimings: AlertMuteTimingConfig[];
     titlePrefix: string;
     messageTemplate: string;
     actionGuide: string;
@@ -603,6 +697,28 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
     shadowMode: true,
     channel: 'feishu',
     minSeverity: 'warning',
+    // 默认不配置自定义路由（routes 为空时沿用历史渠道解析与即时投递）；
+    // 一旦配置路线，整棵策略树接管路由、分组节奏与分级重复周期。
+    policies: {
+      enabled: true,
+      receiver: 'default',
+      groupBy: ['source'],
+      groupWaitSeconds: 0,
+      groupIntervalMinutes: 5,
+      repeatIntervalMinutes: 30,
+      routes: [],
+    },
+    contactPoints: [],
+    inhibitions: [
+      {
+        name: '同源严重告警抑制普通告警',
+        enabled: true,
+        source: [{ name: 'severity', op: '=', value: 'critical' }],
+        target: [{ name: 'severity', op: '=', value: 'warning' }],
+        equal: ['source'],
+      },
+    ],
+    muteTimings: [],
     titlePrefix: 'd-obs',
     messageTemplate: DEFAULT_ALERT_MESSAGE_TEMPLATE,
     actionGuide: '查看可观测看板、服务日志、中心遥测和依赖健康状态。',
@@ -953,6 +1069,66 @@ const ruleSchema = z
   .strict();
 
 const alertDeliveryChannelSchema = z.enum(ALERT_DELIVERY_CHANNEL_VALUES);
+const alertLabelNameSchema = z.enum(ALERT_LABEL_NAMES);
+const alertLabelMatcherSchema = z
+  .object({
+    name: alertLabelNameSchema,
+    op: z.enum(ALERT_LABEL_MATCHER_OPS),
+    value: z.string().trim().min(1).max(200),
+  })
+  .strict();
+const alertReceiverSchema = z.string().trim().min(1).max(80);
+const alertRouteSchema: z.ZodType<AlertNotificationRouteConfig> = z.lazy(() =>
+  z
+    .object({
+      name: z.string().trim().min(1).max(80),
+      matchers: z.array(alertLabelMatcherSchema).max(20).default([]),
+      receiver: alertReceiverSchema.optional(),
+      groupBy: z.array(alertLabelNameSchema).max(ALERT_LABEL_NAMES.length).optional(),
+      groupWaitSeconds: z.number().int().min(0).max(3_600).optional(),
+      groupIntervalMinutes: z.number().int().min(0).max(1_440).optional(),
+      repeatIntervalMinutes: z.number().int().min(1).max(10_080).optional(),
+      routes: z.array(alertRouteSchema).max(30).default([]),
+    })
+    .strict(),
+);
+const alertPoliciesSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    receiver: alertReceiverSchema.default('default'),
+    groupBy: z.array(alertLabelNameSchema).max(ALERT_LABEL_NAMES.length).default(['source']),
+    groupWaitSeconds: z.number().int().min(0).max(3_600).default(0),
+    groupIntervalMinutes: z.number().int().min(0).max(1_440).default(5),
+    repeatIntervalMinutes: z.number().int().min(1).max(10_080).default(30),
+    routes: z.array(alertRouteSchema).max(30).default([]),
+  })
+  .strict();
+const alertContactPointSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    channel: alertDeliveryChannelSchema,
+  })
+  .strict();
+const alertInhibitionSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    enabled: z.boolean().default(true),
+    source: z.array(alertLabelMatcherSchema).min(1).max(20),
+    target: z.array(alertLabelMatcherSchema).min(1).max(20),
+    equal: z.array(alertLabelNameSchema).max(ALERT_LABEL_NAMES.length).default([]),
+  })
+  .strict();
+const alertMuteTimingSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    enabled: z.boolean().default(true),
+    matchers: z.array(alertLabelMatcherSchema).max(20).default([]),
+    weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式应为 HH:MM'),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式应为 HH:MM'),
+    timezone: z.string().trim().min(1).max(80).default('Asia/Shanghai'),
+  })
+  .strict();
 const ruleKeys = ALERT_RULE_DEFINITIONS.map((item) => item.key) as [
   AlertRuleKey,
   ...AlertRuleKey[],
@@ -987,6 +1163,10 @@ const alertConfigSchema = z
         shadowMode: z.boolean(),
         channel: alertDeliveryChannelSchema,
         minSeverity: z.enum(['warning', 'critical']),
+        policies: alertPoliciesSchema,
+        contactPoints: z.array(alertContactPointSchema).max(30),
+        inhibitions: z.array(alertInhibitionSchema).max(30),
+        muteTimings: z.array(alertMuteTimingSchema).max(30),
         titlePrefix: z.string().trim().min(1).max(80),
         messageTemplate: z.string().trim().min(1).max(2_000),
         actionGuide: z.string().trim().min(1).max(500),
@@ -1136,6 +1316,94 @@ const alertConfigSchema = z
         });
       }
     }
+    // 通知策略 / 抑制 / 静音时段校验（Alertmanager + Grafana 模型）。
+    const contactNames = new Set<string>();
+    value.notification.contactPoints.forEach((point, index) => {
+      if (contactNames.has(point.name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['notification', 'contactPoints', index, 'name'],
+          message: `联系人名称重复：${point.name}`,
+        });
+      }
+      contactNames.add(point.name);
+      if (point.name === 'default' || point.name === 'none' || isAlertDeliveryChannel(point.name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['notification', 'contactPoints', index, 'name'],
+          message: '联系人名称不能与内置保留名冲突',
+        });
+      }
+    });
+    const builtinReceivers = new Set<string>([
+      'default',
+      'none',
+      ...ALERT_DELIVERY_CHANNELS,
+      ...contactNames,
+    ]);
+    const checkMatchers = (matchers: AlertLabelMatcher[], path: Array<string | number>) => {
+      matchers.forEach((matcher, index) => {
+        if (matcher.op !== '=~' && matcher.op !== '!~') return;
+        try {
+          new RegExp(matcher.value);
+        } catch {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, index, 'value'],
+            message: `无效的正则表达式：${matcher.value}`,
+          });
+        }
+      });
+    };
+    const checkRouteTree = (
+      route: AlertNotificationRouteConfig,
+      path: Array<string | number>,
+    ) => {
+      if (route.receiver !== undefined && !builtinReceivers.has(route.receiver)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, 'receiver'],
+          message: `未知的通知接收方：${route.receiver}`,
+        });
+      }
+      checkMatchers(route.matchers, [...path, 'matchers']);
+      (route.routes ?? []).forEach((child, index) =>
+        checkRouteTree(child, [...path, 'routes', index]),
+      );
+    };
+    if (!builtinReceivers.has(value.notification.policies.receiver)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['notification', 'policies', 'receiver'],
+        message: `未知的通知接收方：${value.notification.policies.receiver}`,
+      });
+    }
+    value.notification.policies.routes.forEach((route, index) =>
+      checkRouteTree(route, ['notification', 'policies', 'routes', index]),
+    );
+    value.notification.inhibitions.forEach((rule, index) => {
+      checkMatchers(rule.source, ['notification', 'inhibitions', index, 'source']);
+      checkMatchers(rule.target, ['notification', 'inhibitions', index, 'target']);
+    });
+    value.notification.muteTimings.forEach((timing, index) => {
+      checkMatchers(timing.matchers, ['notification', 'muteTimings', index, 'matchers']);
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: timing.timezone }).format(0);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['notification', 'muteTimings', index, 'timezone'],
+          message: `无效的时区：${timing.timezone}`,
+        });
+      }
+      if (timing.startTime === timing.endTime) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['notification', 'muteTimings', index, 'endTime'],
+          message: '静音时段起止时间不能相同',
+        });
+      }
+    });
   });
 
 function cloneDefaultConfig(): AlertConfig {
@@ -1273,8 +1541,29 @@ export function alertConfigPath(): string {
     : path.join(os.homedir(), '.rdk-studio', 'alert-config.json');
 }
 
+export interface AlertConfigStatus {
+  config: AlertConfig;
+  source: AlertConfigSource;
+  degraded: boolean;
+  /** 仅在 degraded=true 时给出：解析失败还是 schema 校验失败。 */
+  reason: string | null;
+}
+
+let lastAlertConfigWarnAt = 0;
+function warnAlertConfigDegraded(reason: string): void {
+  const now = Date.now();
+  if (now - lastAlertConfigWarnAt < 60_000) return;
+  lastAlertConfigWarnAt = now;
+  console.warn(`[alert-config] degraded to safe shadow defaults: ${reason}`);
+}
+
+/** 读取配置并显式报告是否发生了安全默认降级（解析失败 / 校验失败）。 */
+export async function loadAlertConfigStatus(): Promise<AlertConfigStatus> {
+  return alertConfigStatusFromFileState(await alertConfigFileState());
+}
+
 export async function loadAlertConfig(): Promise<AlertConfig> {
-  return alertConfigFromFileState(await alertConfigFileState());
+  return (await loadAlertConfigStatus()).config;
 }
 
 /**
@@ -1455,22 +1744,48 @@ export function sanitizeStoredAlertConfig(raw: Record<string, unknown>): Record<
  * 与 {@link loadAlertConfig} 的失败语义保持一致：文件不存在才吃旧环境变量 fallback；
  * 解析失败/校验失败一律退回安全默认值（不启用任何通知）。
  */
-export function alertConfigFromFileState(file: AlertConfigFileState): AlertConfig {
+export function alertConfigStatusFromFileState(file: AlertConfigFileState): AlertConfigStatus {
+  const source = file.source ?? (file.missing ? 'default' : file.parseable ? 'file' : 'default');
   if (file.missing) {
-    return alertConfigSchema.parse(applyEnvironmentFallbacks(cloneDefaultConfig())) as AlertConfig;
+    return {
+      config: alertConfigSchema.parse(applyEnvironmentFallbacks(cloneDefaultConfig())) as AlertConfig,
+      source,
+      degraded: false,
+      reason: null,
+    };
   }
   if (!file.parseable || file.parsed === null) {
-    return alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig;
+    const reason = file.rawText === null ? 'config_unreadable' : 'config_parse_failed';
+    warnAlertConfigDegraded(reason);
+    return {
+      config: alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig,
+      source: 'default',
+      degraded: true,
+      reason,
+    };
   }
   try {
-    return normalizeStoredAlertConfig(sanitizeStoredAlertConfig(file.parsed));
+    return {
+      config: normalizeStoredAlertConfig(sanitizeStoredAlertConfig(file.parsed)),
+      source,
+      degraded: false,
+      reason: null,
+    };
   } catch (error) {
-    console.warn(
-      '[alert-config] invalid config; using safe shadow defaults:',
-      error instanceof Error ? error.message : String(error),
-    );
-    return alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig;
+    const message = error instanceof Error ? error.message : String(error);
+    const reason = `config_validation_failed: ${message.slice(0, 300)}`;
+    warnAlertConfigDegraded(reason);
+    return {
+      config: alertConfigSchema.parse(cloneDefaultConfig()) as AlertConfig,
+      source: 'default',
+      degraded: true,
+      reason,
+    };
   }
+}
+
+export function alertConfigFromFileState(file: AlertConfigFileState): AlertConfig {
+  return alertConfigStatusFromFileState(file).config;
 }
 
 /** 旧键 → 现键。文件里可能只有旧键，而线上 worker 读的正是旧键。 */
@@ -1749,6 +2064,9 @@ export function mergeAndValidateAlertConfig(
     notification: {
       ...current.notification,
       ...notificationPatch,
+      ...(notificationPatch.policies
+        ? { policies: { ...current.notification.policies, ...notificationPatch.policies } }
+        : {}),
       feishuWebhookUrl: notificationPatch.clearFeishuWebhookUrl
         ? ''
         : notificationPatch.feishuWebhookUrl?.trim() || current.notification.feishuWebhookUrl,
@@ -1960,6 +2278,10 @@ export function toPublicAlertConfig(
       titlePrefix: config.notification.titlePrefix,
       criticalChannel: config.notification.criticalChannel,
       warningChannel: config.notification.warningChannel,
+      policies: config.notification.policies,
+      contactPoints: config.notification.contactPoints,
+      inhibitions: config.notification.inhibitions,
+      muteTimings: config.notification.muteTimings,
       messageTemplate: config.notification.messageTemplate,
       recoveryTemplate: config.notification.recoveryTemplate,
       escalation: config.notification.escalation,

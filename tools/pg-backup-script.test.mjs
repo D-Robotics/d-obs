@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +37,7 @@ head -c 2048 /dev/zero | tr '\\0' 'P'
     chmodSync(fakeDump, 0o755);
     chmodSync(fakeRestore, 0o755);
 
-    const out = execFileSync('bash', [SCRIPT_PATH], {
+    const run = spawnSync('bash', [SCRIPT_PATH], {
       env: {
         ...process.env,
         RDK_CHAT_CREDITS_DB_URL:
@@ -50,8 +50,14 @@ head -c 2048 /dev/zero | tr '\\0' 'P'
       },
       encoding: 'utf8',
     });
+    const out = run.stdout;
 
+    assert.equal(run.status, 1, '配置了异地备份但私钥不可读时必须显式失败，不能静默跳过');
     assert.match(out, /\[db-backup\] 完成：/);
+    assert.match(run.stderr, /异地备份已配置但私钥/);
+    const offsiteStatus = JSON.parse(readFileSync(path.join(outDir, 'offsite-status.json'), 'utf8'));
+    assert.equal(offsiteStatus.ok, false);
+    assert.equal(offsiteStatus.reason, 'ssh_key_unreadable');
     const passedUrl = readFileSync(capturedArgFile, 'utf8');
     assert.equal(passedUrl.includes('uselibpqcompat'), false, 'uselibpqcompat must be stripped');
     assert.equal(passedUrl.includes('sslmode=require'), true, 'sslmode must be preserved');

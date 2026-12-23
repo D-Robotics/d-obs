@@ -3,9 +3,11 @@
  * 恢复之前，同级内保持 reconcile 的稳定产出顺序。
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
@@ -129,6 +131,31 @@ test('状态路径可写探测：目录被文件占据时拒绝（阻止评估�
     await assert.rejects(() => assertStatePathWritable());
   } finally {
     process.env.RDK_ALERT_STATE_PATH = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('--check-config 遇到损坏配置显式失败（退出码 78）而不是打印 config ok', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'd-obs-worker-config-'));
+  const configPath = path.join(dir, 'config.json');
+  await writeFile(configPath, '{ broken json', 'utf8');
+  try {
+    const worker = fileURLToPath(new URL('./studio-alert-worker.ts', import.meta.url));
+    const result = spawnSync(process.execPath, ['--import', 'tsx', worker, '--check-config'], {
+      cwd: path.resolve(path.dirname(worker), '..', '..'),
+      env: {
+        ...process.env,
+        RDK_ALERT_CONFIG_PATH: configPath,
+        RDK_ALERT_CONFIG_PG: '0',
+      },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    assert.equal(result.status, 78);
+    assert.match(`${result.stdout}${result.stderr}`, /config degraded: source=default reason=config_parse_failed/);
+    assert.doesNotMatch(result.stdout, /config ok/);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

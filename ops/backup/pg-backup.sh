@@ -78,6 +78,12 @@ run_pg() {
 
 umask 077
 mkdir -p "$BACKUP_DIR"
+OFFSITE_STATUS_FILE="$BACKUP_DIR/offsite-status.json"
+write_offsite_status() {
+  local ok="$1" reason="${2:-}"
+  printf '{"ok":%s,"reason":"%s","at":"%s"}\n' "$ok" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OFFSITE_STATUS_FILE"
+  chmod 600 "$OFFSITE_STATUS_FILE" 2>/dev/null || true
+}
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$BACKUP_DIR/d-obs-db-$STAMP.dump"
@@ -103,10 +109,12 @@ printf '%s  %s\n' "$HASH" "$(basename "$OUT")" > "$OUT.sha256"
 
 echo "[db-backup] 完成：${OUT}（$(du -h "$OUT" | cut -f1)，sha256 ${HASH:0:12}…）"
 
+OFFSITE_FAILED=0
 if [ -n "$OFFSITE" ]; then
   if [ -n "$OFFSITE_SSH_KEY" ] && [ ! -r "$OFFSITE_SSH_KEY" ]; then
-    echo "[db-backup] 警告：异地私钥 ${OFFSITE_SSH_KEY} 不存在或不可读，跳过异地推送（本地备份已通过完整性校验）" >&2
-    if [ "$OFFSITE_REQUIRED" = "1" ]; then exit 1; fi
+    echo "[db-backup] 错误：异地备份已配置但私钥 ${OFFSITE_SSH_KEY} 不存在或不可读；本地备份仍有效，异地副本未更新" >&2
+    write_offsite_status false ssh_key_unreadable
+    OFFSITE_FAILED=1
   else
     SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10"
     SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
@@ -115,14 +123,27 @@ if [ -n "$OFFSITE" ]; then
       SSH_OPTS+=(-i "$OFFSITE_SSH_KEY")
     fi
     echo "[db-backup] 异地推送 -> $OFFSITE"
-    rsync -a --checksum -e "$SSH_CMD" "$OUT" "$OUT.sha256" "$OFFSITE/"
-    # 异地保留期：远端同样只清本脚本的命名前缀，防异地盘被时序备份塞满。
-    if [ -n "$OFFSITE_SSH" ] && [ -n "$OFFSITE_DIR" ]; then
-      PRUNED_OFF="$(ssh "${SSH_OPTS[@]}" "$OFFSITE_SSH" \
-        "find '$OFFSITE_DIR' -maxdepth 1 -name 'd-obs-db-*.dump*' -mtime +$OFFSITE_KEEP_DAYS -print -delete" | wc -l | tr -d ' ')"
-      echo "[db-backup] 异地保留 ${OFFSITE_KEEP_DAYS} 天；本轮清理 ${PRUNED_OFF} 个文件"
+    if ! rsync -a --checksum -e "$SSH_CMD" "$OUT" "$OUT.sha256" "$OFFSITE/"; then
+      echo "[db-backup] 错误：异地推送失败 -> $OFFSITE" >&2
+      write_offsite_status false rsync_failed
+      OFFSITE_FAILED=1
+    else
+      # 异地保留期：远端同样只清本脚本的命名前缀，防异地盘被时序备份塞满。
+      if [ -n "$OFFSITE_SSH" ] && [ -n "$OFFSITE_DIR" ]; then
+        if PRUNED_OFF="$(ssh "${SSH_OPTS[@]}" "$OFFSITE_SSH" \
+          "find '$OFFSITE_DIR' -maxdepth 1 -name 'd-obs-db-*.dump*' -mtime +$OFFSITE_KEEP_DAYS -print -delete" | wc -l | tr -d ' ')"; then
+          echo "[db-backup] 异地保留 ${OFFSITE_KEEP_DAYS} 天；本轮清理 ${PRUNED_OFF} 个文件"
+        else
+          echo "[db-backup] 错误：异地备份已推送但远端保留期清理失败" >&2
+          write_offsite_status false remote_prune_failed
+          OFFSITE_FAILED=1
+        fi
+      fi
+      if [ "$OFFSITE_FAILED" = "0" ]; then
+        echo "[db-backup] 异地完成"
+        write_offsite_status true ""
+      fi
     fi
-    echo "[db-backup] 异地完成"
   fi
 fi
 
@@ -131,3 +152,8 @@ PRUNED="$(find "$BACKUP_DIR" -maxdepth 1 -name 'd-obs-db-*.dump' -mtime +"$KEEP_
 PRUNED_SHA="$(find "$BACKUP_DIR" -maxdepth 1 -name 'd-obs-db-*.dump.sha256' -mtime +"$KEEP_DAYS" -print -delete | wc -l | tr -d ' ')"
 echo "[db-backup] 本地保留 ${KEEP_DAYS} 天内备份；本轮清理 dump=${PRUNED} sha256=${PRUNED_SHA}"
 echo "[db-backup] 现有备份：$(ls -1t "$BACKUP_DIR"/d-obs-db-*.dump 2>/dev/null | wc -l | tr -d ' ') 份"
+
+if [ "$OFFSITE_FAILED" = "1" ]; then
+  echo "[db-backup] 失败（异地备份）：本地备份与清理已完成；异地状态见 ${OFFSITE_STATUS_FILE}" >&2
+  exit 1
+fi

@@ -18,6 +18,7 @@ import {
   DEFAULT_ALERT_CONFIG,
   alertConfigFileState,
   alertConfigFromFileState,
+  alertConfigStatusFromFileState,
   applyPanelAlertConfigPatch,
   planAlertConfigWrite,
   toPublicAlertConfig,
@@ -290,5 +291,46 @@ test('不带操作者的写盘保持旧语义：不写审计字段（存量配�
     assert.equal(rule.createdAt, undefined);
     assert.equal(rule.updatedBy, undefined);
     assert.equal(rule.updatedAt, undefined);
+  });
+});
+
+
+test('配置解析失败时状态显式标记 degraded，不再静默当正常配置', async () => {
+  await withConfigFile('{ this is not json', async () => {
+    const status = alertConfigStatusFromFileState(await alertConfigFileState());
+    assert.equal(status.degraded, true);
+    assert.equal(status.reason, 'config_parse_failed');
+    assert.equal(status.source, 'default');
+    assert.equal(status.config.notification.enabled, DEFAULT_ALERT_CONFIG.notification.enabled);
+  });
+});
+
+test('配置 schema 校验失败时状态显式标记 degraded 并携带原因', async () => {
+  const invalid = {
+    ...SHARED_FILE,
+    global: { ...SHARED_FILE.global, cooldownMinutes: 1 },
+  };
+  await withConfigFile(JSON.stringify(invalid), async () => {
+    const status = alertConfigStatusFromFileState(await alertConfigFileState());
+    assert.equal(status.degraded, true);
+    assert.match(status.reason ?? '', /^config_validation_failed:/);
+    assert.equal(status.source, 'default');
+  });
+});
+
+test('有效配置不标记 degraded', async () => {
+  await withConfigFile(JSON.stringify(SHARED_FILE), async () => {
+    const status = alertConfigStatusFromFileState(await alertConfigFileState());
+    assert.equal(status.degraded, false);
+    assert.equal(status.reason, null);
+    assert.equal(status.source, 'file');
+  });
+});
+
+test('配置文件不存在时不视为降级（首次安装走默认/环境变量基线）', async () => {
+  await withConfigFile(null, async () => {
+    const status = alertConfigStatusFromFileState(await alertConfigFileState());
+    assert.equal(status.degraded, false);
+    assert.equal(status.reason, null);
   });
 });

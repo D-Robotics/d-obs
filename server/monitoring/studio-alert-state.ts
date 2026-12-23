@@ -62,14 +62,31 @@ export interface AlertKeyState {
   lastSeenAt?: string;
   lastAttemptAt?: string;
   lastNotifiedAt?: string;
+  /** 上次恢复时间：用于抑制短时间内的反复开关（flapping）。 */
+  lastResolvedAt?: string;
+  /** 本次重开已被抖动抑制，恢复时同样不再重复发恢复卡片。 */
+  reopenSuppressed?: boolean;
   severity?: AlertSeverity;
   title?: string;
   summary?: string;
 }
 
+/**
+ * 通知分组节奏状态（Alertmanager group_wait / group_interval / repeat_interval）。
+ * 以「策略 receiver + groupBy 标签 + 实际投递渠道」为键持久化在 worker state 中，
+ * 跨评估周期控制同组通知的首次等待、变更合并间隔与重复提醒周期。
+ */
+export interface AlertNotificationGroupState {
+  firstSeenAt: string;
+  lastActivityAt: string;
+  lastNotifiedAt?: string;
+  delivered?: number;
+}
+
 export interface AlertWorkerState {
   version: 1;
   keys: Record<string, AlertKeyState>;
+  notificationGroups?: Record<string, AlertNotificationGroupState>;
   lastServiceRestarts?: number;
   lastCleanupAt?: string;
   lastSyntheticAt?: string;
@@ -173,6 +190,8 @@ export function reconcileAlertState(
       next.firstSeenAt = undefined;
       next.lastAttemptAt = undefined;
       next.lastNotifiedAt = undefined;
+      next.lastResolvedAt = undefined;
+      next.reopenSuppressed = false;
       next.evidence = undefined;
     } else if (observation.unknown) {
       // Preserve the last conclusive state and both streaks. Treating "cannot
@@ -189,23 +208,42 @@ export function reconcileAlertState(
         && (!Number.isFinite(lastCriticalAttempt) || nowMs - lastCriticalAttempt >= cooldownMs);
       if (shouldOpen && !next.active) {
         next.active = true;
-        transitions.push({
-          kind: 'opened',
-          key: observation.key,
-          title: observation.title,
-          severity: observation.severity,
-          summary: next.summary,
-          at,
-          firstSeenAt: next.firstSeenAt,
-          failureStreak: next.failureStreak,
-          evidence: next.evidence,
-        });
+        // Flapping 抑制：同一规则在冷却期或恢复后冷却期内再次打开时，沿用事故已有通知，
+        // 不重复发“首次告警”；状态仍为 active，看板继续可见。若升级为 critical，
+        // 下方升级分支仍可按严重升级条件突破。
+        const lastNotifiedMs = Date.parse(next.lastNotifiedAt ?? '');
+        const lastResolvedMs = Date.parse(next.lastResolvedAt ?? '');
+        const hasNotified = Boolean(next.lastNotifiedAt);
+        const reopenedInCooldown = hasNotified && (
+          (Number.isFinite(lastNotifiedMs) && nowMs - lastNotifiedMs < cooldownMs) ||
+          (Number.isFinite(lastResolvedMs) && nowMs - lastResolvedMs < cooldownMs)
+        );
+        if (reopenedInCooldown) {
+          next.notified = true;
+          next.reopenSuppressed = true;
+        } else {
+          next.reopenSuppressed = false;
+          next.lastResolvedAt = undefined;
+          transitions.push({
+            kind: 'opened',
+            key: observation.key,
+            title: observation.title,
+            severity: observation.severity,
+            summary: next.summary,
+            at,
+            firstSeenAt: next.firstSeenAt,
+            failureStreak: next.failureStreak,
+            evidence: next.evidence,
+          });
+        }
       } else if (
         shouldOpen &&
         next.active &&
         next.notified &&
         canEscalate
       ) {
+        // 严重升级是一次新的有效通知，本次事故恢复时仍应正常告知恢复。
+        next.reopenSuppressed = false;
         transitions.push({
           kind: 'escalated',
           key: observation.key,
@@ -267,25 +305,30 @@ export function reconcileAlertState(
         const durationMinutes = Number.isFinite(firstSeen)
           ? Math.max(0, Math.round((nowMs - firstSeen) / 60_000))
           : null;
-        transitions.push({
-          kind: 'resolved',
-          key: observation.key,
-          title: observation.title,
-          severity: next.severity ?? observation.severity,
-          summary: `${durationMinutes != null ? `事故持续 ${durationMinutes} 分钟，` : ''}连续 ${next.successStreak} 次检查正常`,
-          at,
-          firstSeenAt: next.firstSeenAt,
-          durationMinutes,
-          successStreak: next.successStreak,
-          evidence: next.evidence,
-        });
+        // 被抖动抑制的“再次打开”没有单独发首报，恢复时也不再发恢复卡片，
+        // 避免 open → resolve 反复 ping-pong。
+        if (!next.reopenSuppressed) {
+          transitions.push({
+            kind: 'resolved',
+            key: observation.key,
+            title: observation.title,
+            severity: next.severity ?? observation.severity,
+            summary: `${durationMinutes != null ? `事故持续 ${durationMinutes} 分钟，` : ''}连续 ${next.successStreak} 次检查正常`,
+            at,
+            firstSeenAt: next.firstSeenAt,
+            durationMinutes,
+            successStreak: next.successStreak,
+            evidence: next.evidence,
+          });
+        }
         next.active = false;
         next.notified = false;
         next.criticalNotified = false;
         next.lastCriticalAttemptAt = undefined;
         next.firstSeenAt = undefined;
         next.lastAttemptAt = undefined;
-        next.lastNotifiedAt = undefined;
+        next.lastResolvedAt = at;
+        next.reopenSuppressed = false;
         next.evidence = undefined;
       }
     }

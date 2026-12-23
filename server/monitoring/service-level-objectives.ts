@@ -739,6 +739,65 @@ export async function recordConfiguredServiceLevelSamples(
   await recordServiceLevelSamples(p, observations, sampledAt);
 }
 
+export interface ServiceLevelBurnEvaluation {
+  key: ServiceLevelObjectiveKey;
+  title: string;
+  /** 展示用的燃烧率：1h 与 6h 中较大者 */
+  burnRate: number;
+  windowMinutes: number;
+  fastBurn: number | null;
+  slowBurn: number | null;
+  fastWindowMinutes: number;
+  slowWindowMinutes: number;
+  /** 双窗口确认：1h 与 6h 均达到告警阈值；仅一个窗口有样本时按可用窗口判定 */
+  confirmed: boolean;
+  severity: 'warning' | 'critical';
+}
+
+/**
+ * 多窗口燃烧率判定（Google SRE 多窗口多燃烧率思路）：
+ * 1h 快速窗口触发、6h 慢速窗口确认，两者同时 ≥ 阈值才升级为告警；
+ * 避免单分钟抖动触发，也避免恢复后 6h 长窗口残留把告警拖住（1h 先降下来即确认解除）。
+ */
+export function evaluateServiceLevelBurn(
+  overview: ServiceLevelOverview,
+  options: { threshold: number; criticalThreshold: number },
+): ServiceLevelBurnEvaluation | null {
+  const threshold = Number.isFinite(options.threshold) && options.threshold > 0 ? options.threshold : 2;
+  const criticalThreshold =
+    Number.isFinite(options.criticalThreshold) && options.criticalThreshold > 0
+      ? options.criticalThreshold
+      : 6;
+  const candidates: ServiceLevelBurnEvaluation[] = [];
+  for (const objective of overview.objectives) {
+    const fast = objective.burnRate.fast;
+    const slow = objective.burnRate.slow;
+    if (fast === null && slow === null) continue;
+    const trigger = fast ?? slow!;
+    const confirmed =
+      fast !== null && slow !== null ? fast >= threshold && slow >= threshold : trigger >= threshold;
+    const severity: 'warning' | 'critical' =
+      confirmed && trigger >= criticalThreshold ? 'critical' : 'warning';
+    const useFast = fast !== null && (slow === null || fast >= slow);
+    candidates.push({
+      key: objective.key,
+      title: objective.title,
+      burnRate: useFast ? fast! : slow!,
+      windowMinutes: useFast ? objective.burnRate.fastWindowMinutes : objective.burnRate.slowWindowMinutes,
+      fastBurn: fast,
+      slowBurn: slow,
+      fastWindowMinutes: objective.burnRate.fastWindowMinutes,
+      slowWindowMinutes: objective.burnRate.slowWindowMinutes,
+      confirmed,
+      severity,
+    });
+  }
+  if (!candidates.length) return null;
+  const rank = (item: ServiceLevelBurnEvaluation) =>
+    (item.confirmed ? 2 : 0) + (item.severity === 'critical' ? 1 : 0);
+  return candidates.sort((left, right) => rank(right) - rank(left) || right.burnRate - left.burnRate)[0] ?? null;
+}
+
 export function selectWorstServiceLevelBurn(overview: ServiceLevelOverview): {
   key: ServiceLevelObjectiveKey;
   title: string;
