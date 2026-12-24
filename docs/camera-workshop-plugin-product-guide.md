@@ -1,5 +1,7 @@
 # RDK Camera AI · 产品文档
 
+> 图文版（含真机动图、前后滑块与盲评交互演示）：[camera-workshop-product.html](camera-workshop-product.html)
+
 | 项 | 内容 |
 | --- | --- |
 | 产品名称 | rdk-camera-workshop（RDK Camera AI / 地瓜相机调试助手） |
@@ -48,7 +50,6 @@
 | MIPI RAW 采集清单 | 新增技能参考《MIPI RAW 采集清单》：按 ISP Lab 与上游 `x5.py` 的命名/数量/灯型约定，列出 BLC、NP、LSC、CCM、AWB、CA 的采集前提、交付与留证边界；明确 UVC 不适用 |
 | ISP Lab 外部参考 | 记录 `hackathon.d-robotics.cc/isp-lab/`（Arm v3.52 · Linear Bayer）的输入、模块、逐码核验、参考工程、JSON/PDF 交付与 24 小时会话边界；作为 MIPI 实拍后的外部对照，不替代 X5 上板复验 |
 | 1.3.0 能力 | 在线/离线确定性自动调参、A/B 盲评、采帧稳定化、X5 回灌探针实测与文档（见下） |
-| --- | --- |
 | 在线确定性多参数自动调参 | `vision_auto_tune_run`：目标解析 → 一次写入多项实际可写控制 → 独立回读 → 复拍评分；未达保留阈值或出现裁切/亮度/白平衡回归时按 1 → 0.5 → 0.25 缩小改动幅度重试，仍无改善则回滚到最优快照并复核 |
 | 离线三件套 | `vision_auto_tune_plan`（方案与评分）、`vision_auto_tune_evaluate`（前后对照与回归项）、`vision_auto_tune_preview`（`simulated` 候选 PNG 预览） |
 | A/B 盲评与汇总 | `vision_auto_tune_review` 生成随机左右顺序的自包含盲评 HTML 与组织者 reveal；`vision_auto_tune_review_summary` 输出胜率、置信度加权胜率、一致率、Wilson 95 区间 |
