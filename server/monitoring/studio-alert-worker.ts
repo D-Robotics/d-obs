@@ -35,6 +35,7 @@ import { collectAlertMetricSnapshot } from './alert-metric-snapshot.js';
 import { collectAccessLog5xxRateObservation } from './access-log-5xx-rate.js';
 import { summarizeAccessLogTemplates } from './access-log-path-template.js';
 import { collectBackupFreshnessObservation } from './backup-freshness.js';
+import { collectEdgeDeviceOfflineObservation } from './edge-device-offline.js';
 import {
   collectTelemetryGovernanceHealthObservation,
   resolveDobsReadyzUrl,
@@ -1402,6 +1403,7 @@ async function runWorkerCycle(): Promise<void> {
     gatewayTtft,
     disk,
     backupFreshness,
+    edgeDeviceOffline,
     memory,
     load,
     tcpSynFlood,
@@ -1429,6 +1431,7 @@ async function runWorkerCycle(): Promise<void> {
         }),
     collectDiskObservation(config),
     collectBackupFreshnessObservation(config),
+    collectEdgeDeviceOfflineObservation(config),
     collectNodeMemoryObservation(config),
     collectNodeLoadObservation(config),
     collectHostTcpSynFloodObservation(config, promInstantQuery),
@@ -1470,6 +1473,7 @@ async function runWorkerCycle(): Promise<void> {
     }),
     disk,
     backupFreshness,
+    edgeDeviceOffline,
     memory,
     load,
     tcpSynFlood,

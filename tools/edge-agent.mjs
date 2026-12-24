@@ -267,6 +267,21 @@ async function collectDisk(metrics) {
   }
 }
 
+// systemd 失败单元：心跳周期也带（30s 缓存，避免 5s 心跳每次 exec）；快照会强制刷新一次。
+let failedUnitsCache = { at: 0, count: 0 };
+async function collectFailedUnits(metrics) {
+  const now = Date.now();
+  if (!failedUnitsCache.at || now - failedUnitsCache.at > 30_000) {
+    try {
+      const { stdout } = await execFileP('systemctl', ['--failed', '--no-legend', '--plain'], { timeout: 3000 });
+      failedUnitsCache = { at: now, count: stdout.split('\n').filter((line) => line.trim()).length };
+    } catch {
+      failedUnitsCache = { at: now, count: 0 };
+    }
+  }
+  metrics.failed_units = failedUnitsCache.count;
+}
+
 // BPU 尽力而为：文件不存在 / debugfs 未挂载 / 权限不足都静默跳过，绝不报错。
 // 常见路径：/sys/devices/system/bpu/bpu*/core_util*、/sys/kernel/debug/bpu*/...
 async function readUtilFile(filePath) {
@@ -617,12 +632,13 @@ const FAST_COLLECTORS = {
   robot: collectRobot,
   app: collectApp,
 };
-// 全量采集（额外执行 df / 读 vmstat 与 uptime）
+// 全量采集（额外执行 df / 读 vmstat 与 uptime / 查失败单元）
 const FULL_COLLECTORS = {
   ...FAST_COLLECTORS,
   disk: collectDisk,
   oom: collectOom,
   uptime: collectUptime,
+  failedUnits: collectFailedUnits,
 };
 
 async function collectWith(collectors, ts) {
@@ -777,6 +793,46 @@ function detectAlert(sample, cores) {
   return reasons;
 }
 
+// 按 /proc/sys/kernel/core_pattern 推断 core 文件落点（纯函数，便于单测）：
+// - systemd-coredump：/var/lib/systemd/coredump
+// - 绝对路径模板（如 /var/crash/core.%e.%p）：取目录与文件名前缀
+// - 相对名（如 core）：进程 cwd 不可预知，退化为常见目录扫描
+function coreDumpSearchSpec(pattern) {
+  const raw = String(pattern ?? '').trim();
+  if (raw.includes('systemd-coredump')) {
+    return { kind: 'systemd', dirs: ['/var/lib/systemd/coredump'], prefix: 'core' };
+  }
+  if (raw.startsWith('/')) {
+    const slash = raw.lastIndexOf('/');
+    const dir = raw.slice(0, slash) || '/';
+    const base = raw.slice(slash + 1).split('%')[0].replace(/\.+$/, '') || 'core';
+    return { kind: 'file', dirs: [dir], prefix: base };
+  }
+  const base = raw.split('%')[0].replace(/\.+$/, '') || 'core';
+  return { kind: 'relative', dirs: ['/var/crash', '/tmp', '/root'], prefix: base };
+}
+
+async function countCoreDumpFiles() {
+  let pattern = '';
+  try {
+    pattern = (await readFile('/proc/sys/kernel/core_pattern', 'utf8')).trim();
+  } catch { /* 读不到时按默认 core 处理 */ }
+  const spec = coreDumpSearchSpec(pattern);
+  let total = 0;
+  for (const dir of spec.dirs) {
+    let names = [];
+    try {
+      names = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (name === spec.prefix || name.startsWith(`${spec.prefix}.`)) total += 1;
+    }
+  }
+  return total;
+}
+
 // ---- 远程快照：在板端直接收一次系统快照摘要（不依赖 SSH），走心跳上报 ----
 // 用于 d-obs 下发 snapshot 命令时云端也能拿到内核/服务/日志层面的状态。
 async function collectSnapshotSummary() {
@@ -785,13 +841,6 @@ async function collectSnapshotSummary() {
   const parts = [];
   let warnings = 0;
   const flagged = (cond) => { if (cond) warnings += 1; };
-
-  try {
-    const { stdout } = await execFileP('df', ['-Pk', '/']);
-    const row = stdout.trim().split('\n').pop().split(/\s+/);
-    const pct = parseFloat(row[4]);
-    if (Number.isFinite(pct)) metrics.disk_percent = pct;
-  } catch { /* 保留原有值 */ }
 
   try {
     const { stdout } = await execFileP('dmesg', ['-T'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
@@ -804,8 +853,7 @@ async function collectSnapshotSummary() {
   }
 
   try {
-    const coredumpDir = await readdir('/var/lib/systemd/coredump');
-    metrics.coredumps = coredumpDir.length;
+    metrics.coredumps = await countCoreDumpFiles();
     if (metrics.coredumps > 0) parts.push(`coredumps=${metrics.coredumps}`);
   } catch {
     metrics.coredumps = 0;
@@ -1301,6 +1349,7 @@ export {
   collectFastSample,
   collectSnapshotSummary,
   collectRobot,
+  coreDumpSearchSpec,
   RESTART_UNIT_PATTERNS,
   MAX_METRICS_PER_SAMPLE,
   METRIC_PRIORITY,

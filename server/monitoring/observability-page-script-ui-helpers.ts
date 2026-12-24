@@ -310,6 +310,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
           return rule.windowMinutes + ' 分钟内计数 ≥ ' + rule.threshold + '，客户端错误需独立样本 ≥ ' + rule.minSamples;
         }
         if (def.key === 'disk-space') return '磁盘使用率 ≥ ' + rule.threshold + '%（node_exporter）';
+        if (def.key === 'edge-device-offline') return '离线 ≥ ' + rule.threshold + ' 分钟（边缘设备心跳中断）';
         if (def.key === 'node-memory-pressure') return '内存使用率 ≥ ' + rule.threshold + '%（node_exporter）';
         if (def.key === 'node-cpu-load') return '每核负载 ≥ ' + rule.threshold + '%（100% = 满载一核）';
         if (def.key === 'host-tcp-syn-flood') return '5 分钟 TCP 队列溢出/丢包 ≥ ' + rule.threshold + ' 次';
@@ -339,6 +340,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         if (def.key === 'metric-anomaly') return '偏离基线 z-score ≥ ' + rule.criticalThreshold;
         if (def.key === 'external-tls') return '证书校验失败立即视为严重';
         if (def.key === 'disk-space') return '严重：≥ ' + rule.criticalThreshold + '%';
+        if (def.key === 'edge-device-offline') return '严重：≥ ' + rule.criticalThreshold + ' 分钟';
         if (def.key === 'host-network-egress-spike') return '严重：≥ ' + rule.criticalThreshold + ' MB/s';
         if (def.key === 'host-tcp-syn-flood') return '严重：≥ ' + rule.criticalThreshold + ' 次';
         if (def.key === 'llm-token-burst') return '严重阈值：' + Number(rule.criticalThreshold).toLocaleString() + ' tokens';
@@ -405,6 +407,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         }
         if (def.key === 'host-ssh-bruteforce' || def.key === 'host-ssh-unexpected-login') return 'systemd / sshd';
         if (def.key === 'access-5xx-rate') return '中心库访问日志';
+        if (def.key === 'edge-device-offline') return '边缘设备心跳';
         if (def.key === 'postgres-error-log' || def.key === 'central-database') return 'PostgreSQL';
         if ([
           'node-memory-pressure', 'node-cpu-load', 'disk-space',
@@ -420,6 +423,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
       }
 
       function targetName(def) {
+        if (def.key === 'edge-device-offline') return '边缘设备';
         return def.key.startsWith('external-') ? '异地探针' : '主站';
       }
 

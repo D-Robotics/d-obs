@@ -88,6 +88,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'postgres-error-log': 'database/postgresql',
   'central-database': 'database/postgresql',
   'backup-freshness': 'service/d-obs',
+  'edge-device-offline': 'device/edge-fleet',
   // 主站应用（rdkstudio）
   'api-5xx-spike': 'service/rdkstudio-web',
   'sso-infrastructure-failure': 'service/rdkstudio-web',
@@ -217,6 +218,14 @@ export const ALERT_RULE_DEFINITIONS = [
     title: '备份新鲜度',
     description:
       '本机数据库转储、数据中心文件快照与异地备份状态的最近一份距今的分钟数（阈值与严重阈值的单位为分钟）。只认磁盘上真实存在的最新产物/状态文件，目录存在但无产物或异地备份失败按最严重处理；未配置相应目录/异地目标的环境不评估该项。',
+    fields: ['threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'edge-device-offline',
+    category: 'metric',
+    title: '边缘设备离线',
+    description:
+      '已启用边缘设备（RDK 板卡 edge-agent）最近心跳距今超过阈值即告警，阈值与严重阈值单位为分钟；从未上报的设备按注册时间计算。无已启用设备或设备清单不可读时记为无法评估，不误报。',
     fields: ['threshold', 'criticalThreshold'],
   },
   {
@@ -845,6 +854,13 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       criticalThreshold: 720,
       openAfter: 1,
       resolveAfter: 1,
+    }),
+    // 边缘设备默认 5s 心跳；5 分钟未上报预警，15 分钟严重（与 RDK_DEVICE_OFFLINE_MINUTES 默认值对齐）。
+    'edge-device-offline': rule({
+      threshold: 5,
+      criticalThreshold: 15,
+      openAfter: 1,
+      resolveAfter: 2,
     }),
     'node-memory-pressure': rule({
       threshold: 90,

@@ -405,6 +405,11 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
     group: '边缘设备', description: '读取指定 deviceId 的心跳指标样本。',
     query: { minutes: minutes240, points: '可选聚合点数，20–500，默认 240。' },
   },
+  'GET /api/ops/observability/devices/:deviceId/export.mcap': {
+    tenantAccessible: false,
+    group: '边缘设备', description: '把指定 deviceId 最近窗口的心跳样本导出为标准 MCAP 文件（Lichtblick / Foxglove / Rerun 可回放）。',
+    query: { minutes: '可选窗口分钟数，1–10080，默认 15。', points: '可选样本上限，20–500，默认 500。' },
+  },
   'GET /api/ops/observability/devices/:deviceId/commands': {
     tenantAccessible: false,
     group: '边缘设备', description: '列出指定 deviceId 已下发命令及认领、执行状态。',

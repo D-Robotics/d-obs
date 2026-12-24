@@ -148,4 +148,13 @@ test('sample freshness marks a silent device stale with missed beats (network is
   assert.equal(withDeclared.expectedIntervalMs, 5000);
   assert.equal(withDeclared.ageMs, 0);
   assert.equal(withDeclared.missedBeats, 0);
+
+  // 阈值可配置：默认 2.5x/10s，可被部署环境覆盖；越界值夹回安全范围
+  const custom = summarizeSampleFreshness(onCadence, now + 15000, 5000, { staleFactor: 4, minStaleMs: 15000 });
+  assert.equal(custom.staleAfterMs, 20000);
+  assert.equal(custom.stale, false);
+  const clamped = summarizeSampleFreshness(onCadence, now, 5000, { staleFactor: 99, minStaleMs: 1 });
+  assert.equal(clamped.staleAfterMs, 50000);
+  const clampedLow = summarizeSampleFreshness(onCadence, now, 5000, { staleFactor: 0, minStaleMs: 0 });
+  assert.equal(clampedLow.staleAfterMs, 12500);
 });

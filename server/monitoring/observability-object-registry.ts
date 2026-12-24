@@ -194,6 +194,7 @@ export async function registerPlatformObjects(): Promise<number> {
     { objectId: 'service/rdkstudio-web', objectType: 'service', displayName: 'rdkstudio 主站应用', labels: { signal_source: 'synthetic-probe' }, kind: 'metrics' },
     { objectId: 'gateway/model-3100-3101', objectType: 'gateway', displayName: '模型网关 3100/3101', labels: { signal_source: 'target-health' }, kind: 'metrics' },
     { objectId: 'database/postgresql', objectType: 'database', displayName: 'PostgreSQL 中心库', labels: { signal_source: 'log-signature' }, kind: 'logs' },
+    { objectId: 'device/edge-fleet', objectType: 'device', displayName: '边缘设备车队', labels: { signal_source: 'edge-heartbeat' }, kind: 'metrics' },
   ];
   for (const item of objects) {
     await p

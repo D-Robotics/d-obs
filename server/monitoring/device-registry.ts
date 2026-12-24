@@ -477,12 +477,43 @@ export type DeviceSampleFreshness = {
   stale: boolean;
 };
 
+export type DeviceFreshnessOptions = {
+  /** 判定 stale 的心跳间隔倍数（默认 2.5，环境变量 RDK_DEVICE_STALE_FACTOR）。 */
+  staleFactor?: number;
+  /** stale 阈值下限（毫秒，默认 10000，环境变量 RDK_DEVICE_STALE_MIN_MS）。 */
+  minStaleMs?: number;
+};
+
+function clampFreshnessOptions(options: DeviceFreshnessOptions = {}): Required<DeviceFreshnessOptions> {
+  const factorRaw = Number(options.staleFactor);
+  const minRaw = Number(options.minStaleMs);
+  const staleFactor = Number.isFinite(factorRaw) && factorRaw > 0
+    ? Math.min(10, Math.max(1, factorRaw))
+    : 2.5;
+  const minStaleMs = Number.isFinite(minRaw) && minRaw > 0
+    ? Math.min(600_000, Math.max(1_000, Math.round(minRaw)))
+    : 10_000;
+  return { staleFactor, minStaleMs };
+}
+
+function freshnessOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): DeviceFreshnessOptions {
+  return {
+    staleFactor: Number(env.RDK_DEVICE_STALE_FACTOR),
+    minStaleMs: Number(env.RDK_DEVICE_STALE_MIN_MS),
+  };
+}
+
 /**
  * 由最近样本时间戳推算心跳新鲜度（纯函数）。
  * 数据面在断网期没有任何新样本，轮询方靠 ageMs/stale/missedBeats 就能判别「设备失联」，
  * 不用等 5 分钟的 online 超时；expectedIntervalMs 取最近相邻间隔的中位数（抗单次卡顿）。
  */
-export function summarizeSampleFreshness(stamps: number[], nowMs: number, preferredIntervalMs?: number | null): DeviceSampleFreshness {
+export function summarizeSampleFreshness(
+  stamps: number[],
+  nowMs: number,
+  preferredIntervalMs?: number | null,
+  options: DeviceFreshnessOptions = {},
+): DeviceSampleFreshness {
   const sorted = [...stamps].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
   if (!sorted.length) {
     return { lastSampleTs: null, ageMs: null, expectedIntervalMs: null, staleAfterMs: 60_000, missedBeats: null, stale: true };
@@ -501,7 +532,8 @@ export function summarizeSampleFreshness(stamps: number[], nowMs: number, prefer
   const expectedIntervalMs = preferred ??
     (median && median >= 1000 ? Math.min(3_600_000, Math.max(1000, Math.round(median / 1000) * 1000)) : null);
   const ageMs = Math.max(0, Math.round(nowMs - lastSampleTs));
-  const staleAfterMs = expectedIntervalMs ? Math.max(Math.round(expectedIntervalMs * 2.5), 10_000) : 60_000;
+  const { staleFactor, minStaleMs } = clampFreshnessOptions(options);
+  const staleAfterMs = expectedIntervalMs ? Math.max(Math.round(expectedIntervalMs * staleFactor), minStaleMs) : 60_000;
   const missedBeats = expectedIntervalMs ? Math.max(0, Math.floor(ageMs / expectedIntervalMs) - 1) : null;
   return { lastSampleTs, ageMs, expectedIntervalMs, staleAfterMs, missedBeats, stale: ageMs > staleAfterMs };
 }
@@ -521,7 +553,7 @@ export async function getDeviceSampleFreshness(deviceId: string, nowMs = Date.no
   const stamps = (result.rows ?? []).map((row) => Number(row.ts_ms));
   const intervalSeconds = Number(device.rows?.[0]?.heartbeat_interval_seconds);
   const preferred = Number.isFinite(intervalSeconds) && intervalSeconds >= 1 ? intervalSeconds * 1000 : null;
-  return summarizeSampleFreshness(stamps, nowMs, preferred);
+  return summarizeSampleFreshness(stamps, nowMs, preferred, freshnessOptionsFromEnv());
 }
 
 export async function queryDeviceSamples(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compactRingMetrics, normalizeRobotMetrics } from './edge-agent.mjs';
+import { compactRingMetrics, coreDumpSearchSpec, normalizeRobotMetrics } from './edge-agent.mjs';
 
 test('normalizeRobotMetrics prefixes robot_ keys, rounds values and caps at 12', () => {
   const raw = {
@@ -52,4 +52,28 @@ test('compactRingMetrics keeps core system keys plus robot_/app_ and drops the r
     robot_motor_rpm: 1200,
     app_fps: 29.5,
   });
+});
+
+test('coreDumpSearchSpec follows core_pattern (systemd / absolute / relative)', () => {
+  assert.deepEqual(coreDumpSearchSpec('|/usr/lib/systemd/systemd-coredump %P %u %g'), {
+    kind: 'systemd',
+    dirs: ['/var/lib/systemd/coredump'],
+    prefix: 'core',
+  });
+  assert.deepEqual(coreDumpSearchSpec('/var/crash/core.%e.%p'), {
+    kind: 'file',
+    dirs: ['/var/crash'],
+    prefix: 'core',
+  });
+  assert.deepEqual(coreDumpSearchSpec('core'), {
+    kind: 'relative',
+    dirs: ['/var/crash', '/tmp', '/root'],
+    prefix: 'core',
+  });
+  assert.deepEqual(coreDumpSearchSpec(''), {
+    kind: 'relative',
+    dirs: ['/var/crash', '/tmp', '/root'],
+    prefix: 'core',
+  });
+  assert.equal(coreDumpSearchSpec('core.%e.%p').prefix, 'core');
 });

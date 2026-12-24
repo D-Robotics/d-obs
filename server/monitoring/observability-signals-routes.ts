@@ -33,6 +33,7 @@ import {
   setDeviceStatus,
   DEVICE_ID_PATTERN,
 } from './device-registry.js';
+import { buildDeviceMcap } from './device-mcap.js';
 import { issueIngestToken, invalidateIngestTokenCache, listIngestTokens, revokeIngestToken, rotateIngestToken } from '../observability/ingest-token-store.js';
 import { METRIC_CATALOG } from '../observability/metric-dictionary.js';
 import { nlQuery } from '../observability/nl-query-service.js';
@@ -692,6 +693,58 @@ export function registerSignalsRoutes(router: Router, options: SignalsRouteOptio
         res.setHeader('Cache-Control', 'no-store');
         res.json({ ok: true, samples, freshness, window: { fromMs: to - windowMinutes * 60_000, toMs: to } });
       } catch (error) {
+        res.status(503).json({ ok: false, error: clientErrorCode(error, 'device_store_unavailable') });
+      }
+    },
+  );
+
+  // 设备样本窗口导出 MCAP：开放容器（Lichtblick / Foxglove / Rerun 可直接回放）
+  router.get(
+    '/api/ops/observability/devices/:deviceId/export.mcap',
+    requireObservabilityAccess,
+    async (req: Request, res: Response) => {
+      try {
+        const query = req.query as Record<string, unknown>;
+        const windowMinutes = queryInteger(query, 'minutes', 15, 1, 60 * 24 * 7);
+        const to = Date.now();
+        const from = to - windowMinutes * 60_000;
+        const deviceId = String(req.params.deviceId ?? '');
+        if (!DEVICE_ID_PATTERN.test(deviceId)) {
+          res.status(400).json({ ok: false, error: 'invalid_device_id' });
+          return;
+        }
+        const [samples, devices] = await Promise.all([
+          queryDeviceSamples(deviceId, {
+            fromMs: from,
+            toMs: to,
+            maxPoints: queryInteger(query, 'points', 500, 20, 500),
+          }),
+          listDevices().catch(() => []),
+        ]);
+        if (!samples.length) {
+          res.status(404).json({ ok: false, error: 'no_samples' });
+          return;
+        }
+        const device = devices.find((item) => item.deviceId === deviceId);
+        const buffer = buildDeviceMcap({
+          deviceId,
+          model: device?.model ?? '',
+          firmware: device?.firmware ?? '',
+          agentVersion: device?.agentVersion ?? '',
+          samples,
+          windowFrom: from,
+          windowTo: to,
+        });
+        res.setHeader('Content-Type', 'application/x-mcap');
+        res.setHeader('Content-Disposition', `attachment; filename="${deviceId}-${windowMinutes}m.mcap"`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(Buffer.from(buffer));
+      } catch (error) {
+        const message = String((error as Error)?.message ?? '');
+        if (message === 'no_samples') {
+          res.status(404).json({ ok: false, error: 'no_samples' });
+          return;
+        }
         res.status(503).json({ ok: false, error: clientErrorCode(error, 'device_store_unavailable') });
       }
     },
