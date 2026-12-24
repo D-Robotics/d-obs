@@ -65,6 +65,13 @@
  *   RDK_EDGE_RING_DISK_MAX_MB        环形日志文件上限，默认 32（1-256）
  *   RDK_EDGE_ROBOT_METRICS_FILE      机器人本体指标 JSON，默认 /run/rdk-edge-agent/robot-metrics.json
  *   RDK_EDGE_APP_METRICS_FILE        应用层指标 JSON 文件，默认 /run/rdk-edge-agent/app-metrics.json
+ *   RDK_EDGE_ALERTS_PATH             本地告警事件日志，默认 <outbox 目录>/alerts.jsonl（离线也留痕，最多 500 条）
+ *   RDK_EDGE_LOCAL_RULE_THRESHOLDS   本地规则阈值 JSON，覆盖 cpu_percent/mem_percent/temp_c/disk_percent/
+ *                                    swap_percent/psi_some/load_per_core（如 {"temp_c":75,"cpu_percent":85}）
+ *
+ * 本地规则（离线自治）：每个样本采集后立即在板端评估阈值（CPU/内存/温度/磁盘/swap/PSI/负载），
+ * 命中时写入 local_alert_<rule>=1 与 local_alert_count=N 指标随样本上报（断网时进 outbox，恢复后补传），
+ * 并把事件写入本地 alerts.jsonl，云端断联时板端仍能留痕。
  *
  * 用法：
  *   node tools/edge-agent.mjs           # 常驻采集（systemd 服务）
@@ -143,6 +150,111 @@ const ROBOT_METRICS_PATH =
   String(process.env.RDK_EDGE_ROBOT_METRICS_FILE || '').trim() || '/run/rdk-edge-agent/robot-metrics.json';
 const ROBOT_METRICS_MAX_AGE_MS = 5 * 60 * 1000;
 const ROBOT_METRICS_MAX_FILE_KEYS = 12; // 文件里最多合并 12 个；加上电池 sysfs（最多 4 个）共 16 个
+const ALERTS_LOG_PATH = String(process.env.RDK_EDGE_ALERTS_PATH || '').trim() || `${dirname(OUTBOX_PATH)}/alerts.jsonl`;
+const ALERTS_LOG_MAX_LINES = 500;
+const LOCAL_ALERT_LOG_INTERVAL_MS = 5 * 60 * 1000; // 同一组规则持续命中时最多 5 分钟记一条
+const HOST_CORES = cpus().length || 1;
+
+// ---- 本地规则（端侧离线自治）：阈值可在板端覆盖，命中写入 local_alert_<rule>=1 ----
+const LOCAL_RULE_DEFAULTS = {
+  cpu_percent: 90,
+  mem_percent: 90,
+  temp_c: 80,
+  disk_percent: 85,
+  swap_percent: 60,
+  psi_some: 40,
+  load_per_core: 1.5,
+};
+const LOCAL_RULE_BOUNDS = {
+  cpu_percent: [1, 100],
+  mem_percent: [1, 100],
+  temp_c: [30, 120],
+  disk_percent: [1, 100],
+  swap_percent: [1, 100],
+  psi_some: [1, 100],
+  load_per_core: [0.1, 20],
+};
+
+/** 解析/夹回本地规则阈值（纯函数）：非法 JSON 或越界值回退默认值。 */
+function normalizeLocalRuleThresholds(value) {
+  const thresholds = { ...LOCAL_RULE_DEFAULTS };
+  if (value === undefined || value === null || value === '') return thresholds;
+  let parsed = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return thresholds;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return thresholds;
+  for (const [key, [min, max]] of Object.entries(LOCAL_RULE_BOUNDS)) {
+    if (!(key in parsed)) continue;
+    const raw = parsed[key];
+    if (raw === null || raw === '' || raw === undefined) continue;
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric)) continue;
+    thresholds[key] = Math.min(max, Math.max(min, numeric));
+  }
+  return thresholds;
+}
+
+/** 本地阈值规则评估（纯函数）：返回命中的 [{rule, metric, value}]，用于 local_alert_* 指标与本地告警日志。 */
+function evaluateLocalRules(metrics, cores = HOST_CORES, thresholds = LOCAL_RULE_DEFAULTS) {
+  const m = metrics || {};
+  const hits = [];
+  const num = (key) => (typeof m[key] === 'number' && Number.isFinite(m[key]) ? m[key] : null);
+  const check = (rule, metric, threshold) => {
+    const value = num(metric);
+    if (value !== null && value > threshold) hits.push({ rule, metric, value });
+  };
+  check('cpu', 'cpu_percent', thresholds.cpu_percent);
+  check('mem', 'mem_percent', thresholds.mem_percent);
+  check('temp', 'temp_c', thresholds.temp_c);
+  check('disk', 'disk_percent', thresholds.disk_percent);
+  check('swap', 'swap_percent', thresholds.swap_percent);
+  const load1 = num('load1');
+  if (load1 !== null && cores > 0 && load1 > cores * thresholds.load_per_core) {
+    hits.push({ rule: 'load', metric: 'load1', value: load1 });
+  }
+  let psiMax = null;
+  for (const key of ['psi_cpu_some', 'psi_io_some', 'psi_mem_some']) {
+    const value = num(key);
+    if (value !== null && (psiMax === null || value > psiMax)) psiMax = value;
+  }
+  if (psiMax !== null && psiMax > thresholds.psi_some) hits.push({ rule: 'psi', metric: 'psi_some', value: psiMax });
+  return hits;
+}
+
+function applyLocalRuleMetrics(metrics, cores = HOST_CORES) {
+  const hits = evaluateLocalRules(metrics, cores, LOCAL_RULE_THRESHOLDS);
+  if (!hits.length) return hits;
+  for (const hit of hits) metrics[`local_alert_${hit.rule}`] = 1;
+  metrics.local_alert_count = hits.length;
+  return hits;
+}
+
+const LOCAL_RULE_THRESHOLDS = normalizeLocalRuleThresholds(process.env.RDK_EDGE_LOCAL_RULE_THRESHOLDS);
+
+/** 本地告警事件落盘：离线时板端仍留痕，超过上限保留最新 500 条。 */
+async function appendAlertLog(hits, ts = Date.now()) {
+  await mkdir(dirname(ALERTS_LOG_PATH), { recursive: true });
+  const line = JSON.stringify({
+    ts,
+    alerts: hits.map((hit) => ({ rule: hit.rule, metric: hit.metric, value: hit.value })),
+  });
+  let lines = [];
+  try {
+    lines = (await readFile(ALERTS_LOG_PATH, 'utf8')).split('\n').filter(Boolean);
+  } catch {
+    lines = [];
+  }
+  lines.push(line);
+  if (lines.length > ALERTS_LOG_MAX_LINES) lines = lines.slice(-ALERTS_LOG_MAX_LINES);
+  const tmp = `${ALERTS_LOG_PATH}.tmp`;
+  await writeFile(tmp, `${lines.join('\n')}\n`, 'utf8');
+  await rename(tmp, ALERTS_LOG_PATH);
+}
 const APP_METRICS_PATH =
   String(process.env.RDK_EDGE_APP_METRICS_FILE || '').trim() || '/run/rdk-edge-agent/app-metrics.json';
 const APP_METRICS_MAX_AGE_MS = 5 * 60 * 1000; // 应用指标超过 5 分钟未更新视为过期
@@ -599,7 +711,7 @@ const METRIC_PRIORITY = [
   'disk_read_kbps', 'disk_write_kbps', 'sock_used', 'tcp_conn', 'tcp_tw', 'open_fds', 'uptime_s',
   'coredumps', 'oops_count', 'systemd_degraded', 'edge_restarts', 'dmesg_errors', 'journal_errors', 'failed_units',
   'watchdog_present', 'outbox_pending', 'ring_last_age_s',
-  'robot_', 'app_',
+  'local_alert_', 'robot_', 'app_',
 ];
 
 function enforceMetricBudget(metrics) {
@@ -651,6 +763,9 @@ async function collectWith(collectors, ts) {
       dropped.push(name); // 单项采集失败不影响其他项，轮日志里报 drop=<names>
     }
   }
+  try {
+    applyLocalRuleMetrics(metrics); // 端侧本地规则：命中写 local_alert_<rule>=1（离线时随 outbox 补传）
+  } catch { /* 规则评估失败不影响采集 */ }
   return { ts, metrics: enforceMetricBudget(metrics), dropped };
 }
 
@@ -677,7 +792,9 @@ export function compactRingMetrics(metrics) {
   const out = {};
   for (const [key, value] of Object.entries(metrics || {})) {
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-    if (RING_DISK_KEYS.has(key) || key.startsWith('robot_') || key.startsWith('app_')) out[key] = value;
+    if (RING_DISK_KEYS.has(key) || key.startsWith('robot_') || key.startsWith('app_') || key.startsWith('local_alert_')) {
+      out[key] = value;
+    }
   }
   return out;
 }
@@ -1246,6 +1363,8 @@ async function main() {
   }
   let lastOom = null;
   let lastAlertBurstAt = 0;
+  let lastLocalAlertSignature = '';
+  let lastLocalAlertLoggedAt = 0;
   const ring = []; // pre-trigger 环形缓冲：最近 RING_SECONDS 个 1Hz 轻量样本
   const pushRing = (sample) => {
     if (RING_SECONDS <= 0) return;
@@ -1285,6 +1404,19 @@ async function main() {
         const { sample } = await runRound(token, model, firmware);
         consecutiveFailures = 0;
         const metrics = sample && sample.metrics ? sample.metrics : {};
+        const localHits = evaluateLocalRules(metrics, cores);
+        if (localHits.length) {
+          const signature = localHits.map((hit) => hit.rule).sort().join(',');
+          const nowMs = Date.now();
+          if (signature !== lastLocalAlertSignature || nowMs - lastLocalAlertLoggedAt >= LOCAL_ALERT_LOG_INTERVAL_MS) {
+            lastLocalAlertSignature = signature;
+            lastLocalAlertLoggedAt = nowMs;
+            try { await appendAlertLog(localHits, nowMs); } catch { /* 本地日志写失败不阻断 */ }
+            log(`dev=${DEVICE_ID} local_alerts=${signature}`);
+          }
+        } else if (lastLocalAlertSignature) {
+          lastLocalAlertSignature = '';
+        }
         const reasons = detectAlert(sample, cores);
         if (typeof metrics.oom_kill === 'number') {
           if (lastOom !== null && metrics.oom_kill > lastOom) reasons.push(`oom=${metrics.oom_kill}`);
@@ -1350,6 +1482,8 @@ export {
   collectSnapshotSummary,
   collectRobot,
   coreDumpSearchSpec,
+  evaluateLocalRules,
+  normalizeLocalRuleThresholds,
   RESTART_UNIT_PATTERNS,
   MAX_METRICS_PER_SAMPLE,
   METRIC_PRIORITY,
