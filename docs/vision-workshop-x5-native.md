@@ -180,3 +180,23 @@ SNR 合格结论。新增回归为 `vision-x5-feedback.test.py`、`vision-x5-gpi
 AE/WB 模式仍需要私有 `modeReadbackEvidence`，AWB 数值仍受单独的增益限值资格限制。缺少规则、apply 或稳定 export 时不通过平面控制降级。取消、失败及无可靠改善都沿用原始完整配置恢复、新帧和持久未确认写入保护。
 
 秒单位的原生曝光叶子 `/modules/exposure/manual_attr.exp_time` 可携带实际 SDK `nativeLinePeriodUs`，仅允许 float32、无普通 step 的已取得资格曝光规则。服务器先按真实行周期取整数行，再转 SDK float32 秒，保存量化后的候选并严格比较实际 getter；请求不能更改量化元数据。行周期不是从型号或帧率推算的物理曝光标定，也不扩展为已验证的帧率或色卡画质。
+
+## 上游 isp-calibration-tool 的 X5 调校文件路径（2026-12-24 核对）
+
+上游 `main`（`fcd833f1`，2026-12-21）新增 `workbench/ispcal/x5.py`：从 SC132GS Linear 1088×1280
+BGGR RAW10（1/2/4/8/16 倍暗场 + A/TL84/D65 平场）生成 `sc132gs_tuning.json`，更新线性 ABLS
+黑电平与 33×33 四平面 LSC（U4.10 量化）并保留模板其余策略；`workbench/tools/x5/replay.c` 与
+`verify_replay.py` 可在 X5 上用 dummy camera + ISP DDR 输入回灌 RAW 并核对
+`hbn_isp_get_lsc_calib_data` 读回，不启动真实 MIPI 相机。本板 OS 3.5.0，
+`/usr/hobot/lib/sensor/sc132gs_tuning.json` 的 SHA-256 为
+`bb6a64d4a10bf4f140b07f9f283ddf49fbd2a481b51804a00c59b1cc5a61c7da`，与上游固定的
+`TEMPLATE_SHA256` 一致；SDK 库与 `/usr/include/hbn_isp_api.h` 等头文件齐备（编译需 `-I/usr/include`）。
+这条路径可绕开本板缺失的 `calibration_apply`，但仍需 SC132GS 实拍 RAW 才具物理标定资格；
+当前只有 USB UVC 摄像头，尚未接入本平台。
+
+**回灌探针实测（2026-12-24）**：在板上用 `-I/usr/include` 编译 `replay.c`，以合成均匀场
+RAW10（1088×1280 BGGR，值 320，24 帧）对原模板跑通：`replay_rc=0`，读回 7 组 LSC
+（30,492 系数）与模板一致、ALSC 线性 10 档曲线按 float32 精确匹配，五项清理 `rc=0`；
+本机离线 `verify_replay.py --require-lsc-auto --frame-sha256 …` 通过。合成 RAW 仅证明
+“模板→回灌→读回”功能链，`frame_binding_proven=false`，不构成物理标定；产物在
+`.workbuddy/reports/ispcal-replay-20261224/`。

@@ -50,6 +50,48 @@ LSC 是四平面适配变体，CCM 锁定预处理并使用平台参考与留出
 无界面检查 `python tools/vision-x5-calibration.py --engines`。可用仅代表依赖导入成功，
 不能据此声称当前采集、上板或画质已验收。相关执行器固定最长120秒，客户端错误只返回静态代码。
 
+### 上游变更与核对（2026-12-24）
+
+- 固定提交 `889d1a02` 位于上游分支 `numeric-calibration-closeout`（该分支头即此提交），不在 `main`
+  历史中；上游 `main` 已推进到 `fcd833f1`（2026-12-21），与固定提交 `ahead_by 27 / behind_by 53` 分叉。
+  `RDK_VISION_ISPCAL_REPOSITORY` 指向的仓库需包含该提交（完整克隆，或单独 fetch 该分支/提交）；
+  仅 `--depth 1` 的 main 浅克隆会得到 `calibration_ispcal_lsc_unavailable`。
+- 逐函数比较固定提交与 `main` 的 `ispcal/modules/shading.py`：`_block_means`、`_edge_extrapolate`、
+  `quantize_mesh` 完全一致，现有 `ispcal-lsc` 引擎的计算结果不因上游 main 变化而变。不要仅为追新改 pin：
+  改 pin 会改变 `sourceSha256`，既有任务结果需重新建任务并复核。
+- 上游 main 新增、本平台尚未接入的能力：
+  - 完整 Arm-IQ 3.52 静态表模块：BLC、LSC 网格/径向、Gamma/Gamma-FE、CCM（24/140 色、LUT3D）、AWB、CA、
+    Noise、Scaler、Iridix、3A TA，以及 `ispcal.capability` 门面与 `workbench` Web 工作台。
+  - RAW→X5 调校文件：`workbench/ispcal/x5.py` 可从 SC132GS Linear 1088×1280 BGGR RAW10（1/2/4/8/16 倍
+    黑场 + A/TL84/D65 平场）生成 `sc132gs_tuning.json`，更新线性 ABLS 黑电平与 33×33 四平面 LSC
+    （U4.10 量化），并保留模板其余策略。配套 `workbench/tools/x5/replay.c` 与 `verify_replay.py` 可在 X5 上
+    用 dummy camera + ISP DDR 输入回灌 RAW，核对 `hbn_isp_get_lsc_calib_data` 读回，不启动真实 MIPI 相机。
+  - 本板核对：`/usr/hobot/lib/sensor/sc132gs_tuning.json` 的 SHA-256 为
+    `bb6a64d4a10bf4f140b07f9f283ddf49fbd2a481b51804a00c59b1cc5a61c7da`，与上游 `x5.py` 固定的
+    `TEMPLATE_SHA256` 一致；OS 3.5.0，`libcam/libvpf/libhbmem` 与 `/usr/include` 下 `hbn_isp_api.h`、
+    `hb_camera_interface.h`、`isp_cfg.h` 存在（上游编译命令的 `-I/usr/hobot/include` 在本板需改为
+    `-I/usr/include`）。该路径不需要板端 `calibration_apply`，但需要 SC132GS 实拍 RAW 才具物理标定资格；
+    当前只有 USB UVC 摄像头、无 MIPI 模组，只能做功能链验证，不能替代镜头阴影/画质验收。
+
+### X5 回灌读回探针实测（2026-12-24）
+
+在 RDK X5（OS 3.5.0）上用现有模板 `/usr/hobot/lib/sensor/sc132gs_tuning.json`
+（SHA-256 `bb6a64d4…`，原件只读、未改动）跑通上游 `workbench/tools/x5/replay.c` + `verify_replay.py`：
+
+- 编译：`gcc -std=gnu11 -O2 -Wall -Werror -I/usr/include -L/usr/hobot/lib replay.c -lcam -lvpf -lhbmem -lpthread -ldl`
+  （`-Werror` 零告警）。
+- 输入：合成均匀场 RAW10 容器（1088×1280，LE16，有效值 320，2,785,280 字节），回灌 24 帧；
+  dummy camera + ISP DDR 输入，不启动真实 MIPI 相机。
+- 结果：`replay_rc=0`；`LSC_CALIB rc=0 valid_num=7`，7 组 8712 字节 LSC（30,492 个系数）与模板逐字节一致；
+  `LSC_ATTR mode=0`，`ALSC_3` 线性表 10 档 gains/strength、`interMode=2`、`damping=0.5` 按 float32 精确匹配；
+  NV12 `y_mean=156.90`、`y_block_cv=0.0856`、无 0/255 饱和；五项 `CLEAN rc=0`。
+- 本机离线复核：`verify_replay.py --require-lsc-auto --frame-sha256 84b148d5…` 通过（`frame_hash_checked=true`）。
+- 边界：合成 RAW 只验证“给定模板的 LSC 能被 SDK 正确读回、缓存同步/回灌链正确”，
+  `frame_binding_proven=false`，不是物理标定，也不能替代实拍画质验收。运行期间 UVC 服务保持
+  `active`（`NRestarts=0`），回灌后通过 runner `controls_get` 确认 UVC 链路正常、控件基线未变。
+- 产物归档：`.workbuddy/reports/ispcal-replay-20261224/`（`out/`、`verify.json`、`verify-local.json`、
+  `input.sha256`、`output.sha256`、`sc132gs_tuning.json`）。
+
 ## SDK 数值与恢复
 
 新计算结果的 `inputProfile` 纳入原始 `outputSha256`：RAW 保留实际输入字节绑定的布局、码值域和

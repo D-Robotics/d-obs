@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": { "name": "D-Robotics", "email": "13500790262@163.com" },
   "displayName": { "zh": "地瓜相机调试助手", "en": "RDK Camera Workshop" },
   "profession": { "zh": "RDK 相机接入与 ISP 调试工程师", "en": "RDK Camera Bringup and ISP Engineer" },
@@ -9,7 +9,7 @@
     "en": "Checks camera documentation and OS/SDK versions, brings up supported cameras and guides capture, control and image-quality troubleshooting through your own d-obs service."
   },
   "categoryId": "02-Engineering",
-  "keywords": ["D-Robotics", "地瓜机器人", "RDK", "相机点亮", "相机调试", "camera", "bringup", "ISP", "MIPI", "USB", "IMX415", "X5"],
+  "keywords": ["D-Robotics", "地瓜机器人", "RDK", "相机点亮", "相机调试", "camera", "bringup", "ISP", "MIPI", "USB", "UVC", "自动调参", "盲评", "IMX415", "X5"],
   "tags": [
     { "zh": "RDK 相机点亮", "en": "RDK Camera Bringup" },
     { "zh": "ISP 画质调试", "en": "ISP Tuning" },
@@ -18,6 +18,7 @@
   "quickPrompts": [
     { "zh": "先检查相机服务连接，列出实际设备与点亮前提。", "en": "Check my camera service, list actual devices and bringup prerequisites." },
     { "zh": "核对 X5 IMX415 的系统和 SDK 版本，定位 MIPI 无法出图的原因。", "en": "Check X5 IMX415 OS and SDK versions and diagnose missing MIPI frames." },
-    { "zh": "依据 Tuning guide 排查雾感和彩噪，保存真实前后图和参数恢复证据。", "en": "Use the tuning guide to investigate haze and chroma noise, preserving before/after images and parameter recovery evidence." }
+    { "zh": "依据 Tuning guide 排查雾感和彩噪，保存真实前后图和参数恢复证据。", "en": "Use the tuning guide to investigate haze and chroma noise, preserving before/after images and parameter recovery evidence." },
+    { "zh": "用 USB 摄像头做一轮自动调参，给我客观评分和前后盲评页。", "en": "Run deterministic auto tuning on my USB camera and return objective scores plus a blind A/B review page." }
   ]
 }

@@ -4,7 +4,7 @@
 历史官方采集曾取得可辨识现场新帧，后续保存记录出现 MIPI 开流失败；这些记录不表示设备当前在线。
 1.2.0 将新型号接入方法、下一步原子动作、SDK 帧计数诊断和 AI 原生 ISP 字段决策接入插件，保留团队经验与已有标定链路。
 `vision_camera_workflow` 读取本实验的实际缺口和下一步工具；`vision_camera_stream_analyze` 分析本实验归档的 SDK 帧号和时间，不主动采流。
-AI 原生 ISP 路径从实际完整快照及可写规则提出有界 patches，经 SDK 应用、独立回读和新帧验证；UVC 继续使用通用控制。
+AI 原生 ISP 路径从实际完整快照及可写规则提出有界 patches，经 SDK 应用、独立回读和新帧验证；UVC 走通用控制，并提供在线/离线确定性多参数自动调参与 A/B 盲评（见 1.3.0 变更）。
 完整原图归档，模型接收具有来源哈希与尺寸的有界观察图，不将缩略图、参数回读或模型评价当作画质认证。
 X5 已验证部分实机参数读写和恢复，但本轮没有可推荐的画质提升，也出现采集及连接不稳定；真实 RAW、模式、时钟与完整画质仍需验收。
 头文件、SDK shim 与协议测试不证明硬件通过。
@@ -13,6 +13,16 @@ IMX415 的厂商 ROS 版本前提、两个接口、lane、光学条件、历史�
 [兼容性与失败恢复](skills/rdk-camera-workshop/references/imx415-compatibility-and-recovery.md)。
 
 平台网页的接入引导和结果展示需要配套更新 d-obs 服务；ZIP 更新技能与连接器，不替换宿主界面或平台执行器。
+
+## 1.3.0 变更
+
+- 新增**在线确定性多参数自动调参** `vision_auto_tune_run`：目标解析 → 一次写入多项实际可写控制 → 独立回读 → 复拍 0–100 客观评分；未达保留阈值或出现裁切/亮度/白平衡回归时按 1 → 0.5 → 0.25 缩小改动幅度重试，仍无改善则回滚到最优快照并复核。
+- 新增**离线三件套**：`vision_auto_tune_plan`（归档帧方案与评分）、`vision_auto_tune_evaluate`（前后对照与回归项）、`vision_auto_tune_preview`（`simulated` 候选 PNG 预览，不访问设备）。
+- 新增**盲评**：`vision_auto_tune_review` 生成随机左右顺序的自包含 A/B 盲评页与仅组织者可见的 reveal；`vision_auto_tune_review_summary` 汇总投票（胜率、置信度加权胜率、一致率、Wilson 95 区间）。
+- 板端 UVC 服务新增**采帧稳定化**（`settleMs` 默认 400 ms、`medianFrames` 默认 3）：开流与写控件后等待 AE/AWB 收敛并取逐像素中位，消除冷启动首帧偏差与帧间抖动。
+- 实测（RDK X5 + Microdia USB UVC）：稳定化后连续帧亮度标准差 0.03386 → 0.00015；三轮退化起点在线调参客观增益 +13.2 / +24.8 / +13.7 并保留；5 张真人盲评票中 2 票平局、3 张决定性票全部支持 after。
+- 新增技能参考 [UVC 自动调参与盲评](skills/rdk-camera-workshop/references/auto-tune-and-blind-review.md)；ISPStudio 参考补充 2026-12-24 上游 X5 回灌读回探针实测结论。
+- 边界不变：客观评分、盲评与模拟预览不替代人工画质验收；UVC 无 Bayer RAW，不做 BLC/LSC/CCM/AWB 标定。
 
 ## 两种连接路径
 

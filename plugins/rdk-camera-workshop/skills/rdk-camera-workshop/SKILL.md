@@ -1,8 +1,8 @@
 ---
 name: rdk-camera-workshop
-description: 在 RDK Studio 或兼容 MCP 宿主中，将新型号资料核对、适配缺口、点亮、稳定性检查、看图 ISP 调试和恢复交付串成有证据的 AI 相机流程。开启或继续视觉 Workshop 课堂不需要设备连接，按「开课入口」直接打开课堂。用于“新相机适配”“相机全流程 AI 化”“从 Datasheet 点亮相机”“自然语言相机调试”“ISP 调优”“camera bringup”，也处理已支持相机、USB 最小闭环、MIPI 失败及相关闪连排查。通用方法可复用；实际驱动和可执行能力取当前适配器与回执，不宣称自动支持任意 Sensor。不用于 YOLO 或 VLM 部署。
-trigger: RDK Camera AI, 帮我拍张照, 相机拍照, 相机点亮, 新相机适配, 新sensor, 相机全流程AI, Datasheet点亮, 相机调试, ISP, IMX415, MIPI, USB 闪连, RAW, camera bringup, camera tuning
-version: 1.2.0
+description: 在 RDK Studio 或兼容 MCP 宿主中，将新型号资料核对、适配缺口、点亮、稳定性检查、看图 ISP 调试、在线/离线确定性自动调参与盲评和恢复交付串成有证据的 AI 相机流程。开启或继续视觉 Workshop 课堂不需要设备连接，按「开课入口」直接打开课堂。用于“新相机适配”“相机全流程 AI 化”“从 Datasheet 点亮相机”“自然语言相机调试”“ISP 调优”“自动调参”“画质盲评”“camera bringup”，也处理已支持相机、USB/UVC 最小闭环、MIPI 失败及相关闪连排查。通用方法可复用；实际驱动和可执行能力取当前适配器与回执，不宣称自动支持任意 Sensor。不用于 YOLO 或 VLM 部署。
+trigger: RDK Camera AI, 帮我拍张照, 相机拍照, 相机点亮, 新相机适配, 新sensor, 相机全流程AI, Datasheet点亮, 相机调试, ISP, 自动调参, 盲评, 盲测, 画质评分, UVC, IMX415, MIPI, USB 闪连, RAW, camera bringup, camera tuning
+version: 1.3.0
 risk: medium
 requires_board: false
 permissions: network
@@ -35,7 +35,7 @@ enabled: true
 | X5 / IMX415 点亮开流 | 优先一键 `vision_camera_bringup_flow(experimentId)`（内部按安全顺序串联 `probe` 恢复围栏检查 → `bringup` → `pipeline_validate` → `capture_frame` → `controls_get` 并附首帧预览）；若需分步排查则依次调用单步原子工具 | 核对每阶段回执、首帧哈希与可写参数清单；遇恢复围栏立即停止先恢复 |
 | 实机有界 AI 看图调优 | `vision_camera_readiness` → `vision_camera_controls_get` → `vision_ai_debug_start(goal,maxRounds)` → 轮询 `vision_ai_debug_status` → `vision_ai_debug_preview(experimentId,runId)` 在聊天展示前后对比图 | 核对 `adjustmentCount`、原尺寸锐度/噪点遥测、独立回读与终态新帧；退化则 `vision_ai_debug_restore_original` |
 | 通用能力发现 | `vision_camera_capabilities` 只读调用 probe + controls_get，归一化控件语义与自动开关依赖，输出 L0–L3 档位、控制家族、覆盖与缺口 | 只读不写设备；档位来自适配器声明与实际回执，不代表画质验收或当前硬件已验证 |
-| 自动调参（在线/离线/预览/盲评） | 在线：`vision_auto_tune_run`（一次写入多项控制→复拍评分；采帧前自动等待 AE/AWB 收敛并对连续 3 帧取中位合成，写入后设稳定窗口；未改善或出现裁切/亮度/白平衡回归时按 50%/25% 回退步长重试，仍无改善则自动回滚并复核，默认2轮）；离线：`vision_auto_tune_plan` 读归档帧给方案、`vision_auto_tune_evaluate` 对比两张归档帧、`vision_auto_tune_preview` 在归档帧上做近似控制迁移并返回模拟 PNG/预测评分（simulated，不访问设备）、`vision_auto_tune_review` 生成随机左右顺序且不泄露调前/调后标签的 HTML 盲评页与仅组织者可见的 reveal、`vision_auto_tune_review_summary` 汇总本地导出投票（胜率/置信度加权/Wilson 区间） | 在线写控制后必核对回读与最终帧；离线只读不访问设备；预览是近似模型，建模整体亮度/对比/gamma/饱和度/色温/曝光增益/锐化（半径1反锐化掩模），未建模对焦/降噪/色相旋转，不代表真机复拍；客观评分含亮度/对比/白平衡（优先低饱和中性像素）/裁切/分位影调/边缘噪声代理；盲评页由人本地投票导出 JSON 并可用 summary 汇总，单次偏好不构成验收；按语义使用实际存在的控制（亮度/对比/gamma/饱和度/曝光/增益/白平衡/RGB增益/锐度），客观评分不代表人工画质验收 |
+| 自动调参（在线/离线/预览/盲评） | 流程、评分口径与盲评协议见 [UVC/图片自动调参与盲评](references/auto-tune-and-blind-review.md)。在线：`vision_auto_tune_run`（一次写入多项控制→复拍评分；采帧前自动等待 AE/AWB 收敛并对连续 3 帧取中位合成，写入后设稳定窗口；未改善或出现裁切/亮度/白平衡回归时按 50%/25% 回退步长重试，仍无改善则自动回滚并复核，默认2轮）；离线：`vision_auto_tune_plan` 读归档帧给方案、`vision_auto_tune_evaluate` 对比两张归档帧、`vision_auto_tune_preview` 在归档帧上做近似控制迁移并返回模拟 PNG/预测评分（simulated，不访问设备）、`vision_auto_tune_review` 生成随机左右顺序且不泄露调前/调后标签的 HTML 盲评页与仅组织者可见的 reveal、`vision_auto_tune_review_summary` 汇总本地导出投票（胜率/置信度加权/Wilson 区间） | 在线写控制后必核对回读与最终帧；离线只读不访问设备；预览是近似模型，建模整体亮度/对比/gamma/饱和度/色温/曝光增益/锐化（半径1反锐化掩模），未建模对焦/降噪/色相旋转，不代表真机复拍；客观评分含亮度/对比/白平衡（优先低饱和中性像素）/裁切/分位影调/边缘噪声代理；盲评页由人本地投票导出 JSON 并可用 summary 汇总，单次偏好不构成验收；按语义使用实际存在的控制（亮度/对比/gamma/饱和度/曝光/增益/白平衡/RGB增益/锐度），客观评分不代表人工画质验收 |
 | 离线标定到安全上板 | 一键链：`vision_calibration_auto`（本实验已归档暗场/平场/灰卡/色卡素材自动 BLC→LSC→CCM→AWB，缺省沿用本链 BLC 黑电平）；分步：`vision_calibration_engines` → `vision_calibration_task_create/run` → `vision_calibration_task_result` → `vision_calibration_apply_plan` → 授权后 `vision_calibration_apply` | 先查 `apply_plan` 且用户确认后再写设备；上板后必拍新帧并保留原快照 |
 | 异常恢复与交付验收 | `vision_camera_readiness` → `vision_isp_restore(baselineId)` 或 `vision_ai_debug_restore_original` → `vision_camera_capture_frame` → `vision_workshop_delivery` | 确认 `recovery.status` 闭环与新帧校验通过，缺终态证据即报未确认 |
 
@@ -58,7 +58,8 @@ enabled: true
 - X5 / 亚博 IMX415 兼容、lane、旧 SDK、开流失败、恢复或 USB 网络：[兼容性与失败恢复](references/imx415-compatibility-and-recovery.md)
 - 系统调曝光/降噪/锐化、组合复验、偶发彩条/RAW 校验失败/内置图案与 30fps 接收策略：[系统调试与组合复验流程](references/systematic-isp-search.md)（单消费者采流助手与离线只读观察/候选脚本源码见该文档，未接入宿主时不宣称 MCP 已上线）
 - 快速点亮、USB 最小闭环、选型供货、雾感彩噪或演示：[点亮与 ISP 现场操作指引](references/bringup-and-isp-field-playbook.md)（知识 `teamExperience` 同步提供）
-- ISPStudio 源码标定引擎接入与验收：[源码标定引擎与真实验收](references/ispstudio-calibration.md)
+- ISPStudio 源码标定引擎接入与验收：[源码标定引擎与真实验收](references/ispstudio-calibration.md)（含 2026-12-24 上游 X5 回灌读回探针实测）
+- UVC / 图片确定性自动调参、回退重试、盲评页与投票汇总口径：[UVC/图片自动调参与盲评](references/auto-tune-and-blind-review.md)
 
 ## 任务边界与阶段规划
 
