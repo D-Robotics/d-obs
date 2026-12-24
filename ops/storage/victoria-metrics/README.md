@@ -43,6 +43,37 @@ curl -fsS http://127.0.0.1:8481/select/0/prometheus/api/v1/query \
 并把备份写到独立对象存储。VictoriaMetrics 官方也明确建议对复制集群做独立备份。
 
 
+## 生产单机部署（无 Docker 环境）
+
+生产机（47.110.142.255）访问 `docker.io` 超时，因此设备时序面按 systemd 单机版部署，
+与上面的集群 compose 并存、互不占端口：
+
+```bash
+# 1) 下载 v1.159.0 linux-amd64 二进制并安装到 /opt/victoria-metrics/
+install -d /opt/victoria-metrics /var/lib/d-obs/victoria-metrics/single
+install -m 0755 victoria-metrics-prod /opt/victoria-metrics/victoria-metrics-prod
+
+# 2) 安装单元（仓库内文件 ops/storage/victoria-metrics/d-obs-victoriametrics.service）
+cp ops/storage/victoria-metrics/d-obs-victoriametrics.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now d-obs-victoriametrics
+
+# 3) 让 d-obs 把设备样本写一份到 TSDB（写入 /etc/d-obs.env 后重启 d-obs）
+echo 'RDK_DEVICE_TSDB_URL=http://127.0.0.1:8428' >> /etc/d-obs.env
+systemctl restart d-obs
+
+# 4) 验证
+curl -fsS http://127.0.0.1:8428/health
+curl -fsS http://127.0.0.1:8428/api/v1/query --get \
+  --data-urlencode 'query=count(rdk_device_cpu_percent)'
+```
+
+单机版参数：`-httpListenAddr=127.0.0.1:8428`（只绑回环）、`-retentionPeriod=90d`、
+`-search.latencyOffset=2s`（否则新写入点 30 秒内查不到）、`-memory.allowedPercent=30`
+（与 d-obs / PG 客户端共机时限内存）。数据目录 `/var/lib/d-obs/victoria-metrics/single`。
+
+> 集群 compose 面向 Prometheus `remote_write`（8480/8481）；单机版 8428 直接给 d-obs
+> 设备样本用，两者不要混配 `RDK_DEVICE_TSDB_URL` 与集群地址。
+
 ## 设备指标时序面（`rdk_device_*`）
 
 边缘设备（RDK 板卡上的 edge-agent）心跳样本除了写 PostgreSQL `studio_device_samples`

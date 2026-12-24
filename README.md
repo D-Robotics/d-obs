@@ -118,7 +118,7 @@ flowchart LR
 | **公共可观测 API** | `/api/ops/observability/*`、`/api/v1/observability/*` | 运营工作台 API 与应用侧 run/trace/feedback/evaluation API；写入可用 Bearer/API key 保护 |
 | **AI 原生生态接入** | `/v1/traces` / `/v1/metrics` / `/v1/logs` / OTLP/gRPC / `/metrics` | OTLP/HTTP JSON、HTTP protobuf、标准 OTLP/gRPC（traces/metrics/logs 三信号）、GenAI/OpenInference 语义映射、Phoenix/Langfuse OTLP 兼容入口、Prometheus 抓取；OTLP metrics/logs 落库（默认保留 14 天） |
 | **观测查询与自定义面板** | 工作台“观测查询” | 平台内查询 OTLP 落库指标与日志（折线图 + 表格），常用查询可保存为自定义面板卡片，不必跳转外部 UI |
-| **边缘设备面** | 工作台“边缘设备” / `POST /api/edge/heartbeat` | RDK 板级设备注册（独立 256-bit token，库内只存哈希）、心跳在线状态、板级指标下钻（CPU/内存/温度/BPU）；`tools/edge-agent.mjs` 支持 HTTPS 强制、弱网本地缓冲、指数退避、抖动、agent 版本和下行命令回执 |
+| **边缘设备面** | 工作台“边缘设备” / `POST /api/edge/heartbeat` | RDK 板级设备注册（独立 256-bit token，库内只存哈希）、心跳在线状态、板级指标下钻（CPU/内存/温度/BPU/失败 systemd 单元/核转储）；心跳新鲜度按 `max(上报间隔 × 倍率, 下限)` 判定并支持环境变量调参；`tools/edge-agent.mjs` 支持 HTTPS 强制、弱网本地缓冲、指数退避、抖动、agent 版本和下行命令回执（ping/snapshot/restart-service 等）；`edge-device-offline` 规则按离线时长分级告警；设备样本窗口可导出标准 MCAP（`GET /api/ops/observability/devices/:deviceId/export.mcap`）供 Foxglove/Lichtblick/Rerun 回放 |
 | **AI 评估与质量门禁** | `/api/v1/observability/runs/:runId/evaluations` | 把离线/在线评估写回同一个 run，记录 evaluator、dataset、模型/Prompt 版本、阈值和 passed/failed/unrated 状态；只接收低敏感结果字段 |
 | **token 成本归因** | 工作台“用户增长” | `studio_model_prices` 单价表（每百万 token），按模型聚合成本（输入/输出/合计），未定价模型优雅降级 |
 | **事故副驾模型通道（可选）** | `RDK_COPILOT_MODEL_ENABLED=1` | 启用后副驾先走模型池主路由生成证据约束假设（服务端逐条校验 evidence ref，只读不执行）；失败/未启用回落确定性证据引擎 |
@@ -432,6 +432,7 @@ curl -X POST .../tenants/<tenantId>/status -d '{"status":"disabled"}'
 | `RDK_FLYWHEEL_ADMIN_USER_IDS` |  | SSO admin 用户 ID 逗号表（与业务站共用身份时用）。**不配 = 任何 SSO 账号都不是管理员，行动环对所有人 403** |
 | `RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS` |  | OTLP logs / OTLP metric 样本 / 设备样本的保留天数（默认 14，1–365）；每 30 分钟周期清理 |
 | `RDK_DEVICE_OFFLINE_MINUTES` |  | 边缘设备心跳超时多少分钟判为离线（默认 5，1–120） |
+| `RDK_DEVICE_STALE_FACTOR` / `RDK_DEVICE_STALE_MIN_MS` |  | 设备样本新鲜度阈值：`staleAfterMs = max(上报间隔 × 倍率, 下限)`；倍率默认 2.5（1–10），下限默认 10000ms（1000–600000）。慢心跳设备（如 60s 间隔）按倍率放宽，避免误报 `stale` |
 | `RDK_DEVICE_TSDB_URL` |  | 设备指标时序库（VictoriaMetrics 单机版）基地址，如 `http://127.0.0.1:8428`；配置后设备样本异步写一份到 TSDB，样本历史查询优先读它，失败/无数据回退 PostgreSQL；不配 = 维持 PostgreSQL-only |
 | `RDK_DEVICE_TSDB_WRITE_URL` / `RDK_DEVICE_TSDB_QUERY_URL` |  | 覆盖写入/查询地址（集群：`http://127.0.0.1:8480/insert/0/api/v1/import` 与 `http://127.0.0.1:8481/select/0/prometheus`） |
 | `RDK_DEVICE_TSDB_TIMEOUT_MS` / `RDK_DEVICE_TSDB_DISABLED` |  | 单次请求超时（默认 3000，200–30000）/ `1` = 关闭时序库接入 |

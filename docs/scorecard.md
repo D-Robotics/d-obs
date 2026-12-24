@@ -1,6 +1,21 @@
 # d-obs 当前评分口径
 
-更新时间：2026-10-05
+更新时间：2026-12-24
+
+## 2026-12-24 云边端贯通复核
+
+针对「云边端是否打通」逐层复核并补齐缺口后，综合 **8.5/10**（云 8.8 / 边 9.0 / 端 7.0，
+权重 50/30/20；工程完成度 8.8、生产兑现 8.4），较本轮优化前的 7.6/10 提升 0.9 分。
+
+| 层 | 优化前 | 优化后 | 本轮已兑现的生产证据 | 仍扣分原因 |
+| --- | ---: | ---: | --- | --- |
+| 云 | 8.8 | 8.8 | OTLP 三信号 / 日志流 / 告警事故行动环持续在流；本轮未改云侧 | 统一长周期数据面、容量/P95 证据未补齐 |
+| 边 | 7.0 | 9.0 | 发布 `edge-closure-20261224-20261224-163234`（`5500b50`）零停机，主备 `/readyz` 200；VictoriaMetrics v1.159.0 单机 systemd 上线（90d / `latencyOffset=2s` / `/health` OK）；`/etc/d-obs.env` 配置 `RDK_DEVICE_TSDB_URL=http://127.0.0.1:8428`；真机 `rdk-x5-01` 5s 心跳入库（PG 720+ 样本、VM `rdk_device_cpu_percent` 可查）；`/samples` freshness `stale=false`、`staleAfterMs=12500`、`missedBeats=0`；下行 `snapshot` 命令 `pending→ok` 并回执 metrics/dmesg/systemd/journal/failed_units；`export.mcap` 32,045 字节、50 条消息经 `readMcap` 校验；`edge-device-offline` 规则生产 worker 已评估（`unhealthy=false`、`success_streak=3`） | 仅 1 台真机；板卡无 DNS/公网，靠 Mac USB + SSH 隧道中继（会话级，非持久公网入口）；多设备车队、弱网极限、OTA 灰度未在生产验证 |
+| 端 | 5.8 | 7.0 | `edge-agent` 心跳/快照新增 `failed_units`（systemd 失败单元）；按 `/proc/sys/kernel/core_pattern` 推断核转储目录；`snapshot` 统一 `df -kP` 磁盘口径；设备样本可导出标准 MCAP（Foxglove/Lichtblick/Rerun 回放）；真实板卡 `failed_units=4` 已被平台捕获 | 机器人本体指标仍浅（仅板级 + 相机工作坊/SSH 日志/Episode）；端侧本地规则、离线自治与多硬件矩阵未验证 |
+
+剩余 1.5 分不是再堆代码能刷出来的：需要至少 3~5 台真实设备组成车队并跑通弱网/断网矩阵、
+板卡侧持久公网入口或 mTLS Collector、OTA 灰度与回滚演练、端侧本地规则，以及容量/P95
+压测证据。在这些现场证据补齐前，不把本轮口径写成满分。
 
 ## 2026-10-07 严格复核
 

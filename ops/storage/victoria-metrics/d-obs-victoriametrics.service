@@ -1,0 +1,14 @@
+[Unit]
+Description=VictoriaMetrics single-node (d-obs device TSDB)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/victoria-metrics/victoria-metrics-prod -storageDataPath=/var/lib/d-obs/victoria-metrics/single -httpListenAddr=127.0.0.1:8428 -retentionPeriod=90d -search.latencyOffset=2s -memory.allowedPercent=30
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

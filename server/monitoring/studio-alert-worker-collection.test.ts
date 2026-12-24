@@ -26,6 +26,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
   const singleProbes = [
     ['collectDiskObservation', 'disk-space'],
     ['collectBackupFreshnessObservation', 'backup-freshness'],
+    ['collectEdgeDeviceOfflineObservation', 'edge-device-offline'],
     ['collectNodeMemoryObservation', 'node-memory-pressure'],
     ['collectNodeLoadObservation', 'node-cpu-load'],
     ['collectHostTcpSynFloodObservation', 'host-tcp-syn-flood'],
@@ -82,6 +83,7 @@ async function collectWithStubs(source: string, ttftDue: boolean) {
     'public-health',
     'disk-space',
     'backup-freshness',
+    'edge-device-offline',
     'node-memory-pressure',
     'node-cpu-load',
     'host-tcp-syn-flood',
