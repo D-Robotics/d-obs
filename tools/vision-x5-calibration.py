@@ -22,6 +22,8 @@ except ImportError:
 
 SCHEMA = "rdk.x5-calibration-task.v1"
 RESULT_SCHEMA = "rdk.x5-calibration-result.v1"
+OPERATIONS = ("blc", "lsc", "ccm", "awb", "gamma", "noise", "ca")
+CAPTURE_TARGETS = ("lens_covered_dark", "neutral_uniform_flat_field", "neutral_gray_card", "neutral_dot_chart")
 CHANNELS = ("R", "Gr", "Gb", "B")
 LAYOUTS = {"RGGB": ((0, 0), (0, 1), (1, 0), (1, 1)),
            "BGGR": ((1, 1), (1, 0), (0, 1), (0, 0)),
@@ -366,6 +368,372 @@ def calibrate_awb(records, black, options=None):
             "constraints": ["CCT and light identity are recorded inputs, never estimated from image appearance or a global gray-world assumption.", "G is the mean of the two Bayer green medians; map channel gains, control range, illuminant table and interpolation explicitly to the matched SDK.", "Distinct illuminants can share a CCT; do not silently collapse their spectral/gain differences."]}
 
 
+def _pchip(x, y, xi):
+    """Monotone cubic Hermite (Fritsch-Carlson) interpolation, NumPy only."""
+    x = np.asarray(x, dtype=float); y = np.asarray(y, dtype=float); xi = np.asarray(xi, dtype=float)
+    h = np.diff(x); delta = np.diff(y) / h; n = x.size
+    slope = np.zeros(n)
+    if n == 2:
+        slope[:] = delta[0]
+    else:
+        for k in range(1, n - 1):
+            if delta[k - 1] * delta[k] > 0:
+                w1 = 2 * h[k] + h[k - 1]; w2 = h[k] + 2 * h[k - 1]
+                slope[k] = (w1 + w2) / (w1 / delta[k - 1] + w2 / delta[k])
+        def edge(h0, h1, d0, d1):
+            value = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+            if np.sign(value) != np.sign(d0):
+                return 0.0
+            if np.sign(d0) != np.sign(d1) and abs(value) > 3 * abs(d0):
+                return 3 * d0
+            return value
+        slope[0] = edge(h[0], h[1], delta[0], delta[1])
+        slope[-1] = edge(h[-1], h[-2], delta[-1], delta[-2])
+    index = np.clip(np.searchsorted(x, xi, side="right") - 1, 0, n - 2)
+    t = (xi - x[index]) / h[index]
+    return ((1 + 2 * t) * (1 - t) ** 2 * y[index] + t * (1 - t) ** 2 * h[index] * slope[index]
+            + t ** 2 * (3 - 2 * t) * y[index + 1] + t ** 2 * (t - 1) * h[index] * slope[index + 1])
+
+
+def oetf_reference(reference, size=4096):
+    """Standard linear-to-encoded transfer curves on [0, 1]; not a vendor LUT."""
+    x = np.linspace(0.0, 1.0, size)
+    if reference == "srgb":
+        return np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    if reference == "rec709":
+        return np.where(x < 0.018, 4.5 * x, 1.099 * np.power(x, 0.45) - 0.099)
+    return x
+
+
+def calibrate_gamma(options=None):
+    """Reference OETF + monotone PCHIP tone curve sampled to a quantized LUT."""
+    require_numpy()
+    options = options or {}
+    if not isinstance(options, dict):
+        fail("invalid_number")
+    reference = options.get("reference", "srgb")
+    if reference not in ("srgb", "rec709", "linear", "custom"):
+        fail("gamma_reference_unsupported")
+    bit_depth = integer(options.get("bitDepth", 12), 8, 16)
+    nodes = options.get("lutNodes", 129)
+    if type(nodes) is not int or nodes not in (65, 129, 257):
+        fail("gamma_lut_nodes_invalid")
+    full = (1 << bit_depth) - 1
+    size = 4096
+    if reference == "custom":
+        curve = options.get("customCurve")
+        if not isinstance(curve, list) or len(curve) not in (33, 65, 129, 257, 513, 1025, 2049, 4097):
+            fail("gamma_custom_curve_invalid")
+        values = np.asarray([number(value, 0.0, 1.0) for value in curve], dtype=float)
+        if values[-1] <= 0 or np.any(np.diff(values) < -1e-12):
+            fail("gamma_custom_curve_invalid")
+        positions = np.minimum(np.linspace(0, 4096, values.size), 4095.0)
+        curve_values = np.interp(np.arange(size), positions, values / values[-1])
+    else:
+        curve_values = oetf_reference(reference, size)
+    curve_values = np.clip(curve_values, 0.0, 1.0)
+    points = options.get("tonePoints", [])
+    if not isinstance(points, list) or len(points) > 32:
+        fail("gamma_tone_points_invalid")
+    parsed = []
+    for pair in points:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            fail("gamma_tone_points_invalid")
+        parsed.append((number(pair[0], 0.0, 1.0), number(pair[1], 0.0, 1.0)))
+    anchors = sorted([(0.0, 0.0), *parsed, (1.0, 1.0)], key=lambda row: row[0])
+    xs, ys = [], []
+    for x_value, y_value in anchors:
+        if xs and x_value == xs[-1]:
+            continue
+        xs.append(x_value); ys.append(y_value)
+    if len(xs) < 2 or any(b <= a for a, b in zip(xs, xs[1:])) or any(b < a - 1e-12 for a, b in zip(ys, ys[1:])):
+        fail("gamma_tone_points_invalid")
+    tone = np.clip(_pchip(np.asarray(xs), np.asarray(ys), np.linspace(0.0, 1.0, size)), 0.0, 1.0)
+    indices = np.clip(np.floor(curve_values * 4095.0 + 0.5).astype(int), 0, size - 1)
+    output = tone[indices]
+    stride = size // (nodes - 1)
+    sampled = output[::stride][:nodes - 1]
+    lut = np.floor(np.clip(sampled, 0.0, 1.0) * full + 0.5).astype(int)
+    lut = np.append(lut, full)
+    return {"method": "reference_oetf_pchip_tone_curve_lut",
+            "values": {"lut": lut.tolist(), "bitDepth": bit_depth, "lutNodes": nodes, "reference": reference,
+                       "tonePoints": [[x_value, y_value] for x_value, y_value in parsed]},
+            "statistics": {"lutLength": int(lut.size), "lutMin": int(lut.min()), "lutMax": int(lut.max()), "fullScale": int(full),
+                           "nodeStepNormalized": 1.0 / (nodes - 1), "monotonicNonDecreasing": bool(np.all(np.diff(lut) >= 0)),
+                           "referenceCurveSamples": size, "toneAnchorCount": len(xs)},
+            "constraints": [
+                "LUT nodes sample the composed curve over linear input [0,1]; the final node is forced to (1<<bitDepth)-1.",
+                "The reference curve is a standard sRGB/Rec.709/linear OETF definition; tonePoints are an explicit style choice, not a physically unique solution.",
+                "Gamma is a tone/encoding choice; the same curve applied to a UVC processed stream is not a sensor-RAW calibration.",
+                "Applying the LUT to X5 GC or another ISP needs a matched SDK binding with node count, bit depth, mode fields and independent readback."]}
+
+
+def calibrate_noise(records, options=None):
+    """Temporal noise floor and conversion gain from dark plus two flat levels."""
+    require_numpy()
+    options = options or {}
+    if not isinstance(options, dict):
+        fail("invalid_number")
+    dark, flats = [], []
+    for row in records:
+        target = (row.get("capture") or {}).get("target")
+        if target == "lens_covered_dark":
+            dark.append(row)
+        elif target == "neutral_uniform_flat_field":
+            flats.append(row)
+        else:
+            fail("noise_flat_or_dark_capture_required")
+    if len(dark) < 3:
+        fail("noise_at_least_three_dark_frames_required")
+    for row in dark:
+        if capture(row, "lens_covered_dark").get("lightBlocked") is not True:
+            fail("blocked_light_dark_capture_required")
+    consistent(dark)
+    geometry = {(row["metadata"]["width"], row["metadata"]["height"], row["metadata"]["bitDepth"],
+                 row["metadata"]["bayer"], row["metadata"]["whiteLevel"], row["capture"]["sensorMode"]) for row in records}
+    if len(geometry) != 1:
+        fail("mixed_capture_modes_or_exposure")
+    levels, illuminants = {}, set()
+    for row in flats:
+        cap = capture(row, "neutral_uniform_flat_field")
+        illuminants.add(identifier(cap.get("illuminantId")))
+        levels.setdefault((float(cap["exposureUs"]), float(cap["analogGain"])), []).append(row)
+    if len(levels) != 2:
+        fail("noise_two_flat_field_levels_required")
+    if len(illuminants) != 1:
+        fail("mixed_flat_field_illuminants")
+    for frames in levels.values():
+        if len(frames) < 2:
+            fail("noise_at_least_two_frames_per_flat_level_required")
+    lut_size = integer(options.get("lutSize", 128), 16, 1024)
+    fit_fraction = number(options.get("maxFitSignalFraction", .92), .4, .99)
+    white = records[0]["metadata"]["whiteLevel"]
+    for row in flats:
+        if float(np.mean(row["pixels"] >= white)) > .001:
+            fail("flat_field_saturated")
+    signal_nodes = np.linspace(0.0, 1.0, lut_size)
+    values, statistics, luts = {}, {}, {}
+    for channel in CHANNELS:
+        dark_planes = [planes(row)[channel] for row in dark]
+        offset = float(np.median(np.concatenate([plane.ravel() for plane in dark_planes])))
+        dark_stds = [float(np.std(plane, ddof=1)) for plane in dark_planes]
+        floor = float(np.median(dark_stds))
+        signals, variances, means = [], [], []
+        for frames in levels.values():
+            stack = np.stack([planes(row)[channel] for row in frames]) - offset
+            mean_plane = np.mean(stack, axis=0)
+            variance_plane = np.var(stack, axis=0, ddof=1)
+            means.append(float(np.mean(mean_plane)))
+            valid = (mean_plane > 0) & (mean_plane <= fit_fraction * (white - offset))
+            signals.append(mean_plane[valid]); variances.append(variance_plane[valid])
+        means.sort()
+        if means[0] <= 0:
+            fail("noise_light_signal_nonpositive")
+        if means[1] / means[0] < 1.05:
+            fail("noise_flat_levels_not_distinct")
+        signal = np.concatenate(signals); variance = np.concatenate(variances)
+        if signal.size < 64:
+            fail("noise_insufficient_unsaturated_samples")
+        design = np.column_stack([np.ones(signal.size), signal])
+        intercept, slope = np.linalg.lstsq(design, variance, rcond=None)[0]
+        if not math.isfinite(intercept) or not math.isfinite(slope):
+            fail("noise_gain_fit_invalid")
+        if intercept > floor * floor:
+            floor = math.sqrt(max(intercept, 0.0))
+            gain = float(slope)
+        else:
+            denominator = float(np.sum(signal * signal))
+            gain = float(np.sum(signal * (variance - floor * floor)) / denominator) if denominator > 0 else 0.0
+        gain = abs(gain)
+        if not math.isfinite(gain) or gain <= 0 or gain > white:
+            fail("noise_gain_fit_invalid")
+        predicted = intercept + slope * signal
+        residual = variance - (floor * floor + gain * signal)
+        variance_mean = float(np.mean(variance))
+        r2 = 1.0 - float(np.sum(residual ** 2) / max(float(np.sum((variance - variance_mean) ** 2)), 1e-30))
+        sigma_lut = np.sqrt(floor * floor + gain * (signal_nodes * (white - offset)))
+        values[channel] = {"noiseFloorDn": floor, "conversionGainDn": gain, "offsetDn": offset}
+        statistics[channel] = {**values[channel], "fitInterceptVariance": float(intercept),
+                               "fitSlopeVariancePerDn": float(slope), "varianceFitRmse": float(np.sqrt(np.mean((variance - predicted) ** 2))),
+                               "varianceFitR2": r2, "sampleCount": int(signal.size),
+                               "noiseSigmaAtHalfScaleDn": float(math.sqrt(floor * floor + gain * 0.5 * (white - offset)))}
+        luts[channel] = sigma_lut.tolist()
+    return {"method": "temporal_variance_two_flat_levels_linear_noise_fit", "values": values, "statistics": statistics,
+            "whiteLevel": white, "lut": {"lutSize": lut_size, "signalNormalized": signal_nodes.tolist(), "noiseSigmaDn": luts},
+            "constraints": [
+                "Variance is estimated per pixel across repeated frames of each flat level in raw DN above the dark offset; model: variance = noiseFloor^2 + conversionGain * signal.",
+                "Noise floor and conversion gain are SDK-neutral DN-domain quantities; no fixed-pattern correction, demosaic gain or vendor NP table encoding is implied.",
+                "Mapping to an ISP NP/noise-profile table needs a matched SDK binding with channel order, LUT size, fixed-point scaling, gain normalization and readback.",
+                "Both flat levels must be linear sensor RAW with recorded exposure/gain; processed UVC frames already contain the camera ISP's noise reduction and cannot be used."]}
+
+
+def _label_components(mask):
+    height, width = mask.shape
+    seen = np.zeros_like(mask, dtype=bool)
+    components = []
+    rows, columns = np.nonzero(mask)
+    for y0, x0 in zip(rows.tolist(), columns.tolist()):
+        if seen[y0, x0]:
+            continue
+        stack = [(y0, x0)]; seen[y0, x0] = True; points = []
+        while stack:
+            y, x = stack.pop(); points.append((y, x))
+            if y + 1 < height and mask[y + 1, x] and not seen[y + 1, x]:
+                seen[y + 1, x] = True; stack.append((y + 1, x))
+            if y > 0 and mask[y - 1, x] and not seen[y - 1, x]:
+                seen[y - 1, x] = True; stack.append((y - 1, x))
+            if x + 1 < width and mask[y, x + 1] and not seen[y, x + 1]:
+                seen[y, x + 1] = True; stack.append((y, x + 1))
+            if x > 0 and mask[y, x - 1] and not seen[y, x - 1]:
+                seen[y, x - 1] = True; stack.append((y, x - 1))
+        components.append(points)
+    return components
+
+
+def _plane_centroid(plane, y_expected, x_expected, radius, background, bright):
+    height, width = plane.shape
+    yc, xc = int(round(y_expected)), int(round(x_expected))
+    y0, y1 = yc - radius, yc + radius + 1
+    x0, x1 = xc - radius, xc + radius + 1
+    if y0 <= 0 or x0 <= 0 or y1 >= height or x1 >= width:
+        return None
+    window = plane[y0:y1, x0:x1]
+    weights = (window - background) if bright else (background - window)
+    weights = np.clip(weights, 0.0, None)
+    total = float(weights.sum())
+    if total <= 1e-6:
+        return None
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    cy = float((weights * yy).sum() / total); cx = float((weights * xx).sum() / total)
+    if not (y0 + 1.0 < cy < y1 - 2.0) or not (x0 + 1.0 < cx < x1 - 2.0):
+        return None
+    return cy, cx
+
+
+def calibrate_ca(records, options=None):
+    """Lateral chromatic aberration: sub-pixel dot centroids and polynomial shift model."""
+    require_numpy()
+    options = options or {}
+    if not isinstance(options, dict):
+        fail("invalid_number")
+    polarity = options.get("dotPolarity", "bright")
+    if polarity not in ("bright", "dark"):
+        fail("ca_dot_polarity_invalid")
+    bright = polarity == "bright"
+    signatures = set()
+    for row in records:
+        cap = capture(row, "neutral_dot_chart")
+        signatures.add((row["metadata"]["width"], row["metadata"]["height"], row["metadata"]["bitDepth"], row["metadata"]["bayer"],
+                        row["metadata"]["whiteLevel"], cap["sensorMode"], cap["exposureUs"], cap["analogGain"]))
+    if len(signatures) != 1:
+        fail("ca_capture_mismatch")
+    averaged = (np.mean(np.stack([row["pixels"].astype(np.float64) for row in records]), axis=0)
+                if len(records) > 1 else records[0]["pixels"].astype(np.float64))
+    record = {"pixels": averaged, "metadata": records[0]["metadata"], "capture": records[0]["capture"]}
+    white = records[0]["metadata"]["whiteLevel"]
+    layout = dict(zip(CHANNELS, LAYOUTS[records[0]["metadata"]["bayer"]]))
+    planes_map = planes(record)
+    green = planes_map["Gr"]
+    green_bg = float(np.median(green))
+    if bright:
+        contrast = float(np.percentile(green, 99.9)) - green_bg
+        if contrast < 0.1 * max(white - green_bg, 1):
+            fail("ca_dot_contrast_insufficient")
+        mask = green > green_bg + 0.5 * contrast
+    else:
+        contrast = green_bg - float(np.percentile(green, 0.1))
+        if contrast < 0.1 * max(green_bg, 1):
+            fail("ca_dot_contrast_insufficient")
+        mask = green < green_bg - 0.5 * contrast
+    components = _label_components(mask)
+    min_dots = integer(options.get("minDots", 9), 4, 256)
+    max_dots = integer(options.get("maxDots", 256), 9, 1024)
+    order = options.get("polynomialOrder", 2)
+    if type(order) is not int or order not in (2, 3):
+        fail("ca_polynomial_order_invalid")
+    max_shift = number(options.get("maxShiftPx", 6.0), 0.05, 64.0)
+    max_residual = number(options.get("maxResidualPx", 1.0), 0.001, 16.0)
+    min_area = integer(options.get("minDotAreaPlanePx", 2), 1, 4096)
+    candidates = []
+    for points in components:
+        area = len(points)
+        if area < min_area or area > 0.05 * green.size:
+            continue
+        ys = np.asarray([point[0] for point in points], dtype=float)
+        xs = np.asarray([point[1] for point in points], dtype=float)
+        values = green[ys.astype(int), xs.astype(int)]
+        weights = np.clip((values - green_bg) if bright else (green_bg - values), 0.0, None)
+        total = float(weights.sum())
+        if total <= 1e-6:
+            continue
+        candidates.append((total, float((weights * ys).sum() / total), float((weights * xs).sum() / total), area))
+    if len(candidates) < min_dots:
+        fail("ca_insufficient_detected_dots")
+    candidates.sort(key=lambda row: -row[0])
+    candidates = candidates[:max_dots]
+    channel_background = {channel: float(np.median(planes_map[channel])) for channel in CHANNELS}
+    dots, rejected = [], 0
+    for _weight, gy, gx, area in candidates:
+        radius = min(48, max(2, int(math.ceil(math.sqrt(area / math.pi))) + 3))
+        green_centroid = _plane_centroid(planes_map["Gr"], gy, gx, radius, channel_background["Gr"], bright)
+        if green_centroid is None:
+            rejected += 1; continue
+        gy_green, gx_green = green_centroid
+        green_row, green_col = layout["Gr"]
+        gx_full = 2.0 * gx_green + green_col; gy_full = 2.0 * gy_green + green_row
+        shifts, valid = {}, True
+        for channel in ("R", "B"):
+            row_offset, col_offset = layout[channel]
+            expected_x = (gx_full - col_offset) / 2.0; expected_y = (gy_full - row_offset) / 2.0
+            centroid = _plane_centroid(planes_map[channel], expected_y, expected_x, radius, channel_background[channel], bright)
+            if centroid is None:
+                valid = False; break
+            cy, cx = centroid
+            shifts[channel] = (2.0 * cx + col_offset - gx_full, 2.0 * cy + row_offset - gy_full)
+        if not valid or any(abs(value) > max_shift for pair in shifts.values() for value in pair):
+            rejected += 1; continue
+        dots.append({"xPx": gx_full, "yPx": gy_full, "redDxPx": shifts["R"][0], "redDyPx": shifts["R"][1],
+                     "blueDxPx": shifts["B"][0], "blueDyPx": shifts["B"][1]})
+    basis = ["1", "u", "v", "u^2", "uv", "v^2"] + (["u^3", "u^2v", "uv^2", "v^3"] if order == 3 else [])
+    if len(dots) < max(min_dots, len(basis) + 2):
+        fail("ca_insufficient_valid_dots")
+    width_full = records[0]["metadata"]["width"]; height_full = records[0]["metadata"]["height"]
+    center_x = (width_full - 1) / 2.0; center_y = (height_full - 1) / 2.0
+    half_width = max(center_x, 1.0); half_height = max(center_y, 1.0)
+    rows = []
+    for dot in dots:
+        u = (dot["xPx"] - center_x) / half_width; v = (dot["yPx"] - center_y) / half_height
+        row = [1.0, u, v, u * u, u * v, v * v]
+        if order == 3:
+            row += [u ** 3, u * u * v, u * v * v, v ** 3]
+        rows.append(row)
+    matrix = np.asarray(rows, dtype=float)
+    values = {"normalization": {"centerXPx": center_x, "centerYPx": center_y, "halfWidthPx": half_width, "halfHeightPx": half_height,
+                                "order": order, "basis": basis},
+              "dotCount": len(dots), "rejectedDotCount": rejected, "dots": dots}
+    for channel, prefix in (("R", "red"), ("B", "blue")):
+        dx = np.asarray([dot[prefix + "DxPx"] for dot in dots]); dy = np.asarray([dot[prefix + "DyPx"] for dot in dots])
+        coef_x, *_ = np.linalg.lstsq(matrix, dx, rcond=None)
+        coef_y, *_ = np.linalg.lstsq(matrix, dy, rcond=None)
+        rms_x = float(np.sqrt(np.mean((matrix @ coef_x - dx) ** 2)))
+        rms_y = float(np.sqrt(np.mean((matrix @ coef_y - dy) ** 2)))
+        if max(rms_x, rms_y) > max_residual:
+            fail("ca_polynomial_fit_residual_exceeded")
+        values[channel] = {"shiftX": coef_x.tolist(), "shiftY": coef_y.tolist(), "rmsShiftXPx": rms_x, "rmsShiftYPx": rms_y,
+                           "maxAbsShiftXPx": float(np.max(np.abs(dx))), "maxAbsShiftYPx": float(np.max(np.abs(dy)))}
+    return {"method": "dot_centroid_subpixel_polynomial_shift_fit", "values": values,
+            "statistics": {"detectedComponents": len(components), "validDotCount": len(dots), "rejectedDotCount": rejected,
+                           "frameCount": len(records), "polynomialOrder": order, "basisSize": len(basis),
+                           "redRmsPx": values["R"]["rmsShiftXPx"] + values["R"]["rmsShiftYPx"],
+                           "blueRmsPx": values["B"]["rmsShiftXPx"] + values["B"]["rmsShiftYPx"]},
+            "constraints": [
+                "Shifts are full-resolution sensor pixels of R and B centroids relative to the Gr centroid; positive dx means the channel image is shifted right.",
+                "The polynomial is fitted in normalized field coordinates around the image center and is not a lens-design model; residual RMS is reported per channel.",
+                "Input must be a recorded dot chart in linear sensor RAW; focus, saturation and stray light affect centroids and are not software-verified.",
+                "Packing the shift model into an ISP CA mesh/register LUT requires a matched SDK binding with grid geometry, fixed-point scaling and independent readback.",
+                "This is lateral chromatic aberration only; axial (longitudinal) CA and purple fringing are out of scope."]}
+
+
 def source_adapter(name):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
     module = importlib.util.module_from_spec(spec)
@@ -389,7 +757,9 @@ def run_calibration(manifest, artifact_loader):
     operation = manifest.get("operation")
     inputs = manifest.get("inputs")
     options = manifest.get("options", {})
-    if operation not in ("blc", "lsc", "ccm", "awb") or not isinstance(options, dict) or not isinstance(inputs, list) or not 1 <= len(inputs) <= 32:
+    if operation not in OPERATIONS or not isinstance(options, dict) or not isinstance(inputs, list) or len(inputs) > 32:
+        fail("task_operation_or_inputs_invalid")
+    if (len(inputs) == 0) != (operation == "gamma"):
         fail("task_operation_or_inputs_invalid")
     if engine == "ispcal-lsc" and operation != "lsc":
         fail("ispcal_lsc_operation_unsupported")
@@ -413,7 +783,7 @@ def run_calibration(manifest, artifact_loader):
         if sha(data) != expected:
             fail("input_hash_mismatch")
         evidence.append({"artifactId": artifact_id, "sha256": expected, "bytes": len(data)})
-        if operation == "ccm":
+        if operation in ("ccm",):
             try:
                 record = json.loads(data, parse_constant=lambda _value: fail("nonfinite_json"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -430,8 +800,16 @@ def run_calibration(manifest, artifact_loader):
         if len(records) != 1 or not isinstance(records[0], dict):
             fail("one_ccm_measurement_artifact_required")
         computation = calibrate_ccm(records[0], options)
-    else:
+    elif operation == "awb":
         computation = calibrate_awb(records, options.get("blackLevels"), options)
+    elif operation == "gamma":
+        computation = calibrate_gamma(options)
+    elif operation == "noise":
+        computation = calibrate_noise(records, options)
+    else:
+        if not 1 <= len(records) <= 8:
+            fail("ca_frame_count_invalid")
+        computation = calibrate_ca(records, options)
     algorithm = None
     if engine == "ispstudio":
         computation, algorithm = ispstudio_adapter().execute(operation, records, options, computation, manifest.get("engineSourceSha256"), fail)

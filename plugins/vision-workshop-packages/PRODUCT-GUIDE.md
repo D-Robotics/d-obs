@@ -168,14 +168,16 @@ vision_auto_tune_review_summary(reviewId | reveal+votes)  →  胜率 / 置信�
 
 适用于 UVC 通用控制与原生 ISP 数值规则：模型看当前帧与统计 → 提出有界补丁（原生路径每轮 ≤3 个规则叶子）→ 执行器应用 → 独立回读 → 新帧 → 前后对照。轮数用尽、模型判断无改善或回归时恢复原始配置；`restored` 与哈希回读必须闭环。
 
-### 5.5 离线标定与上板（BLC / LSC / CCM / AWB）
+### 5.5 离线标定与上板（BLC / LSC / CCM / AWB + Gamma / NP / CA 离线计算）
 
 ```
 vision_calibration_engines → asset_import/list → task_create → task_run → task_result
 → apply_plan（先看 SDK 映射与写出计划）→ 授权后 calibration_apply → 上板后拍新帧核对
 ```
 
-- 引擎：`numpy`、`ispstudio`（BLC/LSC/CCM/AWB）、`ispcal-lsc`（ISPStudio 源码引擎，pin `889d1a02`）。
+- 引擎：`numpy`（7 种 operation）、`ispstudio`（BLC/LSC/CCM/AWB/Gamma）、`ispcal-lsc`（ISPStudio 源码引擎，pin `889d1a02`，仅 LSC）。
+- 离线计算覆盖 7 项：BLC / LSC / CCM / AWB 已有 SDK `calibrationBindings` 与 `calibration_apply` 分支；**Gamma / NP（噪声模型）/ CA（点阵色差）为 2026-12-24 新增，仅可离线计算（`noise` 用 `operation: "noise"`），没有上板绑定**，`apply-plan.runtimeMapping.reason = offline_compute_only_sdk_apply_not_adapted`，页面以黄色标“可计算、未上板”。
+- 一键链 `vision_calibration_auto` 顺序 BLC→LSC→NP→CCM→AWB→Gamma→CA：NP 需显式 `engines.noise` 或 `options.noise`（暗场 + 两档平场），Gamma 需显式 `engines.gamma` 或 `options.gamma`，CA 需 `materials.dotChart`；未给出时步骤不变。
 - 结果状态分 `computed`（算法计算）与实机确认；无 `calibrationBindings` / `calibration_apply` 时如实报告“未上板”。
 - UVC 相机没有 Bayer RAW，标定引擎对 UVC 不适用（这是相机/接口限制，不是算法缺陷）。
 - 接 MIPI 后的实拍 Linear RAW 备料按 [MIPI RAW 采集清单](../plugins/rdk-camera-workshop/skills/rdk-camera-workshop/references/mipi-raw-capture-checklist.md)；外部对照可用 [ISP Lab Web](https://hackathon.d-robotics.cc/isp-lab/)（Arm v3.52 · Linear Bayer，输出 `static_calibrations(Linear ISP).json` + PDF，结果 24 小时会话内可见）。它不做连线/采帧/自动调参/盲评，也不直接产出 X5 tuning JSON；上板仍走 `x5.py` 转换或匹配 SDK 的 `calibration_apply`，且需实拍复验。

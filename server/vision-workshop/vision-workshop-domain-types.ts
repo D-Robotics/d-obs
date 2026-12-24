@@ -216,7 +216,7 @@ export const label = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 export const finite = z.number().finite();
 export const roi = z.object({ x: z.number().int().min(0), y: z.number().int().min(0), width: z.number().int().min(1), height: z.number().int().min(1) }).strict();
 const captureSchema = z.object({
-  target: z.enum(['lens_covered_dark', 'neutral_uniform_flat_field', 'neutral_gray_card']),
+  target: z.enum(['lens_covered_dark', 'neutral_uniform_flat_field', 'neutral_gray_card', 'neutral_dot_chart']),
   source: z.enum(['recorded-camera-artifact', 'synthetic-fixture']),
   preprocessing: z.literal('sensor_raw_unprocessed'), sensorMode: label,
   exposureUs: finite.min(1).max(60_000_000), analogGain: finite.min(.0001).max(65_536),
@@ -230,10 +230,20 @@ export const optionsSchema = z.object({
   maxIlluminationRelativeSpread: finite.min(.001).max(.5).optional(), maxGain: finite.min(1).max(32).optional(),
   maxCellRelativeMad: finite.min(.001).max(.5).optional(), maxFrameRelativeSpread: finite.min(.001).max(.5).optional(),
   maxCondition: finite.min(1).max(10000).optional(), maxRmse: finite.min(.000001).max(.5).optional(),
+  reference: z.enum(['srgb', 'rec709', 'linear', 'custom']).optional(), customCurve: z.array(finite.min(0).max(1)).min(33).max(4097).optional(),
+  tonePoints: z.array(z.tuple([finite.min(0).max(1), finite.min(0).max(1)])).max(32).optional(),
+  bitDepth: z.number().int().min(8).max(16).optional(), lutNodes: z.union([z.literal(65), z.literal(129), z.literal(257)]).optional(),
+  lutSize: z.number().int().min(16).max(1024).optional(), maxFitSignalFraction: finite.min(.4).max(.99).optional(),
+  dotPolarity: z.enum(['bright', 'dark']).optional(), minDots: z.number().int().min(4).max(256).optional(), maxDots: z.number().int().min(9).max(1024).optional(),
+  polynomialOrder: z.union([z.literal(2), z.literal(3)]).optional(), maxShiftPx: finite.min(.05).max(64).optional(), maxResidualPx: finite.min(.001).max(16).optional(),
+  minDotAreaPlanePx: z.number().int().min(1).max(4096).optional(),
 }).strict();
-const inputSchema = z.object({ sampleId: uuid.optional(), artifactId: uuid.optional(), capture: captureSchema.optional() }).strict()
+/** CPU offline calibration operations. Only the first four have SDK apply bindings. */
+export const calibrationTaskOperations = ['blc', 'lsc', 'ccm', 'awb', 'gamma', 'noise', 'ca'] as const;
+export const inputSchema = z.object({ sampleId: uuid.optional(), artifactId: uuid.optional(), capture: captureSchema.optional() }).strict()
   .refine(row => Boolean(row.sampleId) !== Boolean(row.artifactId), 'Supply exactly one owned artifact/sample ID');
-export const taskInput = z.object({ operation: z.enum(['blc', 'lsc', 'ccm', 'awb']), engine: z.enum(calibrationEngines).optional(), inputs: z.array(inputSchema).min(1).max(32), options: optionsSchema.optional() }).strict();
+export const taskInput = z.object({ operation: z.enum(calibrationTaskOperations), engine: z.enum(calibrationEngines).optional(), inputs: z.array(inputSchema).max(32), options: optionsSchema.optional() }).strict()
+  .refine(row => row.operation === 'gamma' ? row.inputs.length === 0 : row.inputs.length >= 1, 'Gamma takes no inputs; other operations require 1-32 inputs');
 type Capture = z.infer<typeof captureSchema>;
 export type TaskInput = z.infer<typeof taskInput>;
 export type VisionCalibrationInput = { artifactId: string; sha256: string; bytes: number; kind: 'raw-sample' | 'measurement'; metadata?: VisionRawMetadata; capture?: Capture; source: string };

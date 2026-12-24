@@ -28,7 +28,7 @@ def _load():
     source = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
     sys.path.insert(0, str(root))
     modules = {name: importlib.import_module("ispstudio." + name) for name in
-               ("source_port.black_level", "source_port.shading_mesh", "ccm_exact", "source_port.awb")}
+               ("source_port.black_level", "source_port.shading_mesh", "ccm_exact", "source_port.awb", "source_port.gamma")}
     if any(not Path(module.__file__).resolve().is_relative_to(package) for module in modules.values()):
         raise ValueError("engine_source_invalid")
     return modules, source
@@ -38,8 +38,8 @@ def availability():
     try:
         _, source = _load()
         return {"id": "ispstudio", "available": True, "sourceSha256": source,
-                "adapter": ADAPTER, "operations": ["blc", "lsc", "ccm", "awb"],
-                "scope": "adapted source kernels; not complete original application equivalence"}
+                "adapter": ADAPTER, "operations": ["blc", "lsc", "ccm", "awb", "gamma"],
+                "scope": "adapted source kernels; noise profile and CA dot pipeline stay clean-room numpy in this adapter"}
     except (ImportError, OSError, ValueError):
         return {"id": "ispstudio", "available": False, "error": "calibration_ispstudio_unavailable"}
 
@@ -120,7 +120,31 @@ def execute(operation, records, options, screened, expected_source, fail):
             result.update(method="ispstudio_gray_patch_means_inverse_ratios_multiframe", values=values)
             result["constraints"] = ["Uses measured gray-card ROI means; does not claim reconstruction of the full Arm AWB mesh, light classifier or CCT interpolation."] + screened["constraints"]
             entry = "source_port.awb.grey_patch_stats"
-        else:
+        elif operation == "gamma":
+            reference = options.get("reference", "srgb")
+            kind = {"srgb": "sRGB", "rec709": "Rec. 709", "custom": "custom"}.get(reference)
+            if kind is None:
+                fail("ispstudio_gamma_reference_unsupported")
+            kwargs = {"bit_depth": options.get("bitDepth", 12), "nodes": options.get("lutNodes", 129),
+                      "points": [tuple(pair) for pair in options.get("tonePoints", [])]}
+            if kind == "custom":
+                kwargs["custom"] = options.get("customCurve")
+            fit = modules["source_port.gamma"].calibrate(kind, **kwargs)
+            lut = [int(value) for value in fit.gamma_curve_lut.tolist()]
+            result.update(method="ispstudio_gamma_reference_pchip_tone_curve_lut",
+                          values={"lut": lut, "bitDepth": int(fit.gamma_bit_depth), "lutNodes": int(fit.lut_size),
+                                  "reference": reference, "tonePoints": [[float(pair[0]), float(pair[1])] for pair in kwargs["points"]]},
+                          statistics={"lutLength": len(lut), "lutMin": min(lut), "lutMax": max(lut),
+                                      "fullScale": int(2 ** int(fit.gamma_bit_depth) - 1),
+                                      "nodeStepNormalized": 1.0 / (int(fit.lut_size) - 1),
+                                      "monotonicNonDecreasing": bool(all(b >= a for a, b in zip(lut, lut[1:]))),
+                                      "referenceCurveSamples": int(fit.reference_gamma_curve.size),
+                                      "toneAnchorCount": int(kwargs["points"].__len__()) + 2})
+            result["constraints"] = [
+                "Uses the upstream 4096-point reference curve, PCHIP tone curve, MATLAB half-away rounding and 65/129/257-node stride sampling.",
+                "Gamma is a tone/encoding choice, not a physically unique calibration; applying it to X5 GC or another ISP requires a matched SDK binding and independent readback."]
+            entry = "source_port.gamma.calibrate"
+        elif operation == "ccm":
             owner = modules["ccm_exact"]
             dataset = records[0]
             train = [p for p in dataset["patches"] if p["split"] == "train"]

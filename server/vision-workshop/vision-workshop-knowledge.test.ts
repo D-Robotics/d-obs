@@ -67,7 +67,8 @@ test('X5 v2 knowledge records implemented SDK scope without granting hardware or
   assert.equal(entry.implementation.snapshots.privateOpaqueReference, '128bit-server-generated-id');
   assert.equal(entry.implementation.snapshots.modeCompared, true);
   assert.equal(entry.implementation.modules.pointerOrCallbackFields, false);
-  assert.deepEqual(entry.implementation.calibration.computations, ['blc', 'lsc', 'ccm', 'awb']);
+  assert.deepEqual(entry.implementation.calibration.computations, ['blc', 'lsc', 'ccm', 'awb', 'gamma', 'noise', 'ca']);
+  assert.deepEqual(entry.implementation.calibration.sdkApplyComputations, ['blc', 'lsc', 'ccm', 'awb']);
   assert.equal(entry.implementation.calibration.privateSdkBindingRequired, true);
   assert.equal(entry.implementation.calibration.bindingMissingStatus, 'unavailable');
   assert.equal(entry.implementation.calibration.unexposedLibraryFieldsReadback, 'unverified');

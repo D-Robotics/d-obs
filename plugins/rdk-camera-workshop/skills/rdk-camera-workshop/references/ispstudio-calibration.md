@@ -5,7 +5,7 @@
 不传 engine 继续使用 NumPy。服务器保存引擎与适配器源码的合成哈希；依赖变化必须重新建任务，
 不能把失败偷偷回退为 NumPy，也不能用本地目录、命令或 Arm 固件 JSON 作为任务参数。
 
-按 BLC → LSC → CCM → AWB 推进，每阶段先检查素材与数值，再走 apply-plan、实际适配器
+按 BLC → LSC → CCM → AWB（以及可选的 NP / Gamma / CA 离线计算）推进，每阶段先检查素材与数值，再走 apply-plan、实际适配器
 `vision_calibration_apply`、新帧和完整恢复。计算成功、SDK 映射成功、画质通过分别记录。
 缺少当前模式的 SDK binding、真实采集条件或物理标定材料时保留未验证状态。
 
@@ -26,6 +26,29 @@
 LSC 是四平面适配变体，CCM 锁定预处理并使用平台参考与留出集；不可称为原版完整工作流等价。
 保留源函数、源码哈希、screeningMethod、SDK 单位/范围/量化与实际输入输出哈希。
 离线预览不能代替板端真实 ISP 输出，色差统计不能代替合格测试卡的实测验收。
+
+## Gamma / NP / CA 离线计算（2026-12-24 新增，暂无上板绑定）
+
+这三项已接入同一离线任务管线（`operation: "gamma" | "noise" | "ca"`，默认 NumPy 引擎），
+但**只有 CPU 计算与 apply-plan 约束，没有 `calibration_apply` 的 SDK 映射分支**。
+`apply-plan.runtimeMapping.reason` 为 `offline_compute_only_sdk_apply_not_adapted`，
+页面和回执必须显示“可离线计算、未上板”，不能标成已完成上板验证。
+
+| operation | 计算 | 材料与关键 options |
+|---|---|---|
+| gamma | 参考 OETF（sRGB / Rec.709 / linear / custom）→ PCHIP 单调 tone 曲线 → 量化 LUT；`engine: "ispstudio"` 走上游 4096 点 + MATLAB 半程取整路径 | **inputs 必须为空数组**；`reference`、`tonePoints`（[[x,y]…]，非降）、`bitDepth` 8–16、`lutNodes` 65/129/257、`customCurve`。Gamma 是风格/编码选择，不是唯一物理答案 |
+| noise（NP） | 暗场得 offset 与噪声底；两档平场按帧间方差逐像素估计 `variance = floor² + gain·signal`，输出四通道 `noiseFloorDn` / `conversionGainDn` / `offsetDn` 与 16–1024 点 sigma LUT | 暗场 ≥3 帧且遮光；平场恰为两档曝光/增益（每档 ≥2 帧、同光源、无饱和）。只适用于线性 sensor RAW；UVC 处理流不适用。`lutSize`、`maxFitSignalFraction` |
+| ca | 点阵图 RAW 1–8 帧：Gr 平面连通域检测，R/Gr/Gb/B 各自平面加权亚像素质心，换算全分辨率后拟合 R/B 相对绿色的 2 或 3 阶多项式偏移场 | `target: "neutral_dot_chart"`；`dotPolarity`、`minDots`/`maxDots`、`polynomialOrder`、`maxShiftPx`、`maxResidualPx`、`minDotAreaPlanePx`。输出多项式系数、残差 RMS 与逐点样本，不是寄存器 LUT |
+
+- 一键链 `vision_calibration_auto` 顺序为 BLC → LSC → NP → CCM → AWB → Gamma → CA：
+  NP 仅在 `engines.noise` 或 `options.noise` 显式给出时运行（需 `materials.dark` + `materials.flat` 两档）；
+  Gamma 仅在 `engines.gamma` 或 `options.gamma` 给出时运行；CA 在提供 `materials.dotChart` 时运行。
+  未给出时步骤数不变，兼容旧回执。
+- ISPStudio 适配器仅额外覆盖 Gamma（`operations` 含 `gamma`）；NP 与 CA 请用 NumPy 引擎，
+  传 `engine: "ispstudio"` 会直接报 `vision_calibration_ispstudio_operation_unsupported`。
+- 若要在 X5 上板：Gamma 需声明节点数、位深、LUT 打包与 GC 模式字段并独立回读；
+  NP 需声明通道顺序、LUT 大小、定点缩放与增益归一化；CA 需把多项式偏移场打散为
+  mesh/寄存器表并声明几何与定点格式——这些 SDK binding 与板端分支尚未实现，先保留未上板状态。
 
 ## 服务安装
 

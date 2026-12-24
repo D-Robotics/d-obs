@@ -13,8 +13,10 @@ export interface VisionCalibrationMapping {
   preparation?: { kind: 'dpcc-auto-factory-then-bypass-ge-dpcc'; profileSha256: string; qualification: 'declared-not-qualified' };
 }
 
-export function visionCalibrationMapping(experiment: VisionExperiment, profile: VisionDeviceProfile | undefined, operation: VisionCalibrationKind): VisionCalibrationMapping {
+export function visionCalibrationMapping(experiment: VisionExperiment, profile: VisionDeviceProfile | undefined, operation: VisionCalibrationKind | 'gamma' | 'noise' | 'ca'): VisionCalibrationMapping {
   const adapterMissing: VisionCalibrationMapping = { status: 'unavailable', reason: 'matching_calibration_adapter_required', evidenceSource: 'adapter-registry' };
+  // Gamma, NP and CA are CPU-computable only; no SDK apply branch exists yet.
+  if (!(VISION_CALIBRATION_KINDS as readonly string[]).includes(operation)) return { ...adapterMissing, reason: 'offline_compute_only_sdk_apply_not_adapted' };
   if (!profile || profile.id !== experiment.targetId || !identityFields.every(key => profile[key] === experiment[key])) {
     return adapterMissing;
   }
@@ -48,7 +50,7 @@ export function visionCalibrationMapping(experiment: VisionExperiment, profile: 
 }
 
 /** Carry the saved declaration as a device precondition; preserve explicit stale values so the device rejects them. */
-export function visionCalibrationApplyOptions(experiment: VisionExperiment, profile: VisionDeviceProfile | undefined, operation: VisionCalibrationKind,
+export function visionCalibrationApplyOptions(experiment: VisionExperiment, profile: VisionDeviceProfile | undefined, operation: VisionCalibrationKind | 'gamma' | 'noise' | 'ca',
   options: { illuminantId?: string; pipelinePreparationSha256?: string } = {}) {
   const preparation = visionCalibrationMapping(experiment, profile, operation).preparation;
   return preparation && options.pipelinePreparationSha256 === undefined

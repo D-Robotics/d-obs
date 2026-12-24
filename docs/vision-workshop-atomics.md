@@ -76,7 +76,7 @@ UVC 保留 controls values 路径。动作仍受当前 SDK 资格、字段范围
 | `vision_isp_tuning_get` / `vision_isp_tuning_export` | 读取实际 SDK 全模块快照及规则；导出输入效果库JSON和独立公开模块读回，未公开字段保留限制 |
 | `vision_isp_tuning_load` | `{contentBase64,sha256}` 加载有界SDK JSON，不接受文件路径；存原版后SDK scene调用、独立getter并更新实际baseline |
 | `vision_calibration_asset_import/list` | 导入或列举有本身份原资产哈希与ROI依据的色卡线性测量 |
-| `vision_calibration_task_create/list/get/run/result` | 从拥有RAW/测量资产创建BLC/LSC/CCM/AWB任务，实际运行CPU NumPy，持久manifest、输出哈希和失败/中断状态 |
+| `vision_calibration_task_create/list/get/run/result` | 从拥有RAW/测量资产或参考曲线创建BLC/LSC/CCM/AWB/Gamma/NP/CA任务，实际运行CPU NumPy，持久manifest、输出哈希和失败/中断状态；后三者仅离线计算，无SDK上板绑定 |
 | `vision_calibration_apply_plan` / `vision_calibration_apply` | 只读计划与实际应用分开；应用从已完成任务读取可信结果，经私有SDK绑定进入setter/效果库并独立getter；画质未经验证 |
 | `vision_image_evaluate` | 对已保存图像记录人工 1–5 分与说明，来源明确为 manual |
 | `vision_image_compare` | 同一 Raw、同一基础参数版本下，对 PNG 输出计算客观码值统计 |
