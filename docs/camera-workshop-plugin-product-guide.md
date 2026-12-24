@@ -3,7 +3,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 产品名称 | rdk-camera-workshop（RDK Camera AI / 地瓜相机调试助手） |
-| 当前版本 | **1.3.0** |
+| 当前版本 | **1.3.1** |
 | 作者 / 维护 | D-Robotics |
 | 形态 | RDK Studio 插件 / 兼容 MCP 宿主连接器 + d-obs 视觉服务端 |
 | 一句话定位 | 在 Studio 或兼容 MCP 宿主里，用自然语言完成相机点亮、有界调参、**确定性自动调参**、客观评分、**A/B 盲评**、恢复与交付的可审计执行与测量系统。 |
@@ -41,9 +41,13 @@
 
 ---
 
-## 2. 1.3.0 更新亮点
+## 2. 1.3.1 更新亮点
 
 | 能力 | 说明 |
+| --- | --- |
+| MIPI RAW 采集清单 | 新增技能参考《MIPI RAW 采集清单》：按 ISP Lab 与上游 `x5.py` 的命名/数量/灯型约定，列出 BLC、NP、LSC、CCM、AWB、CA 的采集前提、交付与留证边界；明确 UVC 不适用 |
+| ISP Lab 外部参考 | 记录 `hackathon.d-robotics.cc/isp-lab/`（Arm v3.52 · Linear Bayer）的输入、模块、逐码核验、参考工程、JSON/PDF 交付与 24 小时会话边界；作为 MIPI 实拍后的外部对照，不替代 X5 上板复验 |
+| 1.3.0 能力 | 在线/离线确定性自动调参、A/B 盲评、采帧稳定化、X5 回灌探针实测与文档（见下） |
 | --- | --- |
 | 在线确定性多参数自动调参 | `vision_auto_tune_run`：目标解析 → 一次写入多项实际可写控制 → 独立回读 → 复拍评分；未达保留阈值或出现裁切/亮度/白平衡回归时按 1 → 0.5 → 0.25 缩小改动幅度重试，仍无改善则回滚到最优快照并复核 |
 | 离线三件套 | `vision_auto_tune_plan`（方案与评分）、`vision_auto_tune_evaluate`（前后对照与回归项）、`vision_auto_tune_preview`（`simulated` 候选 PNG 预览） |
@@ -173,6 +177,7 @@ vision_calibration_engines → asset_import/list → task_create → task_run �
 - 引擎：`numpy`、`ispstudio`（BLC/LSC/CCM/AWB）、`ispcal-lsc`（ISPStudio 源码引擎，pin `889d1a02`）。
 - 结果状态分 `computed`（算法计算）与实机确认；无 `calibrationBindings` / `calibration_apply` 时如实报告“未上板”。
 - UVC 相机没有 Bayer RAW，标定引擎对 UVC 不适用（这是相机/接口限制，不是算法缺陷）。
+- 接 MIPI 后的实拍 Linear RAW 备料按 [MIPI RAW 采集清单](../plugins/rdk-camera-workshop/skills/rdk-camera-workshop/references/mipi-raw-capture-checklist.md)；外部对照可用 [ISP Lab Web](https://hackathon.d-robotics.cc/isp-lab/)（Arm v3.52 · Linear Bayer，输出 `static_calibrations(Linear ISP).json` + PDF，结果 24 小时会话内可见）。它不做连线/采帧/自动调参/盲评，也不直接产出 X5 tuning JSON；上板仍走 `x5.py` 转换或匹配 SDK 的 `calibration_apply`，且需实拍复验。
 
 ### 5.6 X5 调校文件与回灌读回探针（2026-12-24 实测）
 
@@ -230,6 +235,7 @@ vision_calibration_engines → asset_import/list → task_create → task_run �
 5. **不做新 Sensor 驱动自动生成**。新型号接入需要按工作表核对电气/时序/SDK 资料，再经用户授权的开发工具补丁与实机验证。
 6. **合成素材只验证功能链**。回灌探针用合成 RAW 通过不构成镜头阴影标定或画质验收；需实拍 RAW 与留出画面验证。
 7. **模拟预览不是真机复拍**。回执标 `simulated`，不能代替在线运行。
+8. **ISP Lab 是外部参考**。`ISP Lab` 为浏览器会话式 Web 工具，结果仅当前浏览器可见、保留 24 小时且无公开机器对机 API；它只做 Arm 线性静态表，不替代本平台的设备闭环、X5 调校或实拍验收。
 
 ---
 
@@ -262,6 +268,7 @@ node plugins/rdk-camera-workshop/mcp/setup.mjs doctor
 | 「只离线分析这两张图」 | `vision_auto_tune_plan` / `evaluate` / `preview`（不访问设备） |
 | 「用 AI 看图调优，最多 2 轮，保留原配置」 | `vision_ai_debug_start(maxRounds=2)` → `status` → 必要时恢复 |
 | 「做离线标定并把结果安全上板」 | `vision_calibration_*` 全链；缺映射时报告缺口 |
+| 「接了 MIPI 模组，要采哪些 RAW」 | 读取《MIPI RAW 采集清单》给出 BLC/NP/LSC/CCM/AWB/CA 采集与命名方案 |
 | 「把这次调优交付」 | `vision_workshop_delivery` / `export` |
 
 ### 8.4 回执要点（示例）
@@ -289,6 +296,7 @@ node plugins/rdk-camera-workshop/mcp/setup.mjs doctor
 
 | 版本 | 主要变化 |
 | --- | --- |
+| 1.3.1 | 新增《MIPI RAW 采集清单》；记录 ISP Lab Web（Arm v3.52）外部参考与边界；文档/版本同步 |
 | 1.3.0 | 在线/离线确定性自动调参与盲评；采帧稳定化；X5 回灌探针实测与文档；工具域/参考文档整理 |
 | 1.2.0 | 新型号接入方法、下一步原子动作、SDK 帧计数诊断、AI 原生 ISP 字段决策、团队经验 |
 | 1.1.x | 平台与 Studio 插件包、离线标定入口、恢复围栏 |
@@ -301,6 +309,7 @@ node plugins/rdk-camera-workshop/mcp/setup.mjs doctor
 | 方向 | 说明 | 前置条件 |
 | --- | --- | --- |
 | 物理 RAW 标定闭环 | SC132GS/IMX415 实拍暗场/平场/色卡 → `sc132gs_tuning.json` → 上板回灌读回 → 实拍复验 | MIPI 模组 + 实拍 RAW + 匹配 SDK 绑定 |
+| MIPI RAW 采集与外部对照 | 按《MIPI RAW 采集清单》备料，用 ISP Lab / 上游引擎交叉核对静态表，再转 X5 tuning 上板 | MIPI 模组 + 实拍 RAW + 独立照度计 |
 | 多评审盲评 | 引入第二评审与多场景票，报告 Wilson 区间与一致率 | 组织与流程 |
 | 跨机型通用性 | 第二台不同型号 UVC 回归，验证控制语义归一化 | 第二台相机 |
 | 画质目标增强 | 色相、对焦、降噪等维度；场景化调参目标 | 实测数据与模型扩展 |
@@ -308,4 +317,4 @@ node plugins/rdk-camera-workshop/mcp/setup.mjs doctor
 
 ---
 
-*文档版本：1.3.0（2026-12-24）。工具与能力以运行中 `vision_workshop_runtime_status` / `vision_workshop_capabilities` 的真实回执为准；本产品文档不替代实机与独立画质验收。*
+*文档版本：1.3.1（2026-12-24）。工具与能力以运行中 `vision_workshop_runtime_status` / `vision_workshop_capabilities` 的真实回执为准；本产品文档不替代实机与独立画质验收。*

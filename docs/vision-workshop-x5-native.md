@@ -200,3 +200,16 @@ RAW10（1088×1280 BGGR，值 320，24 帧）对原模板跑通：`replay_rc=0`�
 本机离线 `verify_replay.py --require-lsc-auto --frame-sha256 …` 通过。合成 RAW 仅证明
 “模板→回灌→读回”功能链，`frame_binding_proven=false`，不构成物理标定；产物在
 `.workbuddy/reports/ispcal-replay-20261224/`。
+
+## 外部对照：ISP Lab Web 与 MIPI RAW 采集清单（2026-12-24）
+
+`https://hackathon.d-robotics.cc/isp-lab/`（页面标注 `Arm v3.52 · Linear Bayer`）是浏览器端的
+ISP 客观标定工作台：上传扣黑前 Linear Bayer RAW，自动推断格式与用途并 preflight，覆盖
+BLC / NP / Gamma / CA / LSC / CCM / AWB，与 Arm 原函数同参逐码核验，支持参数修改重算与参考工程
+（`.mat` / `.txt` / `static_calibrations*.json`），交付 `static_calibrations(Linear ISP).json` +
+`report.pdf`；结果只在当前浏览器可见、保留 24 小时，无公开机器对机 API。它和上游 main 的
+完整 Arm-IQ 3.52 静态表模块同源，但不直接产出 X5 tuning JSON，上板仍需 `x5.py` 转换或匹配 SDK
+的 `calibration_apply`。接 MIPI 后的备料、命名与交付边界见技能参考
+`plugins/rdk-camera-workshop/skills/rdk-camera-workshop/references/mipi-raw-capture-checklist.md`
+（上游 `x5.py` 最小集：SC132GS Linear 1088×1280 BGGR RAW10，1/2/4/8/16 倍黑场 + A/TL84/D65 平场）。
+当前无 MIPI 模组与实拍 RAW，这条路径仍停留在清单与外部核对阶段，不构成物理标定。

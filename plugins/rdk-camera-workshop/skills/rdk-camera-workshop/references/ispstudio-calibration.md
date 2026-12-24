@@ -92,6 +92,28 @@ LSC 是四平面适配变体，CCM 锁定预处理并使用平台参考与留出
 - 产物归档：`.workbuddy/reports/ispcal-replay-20261224/`（`out/`、`verify.json`、`verify-local.json`、
   `input.sha256`、`output.sha256`、`sc132gs_tuning.json`）。
 
+### 外部参考：ISP Lab Web（Arm v3.52 · Linear Bayer，2026-12-24 核对）
+
+`https://hackathon.d-robotics.cc/isp-lab/` 是浏览器端的「ISP 客观标定 · ISP Lab」
+（页面标注 `Arm v3.52 · Linear Bayer`），把 Arm-IQ 3.52 线性静态表标定做成了零安装工作台：
+
+- 输入：扣黑前的 Linear Bayer RAW（`BLC_1x.raw`、`NP_BRIGHT1/NP_DARK`、`LSC_A/TL84/D65.raw`、
+  `CCM_A.raw`、`AWB_H.raw`、`CA.raw` 等；文件名可带分辨率/Bayer/位宽/封装/字节序/对齐）；
+  每批 ≤64 帧、≤768 MiB，单帧 ≤256 MiB。提交后先做 preflight，让用户核对推断的格式与采集条件。
+- 计算：覆盖 BLC / NP / Gamma / CA / LSC / CCM / AWB；复算原片并与 Arm 原函数在相同参数下逐码
+  比对（exact / within-tolerance / review），缺失模块标 `missing` / `partial`。
+- 交互：参数预览与修改表（Gamma、BLC 导出位数、LSC 亮度/色度强度、CCM 饱和度/选区、AWB 选区/
+  色温/权重等可改后重算）；可额外传参考工程（`.mat` / `.txt` / `static_calibrations*.json`，
+  ≤8 个、≤16 MiB）套用其设置；支持对话询问与生成采集清单 PDF。
+- 输出：`static_calibrations(Linear ISP).json` + `report.pdf`；结果仅当前浏览器可见、保留 24 小时，
+  处理完即清理服务器原片。接口为浏览器会话式（`X-ISP` 头 + 同源校验 + `api/jobs/...`），无公开
+  机器对机 API，不适合直接嵌入本平台 runner。
+- 关系与边界：它和上游 main 新增的完整 Arm-IQ 3.52 静态表模块同源，但输出的是
+  `static_calibrations(Linear ISP).json`，不是 X5 tuning JSON，上板仍需 `x5.py` 转换或匹配 SDK 的
+  `calibration_apply`。它不做连线、采帧、自动调参、盲评与恢复；当前 UVC 没有 Bayer RAW，用不了它。
+  接入 MIPI 后可按 [MIPI RAW 采集清单](mipi-raw-capture-checklist.md) 备料，把它作为外部参考或
+  交叉验证，不能替代实拍复验。
+
 ## SDK 数值与恢复
 
 新计算结果的 `inputProfile` 纳入原始 `outputSha256`：RAW 保留实际输入字节绑定的布局、码值域和

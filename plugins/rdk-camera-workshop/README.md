@@ -14,6 +14,12 @@ IMX415 的厂商 ROS 版本前提、两个接口、lane、光学条件、历史�
 
 平台网页的接入引导和结果展示需要配套更新 d-obs 服务；ZIP 更新技能与连接器，不替换宿主界面或平台执行器。
 
+## 1.3.1 变更
+
+- 新增技能参考 [MIPI RAW 采集清单](skills/rdk-camera-workshop/references/mipi-raw-capture-checklist.md)：按 ISP Lab（Arm v3.52 · Linear Bayer）与上游 `x5.py` 的命名/数量/灯型要求，整理 BLC、NP、LSC、CCM、AWB、CA 的采集前提、交付与留证边界；UVC 不适用。
+- `ispstudio-calibration.md` 新增「ISP Lab Web 外部参考」：记录 `hackathon.d-robotics.cc/isp-lab/` 的输入、7 个模块、与 Arm 原函数逐码核验、参考工程、JSON/PDF 交付与 24 小时会话边界；明确它不能直接替代 X5 tuning/上板复验。
+- 产品指南与 X5 文档补 MIPI 实拍 RAW 标定路径与 ISP Lab 外部对照；SKILL 触发词增加 RAW 采集/采集清单/标定。
+
 ## 1.3.0 变更
 
 - 新增**在线确定性多参数自动调参** `vision_auto_tune_run`：目标解析 → 一次写入多项实际可写控制 → 独立回读 → 复拍 0–100 客观评分；未达保留阈值或出现裁切/亮度/白平衡回归时按 1 → 0.5 → 0.25 缩小改动幅度重试，仍无改善则回滚到最优快照并复核。
