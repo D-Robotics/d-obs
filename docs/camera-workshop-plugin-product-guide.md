@@ -1,6 +1,6 @@
 # RDK Camera AI · 产品文档
 
-> 图文版（含真机动图、前后滑块与盲评交互演示）：[camera-workshop-product.html](camera-workshop-product.html)
+> 对比版图文文档（真机调前/调后动图、与人工调参及手动标定工具的能力对比、实测数据）：[camera-workshop-product.html](camera-workshop-product.html)
 
 | 项 | 内容 |
 | --- | --- |
