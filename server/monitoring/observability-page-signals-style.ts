@@ -214,6 +214,8 @@ body.ops-observability #view-signals .board-panel-previous{opacity:.6}
 .device-pill.online{background:rgba(16,185,129,.15);color:#10b981}
 .device-pill.offline{background:rgba(148,163,184,.18);color:var(--muted)}
 .device-detail{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:12px;margin:8px 0 12px}
+.device-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.device-freshness{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--muted)}
 .device-detail .signals-chart-wrap{margin-top:8px}
 .token-reveal{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;word-break:break-all;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);border-radius:6px;padding:8px;margin:8px 0}
     #alertDetailDrawer .drawer{transform:translateX(100%);transition:transform .18s ease}
