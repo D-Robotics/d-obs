@@ -290,13 +290,40 @@ node plugins/rdk-camera-workshop/mcp/setup.mjs doctor
 
 > 单测通过不代表新硬件或画质通过；每个结论以对应设备/素材的真实回执为准。
 
+### 9.1 产品化打包与发行
+
+单一真源为 `plugins/rdk-camera-workshop`（相机插件）与 `plugins/rdk-vision-workshop`（180 分钟课程），
+由 `tools/package-vision-distribution.mts` 统一构建 Studio 双包并做黑盒自检：
+
+```bash
+# 构建 studio.zip + classroom.zip（示例：Studio 扩展版本 1.5.29）
+npm run vision:package -- --output output/vision-distribution-1529 \
+  --studio-version 1.5.29 --classroom-version 1.5.9-rc.28
+# 单独校验已有产物
+npm run vision:verify -- --dir output/vision-distribution-1529
+```
+
+- **产物**：`studio.zip`（105 个文件、1,887,325 字节、SHA-256 `7caa78da…`）与 `manifest.json`
+  （`rdk.vision-plugin-packages.v1`）；同批 `classroom.zip`（105 个文件、1,887,353 字节、
+  SHA-256 `513c3e6f…`、`classroom-manifest.json`）。已发布副本在 `plugins/vision-workshop-packages/`。
+- **自检内容**：ZIP CRC32 与 `SOURCE-MANIFEST.json` 逐文件字节/SHA-256 核对；manifest 版本/字节/SHA
+  校验；真实拉起 `rdk-camera-workshop`（`mcp/bridge.mjs`）核对 `initialize.serverInfo.version`、
+  `vision_plugin_version` 与 `plugin.json` 一致；真实拉起 `rdk-vision-workshop`（`mcp/server.mjs`）
+  核对 17 个工具权限与 `tools/list` 一致；敏感路径/密钥扫描。
+- **版本矩阵**：相机插件源码 `1.3.1`（`cameraSourceVersion`）、课程源码 `0.8.1`
+  （`courseSourceVersion`）、Studio 扩展包 `1.5.29`（打包时写入 `plugin.json` / `bridge.mjs` 的发布版本）、
+  课堂包 `1.5.9-rc.28`。
+- **不含**：私有 SDK、连接配置、凭据、板端驱动；安装不升级 Studio 桌应用，不登记设备或接通云端账号。
+- **升级/回滚**：在 Studio 导入含 `plugin.json` 的解压目录（或插件中心安装包）；回滚用上一版
+  `studio.zip`（1.5.28 仍可从 Git 历史取回），同时核对 `manifest.json` 的字节与 SHA-256。
+
 ---
 
 ## 10. 版本记录
 
 | 版本 | 主要变化 |
 | --- | --- |
-| 1.3.1 | 新增《MIPI RAW 采集清单》；记录 ISP Lab Web（Arm v3.52）外部参考与边界；文档/版本同步 |
+| 1.3.1 / Studio 包 1.5.29 | 重新产品化打包（studio.zip 105 文件，黑盒自检通过）；新增《MIPI RAW 采集清单》；记录 ISP Lab Web（Arm v3.52）外部参考与边界 |
 | 1.3.0 | 在线/离线确定性自动调参与盲评；采帧稳定化；X5 回灌探针实测与文档；工具域/参考文档整理 |
 | 1.2.0 | 新型号接入方法、下一步原子动作、SDK 帧计数诊断、AI 原生 ISP 字段决策、团队经验 |
 | 1.1.x | 平台与 Studio 插件包、离线标定入口、恢复围栏 |
