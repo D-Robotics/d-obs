@@ -131,7 +131,8 @@ AI 语义映射（gen_ai.* / OpenInference）、评估写入与 gRPC 启用方�
 修复与自愈机制已在生产落地，可直接复用：`/opt/d-obs-otel-attestation-renew/`
 （`renew.sh` 用生产二进制 + 当前配置在 Docker 里实跑 exact 冒烟 → 续签证据 →
 更新 capability 摘要，冒烟失败不动任何文件），`/etc/cron.d/otel-attestation-renew`
-每月 3 日自动执行。凡采用同款 attestation 契约的 collector 都应部署此机制。
+每月 1、16 日 04:17 自动执行（2026-12-16 续签后证据有效至 2027-01-19）。凡采用同款
+attestation 契约的 collector 都应部署此机制。
 
 **scope.ref 反解（2026-10-08 起）**：经 collector 中继的 span 默认归属 collector
 专用凭据 owner，run 链路视图（按 `agent_run_records.sso_user_id` 关联）看不到。
