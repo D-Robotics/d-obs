@@ -1,4 +1,5 @@
 /** 独立告警 worker：由 systemd 每分钟巡检，状态落盘并同步中心 incident。 */
+import { searchBalancePredicate } from './search-balance.js';
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
@@ -516,6 +517,7 @@ async function collectDatabaseObservations(
   const observations: AlertObservation[] = [];
   const aiRule = config.rules['ai-run-degraded-rate'];
   const authRule = config.rules['ai-auth-or-quota'];
+  const balanceRule = config.rules['deepseek-search-balance'];
   const toolRule = config.rules['tool-failure-repeat'];
   const loginRule = config.rules['sso-infrastructure-failure'];
   const apiRule = config.rules['api-5xx-spike'];
@@ -621,7 +623,11 @@ async function collectDatabaseObservations(
            count(*) filter (
              where occurred_at >= now() - make_interval(mins => $3::int)
                and event_code = 'process_unhandled_error' and outcome = 'error'
-           )::int process_errors
+           )::int process_errors,
+           count(*) filter (
+             where occurred_at >= now() - make_interval(mins => $5::int) and occurred_at <= now()
+               and ${searchBalancePredicate()}
+           )::int balance_events
          from public.studio_ops_events
          where occurred_at <= now() + interval '5 minutes'
            and coalesce(metadata->>'client_type', '') <> 'local-dev'
@@ -632,6 +638,7 @@ async function collectDatabaseObservations(
           apiRule.windowMinutes,
           processRule.windowMinutes,
           [...CLIENT_ERROR_NON_ACTIONABLE_API_CODES],
+          balanceRule.enabled ? balanceRule.windowMinutes : 0,
         ],
       )
       .catch((error) => {
@@ -898,6 +905,14 @@ async function collectDatabaseObservations(
 
   observations.push(toolFailureObservation(config, toolResult.rows[0]));
   const eventCounts = (eventResult.rows[0] ?? {}) as Record<string, unknown>;
+  const balanceEvents = number(eventCounts.balance_events);
+  observations.push(ruleObservation(config, {
+    key: 'deepseek-search-balance',
+    title: 'DeepSeek 搜索余额不足',
+    severity: ruleSeverity(config, 'deepseek-search-balance', balanceEvents),
+    unhealthy: balanceRule.enabled && balanceEvents >= balanceRule.threshold,
+    summary: `${balanceRule.windowMinutes} 分钟内 DeepSeek Search 余额不足 ${balanceEvents} 次。请核对搜索账户，暂停期使用免费搜索。`,
+  }));
   const loginInfraFailures = number(eventCounts.login_errors);
   const apiErrors = number(eventCounts.api_errors);
   const clientErrors = number(eventCounts.client_errors);
@@ -1592,6 +1607,7 @@ async function runWorkerCycle(): Promise<void> {
       'ai-auth-or-quota',
       'llm-token-budget',
       'llm-token-burst',
+      'deepseek-search-balance',
       'tool-failure-repeat',
       'sso-infrastructure-failure',
       'api-5xx-spike',

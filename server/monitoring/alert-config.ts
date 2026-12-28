@@ -96,6 +96,7 @@ export const ALERT_RULE_OBJECT_TARGETS: Record<string, string> = {
   'ai-auth-or-quota': 'service/rdkstudio-web',
   'llm-token-budget': 'service/rdkstudio-web',
   'llm-token-burst': 'service/rdkstudio-web',
+  'deepseek-search-balance': 'service/rdkstudio-web',
   'tool-failure-repeat': 'service/rdkstudio-web',
   'slo-error-budget-burn': 'service/rdkstudio-web',
   'synthetic-login': 'service/rdkstudio-web',
@@ -175,6 +176,13 @@ export const ALERT_RULE_DEFINITIONS = [
     title: 'LLM 短窗异常盗刷预警',
     description:
       '短窗口（默认 10 分钟）内真实 AI run 的 token 总量突增，并定位最高消耗账号，用于快速发现盗刷或 Key 泄露。',
+    fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
+  },
+  {
+    key: 'deepseek-search-balance',
+    category: 'metric',
+    title: 'DeepSeek 搜索余额不足',
+    description: '仅统计搜索服务实际拒绝的余额事件。暂停期内跳过的请求不重复计数，请核对搜索账户余额。',
     fields: ['windowMinutes', 'threshold', 'criticalThreshold'],
   },
   {
@@ -820,6 +828,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       openAfter: 2,
       resolveAfter: 2,
     }),
+    'deepseek-search-balance': rule({ windowMinutes: 30, threshold: 1, criticalThreshold: 5 }),
     'tool-failure-repeat': rule({
       windowMinutes: 10,
       threshold: 3,

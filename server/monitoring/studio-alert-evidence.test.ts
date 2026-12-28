@@ -102,6 +102,23 @@ test('alert evidence uses full scoped PostgreSQL aggregates and bounded safe sam
       await client.query('insert into public.studio_ops_events values($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9)',
         [id,row.at,row.component,row.code,row.outcome,JSON.stringify(row.metadata),JSON.stringify(row.correlation),row.tenant,'Sensitive prompt /private/workspace/file.txt password=do-not-return']);
     };
+    await t.test('only production search rejections enter the balance evidence and chart', async () => {
+      await reset();
+      const metadata = { environment: 'production', client_type: 'desktop', tool_name: 'web_search' };
+      const failure = { code: 'deepseek_search_balance', outcome: 'degraded', metadata };
+      await event('rejected', failure);
+      await event('other-tenant', { ...failure, tenant: 'other' });
+      await event('dev', { ...failure, metadata: { ...metadata, client_type: 'local-dev' } });
+      await event('staging', { ...failure, metadata: { ...metadata, environment: 'staging' } });
+      await event('ordinary-tool-error');
+      const key = 'deepseek-search-balance';
+      const evidence = await collectAlertEvidence(client, key, 30, AT);
+      assert.equal(evidence.eventCount, 1);
+      assert.equal(evidence.runCount, 1);
+      const { collectAlertMetricSnapshot } = await import('./alert-metric-snapshot.js');
+      const chart = await collectAlertMetricSnapshot({ alertKey: key, at: AT, config: DEFAULT_ALERT_CONFIG, pool: client });
+      assert.equal(chart?.points.reduce((sum, p) => sum + p.v, 0), 1);
+    });
     await t.test('six calls in two runs match only the selected tool, tenant and evaluation window', async () => {
       await reset();
       for (let i = 0; i < 6; i++) await event('failure-' + i, { correlation: { user_id: 'sample-operator', run_id: i < 3 ? 'run-1' : 'run-2', environment: 'production', app_version: '1.4.6', client_type: 'desktop' } });
@@ -245,5 +262,31 @@ test('alert evidence uses full scoped PostgreSQL aggregates and bounded safe sam
   } finally {
     await client.query('drop table if exists public.studio_ops_events,public.agent_run_records');
     await client.end();
+  }
+});
+
+test('balance alert evidence and chart share the same production-only provider signal', async () => {
+  const { collectAlertMetricSnapshot } = await import('./alert-metric-snapshot.js');
+  const { searchBalancePredicate } = await import('./search-balance.js');
+  const key = 'deepseek-search-balance';
+  const calls: string[] = [];
+  const pool = { async query(sql: string) {
+    calls.push(sql);
+    return { rows: sql.includes('generate_series') ? [{ t: '2026-10-15T09:35:00.000Z', v: 0 }, { t: AT, v: 1 }] : [{ event_count: 1, run_count: 1 }] };
+  } };
+  const evidence = await collectAlertEvidence(pool, key, 30, AT);
+  const chart = await collectAlertMetricSnapshot({ alertKey: key, at: AT, config: DEFAULT_ALERT_CONFIG, pool });
+  assert.equal(evidence.eventCount, 1);
+  assert.equal(evidence.runCount, 1);
+  assert.equal(chart?.source, 'ops-events');
+  assert.equal(chart?.points.at(-1)?.v, 1);
+  assert.ok(calls[0].includes(searchBalancePredicate('e.')));
+  assert.ok(calls[1].includes(searchBalancePredicate()));
+  for (const sql of calls) {
+    assert.match(sql, /deepseek_search_balance/);
+    assert.match(sql, /'production'/);
+    assert.match(sql, /'local-dev'/);
+    assert.match(sql, /tenant_id = \$/);
+    assert.doesNotMatch(sql, /event_code = 'tool_call'/);
   }
 });
