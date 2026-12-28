@@ -1,6 +1,9 @@
 /** Independent of the alert thresholds: traffic volume alone never authorizes a block. */
-import { BlockList, isIPv4, isIP } from 'node:net';
-import { analyzeNginxSecurityAccessLog } from './security-alert-collectors.js';
+import {
+  analyzeNginxSecurityAccessLog,
+  compileIPv4Exclusions,
+  isSecurityIPv4,
+} from './security-alert-collectors.js';
 
 export const keys = ['nginx-vuln-scan', 'nginx-cc-or-rate-limit'] as const;
 export const ttlSeconds = 1800;
@@ -25,18 +28,14 @@ const reserved = [
 ];
 
 export function exclusions(entries: string[]) {
-  const list = new BlockList();
-  for (const raw of [...reserved, ...entries]) {
-    const [address, bits, ...rest] = raw.trim().split('/');
-    const family = isIP(address);
-    const n = bits === undefined ? (family === 4 ? 32 : 128) : Number(bits);
-    if (!family || rest.length || (bits !== undefined && !/^\d{1,3}$/.test(bits))) {
-      throw Error('invalid_trust_entry');
-    }
-    list.addSubnet(address, n, family === 4 ? 'ipv4' : 'ipv6');
-  }
-  return (ip: string) => !isIPv4(ip) || list.check(ip, 'ipv4');
+  return compileIPv4Exclusions([...reserved, ...entries]);
 }
+
+export type Firewall = {
+  list(): Map<string, number>;
+  add(ip: string): void;
+  remove(ip: string): void;
+};
 
 export type Evidence = {
   ip: string;
@@ -47,13 +46,32 @@ export type Evidence = {
   probes: number;
 };
 
-const landing = new Set([
-  '/',
-  '/index.html',
-  '/rdkstudio/',
-  '/rdkstudio/branding/icon.png',
-  '/favicon.ico',
-]);
+// Ownership must be attested independently of traffic. Never infer it from
+// missing successes, session headers or a preponderance of failed requests.
+export type Dedicated = (ip: string, remainingSeconds: number) => boolean;
+export function dedicatedSources(input: unknown, clock = Date.now): Dedicated {
+  const leases = new Map<string, { verifiedAt: number; expiresAt: number }>();
+  const invalid = () => false;
+  if (!Array.isArray(input)) return invalid;
+  for (const lease of input) {
+    if (!lease || !isSecurityIPv4(lease.ip) || leases.has(lease.ip)) return invalid;
+    const { ip, verifiedAt, expiresAt } = lease;
+    if (
+      !Number.isSafeInteger(verifiedAt) ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= verifiedAt ||
+      expiresAt - verifiedAt > 1440 * minute
+    )
+      return invalid;
+    leases.set(ip, { verifiedAt, expiresAt });
+  }
+  return (ip, remainingSeconds) => {
+    const lease = leases.get(ip);
+    const now = clock();
+    return !!lease && lease.verifiedAt <= now && lease.expiresAt > now + remainingSeconds * 1000;
+  };
+}
+
 const families = [
   /^\/(?:cgi-bin|boaform|hnap1)(?:\/|$)/i,
   /^\/(?:wp-login\.php|wp-admin|wp-content|xmlrpc\.php)(?:\/|$)/i,
@@ -68,7 +86,7 @@ export function parseAccess(line: string) {
     /^(\d{1,3}(?:\.\d{1,3}){3}) \S+ \S+ \[(\d\d\/[a-z]{3}\/\d{4}):(\d\d:\d\d:\d\d [+-]\d{4})\] "([A-Z]+) (\/[^ "\r\n]*) HTTP\/[\d.]+" (\d{3}) /i.exec(
       line,
     );
-  if (!m || !isIPv4(m[1])) return;
+  if (!m || !isSecurityIPv4(m[1])) return;
   const at = Date.parse(m[2].replaceAll('/', ' ') + ' ' + m[3]);
   if (!Number.isFinite(at)) return;
   return { ip: m[1], at, method: m[4], path: m[5].split('?', 1)[0], status: Number(m[6]) };
@@ -112,22 +130,21 @@ export function findBursts(log: string, now: number, skip: (ip: string) => boole
   return result;
 }
 
-// A single business success, upgrade, asset validation or successful write vetoes
-// enforcement for the entire address. Veto any earlier successful landing too.
+// A successful landing is evidence too. Login challenges and redirects
+// may precede the first successful request from a shared gateway.
 export function sharedSource(history: string, ip: string, now: number) {
   for (const line of history.split('\n')) {
     if (!line.startsWith(ip + ' ')) continue;
     const r = parseAccess(line);
-    if (!r) {
-      if (/" (?:101|2\d\d|304) /.test(line)) return true;
-      continue;
-    }
+    if (!r) return true;
     if (r.at < now - 1440 * minute) continue;
-    if (r.at > now || r.status === 101 || r.status === 304 || r.status === 206) return true;
     if (
-      r.status >= 200 &&
-      r.status < 300 &&
-      (r.at < now - recent || r.method !== 'GET' || !landing.has(r.path))
+      r.at > now ||
+      (r.status >= 200 && r.status < 300) ||
+      // Permanent protocol upgrades (308) also occur on arbitrary failed probes.
+      // Authentication paths below veto enforcement regardless of response code.
+      [101, 300, 301, 302, 303, 304, 305, 307, 401].includes(r.status) ||
+      /(?:^|\/)(?:auth|login|sign-in|oauth2?|sso|session|callback)(?:\/|$)/i.test(r.path)
     )
       return true;
   }

@@ -3,11 +3,15 @@ import { createReadStream, readFileSync, renameSync, statSync, writeFileSync } f
 import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { isSecurityIPv4 } from './security-alert-collectors.js';
 import { normalizeStoredAlertConfig } from './alert-config.js';
 import { recordOpsEvent } from './ops-event-store.js';
 import { sharedPool } from '../pg-shared-pool.js';
 import {
   confirmedWindow,
+  dedicatedSources,
+  ttlSeconds,
+  type Dedicated,
   exclusions,
   findBursts,
   keys,
@@ -16,13 +20,25 @@ import {
   sharedSource,
   type Check,
 } from './scan-guard.js';
-import { nftFirewall, notifyFeishu, validBot } from './scan-guard-executor.js';
-import { reconcile, type Entry } from './scan-guard-reconcile.js';
+import {
+  nftFirewall,
+  notifyFeishu,
+  reconcile,
+  validBot,
+  type Dependencies,
+  type Entry,
+} from './scan-guard-executor.js';
 
 const ledger = '/var/lib/d-obs-scan-guard/state.json';
 const localPolicy = '/etc/d-obs-scan-guard.json';
 
-export async function observe(files: string[], at: number, now: number, skip: (ip: string) => boolean) {
+export async function observe(
+  files: string[],
+  at: number,
+  now: number,
+  skip: (ip: string) => boolean,
+  dedicated: Dedicated = () => false,
+) {
   const recent: string[] = [];
   let bytes = 0,
     earliest = Infinity;
@@ -37,7 +53,7 @@ export async function observe(files: string[], at: number, now: number, skip: (i
         const row = parseAccess(line);
         if (!row) {
           const ip = line.split(' ', 1)[0];
-          if (/" (?:101|2\d\d|304) /.test(line)) protectedSources.add(ip);
+          if (isSecurityIPv4(ip)) protectedSources.add(ip);
           continue;
         }
         earliest = Math.min(earliest, row.at);
@@ -56,12 +72,18 @@ export async function observe(files: string[], at: number, now: number, skip: (i
   }
   if (earliest > now - 1440 * minute) throw Error('history_incomplete');
   const log = recent.join('\n');
-  const exempt = (ip: string) => protectedSources.has(ip) || skip(ip);
-  const previous = new Set(findBursts(log, at - minute, exempt).map((r) => r.ip));
-  const candidates = findBursts(log, at, exempt).filter((r) => previous.has(r.ip));
+  const exempt = (ip: string) => protectedSources.has(ip) || skip(ip) || !dedicated(ip, 0);
+  const previous = new Set(findBursts(log, at - minute, skip).map((r) => r.ip));
+  const candidates = findBursts(log, at, skip).filter((r) => previous.has(r.ip));
   // A sudden fan-out could indicate a routing/logging change. Escalate via the
   // ordinary alerts only. No arbitrary first victim or mass denial.
-  return { candidate: candidates.length === 1 ? candidates[0] : undefined, exempt };
+  return {
+    candidate:
+      candidates.length === 1 && !exempt(candidates[0].ip) && dedicated(candidates[0].ip, ttlSeconds)
+        ? candidates[0]
+        : undefined,
+    exempt,
+  };
 }
 
 function loadEntries(): Entry[] {
@@ -118,47 +140,101 @@ async function snapshot() {
     !row.paused &&
     keys.every((k) => config.rules[k].enabled);
   const enabled = armed && confirmedWindow(checks, Date.now());
-  return { armed, enabled, ready, skip, n, at: checks[0]?.checked_at.getTime(), revision: row.raw_text };
+  return {
+    armed,
+    enabled,
+    ready,
+    skip,
+    dedicated: dedicatedSources(policy.dedicatedSources),
+    n,
+    at: checks[0]?.checked_at.getTime(),
+    revision: row.raw_text,
+  };
+}
+
+const accessLogs = ['/var/log/nginx/access.log.1', '/var/log/nginx/access.log'];
+
+export async function runGuard(
+  entries: Entry[],
+  io: Pick<Dependencies, 'fw' | 'save' | 'audit'>,
+  readPolicy: typeof snapshot,
+  files: string[],
+  post?: Parameters<typeof notifyFeishu>[4],
+) {
+  let s: Awaited<ReturnType<typeof snapshot>>;
+  let review: Awaited<ReturnType<typeof observe>>;
+  try {
+    s = await readPolicy();
+    const now = Date.now();
+    // Check for new evidence of sharing even after the alert has recovered.
+    review =
+      s.armed && (s.enabled || io.fw.list().size > 0)
+        ? await observe(files, s.enabled ? s.at : now, now, s.skip, s.dedicated)
+        : { exempt: () => true, candidate: undefined };
+  } catch (error) {
+    // Missing policy or incomplete history invalidates existing authorizations.
+    // Preflight never enters this path. Only tracked temporary entries can be released.
+    await reconcile(
+      entries,
+      undefined,
+      {
+        ...io,
+        protectedIp: () => true,
+        dedicated: () => false,
+        canBlock: async () => false,
+        notify: async () => false,
+      },
+      Date.now(),
+    );
+    throw error;
+  }
+  const candidate = s.enabled ? review.candidate : undefined;
+  await reconcile(
+    entries,
+    candidate,
+    {
+      ...io,
+      protectedIp: review.exempt,
+      dedicated: s.dedicated,
+      canBlock: async () => {
+        const fresh = await readPolicy();
+        return (
+          !!candidate &&
+          fresh.enabled &&
+          !fresh.skip(candidate.ip) &&
+          fresh.dedicated(candidate.ip, ttlSeconds) &&
+          fresh.at === s.at &&
+          fresh.revision === s.revision
+        );
+      },
+      notify: async (e, remaining) =>
+        s.ready && notifyFeishu(e, remaining, s.n.feishuWebhookUrl, s.n.feishuSignSecret, post),
+    },
+    Date.now(),
+  );
 }
 
 export async function tick() {
   if (process.env.RDK_OBSERVABILITY_ENVIRONMENT !== 'production' || process.getuid?.() !== 0)
     throw Error('not_production_worker');
-  const s = await snapshot();
+  const fw = nftFirewall();
+  const entries = loadEntries();
   if (process.argv.includes('--preflight')) {
+    const s = await snapshot();
     if (!s.armed || !s.ready) throw Error('not_ready');
     if (!s.at || s.at > Date.now() || Date.now() - s.at > 95000) throw Error('stale_checks');
-    await observe(['/var/log/nginx/access.log.1', '/var/log/nginx/access.log'], s.at, Date.now(), s.skip);
-    nftFirewall().list();
-    loadEntries();
+    await observe(accessLogs, s.at, Date.now(), s.skip, s.dedicated);
+    fw.list();
     return;
   }
-  const now = Date.now();
-  const { exempt, candidate } = s.enabled
-    ? await observe(['/var/log/nginx/access.log.1', '/var/log/nginx/access.log'], s.at, now, s.skip)
-    : { exempt: s.skip, candidate: undefined };
-  await reconcile(
-    loadEntries(),
-    candidate,
+  await runGuard(
+    entries,
     {
-      fw: nftFirewall(),
-      protectedIp: exempt,
-      canBlock: async () => {
-        const fresh = await snapshot();
-        return (
-          !!candidate &&
-          fresh.enabled &&
-          !fresh.skip(candidate.ip) &&
-          fresh.at === s.at &&
-          fresh.revision === s.revision
-        );
-      },
+      fw,
       save: (entries) => {
         writeFileSync(ledger + '.tmp', JSON.stringify(entries), { mode: 0o600, flush: true });
         renameSync(ledger + '.tmp', ledger);
       },
-      notify: async (e, remaining) =>
-        s.ready && notifyFeishu(e, remaining, s.n.feishuWebhookUrl, s.n.feishuSignSecret),
       audit: async (id, status) => {
         console.log('scan_guard', id, status);
         const error = status === 'undelivered' || status === 'retry';
@@ -173,7 +249,8 @@ export async function tick() {
         });
       },
     },
-    Date.now(),
+    snapshot,
+    accessLogs,
   );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

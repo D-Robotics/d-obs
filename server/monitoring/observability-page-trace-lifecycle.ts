@@ -14,6 +14,7 @@ export interface TraceModuleLifecycle {
 export type TraceWorkspaceModules = {
   runs: TraceModuleLifecycle;
   sessions: TraceModuleLifecycle;
+  agentNetwork?: TraceModuleLifecycle;
 };
 
 export interface SessionTraceLifecycleState {
@@ -104,14 +105,17 @@ export function createTraceWorkspaceLifecycle(modules: TraceWorkspaceModules): T
     scopeChanged(change) {
       modules.runs.scopeChanged(change);
       modules.sessions.scopeChanged(change);
+      modules.agentNetwork?.scopeChanged(change);
     },
     refresh() {
       modules.runs.refresh();
       modules.sessions.refresh();
+      modules.agentNetwork?.refresh();
     },
     dispose() {
       modules.runs.dispose();
       modules.sessions.dispose();
+      modules.agentNetwork?.dispose();
     },
   };
 }

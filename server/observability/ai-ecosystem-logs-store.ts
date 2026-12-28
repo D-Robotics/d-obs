@@ -79,6 +79,8 @@ create index if not exists studio_observability_logs_owner_time_idx
   on public.studio_observability_logs (owner, timestamp_ms desc);
 create index if not exists studio_observability_logs_received_idx
   on public.studio_observability_logs (received_at);
+create index if not exists studio_observability_logs_time_id_idx
+  on public.studio_observability_logs (timestamp_ms desc, id desc);
 `;
 
 let schemaReady: Promise<void> | null = null;
@@ -93,7 +95,8 @@ async function ensureSchema(p: Pool): Promise<void> {
 }
 
 export function signalRetentionDays(): number {
-  const configured = Number(process.env.RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS ?? '');
+  // Number('') is zero. Missing configuration must use the documented default.
+  const configured = Number(process.env.RDK_OBSERVABILITY_SIGNAL_RETENTION_DAYS?.trim() || '14');
   if (!Number.isFinite(configured)) return 14;
   return Math.max(1, Math.min(365, Math.floor(configured)));
 }
@@ -120,6 +123,25 @@ export function maybeCleanupExpiredLogs(): void {
 
 const INSERT_CHUNK = 100;
 
+// Studio's journal bridge preserves the server envelope, not the OTLP span IDs.
+// These fields are hints only. Authorization and service identity are checked at read time.
+const RUN_HEADER = /^\[agent:trace:(run_start|run_done)\] \1 · runId=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}) · sessionId=/;
+const RECEIPT_HEADER = /^\[agent:trace:(run_recorded)\] desktop · runId=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+const FAILURE_HEADER = /^\[agent:trace:(run_failed)\] desktop · runId=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}) · outcome=(?:error|failed|timeout|completed_partial)$/;
+export function studioLogAttributes(record: NormalizedLogRecord) {
+  const fields = { ...record.attributes };
+  delete fields['studio.run.id'];
+  delete fields['studio.run.phase'];
+  if (record.service !== 'rdstudio-web-opt' && record.service !== 'rdstudio-web-opt-standby') return fields;
+  const body = record.body || '';
+  const match = RUN_HEADER.exec(body) ?? RECEIPT_HEADER.exec(body) ?? FAILURE_HEADER.exec(body);
+  if (match && !body.slice(match[0].length).includes('runId=')) {
+    fields['studio.run.id'] = match[2];
+    fields['studio.run.phase'] = match[1];
+  }
+  return fields;
+}
+
 export async function insertLogRecords(owner: string, records: NormalizedLogRecord[]): Promise<number> {
   if (!records.length) return 0;
   const p = await pool();
@@ -142,7 +164,7 @@ export async function insertLogRecords(owner: string, records: NormalizedLogReco
         record.severityText,
         record.severityNumber,
         record.body,
-        JSON.stringify(record.attributes),
+        JSON.stringify(studioLogAttributes(record)),
         record.traceId,
         record.spanId,
         record.timestampMs,
@@ -163,6 +185,8 @@ export async function insertLogRecords(owner: string, records: NormalizedLogReco
 
 function rowToLog(row: Record<string, unknown>): Record<string, unknown> {
   const timestamp = Number(row.timestamp_ms);
+  const attributes = row.attributes && typeof row.attributes === 'object' ? { ...row.attributes } as Record<string, unknown> : {};
+  delete attributes['studio.run.id'];
   return {
     id: String(row.id ?? ''),
     owner: String(row.owner ?? ''),
@@ -171,7 +195,7 @@ function rowToLog(row: Record<string, unknown>): Record<string, unknown> {
     severityText: String(row.severity_text ?? 'INFO'),
     severityNumber: Number(row.severity_number ?? 9),
     body: typeof row.body === 'string' ? row.body : '',
-    attributes: row.attributes && typeof row.attributes === 'object' ? row.attributes : {},
+    attributes,
     traceId: typeof row.trace_id === 'string' ? row.trace_id : null,
     spanId: typeof row.span_id === 'string' ? row.span_id : null,
     timestampMs: Number.isFinite(timestamp) ? timestamp : 0,
@@ -318,4 +342,421 @@ export async function logFacets(sinceMs: number): Promise<LogFacet[]> {
     rows: Number(row.rows ?? 0),
     lastAtMs: Number(row.last_at ?? 0),
   }));
+}
+
+// The run ledger and the journal are independent sources. Never promote a
+// ledger entry or a trace span into an application log when the journal is late.
+export function taskLogDelivery(
+  archivedMs: number | null,
+  finishedMs: number | null,
+  cloud: boolean,
+  phases: string[],
+  spanCount: number,
+  now = Date.now(),
+) {
+  const desktop = archivedMs !== null && Number.isSafeInteger(archivedMs) && archivedMs > 0;
+  const hasReceipt = phases.includes('studio_receipt');
+  const hasStart = phases.includes('run_start');
+  const hasEnd = phases.includes('run_done');
+  const complete = desktop ? hasReceipt : cloud && hasStart && hasEnd;
+  const anchor = desktop ? archivedMs : finishedMs;
+  // The wait duration is a UI retry budget, not a guarantee of delivery.
+  const waitMs = !complete && (desktop || cloud) && anchor && anchor <= now + 5000
+    ? Math.max(0, Math.min(120000, anchor + 120000 - now)) : 0;
+  return {
+    source: desktop ? 'desktop' : cloud ? 'web-cloud' : 'unknown',
+    archivedAt: desktop ? new Date(archivedMs).toISOString() : null,
+    delayMs: desktop && finishedMs ? Math.max(0, archivedMs - finishedMs) : null,
+    hasReceipt, hasStart, hasEnd, spanCount, waitMs,
+  };
+}
+
+// Both the individual view and its optional account history must enforce
+// identical ownership, revocation, collision and receipt provenance rules.
+const desktopWhere = `where r.sso_user_id = $1 and r.environment = $2
+            and r.client_type = 'desktop'
+            and r.run_id ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+            and r.started_at > now() - interval '35 days'
+            and not exists (
+              select 1 from public.agent_run_records other
+               where other.environment = r.environment and other.run_id = r.run_id and other.id <> r.id
+            )
+            and not exists (
+              select 1 from public.studio_telemetry_tombstones t
+               where t.account_scope_id = $1 and t.environment = $2 and t.grant_id is null
+                 and (t.user_id is null or t.user_id = $1)
+                 and (t.run_id is null or t.run_id = r.run_id)
+                 and (t.session_id is null or t.session_id = r.session_id)
+                 and (t.trace_id is null or exists (
+                   select 1 from public.studio_trace_spans removed
+                    where removed.account_scope_id = $1 and removed.environment = $2
+                      and removed.run_id = r.run_id and removed.trace_id = t.trace_id
+                 ))
+            )`;
+const trustedReceipt = `and l.trace_id is null and l.span_id is null
+            and l.service in ('rdstudio-web-opt', 'rdstudio-web-opt-standby')
+            and l.attributes->>'service.name' = l.service
+            and l.attributes->>'deployment.environment.name' = l.environment
+            and coalesce(l.attributes->>'studio.run.id', d.run_id) = d.run_id
+          where exists (
+            select 1 from public.studio_obs_ingest_tokens t
+             where t.owner = l.owner and t.subject_type = 'service' and t.subject_id = 'rdkstudio-web'
+               and t.status = 'active' and t.created_at <= l.received_at
+          )`;
+
+const failureCategories = new Set(['network', 'timeout', 'empty_response', 'service_unavailable',
+  'external_agent', 'context_length_exceeded', 'rate_limit', 'authentication', 'permission_denied']);
+
+export function safeFailureCategory(value: unknown) {
+  return typeof value === 'string' && failureCategories.has(value) ? value : 'unknown';
+}
+
+// Explicit operator action only. Use server commit time for offline uploads.
+// Only aggregates leave this query. Never mark the pre-receipt era as losses.
+async function desktopHistory(p: Pool, account: string, environment: string, runId: string) {
+  const { rows } = await p.query(
+    `with eligible as materialized (
+       select r.run_id, r.created_at, r.completed_at, r.started_at, r.outcome,
+              floor(extract(epoch from r.created_at)*1000)::bigint as archived_ms
+         from public.agent_run_records r
+         ${desktopWhere} and r.created_at <= now()
+     ), receipts as materialized (
+       select distinct d.run_id
+         from public.studio_observability_logs l join eligible d
+           on l.environment = $2 and split_part(l.body, ' · runId=', 2) = d.run_id
+          and ((l.timestamp_ms >= d.archived_ms - 120000 and l.timestamp_ms < d.archived_ms + 120000)
+            or (l.timestamp_ms >= floor(extract(epoch from d.started_at)*1000)-120000
+              and l.timestamp_ms < floor(extract(epoch from greatest(d.completed_at,d.started_at))*1000)+120000))
+          and l.timestamp_ms >= floor(extract(epoch from now() - interval '35 days 2 minutes') * 1000)
+          and l.body = '[agent:trace:run_recorded] desktop · runId=' || d.run_id
+          ${trustedReceipt}
+     ), observed as materialized (
+       select d.*, j.run_id is not null as receipt,
+              min(d.created_at) filter (where j.run_id is not null) over () as first_seen,
+              exists (select 1 from public.studio_trace_spans s
+                where s.account_scope_id = $1 and s.environment = $2 and s.run_id = d.run_id
+                  and coalesce(s.governance_expires_at, to_timestamp(s.start_time_ms/1000.0) + interval '35 days') > now()
+                  and not exists (select 1 from public.studio_telemetry_tombstones t
+                    where t.account_scope_id = $1 and t.environment = $2 and t.grant_id is null
+                      and (t.user_id is null or t.user_id = s.owner_user_id)
+                      and (t.run_id is null or t.run_id = s.run_id)
+                      and (t.trace_id is null or t.trace_id = s.trace_id)
+                      and (t.session_id is null or t.session_id = s.session_id))) as traced
+       from eligible d left join receipts j using (run_id)
+     )
+     select days, count(*)::int as total, count(*) filter (where traced)::int as traced,
+            count(*) filter (where created_at >= completed_at + interval '2 minutes')::int as delayed,
+            count(*) filter (where outcome in ('error','failed','timeout'))::int as failed,
+            count(*) filter (where receipt)::int as receipts,
+            count(*) filter (where created_at >= first_seen and not receipt and created_at <= now()-interval '2 minutes')::int as missing,
+            count(*) filter (where created_at >= first_seen and not receipt and created_at > now()-interval '2 minutes')::int as pending,
+            min(first_seen) as first_seen
+       from observed cross join (values (1),(7),(14),(35)) windows(days)
+      where created_at > now() - days * interval '24 hours'
+        and exists (select 1 from eligible where run_id = $3)
+      group by days order by days`,
+    [account, environment, runId],
+  );
+  return rows.map(({ first_seen, ...counts }) => ({ ...counts, firstSeen: first_seen }));
+}
+
+// Called only after the audited run reader has authorized and found the run.
+// A trace can span several runs. Journal records without span IDs need both
+// a verified service and a unique, live server run. Never match by proximity.
+// The historical path compares the entire envelope header, not a substring.
+// The ledger and signed-in operator's scoped journal supply checkpoints, never synthetic spans.
+// Only fixed producer signatures and bounded numeric offsets may leave the query.
+export function taskFailurePath(meta: Record<string, unknown>) {
+  const failed = ['error', 'failed', 'timeout', 'completed_partial'].includes(String(meta.desktop_outcome));
+  const count = (n: unknown) => {
+    const value = Number(n);
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  };
+  const segments = {
+    client: count(meta.client_errors),
+    transport: count(meta.transport_errors),
+    agent: count(meta.agent_errors),
+    other: count(meta.other_errors),
+  };
+  if (!failed && !Object.values(segments).some(Boolean)) return undefined;
+  const elapsed = count(meta.duration_ms);
+  const offset = (n: unknown) => {
+    const ms = count(n);
+    return failed && ms && ms <= elapsed ? ms : null;
+  };
+  const firstEventMs = offset(meta.first_event_ms);
+  const firstTextMs = offset(meta.first_text_ms);
+  const symptom = failed && (meta.signature === 'operation_aborted' || meta.signature === 'empty_response')
+    ? meta.signature : null;
+  // A failed leaf is an investigation lead, not a determination of root cause.
+  // Keep only canonical operation names and durations, never raw span attributes.
+  const steps = Array.isArray(meta.error_steps) && segments.agent
+    ? meta.error_steps.flatMap(item => {
+      if (!item || !['model', 'tool'].includes(item.stage) ||
+          !Number.isSafeInteger(item.durationMs) || item.durationMs < 0 ||
+          item.durationMs > 86400000 || !count(item.count) || count(item.count) > segments.agent) return [];
+      return [{ stage: item.stage as 'model' | 'tool', durationMs: item.durationMs as number, count: count(item.count) }];
+    }).slice(0, 2) : [];
+  return {
+    ...(steps.length ? { errorSteps: steps } : {}),
+    symptom,
+    firstEventMs,
+    firstTextMs: firstEventMs && firstTextMs && firstTextMs < firstEventMs ? null : firstTextMs,
+    errorSegments: segments,
+  };
+}
+
+// Independent evidence survives even when the original spans or journal have expired.
+// Only return validated counters from the scoped run, never content or raw error text.
+export function desktopFailureEvidence(meta: Record<string, unknown>) {
+  if (!['error', 'failed', 'timeout', 'completed_partial'].includes(String(meta.desktop_outcome))) return;
+  function positive(value: unknown) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  return {
+    inputTokens: positive(meta.input_tokens),
+    outputTokens: positive(meta.output_tokens),
+    receipt: meta.receipt === true,
+    failureReceipt: meta.failure_receipt === true,
+    linkedLog: meta.linked_log === true,
+  };
+}
+
+export async function queryTaskLogs(
+  scope: import('./run-locator.js').VerifiedRunLocator,
+  fromMs: number,
+  toMs: number,
+  finishedMs: number | null = null,
+  includeHistory = false,
+) {
+  if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) ||
+      fromMs <= 0 || toMs <= fromMs || toMs - fromMs > 14 * 86400000 ||
+      !scope.accountScopeId || !scope.runId || !scope.environment || scope.expiresAt <= Date.now()) {
+    throw new Error('invalid_task_log_scope');
+  }
+  const p = await pool();
+  const { rows } = await p.query(
+    `with live as materialized (
+         select s.trace_id, s.span_id, s.source, s.session_id, s.source_segment,
+                s.start_time_ms, s.end_time_ms, s.parent_span_id,
+                case when s.source_segment = 'moss' then
+                  case s.name when 'moss.llm.request' then 'model'
+                              when 'moss.tool.invoke' then 'tool' end
+                end as stage,
+                (s.otel_status = 'error' or s.status = 'error' or s.outcome = 'error') as errored
+           from public.studio_trace_spans s
+          where s.account_scope_id = $1 and s.environment = $2 and s.run_id = $3
+             and coalesce(s.governance_expires_at,
+                 to_timestamp(s.start_time_ms / 1000.0) + interval '35 days') > now()
+             and not exists (
+               select 1 from public.studio_telemetry_tombstones t
+                where t.account_scope_id = $1 and t.environment = $2 and t.grant_id is null
+                  and (t.user_id is null or t.user_id = s.owner_user_id)
+                  and (t.run_id is null or t.run_id = s.run_id)
+                  and (t.trace_id is null or t.trace_id = s.trace_id)
+                  and (t.session_id is null or t.session_id = s.session_id)
+             )
+       ), trusted_run as (
+         select a.run_id
+           from public.agent_run_observability a
+          where a.account_scope_id = $1 and a.environment = $2 and a.run_id = $3
+            and a.run_id ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+            and exists (select 1 from live where source = 'server' and session_id = a.session_id)
+            and not exists (
+              select 1 from public.agent_run_observability other
+               where other.environment = a.environment and other.run_id = a.run_id
+                 and other.observability_id <> a.observability_id
+            )
+       ), desktop as (
+         select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
+                r.elapsed_ms, r.first_event_ms, r.first_text_ms,
+                r.prompt_tokens, r.completion_tokens,
+                case r.error_detail
+                  when 'This operation was aborted' then 'operation_aborted'
+                  when 'Agent completed without a visible assistant response' then 'empty_response'
+                end as signature,
+                -- Only fixed diagnostic hints may leave the DB. Do not export
+                -- error text or overwrite the producer's original category.
+                case when r.outcome in ('error','failed','timeout','completed_partial') then
+                  case
+                    when left(r.error_detail, 2048) ~* '^[[]gateway[^]]{0,100}].{0,160}网关.{0,100}模型' then 'gateway'
+                    when left(r.error_detail, 2048) ~* 'unknown.{0,120}api.{0,100}streaming' then 'stream'
+                    when left(r.error_detail, 2048) ~* 'completion.{0,100}failed|failed.{0,100}completion' then 'completion'
+                  end
+                end as hint,
+                floor(extract(epoch from r.created_at) * 1000)::bigint as archived_ms
+           from public.agent_run_records r
+          ${desktopWhere} and r.run_id = $3
+       ), followup as (
+         select r.started_at, r.outcome
+           from public.agent_run_records r join desktop d on r.session_id = d.session_id
+            and nullif(trim(d.session_id), '') is not null and r.run_id <> d.run_id
+            and d.outcome in ('error','failed','timeout','completed_partial')
+            and r.started_at >= d.completed_at and r.started_at <= d.completed_at + interval '24 hours'
+            and r.completed_at <= now()
+           ${desktopWhere}
+          order by r.started_at desc, r.id desc limit 1
+       ), matches as (
+         select l.id, l.timestamp_ms, l.service, l.severity_text, l.body, 'trace_span' as basis
+           from public.studio_observability_logs l
+          where l.environment = $2 and l.timestamp_ms >= $4 and l.timestamp_ms < $5
+            and l.trace_id is not null and l.span_id is not null
+            and exists (select 1 from live s where s.trace_id = l.trace_id and s.span_id = l.span_id)
+         union all
+         select l.id, l.timestamp_ms, l.service, l.severity_text, l.body, 'studio_run' as basis
+           from trusted_run r
+           join public.studio_observability_logs l on l.environment = $2
+            and l.timestamp_ms >= $4 and l.timestamp_ms < $5
+            and l.trace_id is null and l.span_id is null
+            and l.service in ('rdstudio-web-opt', 'rdstudio-web-opt-standby')
+            and l.attributes->>'service.name' = l.service
+            and l.attributes->>'deployment.environment.name' = l.environment
+            and case when l.attributes ? 'studio.run.id'
+                     then l.attributes->>'studio.run.id' = r.run_id
+                     else split_part(l.body, ' · ', 2) = 'runId=' || r.run_id end
+            and (starts_with(l.body, '[agent:trace:run_start] run_start · runId=' || r.run_id || ' · sessionId=')
+              or starts_with(l.body, '[agent:trace:run_done] run_done · runId=' || r.run_id || ' · sessionId='))
+            and strpos(substr(l.body, strpos(l.body, 'runId=') + 6), 'runId=') = 0
+          where exists (
+            select 1 from public.studio_obs_ingest_tokens t
+             where t.owner = l.owner and t.subject_type = 'service' and t.subject_id = 'rdkstudio-web'
+               and t.status = 'active' and t.created_at <= l.received_at
+          )
+         union all
+         -- Offline desktop uploads can arrive hours after execution. Only a
+         -- trusted, exact receipt may use the separate server commit window.
+         (select distinct on (l.body) l.id, l.timestamp_ms, l.service, l.severity_text,
+                 case when starts_with(l.body, '[agent:trace:run_failed]') then
+                   case d.outcome when 'completed_partial' then '桌面任务部分完成'
+                                  when 'timeout' then '桌面任务超时' else '桌面任务失败' end || ' · run_failed'
+                   else '桌面任务已写入服务端 · run_recorded' end,
+                 case when starts_with(l.body, '[agent:trace:run_failed]') then 'studio_failure' else 'studio_receipt' end
+           from desktop d join public.studio_observability_logs l on l.environment = $2
+            and ((l.timestamp_ms >= $4 and l.timestamp_ms < $5)
+              or (l.timestamp_ms >= d.archived_ms - 120000 and l.timestamp_ms < d.archived_ms + 120000))
+            and (l.body = '[agent:trace:run_recorded] desktop · runId=' || d.run_id
+              or (d.outcome in ('error', 'failed', 'timeout', 'completed_partial')
+                and l.body = '[agent:trace:run_failed] desktop · runId=' || d.run_id || ' · outcome=' || d.outcome))
+            ${trustedReceipt}
+          order by l.body, l.timestamp_ms desc, l.id desc)
+         union all
+         -- The mirror serializes Date.toString(), dropping fractional seconds.
+         -- Require the original platform event and its exact scoped payload.
+         -- Mirror retries can write the same log many times. Keep one per
+         -- source event, preserving distinct calls with identical timestamps.
+         (select distinct on (e.id) l.id, l.timestamp_ms, l.service, l.severity_text,
+                 '工具调用 · tool_call', 'platform_mirror'
+           from desktop d join public.studio_observability_logs l on l.environment = $2
+            and l.timestamp_ms >= $4 and l.timestamp_ms < $5
+            and l.trace_id is null and l.span_id is null and l.service = 'rdstudio-web-opt'
+            and l.attributes->>'event.tenant' = 'platform'
+            and l.attributes->>'event.component' = 'agent-tool'
+            and l.attributes->>'event.code' = 'tool_call'
+            and l.attributes->>'moss.run.id' = d.run_id
+           join public.studio_ops_events e
+              on e.correlation->>'run_id' = d.run_id and e.tenant_id = 'platform'
+               and coalesce(e.correlation->>'account_scope_id', e.correlation->>'user_id') = $1
+               and coalesce(nullif(e.correlation->>'environment', ''), 'production') = $2
+               and e.event_code = 'tool_call' and e.component = 'agent-tool'
+               and l.body = left(trim(e.safe_summary), 1000)
+               and l.timestamp_ms in (floor(extract(epoch from e.occurred_at)) * 1000,
+                                      floor(extract(epoch from e.occurred_at) * 1000))
+          order by e.id, l.timestamp_ms desc, l.id desc)
+       ), failed_operations as (
+         -- Exclude an enclosing operation that only propagated a child error.
+         -- All operands come from the same scoped, unexpired, non-deleted run.
+         select s.stage, s.end_time_ms, s.end_time_ms - s.start_time_ms as duration_ms,
+                row_number() over (partition by s.stage order by s.end_time_ms, s.span_id) as position,
+                count(*) over (partition by s.stage) as occurrences
+           from live s
+          where s.errored and s.stage is not null
+            and s.end_time_ms between s.start_time_ms and s.start_time_ms + 86400000
+            and not exists (select 1 from live child where child.errored
+                             and child.trace_id = s.trace_id and child.parent_span_id = s.span_id)
+       ), segment_errors as (
+         select count(*) filter (where source_segment = 'client') as client_errors,
+                count(*) filter (where source_segment = 'studio_transport') as transport_errors,
+                count(*) filter (where source_segment = 'moss') as agent_errors,
+                count(*) filter (where coalesce(source_segment, '') not in ('client','studio_transport','moss')) as other_errors
+           from live where errored
+       ), journal as (
+         -- A busy run can push its receipts outside the newest 200 displayed rows.
+         select bool_or(basis = 'studio_receipt') receipt,
+                bool_or(basis = 'studio_failure') failure_receipt,
+                bool_or(basis not in ('studio_receipt','studio_failure')) linked_log
+           from matches
+       ), page as (
+         select * from matches order by timestamp_ms desc, id desc limit 201
+       )
+       select p.timestamp_ms, p.service, p.severity_text, p.body, p.basis,
+              (select archived_ms from desktop) archived_ms,
+              (select error_category from desktop) error_category,
+              (select hint from desktop) hint,
+              (select outcome from desktop) desktop_outcome,
+              (select signature from desktop) signature,
+              (select elapsed_ms from desktop) duration_ms,
+              (select first_event_ms from desktop) first_event_ms,
+              (select first_text_ms from desktop) first_text_ms,
+              (select prompt_tokens from desktop) input_tokens,
+              (select completion_tokens from desktop) output_tokens,
+              se.*, journal.*,
+              (select jsonb_agg(jsonb_build_object('stage', stage, 'count', occurrences,
+                        'durationMs', duration_ms) order by end_time_ms, stage)
+                 from failed_operations where position = 1) error_steps,
+              (select started_at from followup) followup_at,
+              (select outcome from followup) followup_outcome,
+              exists(select 1 from trusted_run) as cloud,
+              (select count(*) from live) as span_count
+         from segment_errors se cross join journal left join page p on true
+        order by p.timestamp_ms desc, p.id desc`,
+    [scope.accountScopeId, scope.environment, scope.runId, fromMs, toMs],
+  );
+  const meta = rows[0];
+  const matches = rows.filter(row => row.basis != null);
+  const delivery = taskLogDelivery(
+    meta?.archived_ms == null ? null : Number(meta.archived_ms), finishedMs, meta?.cloud === true,
+    [...(meta?.receipt === true ? ['studio_receipt'] : []),
+      ...matches.map(row => row.basis === 'studio_run'
+      ? String(row.body).startsWith('[agent:trace:run_start]') ? 'run_start' : 'run_done'
+      : String(row.basis))],
+    Number(meta?.span_count ?? 0),
+  );
+  const failurePath = taskFailurePath(meta || {});
+  const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
+  return {
+    delivery,
+    ...(failurePath ? { failurePath } : {}),
+    ...(verified ? { verified } : {}),
+    ...(delivery.source === 'desktop' ? {
+      category: safeFailureCategory(meta.error_category),
+      ...(safeFailureCategory(meta.error_category) === 'unknown' && meta.hint ? { diagnosticHint: meta.hint } : {}),
+      followup: meta.followup_at && typeof meta.followup_outcome === 'string' && ['completed','error','failed','timeout','completed_partial','cancelled'].includes(meta.followup_outcome)
+        ? { startedAt: meta.followup_at, outcome: meta.followup_outcome } : null,
+      ...(includeHistory ? { history: await desktopHistory(p, scope.accountScopeId, scope.environment, scope.runId) } : {}),
+    } : {}),
+    retentionDays: signalRetentionDays(),
+    oldestReceivedAt: matches.length ? null : (await p.query(
+      'select min(received_at) as oldest from public.studio_observability_logs',
+    )).rows[0]?.oldest ?? null,
+    truncated: matches.length > 200,
+    rows: matches.slice(0, 200).map(row => ({
+      timestampMs: Number(row.timestamp_ms),
+      service: String(row.service ?? ''),
+      severityText: String(row.severity_text ?? ''),
+      correlationBasis: String(row.basis),
+      body: row.basis === 'studio_run' ? studioLifecycleSummary(String(row.body)) : String(row.body ?? ''),
+    })),
+  };
+}
+
+// Never expose raw session identifiers, prompts or free-form journal fields.
+function studioLifecycleSummary(body: string) {
+  if (body.startsWith('[agent:trace:run_start]')) return '任务开始 · run_start';
+  const outcome = / · outcome=(ok|success|error|failed|failure|cancelled|canceled|timeout|aborted)(?: · |$)/.exec(body)?.[1];
+  if (!outcome) return '任务结束 · run_done';
+  const label = ['ok', 'success'].includes(outcome) ? '成功' :
+    ['cancelled', 'canceled', 'aborted'].includes(outcome) ? '已取消' : outcome === 'timeout' ? '超时' : '失败';
+  return `任务结束（${label}） · run_done · outcome=${outcome}`;
 }

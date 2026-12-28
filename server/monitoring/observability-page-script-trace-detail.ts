@@ -1,7 +1,9 @@
+import { GUIDE_TERMS } from './observability-page-guide-content.js';
+import { OPS_RUN_STORY } from './observability-page-run-story.js';
 import { OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT } from './observability-page-script-trace-content.js';
 
 /** Detail layout and waterfall helpers used by the native Agent trace explorer. */
-export const OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL = OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT + `      function traceFact(parent,label,value){const item=make('div','trace-detail-fact');add(item,'span','',label);add(item,'strong','',value||'—');parent.appendChild(item)}
+export const OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL = OPS_RUN_STORY + OPS_OBSERVABILITY_SCRIPT_TRACE_CONTENT + `      function traceFact(parent,label,value){const item=make('div','trace-detail-fact');add(item,'span','',label);add(item,'strong','',value||'—');parent.appendChild(item)}
       function renderTraceDetailHeader(root,detail){const header=make('div','trace-detail-head');const copy=make('div');add(copy,'div','copilot-kicker','运行详情');const title=add(copy,'h3','trace-detail-title',detail&&detail.run&&detail.run.runRef||state.traceDetailRunRef||'运行详情');title.id='nativeTraceDetailTitle';if(alertRunDrilldown){const source=alertRunDrilldown;add(copy,'p','trace-alert-scope',source.objectId+' · '+traceEnvironmentName(source.environment)+' · '+when(source.windowStart)+' → '+when(source.windowEnd))}else add(copy,'p','','按当前账号权限读取，敏感字段已脱敏。');header.appendChild(copy);const actions=make('div','trace-detail-actions');const refresh=add(actions,'button','btn trace-detail-refresh','刷新详情');refresh.type='button';refresh.dataset.traceFocusKey='detail:refresh';refresh.setAttribute('aria-label','刷新当前运行详情');refresh.addEventListener('click',()=>{if(!state.traceDetailController)retryRunObservability()});const close=add(actions,'button','btn trace-detail-close',alertRunDrilldown?'返回告警证据':'关闭');close.type='button';close.dataset.traceFocusKey='detail:close';close.setAttribute('aria-label',alertRunDrilldown?'返回告警证据':'关闭运行详情并返回列表');close.addEventListener('click',closeRunObservability);header.appendChild(actions);root.appendChild(header)}
       function renderTraceRunSummary(root,detail){
         const run=detail.run||{};
@@ -21,7 +23,7 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL = OPS_OBSERVABILITY_SCRIPT_TR
         add(title,'strong','',traceCoverageName(stateName));
         const spanCount=Number.isFinite(coverage.spanCount)?fmt(coverage.spanCount):'—';
         const traceCount=Number.isFinite(coverage.traceCount)?fmt(coverage.traceCount):'—';
-        add(title,'span','',spanCount+' 个 span · '+traceCount+' 个片段');
+        add(title,'span','',spanCount+' 个步骤（Span） · '+traceCount+' 个片段');
         const missing=traceList(coverage.missingSegments);
         if(missing.length){
           const box=add(notice,'div','trace-missing');
@@ -34,6 +36,12 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL = OPS_OBSERVABILITY_SCRIPT_TR
         if(candidates.length)reasons.push(fmt(candidates.length)+' 条未绑定片段仅作线索');
         if(coverage.truncated)reasons.push('已达到展示上限');
         if(reasons.length)add(notice,'p','',reasons.join(' · '));
+        const help=add(notice,'details','term-explainer trace-field-help');
+        help.dataset.traceDisclosureKey='detail:field-help';
+        const trigger=add(help,'summary','','怎么看步骤和记录完整度？');
+        trigger.dataset.traceFocusKey='detail:field-help';
+        add(help,'p','',${JSON.stringify(GUIDE_TERMS['记录完整度'])});
+        add(help,'p','',${JSON.stringify(GUIDE_TERMS['链路编号'])});
         if(stateName==='unavailable'){
           const retry=add(notice,'button','btn','重新读取覆盖状态');retry.type='button';
           retry.dataset.traceFocusKey='detail:coverage-retry';retry.addEventListener('click',retryRunObservability);
@@ -198,7 +206,8 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACE_DETAIL = OPS_OBSERVABILITY_SCRIPT_TR
         }
         applyFilter();
         return {
-          section,issues,
+          section,issues,groups,
+          showAll(){preferences.only=false;preferences.selected='';reveal(head)},
           showIssue(item){preferences.selected=item.key;reveal(item.row)},
           showAllIssues(){preferences.only=true;reveal(filter)},
         };

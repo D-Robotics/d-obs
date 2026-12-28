@@ -98,8 +98,9 @@ test('链路缺失提示区分版本不支持、尚未入库与真实收到的 s
   ];
   h.hooks.render();
   const text = h.text('nativeTraceContent');
-  assert.match(text, /生产方版本不支持完整链路 1 次 · 尚未收到详细 span 1 次/);
-  assert.match(text, /1 次运行已收到 span/);
+  assert.match(text, /生产方版本不支持完整链路 1 次 · 尚未收到步骤记录 1 次/);
+  assert.match(text, /1 次运行已收到步骤记录（Span）/);
+  assert.match(text, /每个 Span 是其中一步.*任务已成功.*仍可能缺少客户端步骤/);
   assert.match(text, /历史运行摘要不会自动补成完整链路/);
 });
 
@@ -279,4 +280,30 @@ test('未展开详情时往返运行与会话仍只有一个共享详情节点',
     assert.equal(h.all().filter(node=>node.id==='nativeTraceDetail').length,1);
     h.state.viewChild='session';h.hooks.render();
   }
+});
+
+test('trace search disclosure survives rerender and describes a collapsed query', () => {
+  const h = harness();
+  h.hooks.render();
+  const toggle = () => h.all().find(node => node.dataset.traceFocusKey === 'run-list:search-options');
+  assert.equal(toggle().attributes['aria-expanded'], 'false');
+  toggle().listeners.click();
+  assert.equal(toggle().attributes['aria-expanded'], 'true');
+  h.state.traceQuery = 'example';
+  h.hooks.render();
+  assert.equal(toggle().attributes['aria-expanded'], 'true');
+  toggle().listeners.click();
+  assert.match(toggle().textContent, /已搜索/);
+  assert.equal(h.state.traceQuery, 'example');
+});
+
+test('failed desktop run distinguishes reported errors from absent raw spans', () => {
+  const h = harness();
+  h.state.overview.runTraces = [
+    run('old', 'session-a', { clientType: 'desktop', outcome: 'error', coverage: { state: 'summary_only', spanCount: 0 } }),
+    run('new', 'session-b', { clientType: 'desktop', outcome: 'error', coverage: { state: 'partial', spanCount: 4 }, evidence: { errorSpanCount: 2 } }),
+  ];
+  h.hooks.render();
+  assert.match(h.text('nativeTraceContent'), /核对任务与回执/);
+  assert.match(h.text('nativeTraceContent'), /2 个报错片段/);
 });

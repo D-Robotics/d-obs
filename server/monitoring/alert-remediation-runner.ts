@@ -5,11 +5,13 @@
  * 前置安全检查（例如重启主服务前必须确认 standby active），执行过程逐步落库审计，
  * 结束后触发一轮告警评估，让恢复通知尽快闭环，并按原渠道回投自愈结果。
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { maxBlocks, ttlSeconds, type Firewall } from './scan-guard.js';
+import { isSecurityIPv4 } from './security-alert-collectors.js';
 import { loadAlertConfig } from './alert-config.js';
 import {
   claimRemediationRun,
@@ -265,6 +267,90 @@ async function run(playbookId: string, trigger: RemediationTrigger, triggeredBy:
   } finally {
     await p?.end().catch(() => {});
   }
+}
+
+const table = 'dobs_scan_guard';
+const rule = [
+  { match: { op: '!=', left: { meta: { key: 'iifname' } }, right: 'lo' } },
+  {
+    match: { op: '==', left: { payload: { protocol: 'tcp', field: 'dport' } }, right: { set: [80, 443] } },
+  },
+  { match: { op: 'in', left: { ct: { key: 'state' } }, right: 'new' } },
+  { match: { op: '==', left: { payload: { protocol: 'ip', field: 'saddr' } }, right: '@temporary' } },
+  { drop: null },
+];
+
+// Only ever change a single entry in a separately provisioned, bounded timeout set.
+// Refuse to act on a missing, stale or differently scoped firewall rule.
+export function nftFirewall(
+  run = (args: string[]) =>
+    execFileSync('/usr/sbin/nft', args, {
+      encoding: 'utf8',
+      timeout: 3000,
+      maxBuffer: 65536,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }),
+): Firewall {
+  function mutate(op: 'create' | 'delete', ip: string) {
+    if (!isSecurityIPv4(ip)) throw Error('address');
+    run([
+      op,
+      'element',
+      'ip',
+      table,
+      'temporary',
+      '{',
+      ip,
+      ...(op === 'create' ? ['timeout', ttlSeconds + 's'] : []),
+      '}',
+    ]);
+  }
+  return {
+    list() {
+      const rows: Record<string, any>[] = JSON.parse(run(['-j', 'list', 'table', 'ip', table])).nftables;
+      const sets = rows.filter((r) => r.set);
+      const chains = rows.filter((r) => r.chain);
+      const rules = rows.filter((r) => r.rule);
+      const s = sets[0]?.set,
+        c = chains[0]?.chain,
+        r = rules[0]?.rule;
+      if (
+        sets.length !== 1 ||
+        chains.length !== 1 ||
+        rules.length !== 1 ||
+        s.type !== 'ipv4_addr' ||
+        s.name !== 'temporary' ||
+        s.size !== maxBlocks ||
+        s.timeout !== ttlSeconds ||
+        !s.flags?.includes('timeout') ||
+        c.hook !== 'input' ||
+        c.name !== 'web_input' ||
+        c.policy !== 'accept' ||
+        c.type !== 'filter' ||
+        c.prio !== -5 ||
+        r.chain !== c.name ||
+        !isDeepStrictEqual(
+          r.expr.filter((e: object) => !('counter' in e)),
+          rule,
+        )
+      )
+        throw Error('rule_drift');
+      const active = new Map<string, number>();
+      for (const { elem } of s.elem ?? []) {
+        if (
+          !isSecurityIPv4(elem.val) ||
+          !Number.isInteger(elem.expires) ||
+          elem.expires < 0 ||
+          elem.expires > ttlSeconds
+        )
+          throw Error('invalid_ttl');
+        active.set(elem.val, elem.expires);
+      }
+      return active;
+    },
+    add: (ip) => mutate('create', ip),
+    remove: (ip) => mutate('delete', ip),
+  };
 }
 
 const invokedAsScript = (() => {

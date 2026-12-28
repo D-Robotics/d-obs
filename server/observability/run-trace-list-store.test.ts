@@ -185,3 +185,45 @@ test('unsafe run id lookup is ignored while preserving opaque list output', asyn
   assert.equal(candidate?.params.at(-1), null);
   assert.ok(!JSON.stringify(page).includes(RUN_ID));
 });
+
+test('运行结果按最新状态筛选后再分页，失败包含超时',async()=>{
+  for(const outcomeFilter of ['error','completed',undefined] as const){
+    const {calls,pool}=makePool();
+    await getRunTraceList({hours:24,pool,outcomeFilter});
+    const sql=calls[0].sql;
+    const final=sql.slice(sql.indexOf('select * from keyed'),sql.indexOf('limit $7'));
+    if(outcomeFilter==='error')assert.match(final,/outcome in \('error','failed','timeout'\) and\s+\(\$5/);
+    else if(outcomeFilter==='completed')assert.match(final,/outcome = 'completed' and\s+\(\$5/);
+    else assert.doesNotMatch(final,/outcome/);
+  }
+});
+
+test('筛选结果可以翻页，分页凭证不能用于其他结果或环境', async () => {
+  for (const outcomeFilter of ['error', 'completed'] as const) {
+    const { pool } = makePool();
+    const query = pool.query;
+    pool.query = async (sql, params) => {
+      const page = await query(sql, params);
+      if (sql.includes('with candidates as')) (page.rows as unknown[]).push(...page.rows);
+      return page;
+    };
+    const opts = { hours: 168, limit: 1, outcomeFilter, pool };
+    const first = await getRunTraceList(opts);
+    const cursor = first.runTracePage.nextCursor;
+    assert.ok(cursor);
+    const next = await getRunTraceList({ ...opts, cursor });
+    assert.equal(next.runTracePage.snapshotAt, first.runTracePage.snapshotAt);
+    await assert.rejects(getRunTraceList({ ...opts, cursor, outcomeFilter: undefined }), /invalid_trace_cursor/);
+    await assert.rejects(getRunTraceList({ ...opts, cursor, environment: 'test' }), /invalid_trace_cursor/);
+  }
+});
+
+test('only counts errors from visible spans and suppresses inconsistent counts', async () => {
+  for (const n of [0, 2, 7]) {
+    const fixture = makePool({ error_span_count: n });
+    const page = await getRunTraceList({ hours: 24, environment: 'production', limit: 40,
+      runId: RUN_ID, pool: fixture.pool });
+    assert.equal(page.runTraces[0].evidence.errorSpanCount, n === 2 ? 2 : undefined);
+    assert.ok(fixture.calls.some(({ sql }) => sql.includes('filter (where s.errored)') && sql.includes('from visible_spans s')));
+  }
+});

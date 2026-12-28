@@ -34,6 +34,8 @@ export interface RunTraceListOptions {
   environment?: StudioDeploymentEnvironment;
   limit?: number;
   cursor?: string;
+  /** Apply the terminal result to the latest row, before pagination. */
+  outcomeFilter?: 'error' | 'completed';
   /** Optional exact bounded run-id lookup used by cross-view "查链路" links. */
   runId?: string;
   /** Scope used to verify cursors. Admin listings use a fixed opaque scope. */
@@ -82,6 +84,7 @@ export interface RunTraceListRow {
   };
   evidence: {
     runSummary: boolean;
+    errorSpanCount?: number;
     operations: number;
     productEvents: number;
   };
@@ -151,6 +154,7 @@ function canonicalRunId(value: unknown): string | null {
 }
 
 interface TraceCoverageAggregate {
+  errorSpanCount?: number;
   spanCount: number;
   traceCount: number;
   clientSpanCount: number;
@@ -270,6 +274,7 @@ async function readTraceCoverageAggregates(
            ), visible_spans as (
          select s.account_scope_id, s.run_id, s.trace_id, s.span_id, s.parent_span_id,
                 s.span_kind, s.source_segment, s.name, s.start_time_ms, s.end_time_ms,
+                (s.otel_status = 'error' or s.status = 'error' or s.outcome = 'error') as errored,
                 s.surface, s.studio_version, s.moss_version, s.moc_version,
                 row_number() over (
                   partition by s.account_scope_id, s.run_id
@@ -298,6 +303,7 @@ async function readTraceCoverageAggregates(
        )
        select s.account_scope_id, s.run_id,
               count(*)::int span_count,
+              count(*) filter (where s.errored)::int error_span_count,
               count(distinct s.trace_id)::int trace_count,
               jsonb_agg(jsonb_build_object(
                 'traceId', s.trace_id, 'spanId', s.span_id, 'parentSpanId', s.parent_span_id
@@ -332,6 +338,7 @@ async function readTraceCoverageAggregates(
       if (row.has_moss_children === true) observedSegments.push('moss_children');
       aggregates.set(aggregateKey(accountScopeId, runId), {
         spanCount: number(row.span_count),
+        ...(row.error_span_count != null ? { errorSpanCount: number(row.error_span_count) } : {}),
         traceCount: number(row.trace_count),
         clientSpanCount: number(row.client_span_count),
         serverSpanCount: number(row.server_span_count),
@@ -430,7 +437,9 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
   const limit = Math.max(1, Math.min(80, Math.floor(Number(options.limit) || 40)));
   const cursorScope = options.cursorScope ?? {
     kind: 'administrator',
-    selectedAccountScopeId: OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
+    selectedAccountScopeId: options.outcomeFilter
+      ? OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE + ':' + options.outcomeFilter
+      : OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
   };
   const now = Date.now();
   let cursor: ReturnType<typeof verifyScopeCursor> = null;
@@ -495,9 +504,11 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
          from latest
      )
      select * from keyed
-      where $5::bigint is null
+      where ${options.outcomeFilter === 'error' ? "outcome in ('error','failed','timeout') and" :
+               options.outcomeFilter === 'completed' ? "outcome = 'completed' and" : ''}
+            ($5::bigint is null
          or sort_time_ms < $5::bigint
-         or (sort_time_ms = $5::bigint and tie_breaker > $6::text)
+         or (sort_time_ms = $5::bigint and tie_breaker > $6::text))
       order by sort_time_ms desc, tie_breaker
       limit $7::int`,
     [
@@ -529,7 +540,7 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
           accountScopeId:
             cursorScope.kind === 'owner'
               ? cursorScope.accountScopeId
-              : OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
+              : cursorScope.selectedAccountScopeId,
           environment: environmentValue,
           sortTime: number(nextRow.sort_time_ms),
           tieBreaker: text(nextRow.tie_breaker, 512),
@@ -625,7 +636,11 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
           mossVersion: aggregate.mossVersion,
           mocVersion: aggregate.mocVersion,
         },
-        evidence: { runSummary: aggregate.hasRunSummary, operations: 0, productEvents: 0 },
+        evidence: {
+          runSummary: aggregate.hasRunSummary, operations: 0, productEvents: 0,
+          ...(aggregate.errorSpanCount !== undefined && aggregate.errorSpanCount > 0 &&
+            aggregate.errorSpanCount <= aggregate.spanCount ? { errorSpanCount: aggregate.errorSpanCount } : {}),
+        },
       },
     ];
   });

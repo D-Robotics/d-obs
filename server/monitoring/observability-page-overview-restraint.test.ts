@@ -307,3 +307,22 @@ for (const mode of ['tenant','member'] as const) {
     assert.deepEqual(h.htmlWrites, []);
   });
 }
+
+test('service objective keeps its own evaluation window when the dashboard range changes', () => {
+  for (const hours of [2, 24, 168]) {
+    const h = harness();
+    Object.assign(h.state, { overviewHours: hours });
+    Object.assign(h.state.overview, { serviceLevels: { objectives: [
+      { title: '工具成功率', windowDays: 28, compliancePercent: 90.2, targetPercent: 98 },
+    ] } });
+    h.state.overview.incidents = [{ key: 'slo-error-budget-burn', title: '低于目标', status: 'open',
+      severity: 'critical', summary: '工具成功率 原始评估', firstSeenAt: new Date(NOW).toISOString(),
+      lastSeenAt: new Date(NOW).toISOString(), occurrences: 1 }];
+    h.state.overview.summary.openIncidents = 1;
+    h.render();
+    const incident = h.byId('overviewPrimary')!.querySelector('.overview-incident-row')!;
+    assert.match(h.text(incident), /独立评估 · 近 28 天/);
+    assert.match(h.text(incident), /90.200%，目标 98%/);
+    assert.match(h.text(incident), /工具成功率 原始评估/);
+  }
+});

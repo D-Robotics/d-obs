@@ -199,8 +199,8 @@ export const REMEDIATION_PLAYBOOKS: RemediationPlaybook[] = [
   {
     id: 'start-scan-guard',
     title: '启用高置信扫描临时封禁',
-    description: '仅经行动环审批启动本机策略。两项告警及单来源复核都成立时，临时限制新建 Web 连接并通知飞书。',
-    safety: '单 IPv4，30 分钟自动解除，最多 3 个。保留信任名单、业务流量和已有连接。重启后需重新审批。',
+    description: '仅经行动环审批启动。须同时满足独享地址核验、双告警和单来源复核，封禁后通知飞书。',
+    safety: '共享或归属不明的地址不封禁。仅限单个 IPv4 的新建 Web 连接，30 分钟自动解除，最多 3 个。重启后需重新审批。',
     appliesTo: ['nginx-vuln-scan', 'nginx-cc-or-rate-limit'],
     target: 'local-host',
     successSummary: '临时封禁策略定时器已启动',

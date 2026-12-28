@@ -2,6 +2,7 @@
 import { type Request, type Response, type Router } from 'express';
 import {
   clientErrorCode,
+  isOpsAdminRequest,
   OPS_EVENT_ID_PATTERN,
   observabilityRequestCorrelationId,
   requireObservabilityAccess,
@@ -9,6 +10,8 @@ import {
   requireTelemetryGovernanceReadiness,
   resolveTraceAccess,
 } from './observability-route-kit.js';
+import { verifyRunLocator } from '../observability/run-locator.js';
+import { queryTaskLogs } from '../observability/ai-ecosystem-logs-store.js';
 import { getOpsEventDetail } from './observability-store.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import { getRunObservability, RunObservabilityStoreUnavailableError } from '../observability/run-observability-service.js';
@@ -35,6 +38,11 @@ export function registerTraceRoutes(router: Router): void {
     requireTelemetryGovernanceReadiness,
     async (req: Request, res: Response) => {
       const requestCorrelationId = observabilityRequestCorrelationId(req);
+      const taskLogs = req.query?.view === 'task-logs';
+      if (taskLogs && !isOpsAdminRequest(req)) {
+        res.status(403).json({ ok: false, error: 'not_authorized', requestCorrelationId });
+        return;
+      }
       const locator = String(req.params.locator ?? '')
         .trim()
         .slice(0, 4_096);
@@ -112,6 +120,26 @@ export function registerTraceRoutes(router: Router): void {
           });
           return;
         }
+        let linked: Awaited<ReturnType<typeof queryTaskLogs>> | undefined;
+        if (taskLogs) {
+          const scope = verifyRunLocator(locator, resolved.accessScope);
+          const run = result.detail.run;
+          if (!scope || scope.accountScopeId !== auditScope || scope.environment !== run.environment) {
+            res.status(404).json({ ok: false, error: 'run_not_found', requestCorrelationId });
+            return;
+          }
+          const start = Date.parse(run.startedAt || '');
+          const end = Date.parse(run.completedAt || '');
+          const from = start - 120000;
+          const to = Math.min(Date.now(), Math.max(start, Number.isFinite(end) ? end : start) + 120000);
+          try {
+            linked = await queryTaskLogs(scope, from, to, Number.isFinite(end) ? end : start,
+              req.query?.history === 'desktop');
+          } catch {
+            res.status(503).json({ ok: false, error: 'task_logs_unavailable', retryable: true, requestCorrelationId });
+            return;
+          }
+        }
         await audit.append({
           actorId: actor.actorId,
           actorRole: actor.role,
@@ -124,6 +152,25 @@ export function registerTraceRoutes(router: Router): void {
           requestCorrelationId,
           result: 'completed',
         });
+        if (linked) {
+          const { run, evidence } = result.detail;
+          res.setHeader('Cache-Control', 'no-store');
+          res.json({
+            ok: true, requestCorrelationId,
+            taskLogs: {
+              ...linked, runRef: run.runRef, environment: run.environment,
+              execution: {
+                source: 'run_fact', startedAt: run.startedAt, completedAt: run.completedAt,
+                outcome: run.outcome, elapsedMs: run.elapsedMs,
+                toolCallCount: run.toolCallCount, retryCount: run.retryCount,
+              },
+              operations: evidence.availability.operations,
+              events: evidence.items.filter(item => item.source === 'ops_event' &&
+                item.correlationBasis === 'canonical_run_id' && item.availability === 'available'),
+            },
+          });
+          return;
+        }
         if (result.detail.advancedExport.availability === 'available') {
           try {
             await audit.append({

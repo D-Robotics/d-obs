@@ -22,7 +22,7 @@ export const OPS_OBSERVABILITY_TRACE_ALERT_DRILLDOWN = String.raw`
           (run.failureAt&&(!Number.isFinite(Date.parse(run.startedAt))||Date.parse(run.startedAt)>Date.parse(run.failureAt)))||
           !['production','staging','development','test'].includes(run.environment)||
           !/^run-[0-9a-f]{16}$/.test(run.runRef)||typeof locator!=='string'||locator.length>4096||
-          !/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(locator))return false;
+          !/^v1(?:\.[A-Za-z0-9_-]+){3,4}$/.test(locator))return false;
         const source={
           objectId,windowStart:new Date(from).toISOString(),windowEnd:new Date(to).toISOString(),
           identity:traceDetailIdentityKey(),environment:run.environment,runRef:run.runRef,
