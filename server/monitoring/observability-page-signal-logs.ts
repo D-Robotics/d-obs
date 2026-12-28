@@ -433,17 +433,27 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(positive(text))rows.push(['开始生成文字',offset(text)]);
         if(fact.completedAt)rows.push(['任务结束 · '+status,when(fact.completedAt)]);
         if(task.delivery?.archivedAt)rows.push(['服务端入库',when(task.delivery.archivedAt)]);
-        const receipt=task.rows?.some(row=>row.correlationBasis==='studio_failure');
+        const verified=task.verified;
+        const receipt=verified?.failureReceipt||task.rows?.some(row=>row.correlationBasis==='studio_failure');
         const checked=[task.delivery?.hasReceipt?'入库回执':'',receipt?'失败回执':''].filter(Boolean);
         const sources=checked.length?'按完整任务编号核对了'+checked.join('和')+'。':'';
-        const title=task.delivery?.spanCount?'任务记录与链路':'任务记录与回执';
+        const title=task.delivery?.spanCount?'任务记录与链路':checked.length?'任务记录与回执':'任务执行记录';
+        const basis=task.delivery?.spanCount?(parts.length?'有报错片段':'有执行片段'): '缺原始链路';
+        const logs=verified?.linkedLog?'有关联日志':checked.length?'仅有'+(receipt?'失败回执':'入库回执'):
+          task.rows?.length?'有关联日志':task.delivery?.waitMs?'日志等待同步':'缺应用日志';
+        const coverage=basis+' · '+logs;
         const note=task.delivery?.spanCount?'仅统计当前任务下可读取的执行片段。':'未收到原始执行片段。以下节点取自任务记录，无法还原每一步调用。';
         const operations=Array.isArray(path.errorSteps)?path.errorSteps:[];
         const details=operations.map(step=>(step.stage==='model'?'模型请求':'工具调用')+'报错 '+step.count+' 次，首条耗时 '+step.durationMs+' 毫秒。');
+        const totals=[['输入',verified?.inputTokens],['输出',verified?.outputTokens]]
+          .filter(([,n])=>positive(n)).map(([name,n])=>name+' '+n);
+        if(totals.length)details.push('任务用量记录（Token） · '+totals.join('，')+'。用量无法证明用户收到了回复。');
+        if(!task.delivery?.spanCount&&positive(fact.toolCallCount))details.push('任务记录包含 '+fact.toolCallCount+' 次工具调用，当前缺少逐步结果。');
+        if(!task.delivery?.spanCount&&!checked.length&&!task.rows?.length)details.push('可用任务编号和启动时间核对桌面端日志，不能按邻近时间推断根因。');
         const lead=operations.length===1
           ?(operations[0].stage==='model'?'优先核对模型请求与网关返回状态。':'优先核对工具执行结果和调用参数。')
           :operations.length?'模型请求和工具调用均有报错，需逐项核对。':'';
-        return {rows,title,note,sources,signal,lead,details};
+        return {rows,title,note,sources,signal,lead,details,coverage};
       }
       function taskSymptom(task){
         const path=task.failurePath;
@@ -471,7 +481,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
           else if(path.signal)add(panel,'p','',path.signal);
           const evidence=add(panel,'details','task-evidence-path');
-          add(evidence,'summary','','查看'+path.title+' · '+path.rows.length+' 个节点');
+          add(evidence,'summary','',path.coverage+' · 查看证据');
           if(path.lead)add(evidence,'p','',path.signal);
           path.details.forEach(detail=>add(evidence,'p','',detail));
           add(evidence,'p','',path.note+path.sources);
@@ -493,7 +503,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
-            headline,...(path?[path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            headline,...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
             '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,action].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);

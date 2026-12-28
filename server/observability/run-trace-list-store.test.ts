@@ -217,3 +217,13 @@ test('筛选结果可以翻页，分页凭证不能用于其他结果或环境',
     await assert.rejects(getRunTraceList({ ...opts, cursor, environment: 'test' }), /invalid_trace_cursor/);
   }
 });
+
+test('only counts errors from visible spans and suppresses inconsistent counts', async () => {
+  for (const n of [0, 2, 7]) {
+    const fixture = makePool({ error_span_count: n });
+    const page = await getRunTraceList({ hours: 24, environment: 'production', limit: 40,
+      runId: RUN_ID, pool: fixture.pool });
+    assert.equal(page.runTraces[0].evidence.errorSpanCount, n === 2 ? 2 : undefined);
+    assert.ok(fixture.calls.some(({ sql }) => sql.includes('filter (where s.errored)') && sql.includes('from visible_spans s')));
+  }
+});

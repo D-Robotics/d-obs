@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
+import { desktopFailureEvidence, taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
 
 const id = '12345678-0000-4000-a000-000000000001';
 const start = '[agent:trace:run_start] run_start · runId=' + id + ' · sessionId=masked';
@@ -111,4 +111,15 @@ test('operation leads require scoped error evidence and omit free text and inval
     [{stage:'model',count:1,durationMs:3}]);
   assert.equal(taskFailurePath({desktop_outcome:'error',error_steps:steps})?.errorSteps,undefined);
   assert.equal(taskFailurePath({agent_errors:'1',error_steps:[{stage:'tool',count:2,durationMs:0}]})?.errorSteps,undefined);
+});
+
+test('desktop failure evidence separates receipt facts and measured counts from speculative content', () => {
+  const row = { desktop_outcome: 'error', input_tokens: '142', output_tokens: 0,
+    receipt: true, failure_receipt: false, linked_log: false, error_detail: 'secret' };
+  assert.deepEqual(desktopFailureEvidence(row), { inputTokens: 142, outputTokens: null,
+    receipt: true, failureReceipt: false, linkedLog: false });
+  assert.equal(desktopFailureEvidence({ ...row, desktop_outcome: 'completed' }), undefined);
+  for (const n of [true, null, 'secret', 1.1, -1, '999999999999999999']) {
+    assert.equal(desktopFailureEvidence({ ...row, input_tokens: n })?.inputTokens, null);
+  }
 });

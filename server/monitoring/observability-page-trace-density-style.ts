@@ -74,4 +74,40 @@ export const OPS_OBSERVABILITY_TRACE_DENSITY_STYLE = `
     body.ops-observability #nativeSessionTraceResults .trace-evidence-item{grid-template-columns:minmax(0,1fr)}
     body.ops-observability #nativeSessionTraceResults .trace-evidence-item>.btn{grid-column:1;grid-row:auto;justify-self:start}
   }
+  #nativeTraceContent .trace-compact-only,#nativeTraceContent .trace-info-short{display:none}
+  #nativeTraceContent .trace-error-fact{font-size:13px;color:var(--text);font-weight:600}
+  @media(max-width:600px){
+    body.ops-observability #mainContent #nativeTraceContent .trace-list-intro .trace-native-hero:has(.trace-mode-switch){width:auto}
+    body.ops-observability #mainContent #nativeTraceContent .trace-list-intro:has(.trace-list-diagnostics:not([open])):has(.trace-mode-switch){
+      display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin:0
+    }
+    #mainContent #nativeTraceContent .trace-list-intro:has(.trace-list-diagnostics) .trace-privacy,
+    #mainContent #nativeTraceContent .trace-list-diagnostics:not([open]) .trace-info-label{display:none}
+    #mainContent #nativeTraceContent .trace-list-diagnostics:not([open]) .trace-info-short{display:inline}
+    body.ops-observability #mainContent #nativeTraceContent .trace-list-intro .trace-list-diagnostics:not([open]){width:auto;flex:none}
+    body.ops-observability #mainContent #nativeTraceContent .trace-list-intro .trace-list-diagnostics:not([open])>summary{min-height:44px;line-height:24px;padding:10px 0}
+    #mainContent #nativeTraceContent .trace-list-diagnostics-body .trace-compact-only{display:block}
+    body.ops-observability #mainContent #nativeTraceContent .trace-explorer .trace-toolbar{
+      display:flex;flex-flow:row wrap;align-items:center;justify-content:space-between;gap:4px;padding:4px 8px
+    }
+    #mainContent #nativeTraceContent .trace-explorer .trace-toolbar:not([data-filters-open="true"]) :is(.trace-environment,.trace-search){display:none}
+    body.ops-observability #mainContent #nativeTraceContent .trace-toolbar .trace-more-toggle{
+      display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:56px;padding:4px 6px;font-size:13px
+    }
+    #mainContent #nativeTraceContent .trace-explorer .trace-toolbar[data-filters-open="true"] .trace-environment{flex:0 0 80px}
+    #mainContent #nativeTraceContent .trace-explorer .trace-toolbar[data-filters-open="true"] .trace-search{flex:1 0 calc(100% - 88px);min-width:0}
+    body.ops-observability #mainContent #nativeTraceContent .trace-explorer .trace-toolbar .trace-filters{display:flex;flex:0 1 auto;gap:4px}
+    body.ops-observability #mainContent #nativeTraceContent .trace-explorer .trace-toolbar .trace-filters .btn{min-height:44px;min-width:40px;padding-inline:4px}
+    body.ops-observability #mainContent #nativeTraceContent .trace-explorer .trace-toolbar .trace-count{width:auto;min-height:0;padding:0;max-width:none;font-size:12px}
+    #mainContent #nativeTraceContent .trace-toolbar .trace-count-full{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    body.ops-observability #mainContent #nativeTraceContent .trace-toolbar .trace-count-short{display:inline;white-space:nowrap}
+    body.ops-observability #mainContent #nativeTraceContent .trace-toolbar .trace-count-short:before{content:'匹配 ';display:inline}
+    @media(max-width:369px){
+      body.ops-observability #mainContent #nativeTraceContent .trace-explorer .trace-toolbar .trace-count:has(.trace-count-short){flex-basis:100%;text-align:right;line-height:16px}
+      body.ops-observability #mainContent #nativeTraceContent .trace-toolbar .trace-count-short:before{content:'匹配 / 载入  ';display:inline}
+    }
+    #mainContent #nativeTraceContent .trace-toolbar .trace-count:empty{display:none}
+    #mainContent #nativeTraceContent .trace-toolbar .trace-count:not(:has(.trace-count-short)){flex-basis:100%}
+    #mainContent #nativeTraceContent .trace-toolbar :focus-visible{outline:2px solid currentColor;outline-offset:1px}
+  }
 `;

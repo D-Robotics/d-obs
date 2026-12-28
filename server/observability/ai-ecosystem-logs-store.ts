@@ -506,6 +506,24 @@ export function taskFailurePath(meta: Record<string, unknown>) {
   };
 }
 
+// Independent evidence survives even when the original spans or journal have expired.
+// Only return validated counters from the scoped run, never content or raw error text.
+export function desktopFailureEvidence(meta: Record<string, unknown>) {
+  if (!['error', 'failed', 'timeout', 'completed_partial'].includes(String(meta.desktop_outcome))) return;
+  function positive(value: unknown) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  return {
+    inputTokens: positive(meta.input_tokens),
+    outputTokens: positive(meta.output_tokens),
+    receipt: meta.receipt === true,
+    failureReceipt: meta.failure_receipt === true,
+    linkedLog: meta.linked_log === true,
+  };
+}
+
 export async function queryTaskLogs(
   scope: import('./run-locator.js').VerifiedRunLocator,
   fromMs: number,
@@ -554,6 +572,7 @@ export async function queryTaskLogs(
        ), desktop as (
          select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
                 r.elapsed_ms, r.first_event_ms, r.first_text_ms,
+                r.prompt_tokens, r.completion_tokens,
                 case r.error_detail
                   when 'This operation was aborted' then 'operation_aborted'
                   when 'Agent completed without a visible assistant response' then 'empty_response'
@@ -662,6 +681,12 @@ export async function queryTaskLogs(
                 count(*) filter (where source_segment = 'moss') as agent_errors,
                 count(*) filter (where coalesce(source_segment, '') not in ('client','studio_transport','moss')) as other_errors
            from live where errored
+       ), journal as (
+         -- A busy run can push its receipts outside the newest 200 displayed rows.
+         select bool_or(basis = 'studio_receipt') receipt,
+                bool_or(basis = 'studio_failure') failure_receipt,
+                bool_or(basis not in ('studio_receipt','studio_failure')) linked_log
+           from matches
        ), page as (
          select * from matches order by timestamp_ms desc, id desc limit 201
        )
@@ -674,7 +699,9 @@ export async function queryTaskLogs(
               (select elapsed_ms from desktop) duration_ms,
               (select first_event_ms from desktop) first_event_ms,
               (select first_text_ms from desktop) first_text_ms,
-              se.*,
+              (select prompt_tokens from desktop) input_tokens,
+              (select completion_tokens from desktop) output_tokens,
+              se.*, journal.*,
               (select jsonb_agg(jsonb_build_object('stage', stage, 'count', occurrences,
                         'durationMs', duration_ms) order by end_time_ms, stage)
                  from failed_operations where position = 1) error_steps,
@@ -682,7 +709,7 @@ export async function queryTaskLogs(
               (select outcome from followup) followup_outcome,
               exists(select 1 from trusted_run) as cloud,
               (select count(*) from live) as span_count
-         from segment_errors se left join page p on true
+         from segment_errors se cross join journal left join page p on true
         order by p.timestamp_ms desc, p.id desc`,
     [scope.accountScopeId, scope.environment, scope.runId, fromMs, toMs],
   );
@@ -690,15 +717,18 @@ export async function queryTaskLogs(
   const matches = rows.filter(row => row.basis != null);
   const delivery = taskLogDelivery(
     meta?.archived_ms == null ? null : Number(meta.archived_ms), finishedMs, meta?.cloud === true,
-    matches.map(row => row.basis === 'studio_run'
+    [...(meta?.receipt === true ? ['studio_receipt'] : []),
+      ...matches.map(row => row.basis === 'studio_run'
       ? String(row.body).startsWith('[agent:trace:run_start]') ? 'run_start' : 'run_done'
-      : String(row.basis)),
+      : String(row.basis))],
     Number(meta?.span_count ?? 0),
   );
   const failurePath = taskFailurePath(meta || {});
+  const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
   return {
     delivery,
     ...(failurePath ? { failurePath } : {}),
+    ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {
       category: safeFailureCategory(meta.error_category),
       ...(safeFailureCategory(meta.error_category) === 'unknown' && meta.hint ? { diagnosticHint: meta.hint } : {}),

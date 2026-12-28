@@ -281,3 +281,29 @@ test('未展开详情时往返运行与会话仍只有一个共享详情节点',
     h.state.viewChild='session';h.hooks.render();
   }
 });
+
+test('trace search disclosure survives rerender and describes a collapsed query', () => {
+  const h = harness();
+  h.hooks.render();
+  const toggle = () => h.all().find(node => node.dataset.traceFocusKey === 'run-list:search-options');
+  assert.equal(toggle().attributes['aria-expanded'], 'false');
+  toggle().listeners.click();
+  assert.equal(toggle().attributes['aria-expanded'], 'true');
+  h.state.traceQuery = 'example';
+  h.hooks.render();
+  assert.equal(toggle().attributes['aria-expanded'], 'true');
+  toggle().listeners.click();
+  assert.match(toggle().textContent, /已搜索/);
+  assert.equal(h.state.traceQuery, 'example');
+});
+
+test('failed desktop run distinguishes reported errors from absent raw spans', () => {
+  const h = harness();
+  h.state.overview.runTraces = [
+    run('old', 'session-a', { clientType: 'desktop', outcome: 'error', coverage: { state: 'summary_only', spanCount: 0 } }),
+    run('new', 'session-b', { clientType: 'desktop', outcome: 'error', coverage: { state: 'partial', spanCount: 4 }, evidence: { errorSpanCount: 2 } }),
+  ];
+  h.hooks.render();
+  assert.match(h.text('nativeTraceContent'), /核对任务与回执/);
+  assert.match(h.text('nativeTraceContent'), /2 个报错片段/);
+});

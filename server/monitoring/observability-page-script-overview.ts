@@ -21,7 +21,7 @@ export const OPS_OBSERVABILITY_SCRIPT_OVERVIEW = `
         const target=card||details;if(target){target.scrollIntoView?.({behavior:'smooth',block:'start'});target.tabIndex=-1;target.focus?.({preventScroll:true})}
       }
       function renderOverviewIncidents(incidents){
-        const panel=section('待处置告警','');panel.classList.add('overview-active-incidents');
+        const panel=section('当前告警 · 按规则评估','');panel.classList.add('overview-active-incidents');
         const head=panel.querySelector('.section-head');if(head)add(head,'div','right',incidents.length+' 个进行中');
         const tokenBudget=incidents.some(item=>item.key==='llm-token-budget')&&typeof overviewTokenBudgetDefinition==='function'&&overviewTokenBudgetDefinition();
         const layout=add(panel,'div','overview-incident-layout');
@@ -36,9 +36,27 @@ export const OPS_OBSERVABILITY_SCRIPT_OVERVIEW = `
         incidents.forEach((item,index)=>{
           const row=make('article','overview-incident-row '+(item.severity||'warning'));const copy=make('div','overview-incident-copy');
           const title=make('div','overview-incident-title');add(title,'span','incident-chip severity-'+(item.severity||'warning'),severityNames[item.severity]||'告警');add(title,'strong','',item.title||item.key);copy.appendChild(title);
-          add(copy,'p','',item.summary||'暂无事故摘要');
+          const summary=item.summary||'暂无事故摘要';
+          const objectives=state.overview?.serviceLevels?.objectives;
+          const objective=item.key==='slo-error-budget-burn'&&Array.isArray(objectives)&&objectives.find(o=>o.title&&summary.startsWith(o.title+' '));
+          const fixed=objective&&Number.isInteger(objective.windowDays)&&objective.windowDays>0;
+          if(fixed){
+            const raw=add(copy,'details','incident-raw');
+            const metric=Number.isFinite(objective.compliancePercent)&&Number.isFinite(objective.targetPercent)&&objective.status!=='no_data'
+              ?' · 实际 '+objective.compliancePercent.toFixed(3)+'%，目标 '+objective.targetPercent+'%':'';
+            add(raw,'summary','','独立评估 · 近 '+objective.windowDays+' 天'+metric);
+            add(raw,'p','',objective.title+'按规则周期计算。切换页面时段不会改变这条告警的评估周期。');
+            add(raw,'p','',summary);
+          }else{
+            const condensed=String(item.title||'').includes('模型 Target 退化')?'查看检查结果':
+              summary.length>90?summary.split('；')[0].split('：primary ')[0]:'';
+            if(condensed&&condensed!==summary){
+              const raw=add(copy,'details','incident-raw');
+              add(raw,'summary','',condensed);add(raw,'p','',summary);
+            }else add(copy,'p','',summary);
+          }
           const status=item.status==='open'?'':(statusNames[item.status]||item.status)+' · ';
-          add(copy,'small','',status+(item.assignee||'未指派')+' · '+when(item.lastSeenAt));row.appendChild(copy);
+          add(copy,'small','',status+(item.assignee||'未指派')+' · 最近检测 '+when(item.lastSeenAt));row.appendChild(copy);
           const actions=make('div','overview-incident-actions');
           const scopeAllowsEvidence=typeof alertEvidenceHasScopedInvestigation==='function'&&alertEvidenceHasScopedInvestigation(item.key);
           const definition=scopeAllowsEvidence&&state.config?.rules?.[item.key]&&state.config.definitions?.find(def=>def.key===item.key);
