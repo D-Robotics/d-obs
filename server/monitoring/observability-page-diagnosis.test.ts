@@ -21,6 +21,13 @@ test('explain the slow metric without hiding the precise original comparison', (
   assert.equal(read(key, '最高 z=7：custom.count 最新 .. vs 基线 0±0.01'), null);
   assert.equal(read('other', text), null);
   assert.equal(read(key, '采集失败'), null);
+  const sparse = 'dobs.gateway.buffered_response_p95_ms 同路由同响应方式仅 8 个样本，低于 20，保留趋势';
+  assert.ok(render({}, { key }, sparse));
+  assert.match(output.at(-3)!, /网关完整响应耗时.*样本不足.*8 个.*20 个/);
+  assert.equal(output.at(-1), sparse);
+  assert.equal(read(key, sparse.replace('仅 8', '仅 20')), null);
+  assert.match(read(key, '当前检查已恢复，worker 对账关闭历史事故'), /已恢复.*自动关闭/);
+  assert.match(read(key, '近 240 分钟内最高偏离 z=4（dobs.nginx.active），未达告警阈值'), /连接数.*未达到预警/);
 });
 
 test('separate a device call, a confirmed tool error and the cause of an aborted desktop task', () => {

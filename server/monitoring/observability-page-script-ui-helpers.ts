@@ -32,7 +32,13 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
           const lead=count&&Number(count[1])>1?count[1]+' 组波动中，最明显的是':'';
           return lead+metricComparison(hit[1],Number(hit[2]),Number(hit[3]));
         }
-        const low=text.match(/^最高偏离 z=[0-9.]+（([a-zA-Z_0-9.:-]+)），未达告警阈值/);
+        if(text==='当前检查已恢复，worker 对账关闭历史事故')return '指标检查已恢复，系统已自动关闭这条告警';
+        if(text==='指标样本或网关请求量不完整，暂无法确认恢复')return '可用数据不足，暂时无法确认是否已恢复';
+        const sparse=text.match(/^([a-zA-Z_0-9.:-]+) 同路由同响应方式仅 ([0-9]+) 个样本，低于 ([0-9]+)，保留趋势$/);
+        if(sparse&&Number(sparse[2])<Number(sparse[3])){
+          return metricMeaning(sparse[1])+' · 样本不足，暂时只看趋势（'+sparse[2]+' 个，至少需要 '+sparse[3]+' 个）';
+        }
+        const low=text.match(/^(?:近 [0-9]+ 分钟内)?最高偏离 z=[0-9.]+（([a-zA-Z_0-9.:-]+)），未达告警阈值/);
         if(low)return metricMeaning(low[1])+'有波动，未达到预警条件';
         const watch=text.match(/^仅作观察或由网关质量规则评估：([a-zA-Z_0-9.:-]+)（z=/);
         if(watch)return metricMeaning(watch[1])+'有波动，这条规则不单独告警';
@@ -49,7 +55,13 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         if(!label)return false;
         const details=add(parent,'details','incident-raw');
         add(details,'summary','',label);
-        explainMetric(details,text.includes('_p95_ms'));
+        if(text.includes('保留趋势')){
+          add(details,'p','','只比较经过同一路径、采用同一种回复方式的请求。请求太少时，一次慢响应就可能拉高读数。等请求增多后再复查，也可以先看同一时间有没有请求失败。');
+        }else if(text.includes('对账关闭')){
+          add(details,'p','','以下是关闭时的记录。要了解现在的情况，请查看最新一次检查。');
+        }else if(text.includes('暂无法确认恢复')){
+          add(details,'p','','先核对指标上报时间和网关请求记录，再刷新检查结果。');
+        }else explainMetric(details,text.includes('_p95_ms'));
         add(details,'p','',text);
         return true;
       }
