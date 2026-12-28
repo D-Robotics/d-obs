@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isSecurityIPv4 } from './security-alert-collectors.js';
-import { maxBlocks, minute, ttlSeconds, type Evidence, type Firewall } from './scan-guard.js';
+import { maxBlocks, minute, ttlSeconds, type Dedicated, type Evidence, type Firewall } from './scan-guard.js';
 
 export { nftFirewall } from './alert-remediation-runner.js';
 export { notifyFeishu, validBot } from './alert-notification-channels.js';
@@ -16,6 +16,7 @@ export type Dependencies = {
   fw: Firewall;
   save: (entries: Entry[]) => void;
   protectedIp: (ip: string) => boolean;
+  dedicated: Dedicated;
   canBlock: () => Promise<boolean>;
   notify: (entry: Entry, remaining: number) => Promise<boolean>;
   audit: (id: string, status: string) => Promise<void>;
@@ -33,20 +34,22 @@ export async function reconcile(
   const records = entries.filter((e) => e.created > now - 1440 * minute);
   let active = fw.list();
   const protectedIp = deps.protectedIp;
-  for (const ip of active.keys()) {
-    if (!protectedIp(ip)) continue;
+  const tracked = (ip: string) =>
+    records.find((e) => e.ip === ip && ['prepared', 'verified', 'sent'].includes(e.status));
+  for (const [ip, remaining] of active) {
+    if (!protectedIp(ip) && deps.dedicated?.(ip, remaining) === true) continue;
+    // Never remove an untracked rule. The consistency check below stops new actions.
+    const record = tracked(ip);
+    if (!record) continue;
     fw.remove(ip);
     if (fw.list().has(ip)) throw Error('release_failed');
-    const record = records.find((e) => e.ip === ip);
-    if (record) {
-      record.status = 'released';
-      save(records);
-      await audit(record.id, 'released');
-    }
+    record.status = 'released';
+    save(records);
+    await audit(record.id, 'released');
     active.delete(ip);
   }
   // A missing or inconsistent ledger must never cause a second ban.
-  if ([...active.keys()].some((ip) => !records.some((e) => e.ip === ip))) throw Error('untracked_entry');
+  if ([...active.keys()].some((ip) => !tracked(ip))) throw Error('untracked_entry');
   // Do not expand enforcement while delivery of a previous action is uncertain.
   if (
     !records.some((e) => ['verified', 'prepared', 'undelivered'].includes(e.status)) &&
@@ -57,7 +60,8 @@ export async function reconcile(
     !active.has(candidate.ip) &&
     active.size < maxBlocks &&
     records.filter((e) => e.created > now - 60 * minute).length < maxBlocks &&
-    (await deps.canBlock())
+    (await deps.canBlock()) &&
+    deps.dedicated?.(candidate.ip, ttlSeconds) === true
   ) {
     const entry: Entry = {
       ...candidate,

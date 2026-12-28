@@ -3,7 +3,15 @@ import { test } from 'node:test';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { confirmedWindow, exclusions, findBursts, keys, minute, sharedSource } from './scan-guard.js';
+import {
+  confirmedWindow,
+  dedicatedSources,
+  exclusions,
+  findBursts,
+  keys,
+  minute,
+  sharedSource,
+} from './scan-guard.js';
 import {
   nftFirewall,
   notifyFeishu,
@@ -12,7 +20,7 @@ import {
   type Dependencies,
   type Entry,
 } from './scan-guard-executor.js';
-import { observe } from './scan-guard-worker.js';
+import { observe, runGuard } from './scan-guard-worker.js';
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
 import { requestRemediation, isRemediationPlaybookActionEnabled } from './alert-remediation.js';
 
@@ -44,6 +52,7 @@ function harness() {
     },
     canBlock: async () => true,
     protectedIp: skip,
+    dedicated: () => true,
     notify: async (e) => {
       sent.push({ ...e });
       return true;
@@ -114,7 +123,7 @@ test('success veto protects NAT, app sessions, cached static and websocket users
   ]) {
     assert(sharedSource(row, ip, now));
   }
-  assert(!sharedSource(line('/index.html', 200), ip, now));
+  assert(sharedSource(line('/index.html', 200), ip, now));
 });
 test('stale, mixed, disabled or unconfirmed d-obs checks cannot authorize blocking', () => {
   const checks = keys.map((alert_key) => ({
@@ -143,20 +152,23 @@ test('log rotation, missing history, late success and many-source veto', async (
   try {
     const files = ['prior', 'current'].map((f) => join(dir, f));
     writeFileSync(files[1], sample);
-    await assert.rejects(observe(files, now, now, skip));
+    await assert.rejects(observe(files, now, now, skip, () => true));
     writeFileSync(files[0], '');
-    await assert.rejects(observe(files, now, now, skip), /history_incomplete/);
+    await assert.rejects(
+      observe(files, now, now, skip, () => true),
+      /history_incomplete/,
+    );
     writeFileSync(files[0], line('/', 200, ip, '31/Jan/2026:09:00:00'));
-    assert.equal((await observe(files, now, now, skip)).candidate?.ip, ip);
+    assert.equal((await observe(files, now, now, skip, () => true)).candidate?.ip, ip);
     for (const extra of [
       line('/session', 200, ip, '01/Feb/2026:10:05:10'),
       sample.replaceAll(ip, '11.22.33.45'),
     ]) {
       writeFileSync(files[1], sample + '\n' + extra);
-      assert.equal((await observe(files, now, now + 15000, skip)).candidate, undefined);
+      assert.equal((await observe(files, now, now + 15000, skip, () => true)).candidate, undefined);
     }
     writeFileSync(files[1], sample.replaceAll('10:03:00', '10:04:45'));
-    assert.equal((await observe(files, now, now, skip)).candidate, undefined);
+    assert.equal((await observe(files, now, now, skip, () => true)).candidate, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -265,6 +277,200 @@ test('retry recovers without extending the first block or sending a second succe
   assert.equal(calls, 2);
   assert.equal(h.active.get(ip), 1720);
   assert.deepEqual(h.events, ['verified', 'retry', 'sent']);
+});
+
+test('an unclassified source with two dense windows cannot be selected or enforced', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-guard-'));
+  try {
+    const file = join(dir, 'access');
+    writeFileSync(file, line('/', 200, ip, '31/Jan/2026:09:00:00') + '\n' + sample);
+    const result = await observe([file], now, now, skip);
+    assert.equal(result.candidate, undefined);
+    assert(result.exempt(ip));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('shared gateway evidence overrides a previous dedicated classification', () => {
+  for (const row of [
+    line('/', 200),
+    line('/app/login', 302),
+    line('/app/workspace', 401),
+    line('/login', 308),
+    line('/favicon.ico', 200),
+  ]) {
+    assert(sharedSource(row, ip, now), row);
+  }
+});
+
+test('dedication is exact, short-lived, unambiguous and must outlast the whole ban', () => {
+  const proof = { ip, verifiedAt: now - minute, expiresAt: now + 60 * minute };
+  const verified = dedicatedSources([proof], () => now);
+  assert(verified(ip, 1800));
+  assert(!verified('11.22.33.45', 1800));
+  for (const input of [
+    undefined,
+    null,
+    {},
+    [ip],
+    [proof, proof],
+    [{ ...proof, ip: ip + '/32' }],
+    [{ ...proof, verifiedAt: now + 1 }],
+    [{ ...proof, expiresAt: now + 1440 * minute }],
+    [{ ...proof, expiresAt: now }],
+    [{ ...proof, expiresAt: now + 30 * minute }],
+    [{ ...proof, expiresAt: String(proof.expiresAt) }],
+    [proof, null],
+  ]) {
+    assert(!dedicatedSources(input, () => now)(ip, 1800));
+  }
+});
+
+test('a stale candidate cannot bypass a missing, revoked or shortened lease at enforcement', async () => {
+  for (const revoke of ['missing', 'revoked', 'short']) {
+    const h = harness();
+    let valid = revoke !== 'missing';
+    h.deps.dedicated = (_, seconds) => valid && (revoke !== 'short' || seconds < 1800);
+    h.deps.canBlock = async () => {
+      if (revoke === 'revoked') valid = false;
+      return true;
+    };
+    await reconcile([], hit, h.deps, now);
+    assert.equal(h.active.size, 0);
+    assert.equal(h.sent.length, 0);
+    assert.deepEqual(h.read(), []);
+  }
+});
+
+test('withdraw a tracked ban on revocation or shared traffic, even when checks have recovered', async () => {
+  for (const reason of ['ownership', 'shared', 'shortened']) {
+    const h = harness();
+    h.deps.notify = async () => false;
+    await reconcile([], hit, h.deps, now);
+    assert.equal(h.read()[0].status, 'verified');
+    h.deps.canBlock = async () => false;
+    h.deps.dedicated = (_, remaining) =>
+      reason === 'shortened' ? remaining < 1200 : reason !== 'ownership';
+    h.deps.protectedIp = () => reason === 'shared';
+    await reconcile(h.read(), undefined, h.deps, now + minute);
+    assert.equal(h.active.size, 0);
+    assert.deepEqual(h.events, ['verified', 'retry', 'released']);
+    assert.equal(h.read()[0].status, 'released');
+  }
+});
+
+test('even an operator-classified address is vetoed by shared activity or a trusted range', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-guard-'));
+  try {
+    const file = join(dir, 'combined');
+    const previous = line('/', 200, ip, '31/Jan/2026:09:00:00');
+    const proof = dedicatedSources(
+      [{ ip, verifiedAt: now - minute, expiresAt: now + 60 * minute }],
+      () => now,
+    );
+    for (const extra of [
+      line('/', 200),
+      line('/index.html', 200),
+      line('/app/login', 302),
+      line('/app/task', 401),
+      line('/oauth', 403),
+      line('/session', 308),
+      line('/app', 200, ip, '31/Jan/2026:10:05:00'),
+      ip + ' invalid record',
+    ]) {
+      writeFileSync(file, [previous, sample, extra].join('\n'));
+      const result = await observe([file], now, now, skip, proof);
+      assert.equal(result.candidate, undefined, extra);
+      assert(result.exempt(ip), extra);
+    }
+    writeFileSync(file, previous + '\n' + sample);
+    assert.equal((await observe([file], now, now, exclusions([ip]), proof)).candidate, undefined);
+    assert.equal((await observe([file], now, now, skip, proof)).candidate?.ip, ip);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('probe throttling preserves both alarms without counting 429 as proof for a ban', async () => {
+  const { collectNginxSecurityObservations } = await import('./security-alert-collectors.js');
+  const raw = batch((i) => probes[i % 3] + '?trial=' + i, 429);
+  const observations = await collectNginxSecurityObservations(DEFAULT_ALERT_CONFIG, {
+    nowMs: now,
+    readAccessLogTail: async () => raw,
+  });
+  for (const key of keys) assert(observations.some((o) => o.key === key && o.unhealthy));
+  assert.deepEqual(findBursts(raw, now, skip), []);
+});
+
+test('policy or log loss releases only tracked temporary entries and surfaces the error', async () => {
+  for (const unavailable of ['policy', 'logs']) {
+    const h = harness();
+    const t = Date.now();
+    await reconcile([], hit, h.deps, t);
+    const read = async () => {
+      if (unavailable === 'policy') throw Error('policy_unavailable');
+      return {
+        armed: true,
+        enabled: false,
+        ready: false,
+        skip,
+        dedicated: () => true,
+        n: DEFAULT_ALERT_CONFIG.notification,
+        at: t,
+        revision: '',
+      };
+    };
+    await assert.rejects(runGuard(h.read(), h.deps, read, []), /policy_unavailable|history_incomplete/);
+    assert.equal(h.active.size, 0);
+    assert.deepEqual(h.events, ['verified', 'sent', 'released']);
+    h.active.set('11.22.33.45', 150);
+    await assert.rejects(runGuard(h.read(), h.deps, read, []), /untracked_entry/);
+    assert(h.active.has('11.22.33.45'));
+  }
+});
+
+test('final policy reload prevents a stale decision after ownership is revoked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-guard-'));
+  try {
+    const file = join(dir, 'combined');
+    const t = Date.now();
+    const stamp = (time: number) => {
+      const [_, day, month, year, clock] = new Date(time).toUTCString().split(' ');
+      return day + '/' + month + '/' + year + ':' + clock;
+    };
+    writeFileSync(
+      file,
+      line('/', 200, ip, stamp(t - 26 * 60 * minute)) +
+        '\n' +
+        sample.replaceAll('01/Feb/2026:10:03:00', stamp(t - 2 * minute)),
+    );
+    const h = harness();
+    let reads = 0;
+    await runGuard(
+      [],
+      h.deps,
+      async () => ({
+        armed: true,
+        enabled: true,
+        ready: true,
+        skip,
+        dedicated: ++reads === 1 ? () => true : () => false,
+        n: DEFAULT_ALERT_CONFIG.notification,
+        at: t,
+        revision: 'unchanged',
+      }),
+      [file],
+      async () => {
+        throw Error('unexpected_notification');
+      },
+    );
+    assert.equal(reads, 2);
+    assert.equal(h.active.size, 0);
+    assert.deepEqual(h.events, []);
+    assert.deepEqual(h.read(), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('guard preserves trust boundaries and rejects malformed policy before enforcement', () => {
