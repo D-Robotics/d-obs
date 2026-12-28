@@ -107,3 +107,27 @@ test('snapshot restore cannot resurrect a tombstoned non-root trace or fragment 
     assert.equal(await restored.getRun(owner,runId),null);
   }
 });
+
+test('replaying a client span after five minutes keeps its original clock across snapshot restore', async t => {
+  const { PublicObservabilityStore } = await import('./public-observability-store.js');
+  const writer = new PublicObservabilityStore();
+  const start = Date.now();
+  const owner = 'replay-clock', runId = 'client-retry', keyId = 'local';
+  const span = { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16), source: 'client' as const,
+    name: 'client.http', kind: 'http' as const, startTime: start, endTime: start + 50 };
+  const batch = { owner, runId, keyId, spans: [span] };
+  await writer.appendSpans(batch);
+  const reader = new PublicObservabilityStore();
+  reader.importSnapshot(writer.exportSnapshot());
+  const later = start + 360_000;
+  t.mock.method(Date, 'now', () => later);
+  const fresh = { ...span, spanId: 'c'.repeat(16) };
+  const retry = await reader.appendSpans({ ...batch, spans: [span, fresh] });
+  const stored = await reader.getTrace(owner, runId);
+  for (const rows of [retry.spans, stored!]) {
+    assert.equal(rows.filter(row => row.spanId === span.spanId).length, 1);
+    const original = rows.find(row => row.spanId === span.spanId)!;
+    assert.deepEqual([original.startTime, original.endTime], [start, start + 50]);
+    assert.equal(rows.find(row => row.spanId === fresh.spanId)?.endTime, later);
+  }
+});

@@ -1145,6 +1145,7 @@ export class PublicObservabilityStore implements PublicObservabilityRepository {
     }
     if (sessionId) run.sessionRef = sessionId;
     const normalizedSpans: PublicObservabilitySpanRecord[] = [];
+    const internalById = new Map<string, StudioTraceSpan>();
     for (const raw of input.spans.slice(0, 64)) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
       const row = raw as Partial<PublicObservabilitySpanRecord>;
@@ -1165,6 +1166,15 @@ export class PublicObservabilityStore implements PublicObservabilityRepository {
       };
       const internal = this.toInternalSpan(span);
       if (!internal) continue;
+      const identity = `${internal.traceId}:${internal.spanId}`;
+      const prior = run.spans.get(identity);
+      // Client clock correction is relative to receipt time. A retry is not a
+      // new clock sample, even when the first receipt came from another replica.
+      if (internal.source === 'client' && prior?.source === 'client') {
+        internal.startTime = prior.startTime;
+        internal.endTime = prior.endTime;
+      }
+      internalById.set(identity, internal);
       normalizedSpans.push({
         ...span,
         traceId: internal.traceId,
@@ -1203,7 +1213,7 @@ export class PublicObservabilityStore implements PublicObservabilityRepository {
     }
     await this.persistAndStoreSpans(
       run,
-      uniqueSpans.map((span) => this.toInternalSpan(span)).filter((span): span is StudioTraceSpan => Boolean(span)),
+      [...internalById.values()],
       cleanText(input.accountScopeId ?? '', 256) || undefined,
     );
     this.updateRunStats(run);

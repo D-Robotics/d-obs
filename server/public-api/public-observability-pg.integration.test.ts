@@ -240,3 +240,20 @@ test('non-root trace and per-fragment session tombstones protect multi-trace run
     assert.ok(traceBlocked.trace?.every((span:any)=>span.traceId!==traceB));
   } finally { await p.end(); }
 });
+
+test('delayed client retries after restart keep the durable span times', {skip:!databaseUrl}, async () => {
+  const owner = 'replay-' + randomUUID();
+  const start = Date.now();
+  const batch = { owner, keyId:'local', runId:'replay-' + randomUUID(), spans:[
+    { traceId:'a'.repeat(32), spanId:'b'.repeat(16), source:'client', name:'client.http',
+      kind:'http', startTime:start, endTime:start + 50 },
+  ] };
+  await runChild(`await store.appendSpans(${literal(batch)}); console.log('true');`);
+  const replay = await runChild(`Date.now=()=>${start + 360_000};
+    const result=await store.appendSpans(${literal(batch)}); console.log(JSON.stringify(result.spans));`);
+  const restored = await runChild(`console.log(JSON.stringify(await store.getTrace(${literal(owner)},${literal(batch.runId)})));`);
+  for (const spans of [replay, restored]) {
+    assert.equal(spans.length, 1);
+    assert.deepEqual([spans[0].startTime, spans[0].endTime], [start, start + 50]);
+  }
+});
