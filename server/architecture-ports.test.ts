@@ -39,6 +39,7 @@ const OUTBOUND_ADAPTERS: readonly string[] = [
   'monitoring/observability-routes.ts',
   'monitoring/platform-assistant-tasks.ts',
   'monitoring/prometheus-query-port.ts',
+  'monitoring/scan-guard-executor.ts',
   'monitoring/security-alert-collectors.ts',
   'monitoring/semantic-engine-query.ts',
   'monitoring/semantic-engine-routes.ts',
@@ -48,7 +49,6 @@ const OUTBOUND_ADAPTERS: readonly string[] = [
   'monitoring/synthetic-probes.ts',
   'observability/collector-queue-purge.ts',
   'observability/collector-relay-forwarder.ts',
-  'observability/platform-assistant-model.ts',
   'plugins/plugin-mcp-client.ts',
   'storage.ts',
   'supabase-conversation.ts',
@@ -92,21 +92,54 @@ function referencesGlobalFetch(file: string, source: string): boolean {
   return found;
 }
 
+// Only named, in-memory address helpers are safe. Inspect the imported name,
+// not a local alias, and keep namespace/default imports behind the gate.
+const localNetHelpers = new Set(['BlockList', 'isIP', 'isIPv4', 'isIPv6']);
+function importsNetworkIO(file: string, source: string): boolean {
+  if (!source.includes('node:net')) return false;
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  return parsed.statements.some((statement) => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+        || statement.moduleSpecifier.text !== 'node:net') return false;
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly) return false;
+    const bindings = clause.namedBindings;
+    if (clause.name || !bindings || ts.isNamespaceImport(bindings)) return true;
+    return bindings.elements.some((item) =>
+      !item.isTypeOnly && !localNetHelpers.has((item.propertyName ?? item.name).text));
+  });
+}
+
 /** 发出对外请求的原语：HTTP 客户端、子进程、原生套接字。只引入类型（如 ServerResponse）不算。 */
 function outboundPrimitives(file: string, source: string): string[] {
   const found: string[] = [];
-  for (const match of source.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"](node:child_process|node:net|node:dgram|node:tls|undici|node:undici)['"]/g)) {
+  for (const match of source.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"](node:child_process|node:dgram|node:tls|undici|node:undici)['"]/g)) {
     if (!/^import\s+type\s/.test(match[0])) found.push(match[2]!);
   }
   for (const match of source.matchAll(/import\s+\{([^}]*)\}\s+from\s+['"](node:https?)['"]/g)) {
     if (/\b(request|get|Agent|globalAgent)\b/.test(match[1]!)) found.push(match[2]!);
   }
   for (const match of source.matchAll(/import\s+\*\s+as\s+\w+\s+from\s+['"](node:https?|node:child_process|undici)['"]/g)) found.push(match[1]!);
+  if (importsNetworkIO(file, source)) found.push('node:net');
   if (referencesGlobalFetch(file, source)) found.push('fetch');
   return [...new Set(found)];
 }
 
 const relative = (file: string): string => path.relative(serverRoot, file).split(path.sep).join('/');
+
+test('本地 IP 判定不访问网络，套接字、混合导入和别名仍须登记', () => {
+  const detect = (source: string) => outboundPrimitives('probe.ts', source);
+  assert.deepEqual(detect("import { BlockList, isIPv4, isIP as family, isIPv6 } from 'node:net';"), []);
+  assert.deepEqual(detect("import { type Socket, isIP } from 'node:net';"), []);
+  assert.deepEqual(detect("import type { Socket } from 'node:net';"), []);
+  for (const source of [
+    "import { createConnection } from 'node:net';",
+    "import { isIP, Socket as Client } from 'node:net';",
+    "import { connect as isIP } from 'node:net';",
+    "import * as net from 'node:net';",
+    "import net from 'node:net';",
+  ]) assert.deepEqual(detect(source), ['node:net'], source);
+});
 
 test('对外 I/O 的识别：值转交与 globalThis 访问算数，类型位置、声明名与注释不算', () => {
   const detect = (source: string) => outboundPrimitives('probe.ts', source);

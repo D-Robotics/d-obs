@@ -16,7 +16,8 @@ import {
   sharedSource,
   type Check,
 } from './scan-guard.js';
-import { nftFirewall, notifyFeishu, reconcile, validBot, type Entry } from './scan-guard-executor.js';
+import { nftFirewall, notifyFeishu, validBot } from './scan-guard-executor.js';
+import { reconcile, type Entry } from './scan-guard-reconcile.js';
 
 const ledger = '/var/lib/d-obs-scan-guard/state.json';
 const localPolicy = '/etc/d-obs-scan-guard.json';

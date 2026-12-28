@@ -4,14 +4,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { confirmedWindow, exclusions, findBursts, keys, minute, sharedSource } from './scan-guard.js';
-import {
-  nftFirewall,
-  notifyFeishu,
-  reconcile,
-  validBot,
-  type Dependencies,
-  type Entry,
-} from './scan-guard-executor.js';
+import { nftFirewall, notifyFeishu, validBot } from './scan-guard-executor.js';
+import { reconcile, type Dependencies, type Entry } from './scan-guard-reconcile.js';
 import { observe } from './scan-guard-worker.js';
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
 import { requestRemediation, isRemediationPlaybookActionEnabled } from './alert-remediation.js';
