@@ -48,7 +48,9 @@ export const OPS_OBSERVABILITY_ALERT_DETAIL_SCRIPT = `
         add(statusRow, 'strong', '', (evidenceAt ? '当前状态 · ' : '') + (ruleStates[status] || status));
         add(statusRow, 'span', '', dataSourceName(def));
         body.appendChild(statusRow);
-        add(body, 'div', 'check-summary', check?.summary || '暂无最近评估结果');
+        if(typeof appendMetricExplanation!=='function'||!appendMetricExplanation(body,def,check?.summary)){
+          add(body, 'div', 'check-summary', check?.summary || '暂无最近评估结果');
+        }
 
         if (typeof mountAlertEvidence === 'function') {
           mountAlertEvidence(body, def, evidenceAt, evidenceOptions);

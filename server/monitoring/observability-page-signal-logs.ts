@@ -417,6 +417,41 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           default:return ['原因未确定','先核对下方的日志和平台事件，再返回原任务查看异常步骤。'];
         }
       }
+      function legacyFailureClues(task){
+        if(task.delivery?.source!=='desktop'||!task.failurePath)return null;
+        const codes={
+          policy_denied:['工具操作被策略拒绝','对照工具权限与允许访问的路径。'],
+          timeout:['工具执行超时','核对工具耗时和超时设置。'],
+          device_command_failed:['设备命令执行失败','查看设备端的退出码和错误输出。'],
+          dependency_unavailable:['工具依赖不可用','核对设备连接和依赖服务状态。'],
+          not_found:['工具所需资源未找到','核对目标文件、设备或服务是否存在。'],
+          repeat_guard:['重复调用被拦截','从首次失败的调用查起，后续拦截可能只是连带结果。'],
+          execution_failed:['工具执行失败','核对该工具的参数与执行结果。']
+        };
+        const facts=task.verified||{},path=task.failurePath;
+        const failures=Object.keys(codes).filter(code=>facts.toolFailures?.includes(code));
+        const detail=[];
+        const device=Number.isSafeInteger(facts.deviceCommands)&&facts.deviceCommands>0&&facts.deviceCommands<=facts.recordedTools;
+        if(device){
+          const clipped=task.execution.toolCallCount>facts.recordedTools;
+          detail.push('任务记录中有 '+facts.recordedTools+' 条工具名称，其中 '+facts.deviceCommands+' 条为设备命令。'+
+            (clipped?'名称列表不完整。':'')+'调用记录不能证明设备命令失败。');
+        }
+        if(failures.length){
+          const summary='平台记录：'+failures.map(code=>codes[code][0]).join('、')+'。';
+          detail.push('仅核对同一任务的工具报错。工具报错不一定是整次任务失败的原因。');
+          return {summary,next:codes[failures[0]][1],detail};
+        }
+        if(task.delivery.spanCount||!path.symptom)return null;
+        const noReply=path.symptom==='empty_response';
+        const stage=path.firstTextMs>0?'已有文字输出记录':path.firstEventMs>0?'已收到首个事件，未记录文字输出':'仅确认任务已启动';
+        const summary='可确认的进度：'+stage+'。'+(device?'记录中包含设备命令。':'');
+        const next=noReply&&path.firstTextMs>0?'核对最后一条模型回复是否完成，再查桌面端是否保存和显示了回复。':
+          device?'先对照桌面日志中的中止时间与设备命令的返回时间，再检查连接和超时。':
+          noReply?'检查模型是否返回内容，再核对桌面端显示记录。':'先查桌面端停止、超时或断连记录，不能据此判断是用户主动停止。';
+        detail.push('未找到可核实的原始步骤或同任务工具报错。请按任务编号核对桌面端日志，不能只凭时间认定根因。');
+        return {summary,next,detail};
+      }
       function taskEvidencePath(task,status){
         const path=task.failurePath, fact=task.execution;
         if(!path)return null;
@@ -476,7 +511,12 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
         const headline=symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
         add(panel,'strong','',headline);
-        add(panel,'p','',action);
+        const clues=legacyFailureClues(task);
+        if(clues){
+          add(panel,'p','',clues.summary);
+          add(panel,'p','',clues.next+' 任务根因仍需核实。');
+          path.details.push(...clues.detail,action);
+        }else add(panel,'p','',action);
         if(path){
           if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
           else if(path.signal)add(panel,'p','',path.signal);
@@ -503,7 +543,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
-            headline,...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            headline,...(clues?[clues.summary,clues.next]:[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
             '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,action].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);

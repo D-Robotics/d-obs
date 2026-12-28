@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { OPS_OBSERVABILITY_UI_HELPERS_SCRIPT as ui } from './observability-page-script-ui-helpers.js';
+import { OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT as logs } from './observability-page-signal-logs.js';
+
+test('explain the slow metric without hiding the precise original comparison', () => {
+  const output: string[] = [];
+  const { metricAlertReading: read, appendMetricExplanation: render } = runInNewContext(
+    ui.slice(0, ui.indexOf('function loadErrorHint')) + '({metricAlertReading,appendMetricExplanation})',
+    { add(_: unknown, tag: string, _cls: string, value: string) { if (value) output.push(value); return { tag }; } });
+  const key = 'metric-anomaly';
+  const text = '窗口内 1 条序列达到告警条件，z=18.94：dobs.gateway.buffered_response_p95_ms 最新桶均值 11674 vs 基线 1791.5±821.875，同路由同响应方式 41 个样本（仅预警 z≥6）';
+  assert.ok(render({}, { key }, text));
+  assert.match(output[0]!, /网关完整响应耗时.*11.67 秒.*1.792 秒/);
+  assert.match(output.join(''), /95% 位置/);
+  assert.equal(output.at(-1), text);
+  assert.equal(read(key, '最高 z=7：custom.count 最新 2 vs 基线 0±0.01'), 'custom.count升高 · 最近 2，平时 0');
+  assert.match(read(key, '最高偏离 z=4（dobs.gateway.window_10m.failed），未达告警阈值'), /失败数.*未达到预警/);
+  assert.equal(read(key, '最高 z=7：custom.count 最新 .. vs 基线 0±0.01'), null);
+  assert.equal(read('other', text), null);
+  assert.equal(read(key, '采集失败'), null);
+});
+
+test('separate a device call, a confirmed tool error and the cause of an aborted desktop task', () => {
+  const clues = runInNewContext(logs.slice(logs.indexOf('function legacyFailureClues'), logs.indexOf('function taskEvidencePath')) + 'legacyFailureClues');
+  const input = { delivery: { source: 'desktop' }, execution: { toolCallCount: 5 },
+    failurePath: { symptom: 'operation_aborted', firstEventMs: 100 },
+    verified: { deviceCommands: 1, recordedTools: 3 } };
+  const result = clues(input);
+  assert.match(result.summary, /首个事件.*设备命令/);
+  assert.match(result.detail.join(''), /列表不完整.*不能证明/);
+  assert.match(result.next, /返回时间/);
+  assert.match(clues({ ...input, verified: { toolFailures: ['timeout'] } }).summary, /工具执行超时/);
+  assert.match(clues({ ...input, verified: {} }).next, /不能.*用户主动/);
+  assert.equal(clues({ ...input, delivery: { source: 'cloud' } }), null);
+  assert.equal(clues({ ...input, delivery: { source: 'desktop', spanCount: 1 } }), null);
+  assert.equal(clues({ ...input, failurePath: null }), null);
+});

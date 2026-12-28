@@ -236,7 +236,7 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
           </div>
           <div id="nlQueryResult" aria-live="polite"></div>
         </details>
-        <details id="signals-anomalies" class="detail-sections"><summary class="detail-summary"><strong>统计异常检测</strong><span>对落库序列做 z-score 粗筛（最新值偏离基线 ≥3.5 个标准差），命中后请下钻确认</span></summary>
+        <details id="signals-anomalies" class="detail-sections"><summary class="detail-summary"><strong>统计异常检测</strong><span>找出与平时差异明显的指标。这里会列出值得检查的变化，只有符合告警规则时才会告警。</span></summary>
           <div class="signals-toolbar">
             <label>时间窗口<select id="anomalyMinutes"><option value="60">最近 1 小时</option><option value="240" selected>最近 4 小时</option><option value="1440">最近 24 小时</option></select></label>
             <button id="anomalyDetectBtn" class="btn" type="button">检测</button>

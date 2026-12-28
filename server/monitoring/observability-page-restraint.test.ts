@@ -266,7 +266,7 @@ test('指标统计范围遵循实际计算口径，不把日级快照配置当�
   assert.equal(h.run(`metricStatisticsWindow({key:'north-star-retention-d1'},{windowMinutes:360})`), '近 30 天注册账号 cohort');
   assert.equal(h.run(`conditionText({key:'north-star-retention-d1',title:'新账号次日留存回落'},{threshold:5,minSamples:30})`), '新账号次日留存低于 5%，且样本 ≥ 30');
   assert.equal(h.run(`criticalText({key:'north-star-retention-d1'},{criticalThreshold:2.5,minSamples:30})`), '低于 2.5%（样本 ≥ 30）');
-  assert.equal(h.run(`conditionText({key:'metric-anomaly'},{threshold:6})`), '偏离基线 z-score ≥ 6');
+  assert.equal(h.run(`conditionText({key:'metric-anomaly'},{threshold:6})`), '偏离分数（z）达到 6');
 });
 
 const objectReply = (value: object, status = 200) => ({ ok: status < 400, status, json: async () => ({ ok: status < 400, ...value }) });

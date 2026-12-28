@@ -515,7 +515,16 @@ export function desktopFailureEvidence(meta: Record<string, unknown>) {
     const n = Number(value);
     return Number.isSafeInteger(n) && n > 0 ? n : null;
   }
+  // A clipped name list proves which tools were seen, never which one failed.
+  // Keep the last call, arguments, tool names and event payloads out of the response.
+  const recorded = positive(meta.recorded_tools);
+  const device = positive(meta.device_commands);
+  const failures = Array.isArray(meta.tool_failures) ? meta.tool_failures.filter((value): value is string =>
+    typeof value === 'string' && ['repeat_guard', 'timeout', 'policy_denied', 'device_command_failed',
+      'dependency_unavailable', 'execution_failed', 'not_found'].includes(value)) : [];
   return {
+    ...(recorded && device && device <= recorded ? { deviceCommands: device, recordedTools: recorded } : {}),
+    ...(failures.length ? { toolFailures: [...new Set(failures)].sort() } : {}),
     inputTokens: positive(meta.input_tokens),
     outputTokens: positive(meta.output_tokens),
     receipt: meta.receipt === true,
@@ -572,7 +581,9 @@ export async function queryTaskLogs(
        ), desktop as (
          select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
                 r.elapsed_ms, r.first_event_ms, r.first_text_ms,
-                r.prompt_tokens, r.completion_tokens,
+                r.prompt_tokens, r.completion_tokens, r.started_at,
+                case when jsonb_typeof(to_jsonb(r.tool_sequence)) = 'array'
+                     then to_jsonb(r.tool_sequence) else '[]'::jsonb end as tools,
                 case r.error_detail
                   when 'This operation was aborted' then 'operation_aborted'
                   when 'Agent completed without a visible assistant response' then 'empty_response'
@@ -589,6 +600,21 @@ export async function queryTaskLogs(
                 floor(extract(epoch from r.created_at) * 1000)::bigint as archived_ms
            from public.agent_run_records r
           ${desktopWhere} and r.run_id = $3
+       ), tool_facts as (
+         -- The 100-row event list is paginated. Summarize only the exact, active,
+         -- platform-owned task, independently of how many records the page shows.
+         select distinct e.metadata->>'failure_category' as reason
+           from desktop d join public.studio_ops_events e
+             on e.correlation->>'run_id' = d.run_id
+            and e.tenant_id = 'platform' and e.component = 'agent-tool'
+            and e.event_code = 'tool_call' and e.outcome = 'error'
+            and coalesce(e.correlation->>'account_scope_id', e.correlation->>'user_id') = $1
+            and coalesce(nullif(e.correlation->>'environment', ''), 'production') = $2
+            and (nullif(e.correlation->>'session_id', '') is null or e.correlation->>'session_id' = d.session_id)
+            and e.occurred_at between d.started_at and d.completed_at
+          where d.outcome in ('error','failed','timeout','completed_partial')
+            and e.metadata->>'failure_category' in ('repeat_guard','timeout','policy_denied',
+              'device_command_failed','dependency_unavailable','execution_failed','not_found')
        ), followup as (
          select r.started_at, r.outcome
            from public.agent_run_records r join desktop d on r.session_id = d.session_id
@@ -699,6 +725,10 @@ export async function queryTaskLogs(
               (select elapsed_ms from desktop) duration_ms,
               (select first_event_ms from desktop) first_event_ms,
               (select first_text_ms from desktop) first_text_ms,
+              (select array_agg(reason) from tool_facts) tool_failures,
+              (select jsonb_array_length(tools) from desktop) recorded_tools,
+              (select count(*) from desktop d, jsonb_array_elements_text(d.tools) tool
+                where tool = 'device_exec') device_commands,
               (select prompt_tokens from desktop) input_tokens,
               (select completion_tokens from desktop) output_tokens,
               se.*, journal.*,

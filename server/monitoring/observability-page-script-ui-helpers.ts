@@ -3,6 +3,56 @@
  * 由 observability-page-script-a.ts 统一装配。
  */
 export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
+      function metricMeaning(name){
+        const names=new Map([
+          ['dobs.gateway.first_content_p95_ms','网关首段内容等待时间'],
+          ['dobs.gateway.buffered_response_p95_ms','网关完整响应耗时'],
+          ['rdk.sso.duration_ms','登录服务耗时'],['rdk.sso.upstream.duration_ms','上游登录服务耗时'],
+          ['rdk.sso.requests','登录请求数'],['rdk.sso.upstream.requests','上游登录请求数'],
+          ['dobs.nginx.active','网站当前连接数']
+        ]);
+        const counts=new Map([['requests','请求'],['failed','失败'],['timeout','超时'],['empty','空回复'],
+          ['broken_stream','回复中断'],['fallback','切换模型'],['fallback_recovered','切换后恢复'],['trace_context','带链路信息的请求']]);
+        const prefix='dobs.gateway.window_10m.';
+        const count=name.startsWith(prefix)&&counts.get(name.slice(prefix.length));
+        return count?'网关每 10 分钟的'+count+'数':names.get(name)||name;
+      }
+      function metricComparison(name,value,baseline){
+        const time=name.endsWith('_ms');
+        const format=n=>time?(Math.abs(n)>=1000?Number((n/1000).toPrecision(4))+' 秒':n+' 毫秒'):String(n);
+        const change=value===baseline?'':value>baseline?'升高':'降低';
+        return metricMeaning(name)+(name.endsWith('_p95_ms')?'（较慢请求）':'')+change+
+          ' · 最近 '+format(value)+'，平时 '+format(baseline);
+      }
+      function metricAlertReading(key,text){
+        if(key!=='metric-anomaly'||typeof text!=='string')return null;
+        const hit=text.match(/z=[0-9.]+：([a-zA-Z_][a-zA-Z_0-9.:-]*) 最新(?:桶均值)? (-?[0-9.]+) vs 基线 (-?[0-9.]+)±/);
+        if(hit&&[hit[2],hit[3]].every(v=>Number.isFinite(Number(v)))){
+          const count=text.match(/窗口内 ([0-9]+) 条序列/);
+          const lead=count&&Number(count[1])>1?count[1]+' 组波动中，最明显的是':'';
+          return lead+metricComparison(hit[1],Number(hit[2]),Number(hit[3]));
+        }
+        const low=text.match(/^最高偏离 z=[0-9.]+（([a-zA-Z_0-9.:-]+)），未达告警阈值/);
+        if(low)return metricMeaning(low[1])+'有波动，未达到预警条件';
+        const watch=text.match(/^仅作观察或由网关质量规则评估：([a-zA-Z_0-9.:-]+)（z=/);
+        if(watch)return metricMeaning(watch[1])+'有波动，这条规则不单独告警';
+        const clear=text.match(/^近 ([0-9]+) 分钟内无指标统计异常/);
+        return clear?'近 '+clear[1]+' 分钟，已检查的指标没有明显波动':null;
+      }
+      function explainMetric(parent,p95){
+        add(parent,'p','','“平时”是所选时段较早数据的中间值（基线）。“最近”是最新时段的读数。偏离分数（z）越高，变化越反常，不能用它判断故障有多严重。');
+        if(p95)add(parent,'p','','P95 把请求按耗时从短到长排列，取 95% 位置的耗时。这里比较的是各时段记录的 P95，不是所有请求的平均耗时。');
+        add(parent,'p','','先看同一时间的请求量和失败数，再查对应日志，确认用户是否受到影响。');
+      }
+      function appendMetricExplanation(parent,item,text){
+        const label=metricAlertReading(item.key,text);
+        if(!label)return false;
+        const details=add(parent,'details','incident-raw');
+        add(details,'summary','',label);
+        explainMetric(details,text.includes('_p95_ms'));
+        add(details,'p','',text);
+        return true;
+      }
       function loadErrorHint(label) {
         const text = String(label || '');
         if (text.includes('中心库未启用')) return '当前环境尚未配置中心库；完成数据库配置后即可使用租户与组员数据。';
@@ -291,7 +341,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
       function checkStatus(key) { return overviewChecks(state.overview).find(check => check.key === key); }
 
       function conditionText(def, rule) {
-        if (def.key === 'metric-anomaly') return '偏离基线 z-score ≥ ' + rule.threshold;
+        if (def.key === 'metric-anomaly') return '偏离分数（z）达到 ' + rule.threshold;
         if (['north-star-ai-human-consistency', 'north-star-retention-d1', 'north-star-first-success-rate'].includes(def.key)) {
           return def.title.replace(/回落$/, '') + '低于 ' + rule.threshold + '%，且样本 ≥ ' + rule.minSamples;
         }
@@ -337,7 +387,7 @@ export const OPS_OBSERVABILITY_UI_HELPERS_SCRIPT = `
         ].includes(def.key)) {
           return '低于 ' + rule.criticalThreshold + '%（样本 ≥ ' + rule.minSamples + '）';
         }
-        if (def.key === 'metric-anomaly') return '偏离基线 z-score ≥ ' + rule.criticalThreshold;
+        if (def.key === 'metric-anomaly') return '偏离分数（z）达到 ' + rule.criticalThreshold;
         if (def.key === 'external-tls') return '证书校验失败立即视为严重';
         if (def.key === 'disk-space') return '严重：≥ ' + rule.criticalThreshold + '%';
         if (def.key === 'edge-device-offline') return '严重：≥ ' + rule.criticalThreshold + ' 分钟';

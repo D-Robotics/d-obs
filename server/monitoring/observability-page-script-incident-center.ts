@@ -631,7 +631,7 @@ export const OPS_OBSERVABILITY_INCIDENT_CENTER_SCRIPT = `
         const status = add(body, 'div', 'alert-detail-status');
         add(status, 'span', 'state-dot ' + (incident.severity === 'critical' ? 'critical' : 'warning'));
         add(status, 'strong', '', incident.status === 'silenced' ? '已静默' : icStageNames[incident.stage] || incident.status);
-        if (incident.summary) add(body, 'div', 'check-summary', incident.summary);
+        if (incident.summary && (typeof appendMetricExplanation!=='function'||!appendMetricExplanation(body,incident,incident.summary))) add(body, 'div', 'check-summary', incident.summary);
         const historical = occurrence?.current === false;
         if (historical) add(body, 'p', 'notice', '历史告警已归档，可查看这次告警的处置记录。');
 

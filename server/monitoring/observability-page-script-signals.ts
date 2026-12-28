@@ -519,9 +519,41 @@ ${OPS_OBSERVABILITY_BOARD_EDITOR_SCRIPT}
           const anomalies=data.anomalies||[];const scanned=(data.scanned||{}).metrics||0;
           const head=add(target,'div','signals-legend');add(head,'span','','已扫描 '+scanned+' 个指标的窗口数据');
           if(!anomalies.length){target.appendChild(make('div','signals-empty','窗口内没有统计异常（或样本不足）'));return}
-          const table=make('table','signals-log-table');const thead=make('thead');const headRow=make('tr');['指标','标签','最新值','基线','z 分数','时间'].forEach(h=>add(headRow,'th','',h));thead.appendChild(headRow);table.appendChild(thead);const tbody=make('tbody');
-          anomalies.forEach(item=>{const tr=make('tr');add(tr,'td','',item.metric);add(tr,'td','',JSON.stringify(item.labels||{}));add(tr,'td','',signalsFormatValue(item.value));add(tr,'td','',signalsFormatValue(item.baseline));const scoreCell=add(tr,'td');add(scoreCell,'span','signals-log-sev '+(item.score>=5?'ERROR':'WARN'),String(item.score));add(tr,'td','',when(item.ts));tbody.appendChild(tr)});
-          table.appendChild(tbody);target.appendChild(table)}catch{target.replaceChildren();target.appendChild(make('div','signals-empty','异常检测失败，请检查网络'))}}
+          if(typeof metricComparison==='function'){
+            const first=anomalies[0];
+            const help=add(target,'details','incident-raw');
+            add(help,'summary','','变化最明显 · '+metricComparison(first.metric,first.value,first.baseline));
+            explainMetric(help,anomalies.some(item=>item.metric.endsWith('_p95_ms')));
+            add(help,'p','','此处按偏离分数 3.5 初筛，告警另有条件。标签用来区分同一指标的不同来源。');
+          }
+          const table=make('table','signals-log-table');
+          const headings=['指标','标签','最近值','平时水平','偏离分数 (z)','时间'];
+          const header=add(add(table,'thead'),'tr');
+          headings.forEach(h=>add(header,'th','',h).scope='col');
+          const tbody=add(table,'tbody');
+          anomalies.forEach(item=>{
+            const tr=add(tbody,'tr');
+            const field=(i,value)=>{
+              const td=add(tr,'td','',value);
+              td.dataset.label=headings[i];
+              return td;
+            };
+            const name=typeof metricMeaning==='function'&&metricMeaning(item.metric);
+            const cell=field(0,name||item.metric);
+            if(name&&name!==item.metric)add(cell,'div','',item.metric);
+            const labels=item.labels||{};
+            const tags=Object.keys(labels);
+            if(tags.length){
+              const groups=add(field(1),'details');
+              add(groups,'summary','',tags.length+' 个标签');
+              add(groups,'div','',JSON.stringify(labels));
+            }else field(1,'无');
+            field(2,signalsFormatValue(item.value));
+            field(3,signalsFormatValue(item.baseline));
+            add(field(4),'span','signals-log-sev '+(item.score>=5?'ERROR':'WARN'),String(item.score));
+            field(5,when(item.ts));
+          });
+          target.appendChild(table)}catch{target.replaceChildren();target.appendChild(make('div','signals-empty','异常检测失败，请检查网络'))}}
       function renderSignalsView(){
         switch(state.viewChild){
           case 'logs':

@@ -123,3 +123,14 @@ test('desktop failure evidence separates receipt facts and measured counts from 
     assert.equal(desktopFailureEvidence({ ...row, input_tokens: n })?.inputTokens, null);
   }
 });
+
+test('desktop evidence keeps only bounded counts and distinct known failure categories', () => {
+  const row = { desktop_outcome: 'failed', recorded_tools: 3, device_commands: '2',
+    tool_failures: ['timeout', 'timeout', 'policy_denied', 'raw command', null, {}] };
+  assert.deepEqual(desktopFailureEvidence(row), { deviceCommands: 2, recordedTools: 3,
+    toolFailures: ['policy_denied', 'timeout'], inputTokens: null, outputTokens: null,
+    receipt: false, failureReceipt: false, linkedLog: false });
+  assert.equal(desktopFailureEvidence({ ...row, recorded_tools: 1 })?.deviceCommands, undefined);
+  assert.equal(desktopFailureEvidence({ ...row, tool_failures: 'timeout' })?.toolFailures, undefined);
+  assert.equal(desktopFailureEvidence({ ...row, desktop_outcome: 'success' }), undefined);
+});

@@ -75,6 +75,23 @@ body.ops-observability[data-restraint-view="signals"] .page-head:has(~ #view-sig
 .signals-legend .swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
 .signals-empty{color:var(--muted);font-size:12px;padding:22px 12px;text-align:center}
 .signals-chart-wrap>.signals-empty{padding:40px 12px}
+#metricAnomaliesContent{min-width:0;overflow-wrap:anywhere}
+#metricAnomaliesContent .incident-raw{margin-block:8px;font-size:14px;line-height:1.6}
+#metricAnomaliesContent summary{cursor:pointer;padding-block:8px}
+#metricAnomaliesContent table{table-layout:fixed}
+#metricAnomaliesContent :is(td,th){white-space:normal;overflow-wrap:anywhere}
+#metricAnomaliesContent th:first-child{width:26%}
+#metricAnomaliesContent td:first-child div{font-size:12px;color:var(--muted)}
+@media(max-width:960px){
+  #metricAnomaliesContent :is(table,tbody){display:block}
+  #metricAnomaliesContent thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #metricAnomaliesContent tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:16px 0;border-top:1px solid var(--line)}
+  #metricAnomaliesContent tbody td{padding:0;border:0;min-width:0;font-size:14px}
+  #metricAnomaliesContent tbody td:nth-child(-n+2){grid-column:1/-1}
+  #metricAnomaliesContent tbody td:nth-child(2){order:1}
+  #metricAnomaliesContent tbody td:nth-child(n+3)::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+  #metricAnomaliesContent summary{min-height:44px;box-sizing:border-box}
+}
 .signals-log-table{width:100%;border-collapse:collapse;font-size:12px}
 .signals-log-table th,.signals-log-table td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .signals-log-table th{color:var(--muted);font-weight:500;font-size:11px}
