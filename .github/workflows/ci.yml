@@ -6,6 +6,15 @@ on:
   pull_request:
 
 jobs:
+  gateway-fixture-safety:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Nginx fixture isolation and rollout storage guards
+        run: python3 -IB ops/gateway-observability/test-nginx-fixture.py -v
+
   verify:
     runs-on: ubuntu-latest
     services:
