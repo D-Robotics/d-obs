@@ -310,4 +310,24 @@ export const OPS_OBSERVABILITY_FOCUS_STYLE = `
     body.ops-observability .page-head-controls>.workspace-options>summary{white-space:nowrap;min-height:32px;padding:7px 8px;font-size:12px}
   }
   @media(prefers-reduced-motion:reduce){body.ops-observability *,body.ops-observability *:before,body.ops-observability *:after{transition:none;animation:none;scroll-behavior:auto}}
+  @media(max-width:720px){
+    #overviewDiagnostics :is(.check-grid,.incident-grid,.incident-row){
+      grid-template-columns:minmax(0,1fr);
+    }
+    #overviewDiagnostics :is(.check,.check-top,.incident-card,.incident-row,.incident-controls,.maintenance-panel){
+      min-width:0;max-width:100%;overflow-wrap:anywhere;
+    }
+    #overviewDiagnostics :is(.check-top,.section-head,.incident-head,.incident-actions){
+      flex-wrap:wrap;
+    }
+    #overviewDiagnostics .incident-row :is(input,button,select){
+      min-width:0;max-width:100%;min-height:44px;box-sizing:border-box;
+    }
+    #overviewDiagnostics .incident-badges{justify-content:flex-start}
+    #overviewDiagnostics .incident-raw summary{overflow-wrap:anywhere;min-height:44px}
+    #obsLegacyOverviewWorkbench .incident-section{padding:8px 0;border:0;background:none}
+    #obsLegacyOverviewWorkbench .incident-card{padding:12px}
+    #obsLegacyOverviewWorkbench .incident-actions .btn{min-height:44px;height:auto;white-space:normal}
+    #obsLegacyOverviewWorkbench .maintenance-panel{padding-inline:0}
+  }
 `;
