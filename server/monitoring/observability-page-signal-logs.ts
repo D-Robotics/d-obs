@@ -1,4 +1,45 @@
 export const OPS_OBSERVABILITY_SIGNAL_LOGS_STYLE = `
+  .run-story{min-width:0;line-height:1.6;overflow-wrap:anywhere;font-size:14px;color:var(--text)}
+  .run-story small{display:block;color:var(--muted);font-size:12px}
+  .run-story{padding:14px;border:1px solid var(--line);border-radius:10px;margin-block:12px}
+  .run-story h4{margin:0;font-size:15px}
+  .run-story .run-lead{margin:6px 0}
+  .run-steps{padding:0;list-style:none;margin:10px 0}
+  .run-steps li{display:grid;align-items:center;grid-template-columns:24px minmax(0,1fr) auto minmax(60px,auto);gap:10px;padding:9px 6px;border-top:1px solid var(--line)}
+  .run-order{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .run-steps li>small{text-align:right}
+  .run-steps :is(.critical,.warning) .run-step-outcome{color:var(--text);background:var(--task-warn,transparent);border-inline-start:3px solid var(--red);padding:2px 7px;border-radius:2px;font-weight:650}
+  .run-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+  @media(max-width:680px){
+    .run-story{padding:10px}
+    .run-steps li{grid-template-columns:18px minmax(0,1fr) auto;gap:4px}
+    .run-steps li>small{grid-column:3}.run-steps li>div{grid-row:span 2}.run-order{grid-row:span 2}
+  }
+  #mainContent #signalLogAlertContext:has(.task-logs-only)~:is(.signal-log-form,.log-trend-disclosure){display:none}
+  #signalsLogTable .task-log-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;text-align:left;font-size:13px;line-height:1.65;color:var(--text);padding:10px 0;overflow-wrap:anywhere}
+  #signalsLogTable .task-log-status>span{flex:1 1 230px}
+  #signalsLogTable .task-log-status .btn:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+  #signalsLogTable .task-diagnosis{margin:12px 0;padding:4px 0 4px 14px;border-left:3px solid var(--accent);overflow-wrap:anywhere}
+  #signalsLogTable :is(.task-diagnosis,.task-history){font-size:13px;line-height:1.65;color:var(--text);white-space:normal}
+  #signalsLogTable :is(.task-diagnosis,.task-history) p{margin:5px 0}
+  #signalsLogTable .task-evidence-path summary{display:list-item;cursor:pointer;padding:11px 0;min-height:44px;box-sizing:border-box;font-weight:600;color:var(--green-strong)}
+  #signalsLogTable .task-evidence-path summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+  #signalsLogTable .task-evidence-path ol{padding:0;margin:8px 0;list-style:none}
+  #signalsLogTable .task-evidence-path li{display:flex;gap:2px 12px;flex-wrap:wrap;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)}
+  #signalsLogTable .task-evidence-path li span{color:var(--muted);font-variant-numeric:tabular-nums}
+  #signalsLogTable .task-history{margin:8px 0 12px;overflow-wrap:anywhere}
+  #signalsLogTable .task-history summary{cursor:pointer;font-weight:600;width:fit-content;padding:5px 0}
+  #signalsLogTable .task-history summary:focus-visible,#signalsLogTable .task-diagnosis button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+  #signalsLogTable .task-history .coverage-row{display:flex;gap:4px 20px;flex-wrap:wrap}
+  #signalsLogTable .task-history .coverage-row strong{min-width:80px}
+  @media(max-width:700px){
+    #signalsLogTable .task-history .coverage-row{display:grid;grid-template-columns:1fr 1.25fr;gap:2px 8px}
+    #signalsLogTable .task-history .coverage-row strong{grid-column:1/-1}
+  }
+  #signalsLogTable .task-history p{border-top:1px solid var(--line);padding-top:6px}
+  #signalsLogTable .task-log-events{margin:12px 0;overflow-wrap:anywhere}
+  #signalsLogTable .task-log-events p{padding:8px 0;border-bottom:1px solid var(--line);margin:0}
+  #signalLogAlertContext>div:first-child{flex:1 1 270px}
   .signal-log-form{margin-bottom:10px}
   .signal-log-fields{grid-template-columns:minmax(0,1fr) minmax(0,140px) minmax(0,170px) auto}
   .signal-log-form .metric-query-account select{max-width:320px;padding:8px;border:1px solid var(--line2);border-radius:7px;color:var(--text);background:var(--panel);font:inherit}
@@ -42,6 +83,11 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_STYLE = `
 
 export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       let signalLogRevision=0;
+      let taskLogTimer=null;
+      function cancelTaskLogTimer(){
+        if(taskLogTimer!==null)clearTimeout(taskLogTimer);
+        taskLogTimer=null;
+      }
       let signalLogScope=null;
       let signalLogPeak=null;
       let signalLogTrend=null;
@@ -50,6 +96,70 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       let signalLogResultKey=null;
       let signalLogFacetsRead=null;
       const signalLogFilterIds=['signalLogService','signalLogOwner','signalLogSeverity','signalLogMinutes'];
+      // Keep only a display reference and a bounded interval in memory. Never infer a service from a model name.
+      function runLogWindow(detail){
+        const run=detail?.run, start=Date.parse(run?.startedAt);
+        if(!run?.runRef||!Number.isFinite(start)||start<=0||start>Date.now()||!signalQueryAvailable())return null;
+        const finish=Date.parse(run.completedAt);
+        const end=Number.isFinite(finish)&&finish>=start?finish:start;
+        const spans=(detail.traces||[]).flatMap(group=>group.spans||[]);
+        const names=[...new Set(spans.map(span=>span.service?.name).filter(Boolean))];
+        const from=start-120000,to=Math.min(end+120000,Date.now());
+        if(from>=to||to-from>14*86400000)return null;
+        return {from,to,identity:signalLogIdentity(),service:names.length===1?names[0]:'',runRef:run.runRef,
+          environment:run.environment,summaryOnly:spans.length===0};
+      }
+      function prepareRunLogWindow(windowInfo){
+        if(!windowInfo||windowInfo.identity!==signalLogIdentity()||!signalQueryAvailable())return false;
+        clearAlertLogNavigation();resetSignalLogDrilldown();
+        const prior=signalLogFilterIds.map(id=>$(id).value);
+        signalLogScope={...windowInfo,prior};signalLogPeak=null;signalLogTrend=null;
+        const service=windowInfo.service;
+        signalLogOption($('signalLogService'),service,service||'全部应用');
+        $('signalLogOwner').value='';$('signalLogSeverity').value='9';
+        signalLogOption($('signalLogMinutes'),'alert','任务前后各 2 分钟');
+        updateSignalLogOwnerSummary();
+        $('signalLogAlertContext')?.replaceChildren();
+        return true;
+      }
+      // Keep the opaque locator and alert return callback in this page only.
+      // Reopen through the permission-checked detail reader, never from a cached response.
+      function openTaskLogs(){
+        const run=state.traceDetailOverview;
+        const fromAlert=typeof alertRunDrilldown!=='undefined'?alertRunDrilldown:null;
+        if(!signalLogScope?.runRef||!run?.locator||!alertRunDrilldownAllowed()){
+          resetSignalLogDrilldown(true);toast('任务已变化，请重新打开任务后再查日志',false);return;
+        }
+        const source={run:{locator:run.locator,runRef:signalLogScope.runRef},fromAlert,
+          identity:traceDetailIdentityKey(),hash:location.hash.slice(1),view:state.viewSource||'traces/runs'};
+        // A shorter linked-log result can clamp the browser's saved document scroll.
+        // Preserve the row's viewport offset, never a DOM node or a copy of the detail.
+        if(!fromAlert&&state.view==='traces'&&state.viewChild==='runs'){
+          const row=$('nativeTraceResults')?.querySelector?.('.trace-row-openable.selected');
+          if(run.runRef===source.run.runRef&&Number.isFinite(run.returnRowTop)){
+            source.run.returnRowTop=run.returnRowTop;
+          }else if(row?.dataset.runRef===source.run.runRef&&row.getBoundingClientRect){
+            source.run.returnRowTop=row.getBoundingClientRect().top;
+          }
+        }
+        signalLogScope.taskReturn=source;
+        resetTraceDetailForPage();
+        $('nativeTraceDetail')?.remove();
+        setView('signals/logs',false);
+        if(state.view==='signals'&&state.viewChild==='logs')history.pushState(null,'','#signals/logs');
+        else resetSignalLogDrilldown(true);
+      }
+      function restoreTaskFromLogs(raw){
+        const scope=signalLogScope,source=scope?.taskReturn;
+        if(!source||raw!==source.hash)return false;
+        const allowed=scope.identity===signalLogIdentity()&&source.identity===traceDetailIdentityKey()&&
+          alertRunDrilldownAllowed()&&signalQueryAvailable();
+        resetSignalLogDrilldown(true);
+        if(!allowed)return false;
+        setView(source.view,false);
+        if(state.view==='traces'&&['runs','session'].includes(state.viewChild))openRunObservability(source.run,source.fromAlert);
+        return true;
+      }
       function signalLogIdentity(){return alertEvidenceIdentityContext()}
       function signalLogOption(select,value,label){
         if(!Array.from(select.options).some(option=>option.value===value))select.appendChild(new Option(label,value));
@@ -66,9 +176,11 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         $('signalLogAlertContext')?.replaceChildren();
       }
       function syncAlertLogDrilldownView(name,child,updateHash){
+        if(signalLogScope?.runRef&&(name!=='signals'||child!=='logs'))resetSignalLogDrilldown(true);
         if(alertLogNavigation&&(name!=='signals'||child!=='logs'||updateHash))clearAlertLogNavigation();
       }
       function restoreAlertLogDrilldownFromHash(raw){
+        if(restoreTaskFromLogs(raw))return true;
         const source=alertLogNavigation;
         if(!source||raw!==source.hash)return false;
         clearAlertLogNavigation();
@@ -80,6 +192,40 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       }
       function renderAlertLogContext(){
         const target=$('signalLogAlertContext');if(!target)return;
+        if(signalLogScope?.runRef&&signalLogScope.identity===signalLogIdentity()){
+          const scope=signalLogScope;
+          target.replaceChildren();
+          const copy=add(target,'div');
+          add(copy,'strong','',(scope.linked?'本任务日志':'同一时段 · 可能包含其他任务')+' · '+scope.runRef+' · '+traceEnvironmentName(scope.environment));
+          add(copy,'span','',when(scope.from)+' → '+when(scope.to));
+          add(copy,'span','',scope.linked?'仅显示本任务的记录。桌面端迟报回执按服务端入库时间核对。':
+            (scope.summaryOnly?'仅有任务摘要。':'')+'当前按时间查询，未按任务编号绑定。同一时段的错误只是线索。');
+          if(scope.taskReturn){
+            const toggle=add(target,'button','btn'+(scope.linked?' task-logs-only':' primary'),scope.linked?'查看同一时段':'只看本任务');
+            toggle.type='button';
+            toggle.addEventListener('click',()=>{
+              if(scope!==signalLogScope||scope.identity!==signalLogIdentity())return;
+              scope.linked=!scope.linked;
+              runSignalsLogQuery();
+              target.querySelector('button')?.focus({preventScroll:true});
+            });
+            const back=add(target,'button','btn','返回原任务');back.type='button';
+            back.addEventListener('click',()=>{
+              if(scope!==signalLogScope||scope.returning)return;
+              scope.returning=true;back.disabled=true;
+              history.back();
+              setTimeout(()=>{
+                if(scope!==signalLogScope||state.view!=='signals'||location.hash!=='#signals/logs')return;
+                const hash=scope.taskReturn.hash;
+                history.replaceState(null,'',hash?'#'+hash:location.pathname+location.search);
+                restoreTaskFromLogs(hash);
+              },500);
+            });
+          }
+          const clear=add(target,'button','btn','退出任务时段');clear.type='button';
+          clear.addEventListener('click',()=>{resetSignalLogDrilldown(true);runSignalsLogQuery()});
+          return;
+        }
         if(!alertLogNavigation){target.replaceChildren();return}
         if(target.children.length)return;
         const source=alertLogNavigation;
@@ -166,7 +312,18 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const owner=$('signalLogOwner'),summary=$('signalLogOwnerSummary');
         if(summary)summary.textContent=owner?.value?'来源 · '+(owner.selectedOptions?.[0]?.textContent||owner.value):'按来源筛选';
       }
-      function resetSignalLogDrilldown(){
+      function resetSignalLogDrilldown(restore=false){
+        cancelTaskLogTimer();
+        const previous=signalLogScope;
+        if(previous?.runRef){
+          $('signalLogAlertContext')?.replaceChildren();
+          if(restore&&previous.identity===signalLogIdentity()){
+            signalLogFilterIds.forEach((id,i)=>signalLogOption($(id),previous.prior[i],previous.prior[i]));
+          }else if(previous.identity!==signalLogIdentity()){
+            $('signalLogService').value='';$('signalLogOwner').value='';$('signalLogSeverity').value='9';
+          }
+          updateSignalLogOwnerSummary();
+        }
         signalLogScope=null;signalLogPeak=null;signalLogTrend=null;
         const time=$('signalLogMinutes');
         if(time.value==='alert')time.value='240';
@@ -176,7 +333,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(typeof pendingSignalsDeepLink!=='undefined'&&pendingSignalsDeepLink?.child==='logs')pendingSignalsDeepLink=null;
         updateSignalLogOwnerSummary();
         if(signalLogScope&&(
-          event.target.id==='signalLogMinutes'||$('signalLogService').value!==signalLogScope.service
+          event.target.id==='signalLogMinutes'||(!signalLogScope.runRef&&$('signalLogService').value!==signalLogScope.service)
         ))resetSignalLogDrilldown();
         signalLogPeak=null;signalLogTrend=null;runSignalsLogQuery();
       }
@@ -235,13 +392,255 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           const level=String(row.severityText||'—');
           const severityCell=add(tr,'td');severityCell.setAttribute('role','cell');
           add(severityCell,'span','signals-log-sev '+level,level);
-          add(tr,'td','signal-log-body',row.body||'').setAttribute('role','cell');
+          const basis=row.correlationBasis==='platform_mirror'?'任务编号与平台事件（同一条记录）':
+            row.correlationBasis==='studio_failure'?'任务编号与服务端记录的执行结果':
+            row.correlationBasis==='studio_run'||row.correlationBasis==='studio_receipt'?'任务编号':
+            row.correlationBasis==='trace_span'?'链路和执行片段':'';
+          add(tr,'td','signal-log-body',(row.body||'')+(basis?' ｜ 匹配依据：'+basis:'')).setAttribute('role','cell');
         });
+      }
+      function taskFailureAdvice(category,hint){
+        if(category==='unknown'){
+          if(hint==='gateway')return ['模型网关','核对网关响应和上游服务状态，确认请求是否送达模型服务。'];
+          if(hint==='stream')return ['流式回复','检查回复是否中途停止，再核对网络连接和服务端的结束记录。'];
+          if(hint==='completion')return ['回复生成','核对模型调用的返回状态和最后一个回复步骤。'];
+        }
+        switch(category){
+          case 'network':return ['网络连接异常','核对任务发生时的网络和代理连接，再检查请求有没有到达服务端。'];
+          case 'service_unavailable':return ['服务暂不可用','查看同一时段的服务告警和网关响应，确认服务恢复后再复测。'];
+          case 'empty_response':return ['回复为空','返回原任务，检查模型调用和回复步骤，确认是否有内容返回。'];
+          case 'timeout':return ['请求超时','返回原任务，先检查耗时最长的步骤，再核对服务响应时间。'];
+          case 'external_agent':return ['外部助手异常','核对转交步骤和外部助手的返回结果。'];
+          case 'context_length_exceeded':return ['输入超出长度限制','精简输入或新建会话，用同一目标复测。'];
+          case 'rate_limit':return ['请求过于频繁','核对服务配额和限流记录，等待限流解除。'];
+          case 'authentication':case 'permission_denied':return ['身份或权限异常','检查登录状态和任务所需权限。'];
+          default:return ['原因未确定','先核对下方的日志和平台事件，再返回原任务查看异常步骤。'];
+        }
+      }
+      function taskEvidencePath(task,status){
+        const path=task.failurePath, fact=task.execution;
+        if(!path)return null;
+        const first=path.firstEventMs, text=path.firstTextMs;
+        const positive=n=>Number.isSafeInteger(n)&&n>0;
+        const offset=n=>'启动后 '+n+' 毫秒';
+        const rows=[];
+        const counts=path.errorSegments||{};
+        const parts=[['client','客户端'],['transport','请求传输'],['agent','助手执行'],['other','其他环节']]
+          .filter(([key])=>positive(counts[key])).map(([key,title])=>title+' '+counts[key]+' 个');
+        const signal=parts.length?'报错片段分布：'+parts.join('、')+'。同一故障可能影响多个环节。':'';
+        if(fact.startedAt)rows.push(['任务启动',when(fact.startedAt)]);
+        if(positive(first))rows.push(['首个事件',offset(first)]);
+        if(positive(text))rows.push(['开始生成文字',offset(text)]);
+        if(fact.completedAt)rows.push(['任务结束 · '+status,when(fact.completedAt)]);
+        if(task.delivery?.archivedAt)rows.push(['服务端入库',when(task.delivery.archivedAt)]);
+        const receipt=task.rows?.some(row=>row.correlationBasis==='studio_failure');
+        const checked=[task.delivery?.hasReceipt?'入库回执':'',receipt?'失败回执':''].filter(Boolean);
+        const sources=checked.length?'按完整任务编号核对了'+checked.join('和')+'。':'';
+        const title=task.delivery?.spanCount?'任务记录与链路':'任务记录与回执';
+        const note=task.delivery?.spanCount?'仅统计当前任务下可读取的执行片段。':'未收到原始执行片段。以下节点取自任务记录，无法还原每一步调用。';
+        const operations=Array.isArray(path.errorSteps)?path.errorSteps:[];
+        const details=operations.map(step=>(step.stage==='model'?'模型请求':'工具调用')+'报错 '+step.count+' 次，首条耗时 '+step.durationMs+' 毫秒。');
+        const lead=operations.length===1
+          ?(operations[0].stage==='model'?'优先核对模型请求与网关返回状态。':'优先核对工具执行结果和调用参数。')
+          :operations.length?'模型请求和工具调用均有报错，需逐项核对。':'';
+        return {rows,title,note,sources,signal,lead,details};
+      }
+      function taskSymptom(task){
+        const path=task.failurePath;
+        if(!path||task.delivery?.source!=='desktop'||(task.category&&task.category!=='unknown'))return null;
+        if(path.symptom==='operation_aborted'){
+          const generated=path.firstTextMs>0;
+          return [generated?'开始生成文字后，操作中止':'操作中止，未记录首次文字输出',
+            '桌面端报告操作中止，具体触发原因未确定。'+(generated?'先核对中止前的工具调用和未完成的操作。':'先核对停止操作、请求超时和连接中断记录。')];
+        }
+        if(path.symptom==='empty_response')return ['任务结束时没有可见回复',
+          '桌面端报告没有最终回复。'+(path.firstTextMs>0?'已有文字生成记录，优先检查回复是否在收尾或显示时丢失。':'先检查模型是否返回内容，再核对回复是否显示。')];
+        return null;
+      }
+      function renderTaskDiagnosis(target,task,status,current,refresh){
+        const fact=task.execution;
+        if(!['error','failed','timeout','completed_partial'].includes(fact.outcome))return;
+        const panel=add(target,'section','task-diagnosis');
+        const path=taskEvidencePath(task,status);
+        const symptom=taskSymptom(task);
+        const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
+        const headline=symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
+        add(panel,'strong','',headline);
+        add(panel,'p','',action);
+        if(path){
+          if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
+          else if(path.signal)add(panel,'p','',path.signal);
+          const evidence=add(panel,'details','task-evidence-path');
+          add(evidence,'summary','','查看'+path.title+' · '+path.rows.length+' 个节点');
+          if(path.lead)add(evidence,'p','',path.signal);
+          path.details.forEach(detail=>add(evidence,'p','',detail));
+          add(evidence,'p','',path.note+path.sources);
+          const steps=add(evidence,'ol','');
+          path.rows.forEach(([name,value])=>{
+            const item=add(steps,'li','');
+            add(item,'strong','',name);
+            add(item,'span','',value);
+          });
+        }
+        const later=task.followup;
+        const result=({completed:'成功',completed_partial:'部分完成',error:'失败',failed:'失败',timeout:'超时',cancelled:'已取消'})[later?.outcome];
+        const check=later&&result?'同一会话在随后 24 小时内的最近任务于 '+when(later.startedAt)+' 开始，结果为'+result+'。不能据此认定原问题已解决。':
+          task.delivery?.source==='desktop'?'未查到随后 24 小时内可核实的同会话桌面任务。':'尚未核实后续执行结果。';
+        add(panel,'p','',check);
+        add(panel,'p','','确认没有重复执行风险后，用相同条件复测，核对结果和预期输出。');
+        const actions=add(panel,'div','alert-log-actions');
+        const copy=add(actions,'button','btn','复制排障摘要');copy.type='button';
+        copy.onclick=async()=>{
+          if(!current())return;
+          const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
+            headline,...(path?[path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,action].join(' · ');
+          const ok=await copyEvidenceText(summary);
+          if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);
+        };
+        if(task.delivery?.source==='desktop'&&!task.delivery.waitMs){
+          const reload=add(actions,'button','btn','复查后续结果');reload.type='button';
+          reload.onclick=()=>{if(current()&&!reload.disabled){reload.disabled=true;refresh(0)}};
+        }
+      }
+      function renderDesktopHistory(target,task,scope,current){
+        const box=add(target,'details','task-history');
+        add(box,'summary','','查看该账号的桌面上报覆盖');
+        const body=add(box,'div');body.setAttribute('aria-live','polite');
+        let loaded=false;
+        async function load(){
+          if(loaded||!current())return;
+          loaded=true;body.textContent='正在核对入库记录、执行片段和日志回执…';
+          try{
+            const path='/api/ops/observability/runs/'+encodeURIComponent(scope.taskReturn.run.locator)+'?view=task-logs&history=desktop';
+            const data=(await request(path,{headers:contextRequestHeaders()})).taskLogs;
+            if(!current())return;
+            if(data?.runRef!==task.runRef||data.environment!==task.environment||!Array.isArray(data.history)||!data.history.length)throw new Error('history_unavailable');
+            body.replaceChildren();
+            add(body,'span','','同账号、同环境，按入库时间统计近 35 天内启动且可核实的桌面任务。未上报的任务无法计入。');
+            for(const row of data.history){
+              const line=add(body,'p','coverage-row');
+              add(line,'strong','',row.days===1?'近 24 小时':'近 '+row.days+' 天');
+              for(const text of ['入库 '+row.total+' 条','有执行片段 '+row.traced+' 条','迟报 '+row.delayed+' 条','失败 '+row.failed+' 条'])add(line,'span','',text);
+            }
+            const last=data.history[data.history.length-1];
+            add(body,'p','',last.firstSeen?'从该账号首条可核实回执对应的任务（'+when(last.firstSeen)+'）起，已核对 '+last.receipts+' 条，等待中 '+last.pending+' 条，超过两分钟仍缺 '+last.missing+' 条。':
+              '当前范围内未找到可核实的桌面回执，暂无法判断回执覆盖率。');
+            add(body,'span','','结束至少两分钟后入库记为迟报。回执仅证明服务端收到任务，受日志保留期限制。');
+          }catch(error){
+            if(!current())return;
+            if([401,403,404].includes(error.status)){
+              cancelTaskLogTimer();target.replaceChildren();add(target,'p','','当前任务不可访问，请回到列表重新打开。');return;
+            }
+            loaded=false;body.textContent='暂时无法核对覆盖情况。';
+            const retry=add(body,'button','btn','重新核对');retry.type='button';retry.onclick=load;
+          }
+        }
+        box.ontoggle=()=>{if(box.open)load()};
+      }
+      function renderTaskLogRecords(target,task,scope,attempt,current,refresh){
+        if(!task||task.runRef!==scope.runRef||task.environment!==scope.environment||
+           !Array.isArray(task.rows)||!Array.isArray(task.events))throw new Error('invalid_task_logs');
+        target.replaceChildren();
+        const fact=task.execution,delivery=task.delivery||{};
+        const desktop=delivery.source==='desktop',archived=Date.parse(delivery.archivedAt||'');
+        const delayed=desktop&&delivery.delayMs>=120000;
+        const delaySeconds=Math.floor(delivery.delayMs/1000);
+        const delayText=delaySeconds>=3600?Math.floor(delaySeconds/3600)+' 小时 '+Math.floor(delaySeconds%3600/60)+' 分钟':Math.floor(delaySeconds/60)+' 分钟';
+        if(fact&&fact.source==='run_fact'){
+          const status=({completed:'成功',completed_partial:'部分完成',cancelled:'已取消',error:'失败',failed:'失败',timeout:'超时'})[fact.outcome]||fact.outcome||'未知';
+          add(target,'p','signal-log-result','任务执行记录 · '+status+' · 耗时 '+fact.elapsedMs+' 毫秒 · 工具调用 '+fact.toolCallCount+' 次 · 重试 '+fact.retryCount+' 次');
+          if(desktop&&Number.isFinite(archived)){
+            const detail=add(target,'div','signal-log-context','桌面端已上报 · '+when(archived)+
+              (delayed?'（任务结束后 '+delayText+' 入库）':'')+
+              (delivery.hasReceipt?' · 已核对日志回执':' · 依据：服务端任务记录')+
+              (delivery.spanCount?' · '+delivery.spanCount+' 个执行片段':' · 未收到执行片段'));
+            detail.classList.add('task-log-archive');
+          }
+          renderTaskDiagnosis(target,task,status,current,refresh);
+          if(desktop)renderDesktopHistory(target,task,scope,current);
+        }
+        const events=add(target,'section','task-log-events');
+        add(events,'strong','','按任务编号关联的平台事件 · '+task.events.length+(task.events.length===100?'（最多展示 100 条）':''));
+        if(!task.events.length)add(events,'p','',task.operations==='unavailable'?
+          '平台事件暂时无法读取，请稍后刷新。':'没有带此任务编号的平台事件。');
+        task.events.forEach(item=>{
+          add(events,'p','',[item.occurredAt?when(item.occurredAt):'时间未知',item.kind,item.outcome,item.summary].filter(Boolean).join(' · '));
+        });
+        const logs=add(target,'div','task-log-matches');
+        renderSignalLogRows(logs,task.rows,'本任务的应用日志 · '+(task.truncated?'最近 200 条':task.rows.length+' 条'));
+        target.insertBefore(logs,events);
+        const partial=delivery.source==='web-cloud'&&delivery.hasStart!==delivery.hasEnd;
+        const next=[3,6,12,20,30,30,20][attempt];
+        const wait=delivery.waitMs>0&&next?Math.min(next,Math.ceil(delivery.waitMs/1000)):0;
+        if(!task.rows.length||partial||wait){
+          const earliest=Date.parse(task.oldestReceivedAt||'');
+          const older=!wait&&Number.isFinite(earliest)&&Math.max(scope.to,archived||0)<earliest;
+          if(wait&&!task.rows.length)logs.querySelector('.signal-log-result').textContent='本任务的应用日志 · 等待同步';
+          const panel=logs.querySelector('.signals-empty')||add(logs,'div');
+          panel.replaceChildren();panel.classList.add('task-log-status');
+          const message=add(panel,'span');message.setAttribute('role','status');
+          const missing=partial?(delivery.hasStart?'已收到开始日志，尚缺结束日志。':'已收到结束日志，尚缺开始日志。'):
+            task.rows.length?'已收到部分日志。':'';
+          message.textContent=wait?missing+(desktop?'正在等待桌面回执。':'日志正在同步。')+wait+' 秒后自动复查。':
+            older?'未找到可核实的应用日志。该时段早于最早入库的日志（'+when(earliest)+'）。请返回原任务查看执行记录。':
+            (missing||'未找到可核实的应用日志。')+(desktop?'可先查看任务执行记录。':'日志可能延迟或缺少关联编号。')+
+              '同一时段的其他日志仅供参考。';
+          if(!older){
+            const retry=add(panel,'button','btn','立即复查');retry.type='button';
+            retry.onclick=()=>{if(current()&&!retry.disabled){retry.disabled=true;refresh(0)}};
+            if(wait){
+              const stop=add(panel,'button','btn','停止自动复查');stop.type='button';
+              stop.onclick=()=>{
+                if(!current())return;
+                cancelTaskLogTimer();stop.remove();message.textContent=missing+'已停止自动复查，可随时手动刷新。';retry.focus();
+              };
+              taskLogTimer=setTimeout(()=>{if(current())refresh(attempt+1)},wait*1000);
+            }
+          }
+          if(!wait&&task.retentionDays)message.textContent+=' 日志保留 '+task.retentionDays+' 天。';
+        }
+      }
+      async function loadTaskLogRecords(scope,target,notice,identity,attempt=0,refreshing=false){
+        cancelTaskLogTimer();
+        const revision=++signalLogRevision;
+        signalLogRead=null;signalLogResultKey=null;
+        const current=()=>revision===signalLogRevision&&scope===signalLogScope&&scope.linked&&
+          identity===signalLogIdentity()&&target.isConnected&&state.view==='signals'&&state.viewChild==='logs';
+        if(!refreshing)target.replaceChildren();
+        else target.querySelectorAll('.task-log-status button').forEach(button=>button.disabled=true);
+        target.setAttribute('aria-busy','true');
+        metricQueryFeedback(notice,refreshing?'正在复查，保留上次结果…':'正在核对任务编号与链路…');
+        try{
+          const path='/api/ops/observability/runs/'+encodeURIComponent(scope.taskReturn.run.locator)+'?view=task-logs';
+          const data=await request(path,{headers:contextRequestHeaders()});
+          if(!current())return;
+          const hadRows=target.querySelectorAll('.task-log-matches tbody tr').length;
+          const restore=target.contains(document.activeElement);
+          renderTaskLogRecords(target,data.taskLogs,scope,attempt,current,
+            next=>loadTaskLogRecords(scope,target,notice,identity,next,true));
+          const title=$('signalLogAlertContext')?.querySelector?.('strong');
+          if(title)title.textContent='本任务日志 · '+data.taskLogs.rows.length+' 条关联记录 · '+scope.runRef+' · '+traceEnvironmentName(scope.environment);
+          const added=data.taskLogs.rows.length-hadRows;
+          metricQueryFeedback(notice,refreshing&&added>0?'已收到 '+added+' 条新日志。':'');
+          if(restore)(target.querySelector('.task-log-status button')||$('signalLogAlertContext')?.querySelector('button'))?.focus({preventScroll:true});
+        }catch(error){
+          if(!current())return;
+          const denied=[401,403,404].includes(error.status);
+          if(!refreshing||denied||error.message==='invalid_task_logs')target.replaceChildren();
+          else{
+            const pending=target.querySelector('.task-log-status');
+            if(pending)pending.textContent='上次读取的结果 · 自动复查已停止。';
+          }
+          metricQueryFeedback(notice,denied?'当前任务不可访问或链接已过期，请回到列表重新打开。':
+            '任务日志读取失败。可重试或查看同一时段。',denied?undefined:()=>runSignalsLogQuery());
+        }finally{if(current())target.removeAttribute('aria-busy')}
       }
       async function runSignalsLogQuery(){
         const target=$('signalsLogTable'),chart=$('signalsLogTrend');
         if(!target||!chart||!signalQueryAvailable()||state.view!=='signals'||state.viewChild!=='logs')return;
         const identity=signalLogIdentity(),notice=$('signalLogNotice');
+        if(signalLogScope?.runRef&&signalLogScope.identity!==identity)resetSignalLogDrilldown();
         if(alertLogNavigation&&alertLogNavigation.identity!==identity)clearAlertLogNavigation();
         renderAlertLogContext();
         if(signalLogScope&&signalLogScope.identity!==identity)resetSignalLogDrilldown();
@@ -249,6 +648,8 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const service=$('signalLogService').value,owner=$('signalLogOwner').value;
         const severity=Number($('signalLogSeverity').value||9),minutes=Number($('signalLogMinutes').value)||240;
         const scope=signalLogScope,peak=signalLogPeak;
+        cancelTaskLogTimer();
+        if(scope?.linked&&scope.taskReturn)return loadTaskLogRecords(scope,target,notice,identity);
         const key=JSON.stringify([identity,service,owner,severity,minutes,scope]);
         if(signalLogTrend?.key!==key){signalLogTrend=null;chart.replaceChildren()}
         const query=new URLSearchParams({minutes:String(minutes),severityMin:String(peak?Math.max(17,severity):severity),limit:'200'});
@@ -273,11 +674,21 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(!peak&&Array.isArray(data.errorBuckets))signalLogTrend={identity,key,buckets:data.errorBuckets};
           const focusWasInChart=chart.contains(document.activeElement);
           if(signalLogTrend)renderSignalLogTrend(chart,signalLogTrend,service,Boolean(scope?.http5xx));
+          const disclosure=chart.parentElement;
+          if(disclosure?.classList.contains('log-trend-disclosure')){
+            const heading=disclosure.querySelector('summary');
+            if(heading)heading.textContent=peak?'已筛选错误峰值 · 展开恢复完整时段':'查看错误趋势与峰值';
+            if(peak)disclosure.open=true;
+          }
           if(focusWasInChart)chart.querySelector('.signal-log-bar[aria-pressed="true"],.signal-log-peak-control')?.focus({preventScroll:true});
           const window=metricResponseWindow(data.window)||(range&&{fromMs:range.from,toMs:range.to});
           const time=window?when(window.fromMs)+' → '+when(window.toMs):(metricTimeLabels[minutes]||minutes+' 分钟');
           const count=data.logs.length===200?'展示最近 200 条':'返回 '+data.logs.length+' 条日志';
           renderSignalLogRows(target,data.logs,count+' · '+time);
+          if(scope?.runRef){
+            const result=add(target,'p','obs-reading',data.logs.length?'当前结果与任务时间重叠。核对应用和请求标识，再判断是否相关。':'这个时段没有匹配日志。核对应用、日志级别和接入状态，不能据此判断故障已经恢复。');
+            result.setAttribute('role','status');
+          }
           signalLogResultKey=resultKey;
           metricQueryFeedback(notice,'');
         }catch(error){

@@ -667,6 +667,11 @@ export function createOpsObservabilityRouter(): Router {
         }
         const traceLimit = queryInteger(query, 'traceLimit', 40, 1, 80);
         const traceCursor = queryText(query, 'traceCursor', 4_096);
+        const outcomeFilter = query.traceOutcome;
+        if (outcomeFilter !== undefined && outcomeFilter !== 'error' && outcomeFilter !== 'completed') {
+          res.status(400).json({ ok: false, error: 'invalid_trace_outcome' });
+          return;
+        }
         // Cross-view strategy rows carry a canonical run id. Keep matching
         // server-side so the browser never receives or searches raw IDs.
         const traceRunId = queryText(query, 'traceRunId', 200);
@@ -683,15 +688,18 @@ export function createOpsObservabilityRouter(): Router {
             : getConfiguredServiceLevelOverview().catch(() => null),
         ]);
         let tracePage = emptyRunTraceListPage(hours, traceEnvironment);
+        let traceAvailable = false;
         if (!tenantScope && telemetryGovernanceProtectedReadsReady()) {
           try {
             tracePage = await getRunTraceList({
               hours,
               environment: traceEnvironment,
               limit: traceLimit,
+              ...(outcomeFilter ? { outcomeFilter } : {}),
               ...(traceCursor ? { cursor: traceCursor } : {}),
               ...(traceRunId ? { runId: traceRunId } : {}),
             });
+            traceAvailable = true;
           } catch (error) {
             if (error instanceof InvalidTraceCursorError) {
               res.status(400).json({ ok: false, error: error.code });
@@ -711,7 +719,9 @@ export function createOpsObservabilityRouter(): Router {
           checks: overview.checks,
           incidents: overview.incidents,
         });
-        res.json({ ok: true, overview: { ...overview, ...tracePage, serviceLevels, signalHygiene } });
+        res.json({ ok: true, overview: { ...overview, ...tracePage,
+          runTracePage: { ...tracePage.runTracePage, outcomeFilter: outcomeFilter || 'all', available: traceAvailable },
+          serviceLevels, signalHygiene } });
       } catch (error) {
         res.status(500).json({
           ok: false,

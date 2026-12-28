@@ -98,8 +98,9 @@ test('链路缺失提示区分版本不支持、尚未入库与真实收到的 s
   ];
   h.hooks.render();
   const text = h.text('nativeTraceContent');
-  assert.match(text, /生产方版本不支持完整链路 1 次 · 尚未收到详细 span 1 次/);
-  assert.match(text, /1 次运行已收到 span/);
+  assert.match(text, /生产方版本不支持完整链路 1 次 · 尚未收到步骤记录 1 次/);
+  assert.match(text, /1 次运行已收到步骤记录（Span）/);
+  assert.match(text, /每个 Span 是其中一步.*任务已成功.*仍可能缺少客户端步骤/);
   assert.match(text, /历史运行摘要不会自动补成完整链路/);
 });
 

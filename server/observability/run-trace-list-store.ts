@@ -34,6 +34,8 @@ export interface RunTraceListOptions {
   environment?: StudioDeploymentEnvironment;
   limit?: number;
   cursor?: string;
+  /** Apply the terminal result to the latest row, before pagination. */
+  outcomeFilter?: 'error' | 'completed';
   /** Optional exact bounded run-id lookup used by cross-view "查链路" links. */
   runId?: string;
   /** Scope used to verify cursors. Admin listings use a fixed opaque scope. */
@@ -430,7 +432,9 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
   const limit = Math.max(1, Math.min(80, Math.floor(Number(options.limit) || 40)));
   const cursorScope = options.cursorScope ?? {
     kind: 'administrator',
-    selectedAccountScopeId: OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
+    selectedAccountScopeId: options.outcomeFilter
+      ? OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE + ':' + options.outcomeFilter
+      : OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
   };
   const now = Date.now();
   let cursor: ReturnType<typeof verifyScopeCursor> = null;
@@ -495,9 +499,11 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
          from latest
      )
      select * from keyed
-      where $5::bigint is null
+      where ${options.outcomeFilter === 'error' ? "outcome in ('error','failed','timeout') and" :
+               options.outcomeFilter === 'completed' ? "outcome = 'completed' and" : ''}
+            ($5::bigint is null
          or sort_time_ms < $5::bigint
-         or (sort_time_ms = $5::bigint and tie_breaker > $6::text)
+         or (sort_time_ms = $5::bigint and tie_breaker > $6::text))
       order by sort_time_ms desc, tie_breaker
       limit $7::int`,
     [
@@ -529,7 +535,7 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
           accountScopeId:
             cursorScope.kind === 'owner'
               ? cursorScope.accountScopeId
-              : OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
+              : cursorScope.selectedAccountScopeId,
           environment: environmentValue,
           sortTime: number(nextRow.sort_time_ms),
           tieBreaker: text(nextRow.tie_breaker, 512),
