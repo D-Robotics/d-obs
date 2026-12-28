@@ -55,3 +55,19 @@ test('preserve exact anomaly readings even when chart ticks would abbreviate or 
   assert.equal(read('empty', 0), '0');
   assert.equal(read('unknown', null), '—');
 });
+
+test('explain producer termination, repeated calls and text events without asserting an unobserved cause', () => {
+  const clues = runInNewContext(logs.slice(logs.indexOf('function legacyFailureClues'), logs.indexOf('function taskEvidencePath')) + 'legacyFailureClues');
+  const task = { delivery: { source: 'desktop' }, execution: { outcome: 'completed_partial' },
+    failurePath: {}, verified: { partialReason: 'tool_followup_cap_reached', toolFailures: ['repeat_guard'] } };
+  const hint = clues(task);
+  assert.match(hint.summary, /轮数已达上限/);
+  assert.match(hint.detail.join(''), /partial_reason=tool_followup_cap_reached.*重复调用/);
+  assert.match(clues({ ...task, verified: { partialReason: 'acceptance_audit' } }).summary, /未通过全部验收/);
+  assert.equal(clues({ ...task, verified: { partialReason: 'constructor' } }), null);
+  const failure = { ...task, execution: { outcome: 'error', retryCount: 2 },
+    failurePath: { symptom: 'operation_aborted' }, verified: { lastDeviceCall: true, deviceCommands: 1, recordedTools: 3 } };
+  assert.match(clues(failure).summary, /最后记录的工具是设备命令.*2 次自动重试/);
+  assert.match(clues(failure).next, /首条报错/);
+  assert.match(clues({ ...failure, failurePath: { symptom: 'empty_response', firstTextMs: 10 } }).next, /收尾时没有可见回复/);
+});

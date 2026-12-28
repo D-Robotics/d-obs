@@ -134,3 +134,19 @@ test('desktop evidence keeps only bounded counts and distinct known failure cate
   assert.equal(desktopFailureEvidence({ ...row, tool_failures: 'timeout' })?.toolFailures, undefined);
   assert.equal(desktopFailureEvidence({ ...row, desktop_outcome: 'success' }), undefined);
 });
+
+test('bound subsequent observations and require a known producer marker on partial tasks only', () => {
+  const row = { desktop_outcome: 'completed_partial', partial_reason: 'acceptance_audit', next_gap_ms: '0',
+    next_outcome: 'completed', next_repeated: true, recorded_tools: 3, device_commands: 2, device_tail: true };
+  const result = desktopFailureEvidence(row);
+  assert.equal(result?.lastDeviceCall, true);
+  assert.equal(result?.partialReason, 'acceptance_audit');
+  assert.deepEqual(result?.nextComparable, { gapMs: 0, outcome: 'completed', repeated: false });
+  assert.equal(desktopFailureEvidence({ ...row, desktop_outcome: 'error' })?.partialReason, undefined);
+  assert.equal(desktopFailureEvidence({ ...row, partial_reason: 'untrusted' })?.partialReason, undefined);
+  assert.equal(desktopFailureEvidence({ ...row, next_outcome: 'error' })?.nextComparable?.repeated, true);
+  assert.equal(desktopFailureEvidence({ ...row, device_commands: 9 })?.lastDeviceCall, undefined);
+  for (const gap of [-1, '3.5', 86_400_001, null, {}, 'private']) {
+    assert.equal(desktopFailureEvidence({ ...row, next_gap_ms: gap })?.nextComparable, undefined);
+  }
+});

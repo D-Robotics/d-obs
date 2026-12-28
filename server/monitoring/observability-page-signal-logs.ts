@@ -429,6 +429,15 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           execution_failed:['工具执行失败','核对该工具的参数与执行结果。']
         };
         const facts=task.verified||{},path=task.failurePath;
+        const partial={
+          tool_followup_cap_reached:['工具调用后的继续执行轮数已达上限','检查最后几次工具结果，把未完成步骤拆开验证。'],
+          max_tokens:['模型输出达到长度上限','核对回复截断处，缩短输出或分段完成。'],
+          max_turns_reached:['任务达到最大轮数','检查是否反复执行同一操作，再拆分任务。'],
+          acceptance_audit:['任务未通过全部验收','逐项比对预期结果和实际产物，确认缺少哪一步。'],
+          tool_loop_guard:['重复调用触发保护','检查重复的参数和首次报错，再决定是否重试。'],
+          actuation_guard:['实际执行结果需要复核','核对设备状态和执行回执，避免重复操作。'],
+          tool_intent_only:['工具执行后只记录了后续计划','核对计划中的操作是否真正执行。']
+        };
         const failures=Object.keys(codes).filter(code=>facts.toolFailures?.includes(code));
         const detail=[];
         const device=Number.isSafeInteger(facts.deviceCommands)&&facts.deviceCommands>0&&facts.deviceCommands<=facts.recordedTools;
@@ -436,6 +445,12 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           const clipped=task.execution.toolCallCount>facts.recordedTools;
           detail.push('任务记录中有 '+facts.recordedTools+' 条工具名称，其中 '+facts.deviceCommands+' 条为设备命令。'+
             (clipped?'名称列表不完整。':'')+'调用记录不能证明设备命令失败。');
+        }
+        if(task.execution.outcome==='completed_partial'&&Object.hasOwn(partial,facts.partialReason)){
+          const [summary,next]=partial[facts.partialReason];
+          detail.push('桌面任务结束标记 · partial_reason='+facts.partialReason+'。这是部分完成的判定依据，不能说明底层服务出了故障。');
+          if(failures.length)detail.push('同任务还记录了'+failures.map(c=>codes[c][0]).join('、')+'。');
+          return {summary:'桌面端记录：'+summary+'。',next,detail,partial:true};
         }
         if(failures.length){
           const summary='平台记录：'+failures.map(code=>codes[code][0]).join('、')+'。';
@@ -445,10 +460,17 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(task.delivery.spanCount||!path.symptom)return null;
         const noReply=path.symptom==='empty_response';
         const stage=path.firstTextMs>0?'已有文字输出记录':path.firstEventMs>0?'已收到首个事件，未记录文字输出':'仅确认任务已启动';
-        const summary='可确认的进度：'+stage+'。'+(device?'记录中包含设备命令。':'');
-        const next=noReply&&path.firstTextMs>0?'核对最后一条模型回复是否完成，再查桌面端是否保存和显示了回复。':
+        const lastDevice=device&&facts.lastDeviceCall===true;
+        const retry=Number.isSafeInteger(task.execution.retryCount)&&task.execution.retryCount>0;
+        const summary='可确认的进度：'+stage+'。'+(lastDevice?'最后记录的工具是设备命令。':device?'记录中包含设备命令。':'')+
+          (retry?'任务中有 '+task.execution.retryCount+' 次自动重试。':'');
+        const next=noReply&&path.firstTextMs>0?'已出现文字事件，但任务收尾时没有可见回复。先核对最终回复的生成与过滤记录。':
+          noReply?'检查模型是否返回内容，再核对桌面端显示记录。':
+          retry?'先找触发自动重试的首条报错，再核对重试后的中止时间。':
           device?'先对照桌面日志中的中止时间与设备命令的返回时间，再检查连接和超时。':
-          noReply?'检查模型是否返回内容，再核对桌面端显示记录。':'先查桌面端停止、超时或断连记录，不能据此判断是用户主动停止。';
+          '先查桌面端停止、超时或断连记录，不能据此判断是用户主动停止。';
+        if(lastDevice)detail.push('设备命令名称在调用开始时记录。核对最后一次调用有没有退出码或返回结果，不能把缺少结果当作命令失败。');
+        if(!noReply)detail.push('中止信号没有注明发起方，不能认定为用户取消。');
         detail.push('未找到可核实的原始步骤或同任务工具报错。请按任务编号核对桌面端日志，不能只凭时间认定根因。');
         return {summary,next,detail};
       }
@@ -509,18 +531,36 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const path=taskEvidencePath(task,status);
         const symptom=taskSymptom(task);
         const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
-        const headline=symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
-        add(panel,'strong','',headline);
         const clues=legacyFailureClues(task);
+        const headline=clues?.partial?'部分完成的原因':symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
+        add(panel,'strong','',headline);
+        let disclosure;
+        const comparison=task.verified?.nextComparable;
+        const compare=task.delivery?.source==='desktop'&&comparison&&Number.isSafeInteger(comparison.gapMs);
+        if(compare&&path){
+          const seconds=Math.floor(comparison.gapMs/1000);
+          const gap=seconds<1?'不到 1 秒':seconds<60?'约 '+seconds+' 秒':seconds<3600?'约 '+Math.floor(seconds/60)+' 分钟':'约 '+Math.floor(seconds/3600)+' 小时';
+          const outcome=({completed:'完成',completed_partial:'部分完成',error:'失败',failed:'失败',timeout:'超时',cancelled:'取消'})[comparison.outcome];
+          if(outcome){
+            const basis='同一会话、设备、版本和模型下，24 小时内首个可比较任务在本次结束后'+gap+'启动，结果为'+outcome+'。';
+            path.details.push(basis+(comparison.repeated?'再次出现相同的失败提示。':'不能据此认定是同一请求或原问题已解决。'));
+            if(clues&&!clues.partial&&!task.delivery.spanCount){
+              if(comparison.repeated)clues.comparison='后续任务再次出现相同提示，不能据此认定原因相同。请对比两次中断的位置。';
+              else if(comparison.outcome==='completed')clues.comparison='同设备在结束后'+gap+'启动的另一任务已完成，不能据此认定原任务已恢复。';
+            }
+          }
+        }
         if(clues){
           add(panel,'p','',clues.summary);
-          add(panel,'p','',clues.next+' 任务根因仍需核实。');
-          path.details.push(...clues.detail,action);
+          add(panel,'p','',clues.next+(clues.partial?'':' 任务根因仍需核实。'));
+          path.details.push(...clues.detail);
+          if(!clues.partial)path.details.push(action);
         }else add(panel,'p','',action);
         if(path){
           if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
           else if(path.signal)add(panel,'p','',path.signal);
           const evidence=add(panel,'details','task-evidence-path');
+          disclosure=evidence;
           add(evidence,'summary','',path.coverage+' · 查看证据');
           if(path.lead)add(evidence,'p','',path.signal);
           path.details.forEach(detail=>add(evidence,'p','',detail));
@@ -536,15 +576,18 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const result=({completed:'成功',completed_partial:'部分完成',error:'失败',failed:'失败',timeout:'超时',cancelled:'已取消'})[later?.outcome];
         const check=later&&result?'同一会话在随后 24 小时内的最近任务于 '+when(later.startedAt)+' 开始，结果为'+result+'。不能据此认定原问题已解决。':
           task.delivery?.source==='desktop'?'未查到随后 24 小时内可核实的同会话桌面任务。':'尚未核实后续执行结果。';
-        add(panel,'p','',check);
+        if(clues?.comparison&&path){
+          add(panel,'p','',clues.comparison);
+          add(disclosure,'p','',check);
+        }else add(panel,'p','',check);
         add(panel,'p','','确认没有重复执行风险后，用相同条件复测，核对结果和预期输出。');
         const actions=add(panel,'div','alert-log-actions');
         const copy=add(actions,'button','btn','复制排障摘要');copy.type='button';
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
-            headline,...(clues?[clues.summary,clues.next]:[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
-            '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,action].join(' · ');
+            headline,...(clues?[clues.summary,clues.next,clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,...(clues?[]:[action])].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);
         };

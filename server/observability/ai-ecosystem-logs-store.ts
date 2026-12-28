@@ -522,7 +522,21 @@ export function desktopFailureEvidence(meta: Record<string, unknown>) {
   const failures = Array.isArray(meta.tool_failures) ? meta.tool_failures.filter((value): value is string =>
     typeof value === 'string' && ['repeat_guard', 'timeout', 'policy_denied', 'device_command_failed',
       'dependency_unavailable', 'execution_failed', 'not_found'].includes(value)) : [];
+  // Compare only independent task results. Do not expose a neighbouring task's identity or content.
+  const gap = meta.next_gap_ms === 0 || meta.next_gap_ms === '0' ? 0 : positive(meta.next_gap_ms);
+  const outcome = meta.next_outcome;
+  const next = gap !== null && gap <= 86_400_000 && typeof outcome === 'string' &&
+    ['completed', 'completed_partial', 'error', 'failed', 'timeout', 'cancelled'].includes(outcome)
+    ? { gapMs: gap, outcome, repeated: meta.next_repeated === true && ['error', 'failed', 'timeout'].includes(outcome) }
+    : null;
+  const reason = meta.partial_reason;
+  const partial = meta.desktop_outcome === 'completed_partial' && typeof reason === 'string' &&
+    ['tool_followup_cap_reached', 'max_tokens', 'max_turns_reached', 'acceptance_audit',
+      'tool_loop_guard', 'actuation_guard', 'tool_intent_only'].includes(reason);
   return {
+    ...(partial ? { partialReason: reason } : {}),
+    ...(next ? { nextComparable: next } : {}),
+    ...(recorded && device && device <= recorded && meta.device_tail === true ? { lastDeviceCall: true } : {}),
     ...(recorded && device && device <= recorded ? { deviceCommands: device, recordedTools: recorded } : {}),
     ...(failures.length ? { toolFailures: [...new Set(failures)].sort() } : {}),
     inputTokens: positive(meta.input_tokens),
@@ -581,7 +595,13 @@ export async function queryTaskLogs(
        ), desktop as (
          select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
                 r.elapsed_ms, r.first_event_ms, r.first_text_ms,
-                r.prompt_tokens, r.completion_tokens, r.started_at,
+                r.prompt_tokens, r.completion_tokens, r.started_at, r.device_id, r.app_version, r.model,
+                case when r.outcome = 'completed_partial' then (
+                  select case when count(*) = 1 then min(substr(marker, 16)) end
+                    from unnest(string_to_array(r.error_detail, ';')) marker
+                   where starts_with(marker, 'partial_reason=')
+                     and length(r.error_detail) <= 2048
+                ) end as partial_reason,
                 case when jsonb_typeof(to_jsonb(r.tool_sequence)) = 'array'
                      then to_jsonb(r.tool_sequence) else '[]'::jsonb end as tools,
                 case r.error_detail
@@ -615,15 +635,30 @@ export async function queryTaskLogs(
           where d.outcome in ('error','failed','timeout','completed_partial')
             and e.metadata->>'failure_category' in ('repeat_guard','timeout','policy_denied',
               'device_command_failed','dependency_unavailable','execution_failed','not_found')
-       ), followup as (
-         select r.started_at, r.outcome
+       ), subsequent as (
+         select r.started_at, r.id, r.outcome,
+                floor(extract(epoch from (r.started_at - d.completed_at)) * 1000)::bigint as gap_ms,
+                (nullif(trim(d.device_id), '') is not null and d.device_id = r.device_id
+                  and lower(trim(d.device_id)) not in ('unknown','none','null','-','n/a')
+                  and lower(trim(d.app_version)) not in ('','unknown','none','null','-','n/a') and d.app_version = r.app_version
+                  and lower(trim(d.model)) not in ('','unknown','none','null','-','n/a') and d.model = r.model
+                  and r.completed_at >= r.started_at and d.completed_at >= d.started_at) comparable,
+                (d.signature = 'operation_aborted' and r.error_detail = 'This operation was aborted'
+                  or d.signature = 'empty_response' and r.error_detail = 'Agent completed without a visible assistant response') repeated
            from public.agent_run_records r join desktop d on r.session_id = d.session_id
             and nullif(trim(d.session_id), '') is not null and r.run_id <> d.run_id
             and d.outcome in ('error','failed','timeout','completed_partial')
             and r.started_at >= d.completed_at and r.started_at <= d.completed_at + interval '24 hours'
             and r.completed_at <= now()
            ${desktopWhere}
-          order by r.started_at desc, r.id desc limit 1
+       ), followup as (
+         select started_at, outcome from subsequent order by started_at desc, id desc limit 1
+       ), comparison as (
+         -- Keep the first later match, even if it failed. Tied start times are ambiguous.
+         select * from (
+           select gap_ms, outcome, repeated, count(*) over (partition by started_at) peers
+             from subsequent where comparable order by started_at limit 1
+         ) first_match where peers = 1
        ), matches as (
          select l.id, l.timestamp_ms, l.service, l.severity_text, l.body, 'trace_span' as basis
            from public.studio_observability_logs l
@@ -725,6 +760,11 @@ export async function queryTaskLogs(
               (select elapsed_ms from desktop) duration_ms,
               (select first_event_ms from desktop) first_event_ms,
               (select first_text_ms from desktop) first_text_ms,
+              (select partial_reason from desktop) partial_reason,
+              (select gap_ms from comparison) next_gap_ms,
+              (select outcome from comparison) next_outcome,
+              (select repeated from comparison) next_repeated,
+              (select tools->>-1 = 'device_exec' from desktop) device_tail,
               (select array_agg(reason) from tool_facts) tool_failures,
               (select jsonb_array_length(tools) from desktop) recorded_tools,
               (select count(*) from desktop d, jsonb_array_elements_text(d.tools) tool
