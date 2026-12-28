@@ -514,6 +514,11 @@ ${OPS_OBSERVABILITY_BOARD_EDITOR_SCRIPT}
             entries.forEach(entry=>{const tr=make('tr');const nameTd=add(tr,'td');if(entry.metric.startsWith('otlp://')||entry.metric.includes('*')){add(nameTd,'strong','',entry.zhName);add(nameTd,'div','hint',entry.metric)}else{const btn=add(nameTd,'button','btn','');btn.type='button';btn.textContent=entry.zhName+' · '+entry.metric;btn.addEventListener('click',()=>{const input=$('signalMetricInput');if(input&&entry.metric&&!entry.metric.includes('*')){syncMetricQueryScope();input.value=entry.metric;metricQueryDraftChanged();setView('signals/metrics');input.focus();}})}add(tr,'td','',entry.description);add(tr,'td','',entry.labels.join(', ')||'—');tbody.appendChild(tr)});
             table.appendChild(tbody);details.appendChild(table);target.appendChild(details)}}catch{target.replaceChildren();target.appendChild(make('div','signals-empty','指标字典读取失败，请检查网络'))}}
 
+      // Chart ticks abbreviate and round values. The comparison table keeps the source precision.
+      function anomalyReading(metric,value){
+        if(!Number.isFinite(value))return '—';
+        return String(value)+(metric.endsWith('_ms')?' 毫秒':'');
+      }
       async function loadMetricAnomalies(){const target=$('metricAnomaliesContent');if(!target)return;const minutes=Number(($('anomalyMinutes')||{}).value||240);target.replaceChildren();target.appendChild(make('div','signals-empty','正在扫描统计异常…'));
         try{const response=await fetch(base+'/api/ops/observability/metrics/anomalies?minutes='+encodeURIComponent(String(minutes)),{headers:apiHeaders(false),credentials:'same-origin'});const data=await response.json().catch(()=>null);target.replaceChildren();if(!response.ok||!data||!data.ok){target.appendChild(make('div','signals-empty','异常检测失败（需要中心库）'));return}
           const anomalies=data.anomalies||[];const scanned=(data.scanned||{}).metrics||0;
@@ -548,9 +553,9 @@ ${OPS_OBSERVABILITY_BOARD_EDITOR_SCRIPT}
               add(groups,'summary','',tags.length+' 个标签');
               add(groups,'div','',JSON.stringify(labels));
             }else field(1,'无');
-            field(2,signalsFormatValue(item.value));
-            field(3,signalsFormatValue(item.baseline));
-            add(field(4),'span','signals-log-sev '+(item.score>=5?'ERROR':'WARN'),String(item.score));
+            field(2,anomalyReading(item.metric,item.value));
+            field(3,anomalyReading(item.metric,item.baseline));
+            field(4,String(item.score));
             field(5,when(item.ts));
           });
           target.appendChild(table)}catch{target.replaceChildren();target.appendChild(make('div','signals-empty','异常检测失败，请检查网络'))}}

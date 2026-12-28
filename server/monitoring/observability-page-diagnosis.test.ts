@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { OPS_OBSERVABILITY_SCRIPT_SIGNALS as signals } from './observability-page-script-signals.js';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { OPS_OBSERVABILITY_UI_HELPERS_SCRIPT as ui } from './observability-page-script-ui-helpers.js';
@@ -36,4 +37,14 @@ test('separate a device call, a confirmed tool error and the cause of an aborted
   assert.equal(clues({ ...input, delivery: { source: 'cloud' } }), null);
   assert.equal(clues({ ...input, delivery: { source: 'desktop', spanCount: 1 } }), null);
   assert.equal(clues({ ...input, failurePath: null }), null);
+});
+
+test('preserve exact anomaly readings even when chart ticks would abbreviate or round them', () => {
+  const read = runInNewContext(signals.slice(signals.indexOf('function anomalyReading'),
+    signals.indexOf('async function loadMetricAnomalies')) + 'anomalyReading');
+  assert.equal(read('rdk.sso.upstream.requests', 301.5), '301.5');
+  assert.equal(read('dobs.gateway.buffered_response_p95_ms', 11674), '11674 毫秒');
+  assert.equal(read('large', 1234567), '1234567');
+  assert.equal(read('empty', 0), '0');
+  assert.equal(read('unknown', null), '—');
 });
