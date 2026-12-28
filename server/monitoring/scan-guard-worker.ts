@@ -159,7 +159,7 @@ export async function runGuard(
   io: Pick<Dependencies, 'fw' | 'save' | 'audit'>,
   readPolicy: typeof snapshot,
   files: string[],
-  post = fetch,
+  post?: Parameters<typeof notifyFeishu>[4],
 ) {
   let s: Awaited<ReturnType<typeof snapshot>>;
   let review: Awaited<ReturnType<typeof observe>>;
