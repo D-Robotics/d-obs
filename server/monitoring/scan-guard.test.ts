@@ -266,3 +266,32 @@ test('retry recovers without extending the first block or sending a second succe
   assert.equal(h.active.get(ip), 1720);
   assert.deepEqual(h.events, ['verified', 'retry', 'sent']);
 });
+
+test('guard preserves trust boundaries and rejects malformed policy before enforcement', () => {
+  const excluded = exclusions(['11.22.33.40/30', '2001:db8::1']);
+  assert.equal(excluded('11.22.33.40'), true);
+  assert.equal(excluded('11.22.33.43'), true);
+  assert.equal(excluded('11.22.33.44'), false);
+  assert.equal(excluded('::ffff:11.22.33.44'), true);
+  assert.equal(excluded('100.127.255.255'), true);
+  assert.equal(excluded('100.128.0.0'), false);
+  for (const invalid of ['11.22.33.44/', '11.22.33.44/24/0', 'unknown']) {
+    assert.throws(() => exclusions([invalid]), /invalid_trust_entry/);
+  }
+});
+
+test('firewall adapter confines mutations to the single expiring web set', () => {
+  const calls: string[][] = [];
+  const fw = nftFirewall((args) => {
+    calls.push(args);
+    return '';
+  });
+  fw.add(ip);
+  fw.remove(ip);
+  assert.throws(() => fw.add('::1'), /address/);
+  assert.throws(() => fw.remove(ip + '/24'), /address/);
+  assert.deepEqual(calls, [
+    ['create', 'element', 'ip', 'dobs_scan_guard', 'temporary', '{', ip, 'timeout', '1800s', '}'],
+    ['delete', 'element', 'ip', 'dobs_scan_guard', 'temporary', '{', ip, '}'],
+  ]);
+});

@@ -1,6 +1,9 @@
 /** Independent of the alert thresholds: traffic volume alone never authorizes a block. */
-import { BlockList, isIPv4, isIP } from 'node:net';
-import { analyzeNginxSecurityAccessLog } from './security-alert-collectors.js';
+import {
+  analyzeNginxSecurityAccessLog,
+  compileIPv4Exclusions,
+  isSecurityIPv4,
+} from './security-alert-collectors.js';
 
 export const keys = ['nginx-vuln-scan', 'nginx-cc-or-rate-limit'] as const;
 export const ttlSeconds = 1800;
@@ -25,18 +28,14 @@ const reserved = [
 ];
 
 export function exclusions(entries: string[]) {
-  const list = new BlockList();
-  for (const raw of [...reserved, ...entries]) {
-    const [address, bits, ...rest] = raw.trim().split('/');
-    const family = isIP(address);
-    const n = bits === undefined ? (family === 4 ? 32 : 128) : Number(bits);
-    if (!family || rest.length || (bits !== undefined && !/^\d{1,3}$/.test(bits))) {
-      throw Error('invalid_trust_entry');
-    }
-    list.addSubnet(address, n, family === 4 ? 'ipv4' : 'ipv6');
-  }
-  return (ip: string) => !isIPv4(ip) || list.check(ip, 'ipv4');
+  return compileIPv4Exclusions([...reserved, ...entries]);
 }
+
+export type Firewall = {
+  list(): Map<string, number>;
+  add(ip: string): void;
+  remove(ip: string): void;
+};
 
 export type Evidence = {
   ip: string;
@@ -68,7 +67,7 @@ export function parseAccess(line: string) {
     /^(\d{1,3}(?:\.\d{1,3}){3}) \S+ \S+ \[(\d\d\/[a-z]{3}\/\d{4}):(\d\d:\d\d:\d\d [+-]\d{4})\] "([A-Z]+) (\/[^ "\r\n]*) HTTP\/[\d.]+" (\d{3}) /i.exec(
       line,
     );
-  if (!m || !isIPv4(m[1])) return;
+  if (!m || !isSecurityIPv4(m[1])) return;
   const at = Date.parse(m[2].replaceAll('/', ' ') + ' ' + m[3]);
   if (!Number.isFinite(at)) return;
   return { ip: m[1], at, method: m[4], path: m[5].split('?', 1)[0], status: Number(m[6]) };

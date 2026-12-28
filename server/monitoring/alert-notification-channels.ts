@@ -253,3 +253,55 @@ export async function sendAlertChannelPayload(
   if (!trimmed) return { ok: false, error: 'webhook_not_configured' };
   return ALERT_CHANNEL_REGISTRY[channel].send(trimmed, options);
 }
+
+// A verified scan block requires a positive bot acknowledgement before marking it sent.
+export function validBot(url: string) {
+  return /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[a-zA-Z0-9_-]+$/.test(url);
+}
+
+export async function notifyFeishu(
+  entry: { id: string; ip: string; hits: number; paths: number; probes: number },
+  remaining: number,
+  bot: string,
+  secret: string,
+  post = fetch,
+) {
+  if (!validBot(bot)) return false;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const text = [
+    '谛听安全告警 · 扫描来源已临时封禁',
+    '事件 ' + entry.id,
+    '来源 ' + entry.ip.split('.').slice(0, 3).join('.') + '.*，仅限制该单一地址的新建 Web 连接（80 / 443）',
+    '近 5 分钟非静态请求 ' +
+      entry.hits +
+      ' 次，失败路径 ' +
+      entry.paths +
+      ' 种，扫描特征 ' +
+      entry.probes +
+      ' 次',
+    '内核规则已回读，预计解除时间 ' + new Date(Date.now() + remaining * 1000).toISOString(),
+    '如需提前解除，请运维按事件 ID 核查并加入信任名单。',
+  ].join('\n');
+  const body = JSON.stringify({
+    msg_type: 'text',
+    content: { text },
+    ...(secret
+      ? {
+          timestamp,
+          sign: createHmac('sha256', timestamp + '\n' + secret)
+            .update('')
+            .digest('base64'),
+        }
+      : {}),
+  });
+  const res = await post(bot, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+    redirect: 'error',
+    signal: AbortSignal.timeout(4500),
+  });
+  if (!res.ok) return false;
+  const reply = (await res.json()) as { code?: number; StatusCode?: number };
+  return (reply.code ?? reply.StatusCode) === 0 && (reply.StatusCode ?? 0) === 0;
+}

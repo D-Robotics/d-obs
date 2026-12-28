@@ -9,7 +9,7 @@
  */
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { BlockList, isIP } from 'node:net';
+import { BlockList, isIP, isIPv4 } from 'node:net';
 import { promisify } from 'node:util';
 
 import {
@@ -21,6 +21,25 @@ import { sanitizeOpsSummary } from './ops-event-store.js';
 import type { AlertObservation, AlertSeverity } from './studio-alert-state.js';
 
 const execFileAsync = promisify(execFile);
+
+export function isSecurityIPv4(ip: string): boolean {
+  return isIPv4(ip);
+}
+
+// Unlike best-effort log collection, a malformed trust policy must abort enforcement.
+export function compileIPv4Exclusions(entries: string[]) {
+  const list = new BlockList();
+  for (const raw of entries) {
+    const [address, bits, ...rest] = raw.trim().split('/');
+    const family = isIP(address);
+    const n = bits === undefined ? (family === 4 ? 32 : 128) : Number(bits);
+    if (!family || rest.length || (bits !== undefined && !/^\d{1,3}$/.test(bits))) {
+      throw Error('invalid_trust_entry');
+    }
+    list.addSubnet(address, n, family === 4 ? 'ipv4' : 'ipv6');
+  }
+  return (ip: string) => !isIPv4(ip) || list.check(ip, 'ipv4');
+}
 
 export const HOST_TCP_SYN_FLOOD_PROMQL =
   'sum(increase(node_netstat_TcpExt_ListenOverflows[5m])) + sum(increase(node_netstat_TcpExt_ListenDrops[5m]))';
