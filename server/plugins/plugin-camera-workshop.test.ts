@@ -10,6 +10,16 @@ import { VISION_WORKSHOP_API, VISION_WORKSHOP_OPERATIONS } from '../vision-works
 import { getVisionCameraKnowledge, visionKnowledgeReadiness } from '../vision-workshop/vision-workshop-knowledge.js';
 
 const pack = CAMERA_WORKSHOP_PLUGIN_TEMPLATE;
+test('camera catalog and skill versions match the camera plugin manifest', async () => {
+  const source = new URL('../../plugins/rdk-camera-workshop/', import.meta.url);
+  const manifest = JSON.parse(await fs.readFile(new URL('plugin.json', source), 'utf8'));
+  const skill = await fs.readFile(new URL('skills/rdk-camera-workshop/SKILL.md', source), 'utf8');
+  const header = skill.split('---')[1] ?? '';
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(pack.manifest.version, manifest.version, 'server camera template vs plugin.json');
+  assert.equal(/^version:\s*(\S+)\s*$/m.exec(header)?.[1], manifest.version, 'camera SKILL.md vs plugin.json');
+});
+
 const errorCode = (code: string) => (error: unknown) => error instanceof PluginError && error.code === code;
 
 async function fixture(t: TestContext) {

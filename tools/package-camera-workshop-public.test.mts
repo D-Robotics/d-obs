@@ -25,6 +25,7 @@ test('public metadata rejects missing publisher contact and invalid expert displ
   validatePublicListing(listing);
   assert.throws(() => validatePublicListing({ ...listing, author: { name: listing.author.name, email: '' } }), /publisher/);
   assert.throws(() => validatePublicListing({ ...listing, tags: listing.tags.slice(1) }), /tags/);
+  assert.throws(() => validatePublicListing({ ...listing, quickPrompts: [...listing.quickPrompts, listing.quickPrompts[0]] }), /prompts/);
   assert.throws(() => validatePublicListing({ ...listing, displayDescription: { ...listing.displayDescription, zh: '太短' } }), /40–50/);
 });
 test('submission contains a complete expert, exact inventory and truthful publication state', async () => {
@@ -38,6 +39,17 @@ test('submission contains a complete expert, exact inventory and truthful public
       const metadata = artifact.host === 'qoder' ? '.qoder-plugin' : '.codebuddy-plugin';
       const manifest = JSON.parse(await readFile(path.join(directory, metadata, 'plugin.json'), 'utf8'));
       assert.deepEqual(manifest.author, listing.author); assert.equal(manifest.version, listing.version);
+      const bridge = spawnSync(process.execPath, [path.join(directory, 'mcp/bridge.mjs')], {
+        cwd: temporary, encoding: 'utf8', timeout: 10000,
+        input: [
+          { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+          { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vision_plugin_version', arguments: {} } },
+        ].map(request => JSON.stringify(request)).join('\n') + '\n',
+      });
+      assert.equal(bridge.status, 0, bridge.stderr);
+      const responses = bridge.stdout.trim().split('\n').map(line => JSON.parse(line));
+      assert.equal(responses.find(item => item.id === 1).result.serverInfo.version, manifest.version);
+      assert.equal(JSON.parse(responses.find(item => item.id === 2).result.content[0].text).version, manifest.version);
       const inventory = JSON.parse(await readFile(path.join(directory, 'SOURCE-MANIFEST.json'), 'utf8'));
       for (const entry of inventory.files) {
         const data = await readFile(path.join(directory, entry.path));

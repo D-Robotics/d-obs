@@ -15,8 +15,10 @@ const manifest = JSON.parse(await readFile(path.join(source, 'plugin.json'), 'ut
 const version = manifest.version;
 const skillHeader = (await readFile(path.join(source, 'skills', 'rdk-camera-workshop', 'SKILL.md'), 'utf8')).split('---')[1] ?? '';
 const skillVersion = /^version:\s*(\d+\.\d+\.\d+)\s*$/m.exec(skillHeader)?.[1];
-if (skillVersion !== version) throw new Error('Camera plugin skill version mismatch');
-if (!/^\d+\.\d+\.\d+$/.test(version) || CAMERA_WORKSHOP_PLUGIN_TEMPLATE.manifest.version !== version) throw new Error('Camera plugin version mismatch');
+const templateVersion = CAMERA_WORKSHOP_PLUGIN_TEMPLATE.manifest.version;
+if (!/^\d+\.\d+\.\d+$/.test(version) || skillVersion !== version || templateVersion !== version) {
+  throw new Error(`Camera plugin version mismatch: plugin.json=${version}, SKILL.md=${skillVersion}, plugin-camera-workshop.ts=${templateVersion}`);
+}
 const target = path.join(output, 'rdk-camera-workshop-' + version);
 const copiedPaths = new Set<string>();
 const nativeTestPaths = new Set(['backend_test.c', 'modules_test.c', 'replay_test.c', 'feedback_test.c', 'gpio_permission_wait_test.c', 'module_control_getter_test.c', 'factory_profiles_test.c'].map(name => 'tools/vision-x5-native/tests/' + name));

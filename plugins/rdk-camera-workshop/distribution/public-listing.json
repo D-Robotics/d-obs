@@ -17,9 +17,7 @@
   ],
   "quickPrompts": [
     { "zh": "先检查相机服务连接，列出实际设备与点亮前提。", "en": "Check my camera service, list actual devices and bringup prerequisites." },
-    { "zh": "核对 X5 IMX415 的系统和 SDK 版本，定位 MIPI 无法出图的原因。", "en": "Check X5 IMX415 OS and SDK versions and diagnose missing MIPI frames." },
-    { "zh": "依据 Tuning guide 排查雾感和彩噪，保存真实前后图和参数恢复证据。", "en": "Use the tuning guide to investigate haze and chroma noise, preserving before/after images and parameter recovery evidence." },
-    { "zh": "用 USB 摄像头做一轮自动调参，给我客观评分和前后盲评页。", "en": "Run deterministic auto tuning on my USB camera and return objective scores plus a blind A/B review page." },
-    { "zh": "接入 MIPI 模组后，按 ISP 客观标定要求给我一份 Linear RAW 采集清单。", "en": "Give me a Linear RAW capture checklist for MIPI objective calibration once the module is attached." }
+    { "zh": "排查 X5 IMX415 的 MIPI 出图问题，恢复后列出 ISP 标定用的 Linear RAW 采集清单。", "en": "Diagnose missing MIPI frames on the X5 IMX415, then list the Linear RAW captures needed for ISP calibration." },
+    { "zh": "给 USB 摄像头自动调参，排查雾感和彩噪，提供前后评分、盲评图和参数恢复方法。", "en": "Auto-tune my USB camera for haze and chroma noise. Show before-and-after scores, blinded images and how to restore the settings." }
   ]
 }

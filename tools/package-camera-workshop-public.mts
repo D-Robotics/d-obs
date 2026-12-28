@@ -83,7 +83,17 @@ export async function buildPublicSubmissions(output: string, base: string, listi
         await mkdir(path.join(plugin, 'agents')); await cp(path.join(source, 'expert.md'), path.join(plugin, 'agents/rdk-camera-engineer.md'));
       }
       const skillPath = path.join(plugin, 'skills/rdk-camera-workshop/SKILL.md');
-      await writeFile(skillPath, (await readFile(skillPath, 'utf8')).replace('version: "' + verified.version + '"', 'version: "' + listing.version + '"'));
+      const skill = await readFile(skillPath, 'utf8');
+      const skillVersion = 'version: "' + verified.version + '"';
+      const bridgePath = path.join(plugin, 'mcp/bridge.mjs');
+      const bridge = await readFile(bridgePath, 'utf8');
+      const bridgeVersion = /^const PLUGIN_VERSION = '([^']+)';$/m;
+      if (original.version !== verified.version || !skill.includes(skillVersion) || bridgeVersion.exec(bridge)?.[1] !== verified.version) {
+        throw new Error('Inconsistent host version in manifest, skill or MCP bridge');
+      }
+      // Stamp only the submission copy, before computing its inventory and ZIP hashes.
+      await writeFile(skillPath, skill.replace(skillVersion, 'version: "' + listing.version + '"'));
+      await writeFile(bridgePath, bridge.replace(bridgeVersion, `const PLUGIN_VERSION = '${listing.version}';`));
       await writeFile(path.join(plugin, 'DISTRIBUTION.json'), json({ host, version: listing.version, publisher: listing.author.name,
         publication: 'not_submitted', hardware: 'unverified', requires: ['Node.js >=22', 'user-managed d-obs camera service', 'private service credentials'],
         listingKeywords: listing.keywords, submissionPortal: host === 'qoder' ? 'https://qoder.com/account/apphub-publications' : 'https://open.workbuddy.cn/',

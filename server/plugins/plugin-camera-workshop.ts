@@ -12,7 +12,7 @@ const get = (suffix: string) => ({ type: 'platform' as const, operationId: 'GET 
 export const CAMERA_WORKSHOP_PLUGIN_TEMPLATE: PluginPackage = validatePluginPackage({
   schemaVersion: 1,
   id: 'camera-workshop',
-  version: '1.2.0',
+  version: '1.3.1',
   label: '相机点亮与 ISP 助手',
   description: '把新型号资料与适配、点亮、采流、AI原生ISP调优及交付组织为证据流程，提供下一步原子能力和时序诊断。插件工作流只读取，设备写入由核心工具校验执行；配置和历史成功不代表当前或画质通过。',
   dependencies: [],
