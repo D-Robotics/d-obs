@@ -1,3 +1,4 @@
+import { searchBalancePredicate } from './search-balance.js';
 import type { AlertConfig } from './alert-config.js';
 import { sanitizeOpsSummary } from './ops-event-store.js';
 import { ssoAuthInfraFailureSql } from './sso-observability.js';
@@ -760,6 +761,7 @@ export async function collectAlertMetricSnapshot(
         });
       }
       case 'api-5xx-spike':
+      case 'deepseek-search-balance':
       case 'tool-failure-repeat':
       case 'sso-infrastructure-failure':
       case 'process-unhandled-error': {
@@ -767,6 +769,10 @@ export async function collectAlertMetricSnapshot(
           'api-5xx-spike': {
             title: '服务端 5xx / 客户端异常（每 5 分钟）',
             predicate: "event_code in ('http_5xx', 'client_error') and outcome = 'error'",
+          },
+          'deepseek-search-balance': {
+            title: 'DeepSeek 搜索余额不足（每 5 分钟）',
+            predicate: searchBalancePredicate(),
           },
           'tool-failure-repeat': {
             title: '工具调用失败数（每 5 分钟）',
@@ -1180,6 +1186,7 @@ export function resolveAlertMonitoringTarget(input: {
     case 'otlp-trace-freshness':
     case 'ai-run-degraded-rate':
     case 'ai-auth-or-quota':
+    case 'deepseek-search-balance':
     case 'tool-failure-repeat':
       return { label: '查看链路追踪', hash: 'traces/runs' };
     case 'llm-token-budget':

@@ -277,7 +277,7 @@ export const OPS_OBSERVABILITY_ALERT_DETAIL_SCRIPT = `
         if (['slo-error-budget-burn', 'public-health', 'external-health', 'external-dns', 'external-tls', 'external-entry-asset'].includes(key)) {
           return { label: '查看 SLO 趋势', route: 'service-levels' };
         }
-        if (['otlp-trace-freshness', 'ai-run-degraded-rate', 'ai-auth-or-quota', 'tool-failure-repeat'].includes(key)) {
+        if (['otlp-trace-freshness', 'ai-run-degraded-rate', 'ai-auth-or-quota', 'deepseek-search-balance', 'tool-failure-repeat'].includes(key)) {
           return { label: '查看链路追踪', route: 'traces/runs' };
         }
         if (['llm-token-budget', 'llm-token-burst', 'north-star-retention-d1', 'north-star-first-success-rate'].includes(key)) {

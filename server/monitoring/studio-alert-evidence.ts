@@ -1,9 +1,10 @@
+import { searchBalancePredicate } from './search-balance.js';
 import { ssoAuthInfraFailureSql } from './sso-observability.js';
 import { CLIENT_ERROR_NON_ACTIONABLE_API_CODES } from '../../shared/client-error-telemetry.js';
 import type { AlertEvidence, AlertEvidenceGroup, AlertEvidenceSample } from './studio-alert-evidence-types.js';
 
 type Pool = { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> };
-const EVENT_RULES = new Set(['tool-failure-repeat', 'sso-infrastructure-failure', 'api-5xx-spike']);
+const EVENT_RULES = new Set(['deepseek-search-balance', 'tool-failure-repeat', 'sso-infrastructure-failure', 'api-5xx-spike']);
 const RUN_RULES = new Set(['ai-run-degraded-rate', 'ai-auth-or-quota']);
 // Only explicitly infrastructure-owned signals may declare account dimensions
 // inapplicable. Missing collectors and future/custom rules are not proof of that.
@@ -94,7 +95,9 @@ const CLIENT_PROBLEM_SQL = `e.event_code = 'client_error' and e.outcome = 'error
 
 export function alertEvidenceEventSource(alertKey: string, tenantId: string, exactStart = false): string {
   const table = tenantId === 'platform' ? 'studio_ops_events' : 'studio_ops_events_tenant';
-  const predicate = alertKey === 'tool-failure-repeat'
+  const predicate = alertKey === 'deepseek-search-balance'
+    ? searchBalancePredicate('e.')
+    : alertKey === 'tool-failure-repeat'
     ? "e.event_code = 'tool_call' and e.outcome = 'error'"
     : alertKey === 'sso-infrastructure-failure'
       ? ssoAuthInfraFailureSql('e.')

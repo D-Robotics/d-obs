@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { searchBalancePredicate } from './search-balance.js';
 import { DEFAULT_ALERT_CONFIG } from './alert-config.js';
 import { normalizeAccessLogPath, summarizeAccessLogTemplates } from './access-log-path-template.js';
 
@@ -205,7 +206,12 @@ test('access-5xx-rate is appended once by the database observation pass, after t
   const config = structuredClone(DEFAULT_ALERT_CONFIG);
   config.rules['metric-anomaly'].enabled = false;
   const accessLogObservation = { key: 'access-5xx-rate', summary: 'stub' };
-  const pool = { query: async () => ({ rows: [] }) };
+  const pool = { query: async (sql: string, params: unknown[]) => {
+    if (!sql.includes('balance_events')) return { rows: [] };
+    assert.ok(sql.includes(searchBalancePredicate()));
+    assert.equal(params[4], 30);
+    return { rows: [{ balance_events: 1 }] };
+  } };
   const seenPools: unknown[] = [];
   const js = ts.transpile(databasePass.getText(tree), { target: ts.ScriptTarget.ES2022 });
   const result = await run(`${js}; return collectDatabaseObservations(p, config);`, {
@@ -217,6 +223,7 @@ test('access-5xx-rate is appended once by the database observation pass, after t
     opsEventOccurrenceCountSql: () => 'occurrence_count',
     SSO_AUTH_EVENT_CODE_SQL: 'false',
     AI_RUN_OBSERVATION_QUERY: 'select 1',
+    searchBalancePredicate,
     TOOL_FAILURE_OBSERVATION_QUERY: 'select 1',
     CLIENT_ERROR_NON_ACTIONABLE_API_CODES: [],
     number: (value: unknown) => Number(value) || 0,
@@ -241,6 +248,7 @@ test('access-5xx-rate is appended once by the database observation pass, after t
     'llm-token-burst',
     'ai-auth-or-quota',
     'tool-failure-repeat',
+    'deepseek-search-balance',
     'sso-infrastructure-failure',
     'api-5xx-spike',
     'process-unhandled-error',
@@ -249,6 +257,8 @@ test('access-5xx-rate is appended once by the database observation pass, after t
   ], 'every database-backed observation, including the access log rule, must be returned to the cycle exactly once');
   assert.equal(returned.filter((row) => row.key === 'access-5xx-rate').length, 1);
   assert.equal(returned.at(-1), accessLogObservation);
+  const balance = returned.find(row => row.key === 'deepseek-search-balance') as { unhealthy?: boolean };
+  assert.equal(balance.unhealthy, true);
   assert.deepEqual(seenPools, [pool], 'the access log collector reuses the cycle pool');
 
   // Without the database the rule must still report an unknown observation from the cycle's fallback list.
