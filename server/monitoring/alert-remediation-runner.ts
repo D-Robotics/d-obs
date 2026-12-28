@@ -18,6 +18,7 @@ import {
   finishRemediationRun,
   gateRemediation,
   getRemediationPlaybook,
+  isRemediationPlaybookActionEnabled,
   assertProductionRemediationEnvironment,
   startRemediationRun,
   type RemediationStep,
@@ -191,6 +192,13 @@ async function run(playbookId: string, trigger: RemediationTrigger, triggeredBy:
     let effectiveTrigger: RemediationTrigger | string = trigger;
     let effectiveTriggeredBy = triggeredBy;
     const claimed = await claimRemediationRun(p, playbookId);
+    if (playbookId === 'start-scan-guard' &&
+        (!isRemediationPlaybookActionEnabled(playbookId) || !claimed || claimed.trigger !== 'manual')) {
+      if (claimed) await finishRemediationRun(p, claimed.id, {
+        status: 'rejected', summary: 'scan_guard_approval_required', steps,
+      });
+      throw new Error('scan_guard_approval_required');
+    }
     if (claimed) {
       id = claimed.id;
       effectiveTrigger = claimed.trigger;

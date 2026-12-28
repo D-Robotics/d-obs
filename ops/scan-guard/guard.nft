@@ -1,0 +1,12 @@
+table ip dobs_scan_guard {
+  set temporary {
+    type ipv4_addr
+    flags timeout
+    timeout 30m
+    size 3
+  }
+  chain web_input {
+    type filter hook input priority -5; policy accept;
+    iifname != "lo" tcp dport { 80, 443 } ct state new ip saddr @temporary counter drop
+  }
+}
