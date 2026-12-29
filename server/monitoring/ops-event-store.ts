@@ -1,3 +1,4 @@
+import { addMissingColumn } from './overview-queries.js';
 /**
  * d-obs 运维事件旁路。
  *
@@ -233,13 +234,11 @@ export async function ensureOpsEventSchema(): Promise<void> {
         )
       `);
       await p.query(
-        `alter table public.studio_ops_events
-         add column if not exists correlation jsonb not null default '{}'::jsonb`,
+        addMissingColumn('studio_ops_events', 'correlation', "jsonb not null default '{}'::jsonb"),
       );
       // 旧库升级：历史行没有租户归属，一律归 platform（它们确实是平台时期写入的）。
       await p.query(
-        `alter table public.studio_ops_events
-         add column if not exists tenant_id text not null default 'platform'`,
+        addMissingColumn('studio_ops_events', 'tenant_id', "text not null default 'platform'"),
       );
       await p.query(
         `create index if not exists studio_ops_events_tenant_idx

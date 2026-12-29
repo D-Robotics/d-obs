@@ -1,3 +1,4 @@
+import { addMissingColumn, concurrentRead } from './overview-queries.js';
 /**
  * 生产可观测看板的数据聚合层。
  *
@@ -394,21 +395,21 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
     )
   `);
       for (const statement of [
-    `alter table public.studio_alert_incidents add column if not exists acknowledged_at timestamptz null`,
-    `alter table public.studio_alert_incidents add column if not exists acknowledged_by text null`,
-    `alter table public.studio_alert_incidents add column if not exists assignee text null`,
-    `alter table public.studio_alert_incidents add column if not exists assignee_id text null`,
-    `alter table public.studio_alert_incidents add column if not exists object_id text null`,
-    `alter table public.studio_alert_incidents add column if not exists resolution_note text null`,
-    `alter table public.studio_alert_incidents add column if not exists silence_until timestamptz null`,
-    `alter table public.studio_alert_incidents add column if not exists silence_reason text null`,
-    `alter table public.studio_alert_incidents add column if not exists tenant_id text not null default 'platform'`,
+    addMissingColumn('studio_alert_incidents', 'acknowledged_at', "timestamptz null"),
+    addMissingColumn('studio_alert_incidents', 'acknowledged_by', "text null"),
+    addMissingColumn('studio_alert_incidents', 'assignee', "text null"),
+    addMissingColumn('studio_alert_incidents', 'assignee_id', "text null"),
+    addMissingColumn('studio_alert_incidents', 'object_id', "text null"),
+    addMissingColumn('studio_alert_incidents', 'resolution_note', "text null"),
+    addMissingColumn('studio_alert_incidents', 'silence_until', "timestamptz null"),
+    addMissingColumn('studio_alert_incidents', 'silence_reason', "text null"),
+    addMissingColumn('studio_alert_incidents', 'tenant_id', "text not null default 'platform'"),
     // 值班升级链 / 维护窗口：web 端 store 幂等建列（与 alert-escalation.ts /
     // alert-maintenance-windows.ts 的定义一致），保证只跑过老版本 worker
     // （或从没跑过）的库也能出看板、状态页。表结构以维护模块为准，这里只
     // 补 incidents 的两列，避免两份 create table 漂移。
-    `alter table public.studio_alert_incidents add column if not exists escalation_count int not null default 0`,
-    `alter table public.studio_alert_incidents add column if not exists last_escalated_at timestamptz null`,
+    addMissingColumn('studio_alert_incidents', 'escalation_count', "int not null default 0"),
+    addMissingColumn('studio_alert_incidents', 'last_escalated_at', "timestamptz null"),
     `create table if not exists public.studio_alert_incident_occurrences (
       alert_key text not null,
       tenant_id text not null,
@@ -452,7 +453,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
       actor text not null,
       summary text not null
     )`,
-    `alter table public.studio_alert_incident_activity add column if not exists incident_opened_at timestamptz null`,
+    addMissingColumn('studio_alert_incident_activity', 'incident_opened_at', "timestamptz null"),
     `create index if not exists studio_alert_incident_activity_alert_idx on public.studio_alert_incident_activity (alert_key, occurred_at desc)`,
     `create table if not exists public.studio_alert_configuration_audit (
       id bigserial primary key,
@@ -461,7 +462,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
       action text not null,
       summary text not null
     )`,
-    `alter table public.studio_alert_configuration_audit add column if not exists details jsonb null`,
+    addMissingColumn('studio_alert_configuration_audit', 'details', "jsonb null"),
     `create table if not exists public.studio_alert_checks (
       alert_key text primary key,
       title text not null,
@@ -475,7 +476,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
       failure_streak int not null default 0,
       success_streak int not null default 0
     )`,
-    `alter table public.studio_alert_checks add column if not exists tenant_id text not null default 'platform'`,
+    addMissingColumn('studio_alert_checks', 'tenant_id', "text not null default 'platform'"),
     `create index if not exists studio_alert_checks_tenant_idx on public.studio_alert_checks (tenant_id)`,
     `create index if not exists studio_alert_checks_checked_idx
        on public.studio_alert_checks (checked_at desc)`,
@@ -490,7 +491,7 @@ export async function ensureIncidentOperationsSchema(p: Pool): Promise<void> {
       error text null,
       attempt_count int not null default 1
     )`,
-    `alter table public.studio_alert_notifications add column if not exists tenant_id text not null default 'platform'`,
+    addMissingColumn('studio_alert_notifications', 'tenant_id', "text not null default 'platform'"),
     `create index if not exists studio_alert_notifications_tenant_idx on public.studio_alert_notifications (tenant_id)`,
     `create index if not exists studio_alert_notifications_occurred_idx
        on public.studio_alert_notifications (occurred_at desc)`,
@@ -1204,11 +1205,19 @@ async function summarizeClientVersions(query: Promise<PgQueryResult>): Promise<C
     coverageRate: activeClients ? reportedClients / activeClients : null, items };
 }
 
+// Tenant responses are never shared. The trace cursor, filter, environment
+// and authorization continue to be evaluated separately in the route.
+const readPlatformOverview = concurrentRead('overview', hours => collectOverview(hours, null));
+
 export async function getOpsObservabilityOverview(
   hoursInput = 24,
   tenantScope: OpsTenantScope = null,
 ): Promise<OpsObservabilityOverview> {
   const hours = Math.max(1, Math.min(168, Math.floor(Number(hoursInput) || 24)));
+  return tenantScope === null ? readPlatformOverview(hours) : collectOverview(hours, tenantScope);
+}
+
+async function collectOverview(hours: number, tenantScope: OpsTenantScope): Promise<OpsObservabilityOverview> {
   await ensureOpsEventSchema();
   const p = await getOpsObservabilityPool();
   await ensureIncidentOperationsSchema(p);

@@ -1,3 +1,4 @@
+import { concurrentRead } from './overview-queries.js';
 import {
   POSTGRES_AI_VIEWS,
   isPostgresAiQueryableTable,
@@ -940,16 +941,16 @@ export async function collectPostgresDashboard(
 ): Promise<PostgresDatabaseDashboard> {
   const hours = clampHours(options.hours ?? 24);
   const bucket: 'hour' | 'day' = hours <= 48 ? 'hour' : 'day';
+  // One repeatable-read client executes statements serially. Stop on the
+  // first failure instead of queueing more SQL on an aborted transaction.
   const [databaseResult, sessionResult, tableResult, sources, relationshipResult] =
-    await withReadOnlyStatementTimeout(p, DASHBOARD_QUERY_TIMEOUT_MS, async (target) =>
-      Promise.all([
-        target.query(DATABASE_SUMMARY_SQL),
-        target.query(SESSION_SUMMARY_SQL),
-        target.query(TABLE_STATS_SQL),
-        availableDataSources(target),
-        p.connect ? target.query(RELATIONSHIP_GRAPH_SQL) : Promise.resolve({ rows: [] }),
-      ]),
-    );
+    await withReadOnlyStatementTimeout(p, DASHBOARD_QUERY_TIMEOUT_MS, async (target) => [
+      await target.query(DATABASE_SUMMARY_SQL),
+      await target.query(SESSION_SUMMARY_SQL),
+      await target.query(TABLE_STATS_SQL),
+      await availableDataSources(target),
+      p.connect ? await target.query(RELATIONSHIP_GRAPH_SQL) : { rows: [] },
+    ] as const);
   const database = databaseResult.rows[0] ?? {};
   const sessions = sessionResult.rows[0] ?? {};
   let sourceSummaryResult: PostgresQueryResult = { rows: [] };
@@ -959,11 +960,10 @@ export async function collectPostgresDashboard(
       [sourceSummaryResult, trendResult] = await withReadOnlyStatementTimeout(
         p,
         DASHBOARD_QUERY_TIMEOUT_MS,
-        (target) =>
-          Promise.all([
-            target.query(dataSourceSummarySql(sources), [hours]),
-            target.query(dataSourceTrendSql(sources, bucket), [hours]),
-          ]),
+        async (target) => [
+          await target.query(dataSourceSummarySql(sources), [hours]),
+          await target.query(dataSourceTrendSql(sources, bucket), [hours]),
+        ] as const,
       );
     } catch {
       // A table can disappear between catalog discovery and the aggregate query.
@@ -1093,8 +1093,11 @@ export async function collectPostgresDashboard(
   };
 }
 
-export async function getPostgresDashboard(hours = 24): Promise<PostgresDatabaseDashboard> {
-  return collectPostgresDashboard(await getPostgresDashboardPool(), { hours });
+const readDashboard = concurrentRead('database', async hours =>
+  collectPostgresDashboard(await getPostgresDashboardPool(), { hours }));
+
+export function getPostgresDashboard(hours = 24): Promise<PostgresDatabaseDashboard> {
+  return readDashboard(clampHours(hours));
 }
 
 export async function collectPostgresTableDetail(

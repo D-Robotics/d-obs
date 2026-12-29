@@ -209,7 +209,7 @@ test('租户事件读取：只查本租户、只查租户表，缺表时返回�
   configureOpsEventPoolForTest({
     query: async (text: string) => {
       // schema bootstrap（create/alter）放行，只有业务查询模拟缺表。
-      if (/^(create (table|index)|alter table)/.test(text.trim())) return { rows: [] };
+      if (/^(create (table|index)|alter table|do \$upgrade\$)/.test(text.trim())) return { rows: [] };
       throw Object.assign(new Error('relation "public.studio_ops_events_tenant" does not exist'), {
         code: '42P01',
       });

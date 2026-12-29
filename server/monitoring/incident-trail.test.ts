@@ -80,7 +80,7 @@ function fakeDb(fixtures: Fixture[]) {
   const pool = {
     async query(text: string, params: unknown[] = []): Promise<Result> {
       const sql = text.replace(/\s+/g, ' ').trim();
-      if (/^(create |alter table|do \$install\$|drop trigger)/.test(sql)) return { rows: [] };
+      if (/^(create |alter table|do \$upgrade\$|do \$install\$|drop trigger)/.test(sql)) return { rows: [] };
       if (sql.startsWith('select alert_key, object_id from public.studio_alert_incidents where object_id is null')) return { rows: [] };
       if (sql.startsWith('select status, object_id, coalesce(tenant_id')) {
         const row = inScope(String(params[0]), params);

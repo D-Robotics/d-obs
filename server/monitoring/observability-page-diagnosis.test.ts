@@ -105,3 +105,21 @@ test('legacy failure windows use bounded task offsets without claiming downtime'
     assert.doesNotMatch(read({...task,execution:{elapsedMs}}).detail.join(''),/建议核对的日志区间/);
   }
 });
+
+test('incomplete desktop call names cannot identify the final operation', () => {
+  const read = runInNewContext(logs.slice(logs.indexOf('function legacyFailureClues'),logs.indexOf('function taskEvidencePath'))+'legacyFailureClues');
+  const task={delivery:{source:'desktop',spanCount:0},execution:{toolCallCount:167},
+    failurePath:{symptom:'operation_aborted',firstEventMs:91,firstTextMs:2651},
+    verified:{deviceCommands:41,recordedTools:41,lastDeviceCall:true}};
+  const result=read(task);
+  assert.match(result.summary,/41 \/ 167.*无法确定最后一次/);
+  assert.doesNotMatch(result.summary,/最后记录的工具是设备命令/);
+  assert.match(result.next,/补齐调用和返回时间/);
+  const early=read({...task,execution:{toolCallCount:0},verified:{},failurePath:{symptom:'operation_aborted',firstEventMs:91}});
+  assert.match(early.label,/操作中止.*未记录文字输出/);
+  assert.match(early.next,/首段文字返回前/);
+  assert.match(early.detail.join(''),/不能认定为用户取消/);
+  const empty=read({...task,failurePath:{...task.failurePath,symptom:'empty_response'}});
+  assert.match(empty.label,/生成过文字.*没有可见回复/);
+  assert.match(empty.next,/组装与过滤/);
+});
