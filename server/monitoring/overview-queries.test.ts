@@ -56,3 +56,50 @@ test('backup lock allows existing columns, bounds a missing column and permits l
       await client.end();
     }
   });
+
+import { readFileSync } from 'node:fs';
+import { cacheHistory, collectPostgresDashboard } from './postgres-dashboard-store.js';
+import { MIRROR_EVENT_CODES, SSO_FAILURE_MIRROR_EVENT_CODES } from './ops-event-log-mirror.js';
+
+test('recent cache uses actual deltas and restarts on counter resets, stale samples or failover', () => {
+  const history = cacheHistory();
+  const tick = (t: number, hits: number, reads: number, started = 'a') =>
+    history({ database_name: 'test', started_at: started, sampled_at: new Date(1000 * t), blks_hit: hits, blks_read: reads });
+  assert.equal(tick(0, 900, 300), null);
+  assert.equal(tick(30, 1900, 301), null);
+  assert.equal(tick(60, 2880, 320)?.hitRatio, 0.99);
+  assert.equal(tick(59, 500, 200), null);
+  assert.equal(tick(90, 287, 32), null);
+  assert.equal(tick(160, 290, 34), null);
+  assert.equal(tick(225, 1290, 39, 'b'), null);
+  assert.equal(tick(500, 2000, 40, 'b'), null);
+  for (let n = 1; n <= 20; n++) {
+    const w = tick(500 + n * 60, 2000 + 980 * n, 40 + 20 * n, 'b');
+    assert.equal(w?.seconds, Math.min(n, 15) * 60);
+    assert.equal(w?.hitRatio, 0.98);
+  }
+});
+
+test('mirror index follows all event codes and is built online', () => {
+  const sql = readFileSync(new URL('../../ops/storage/ops-event-mirror-index.sql', import.meta.url), 'utf8');
+  assert.match(sql, /CREATE INDEX CONCURRENTLY IF NOT EXISTS/);
+  for (const code of [...MIRROR_EVENT_CODES, ...SSO_FAILURE_MIRROR_EVENT_CODES]) assert.ok(sql.includes("'"+code+"'"));
+});
+
+test('database totals reuse the trend and current warnings do not mask cumulative readings', async () => {
+  const history = cacheHistory();
+  const row = {database_name: 'test', sampled_at: new Date(0), blks_hit: 300000, blks_read: 1000};
+  history(row);
+  const dashboard = await collectPostgresDashboard({query: async sql => {
+    if (sql.includes('database_size_bytes')) return { rows: [{...row, sampled_at: new Date(65000), blks_hit: 301000, blks_read: 2000}] };
+    if (sql.includes('information_schema.columns')) return {rows:[{table_name:'studio_ops_events',column_name:'occurred_at'}]};
+    if (sql.includes('source_key') && sql.includes('event_count')) return {rows:[1,2].map(i => ({source_key:'studio_ops_events',bucket:new Date(i*3600000),event_count:i}))};
+    if (sql.includes('estimated_rows')) return {rows:[{source_key:'studio_ops_events',estimated_rows:5}]};
+    return {rows:[]};
+  }}, {history});
+  assert.equal(dashboard.sources[0].windowRows, 3);
+  assert.equal(dashboard.health.recentCache?.hitRatio, .5);
+  assert.ok(dashboard.health.cacheHitRatio! > .95);
+  assert.equal(dashboard.health.status, 'warning');
+  assert.deepEqual(dashboard.health.reasons, ['近期缓存命中率低于 95%']);
+});

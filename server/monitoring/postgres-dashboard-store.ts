@@ -144,6 +144,7 @@ export interface PostgresDatabaseDashboard {
       longRunning: number;
     };
     cacheHitRatio: number | null;
+    recentCache: CacheWindow | null;
     transactionRollbackRatio: number | null;
     commits: number;
     rollbacks: number;
@@ -299,15 +300,76 @@ function healthStatus(input: {
   }
   if (input.cacheHitRatio != null && input.cacheHitRatio < 0.95) {
     if (status === 'healthy') status = 'warning';
-    reasons.push('缓存命中率低于 95%');
+    reasons.push('累计缓存命中率低于 95%');
   }
   if (!reasons.length) reasons.push('连接、缓存与会话状态正常');
   return { status, reasons };
 }
 
+type CacheWindow = {
+  from: string; to: string; seconds: number;
+  hits: number; reads: number; hitRatio: number;
+};
+
+// Keep the database's cumulative counters intact. Compare only samples of the
+// same database and stats epoch. Ignore older results of overlapping queries.
+export function cacheHistory() {
+  type Point = { time: number; epoch: string; hits: number; reads: number };
+  const points: Point[] = [];
+  let latest: Point | undefined;
+  return (db: Record<string, unknown>): CacheWindow | null => {
+    const at = nullableIso(db.sampled_at);
+    if (!at || !db.database_name || db.blks_hit == null || db.blks_read == null) return null;
+    const point = {
+      time: Date.parse(at), epoch: JSON.stringify([db.database_name, db.stats_reset, db.started_at]),
+      hits: Number(db.blks_hit), reads: Number(db.blks_read),
+    };
+    if (![point.hits, point.reads].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    if (latest && latest.time > point.time) return null;
+    if (latest && (latest.epoch !== point.epoch || point.hits < latest.hits || point.reads < latest.reads
+        || point.time - latest.time > 125_000)) points.length = 0;
+    latest = point;
+    while (points.length && point.time - points[0].time > 900_000) points.shift();
+    if (!points.length || point.time - points[points.length - 1].time >= 30_000) points.push(point);
+    const start = points[0];
+    const seconds = Math.floor((point.time - start.time) / 1000);
+    const hits = point.hits - start.hits;
+    const reads = point.reads - start.reads;
+    if (seconds < 60 || hits + reads < 1000) return null;
+    return { from: new Date(start.time).toISOString(), to: at, seconds, hits, reads, hitRatio: hits / (hits + reads) };
+  };
+}
+
+const trackCache = cacheHistory();
+let sampling = false;
+function startCacheSampling(pool: PostgresDashboardPool) {
+  if (sampling) return;
+  sampling = true;
+  // No extra connection pool, writes or table scans. Schedule after completion
+  // to prevent waiting samples from piling up on a busy pool.
+  const sample = async () => {
+    try {
+      const result = await pool.query(CACHE_SAMPLE_SQL);
+      if (result.rows[0]) trackCache(result.rows[0]);
+    } catch {
+      // A gap expires the window. The next dashboard still has the lifetime counters.
+    } finally {
+      setTimeout(sample, 60_000).unref();
+    }
+  };
+  setTimeout(sample, 60_000).unref();
+}
+
+const CACHE_SAMPLE_SQL = `
+  select now() sampled_at, current_database() database_name, pg_postmaster_start_time() started_at,
+         blks_read, blks_hit, stats_reset
+  from pg_stat_database where datname = current_database()
+`;
+
 const DATABASE_SUMMARY_SQL = `
   select now() sampled_at,
          current_database() database_name,
+         pg_postmaster_start_time() started_at,
          current_setting('server_version') version,
          current_setting('shared_buffers') shared_buffers,
          current_setting('max_connections')::int max_connections,
@@ -913,7 +975,6 @@ function dataSourceSummarySql(sources: readonly (typeof DATA_SOURCES)[number][])
       (source) => `select '${source.key}' source_key,
          coalesce((select n_live_tup from pg_stat_user_tables where schemaname = 'public' and relname = '${source.table}'), 0)::bigint estimated_rows,
          pg_total_relation_size('public.${source.table}'::regclass)::bigint total_bytes,
-         (select count(*)::bigint from public.${source.table} where ${source.timestamp} >= now() - make_interval(hours => $1)) window_rows,
          (select max(${source.timestamp}) from public.${source.table}) latest_at`,
     )
     .join('\nunion all\n');
@@ -937,7 +998,7 @@ function dataSourceTrendSql(
 
 export async function collectPostgresDashboard(
   p: PostgresDashboardPool,
-  options: { hours?: number; now?: Date } = {},
+  options: { history?: ReturnType<typeof cacheHistory>; hours?: number; now?: Date } = {},
 ): Promise<PostgresDatabaseDashboard> {
   const hours = clampHours(options.hours ?? 24);
   const bucket: 'hour' | 'day' = hours <= 48 ? 'hour' : 'day';
@@ -961,7 +1022,7 @@ export async function collectPostgresDashboard(
         p,
         DASHBOARD_QUERY_TIMEOUT_MS,
         async (target) => [
-          await target.query(dataSourceSummarySql(sources), [hours]),
+          await target.query(dataSourceSummarySql(sources)),
           await target.query(dataSourceTrendSql(sources, bucket), [hours]),
         ] as const,
       );
@@ -993,6 +1054,21 @@ export async function collectPostgresDashboard(
     longRunning,
   });
 
+  const recentCache = options.history?.(database) ?? null;
+  if (recentCache && recentCache.hitRatio < 0.95) {
+    if (status.status === 'healthy') {
+      status.status = 'warning';
+      status.reasons.length = 0;
+    }
+    status.reasons.unshift('近期缓存命中率低于 95%');
+  }
+
+  // Counts and buckets cover exactly the same snapshot and boundary.
+  const windowTotals = new Map<string, number>();
+  for (const row of trendResult.rows) {
+    const key = String(row.source_key);
+    windowTotals.set(key, (windowTotals.get(key) ?? 0) + finiteNumber(row.event_count));
+  }
   const sourceRows = new Map(
     sourceSummaryResult.rows.map((row) => [String(row.source_key), row] as const),
   );
@@ -1003,7 +1079,7 @@ export async function collectPostgresDashboard(
       label: source.label,
       color: source.color,
       estimatedRows: finiteNumber(row.estimated_rows),
-      windowRows: finiteNumber(row.window_rows),
+      windowRows: windowTotals.get(source.key) ?? 0,
       latestAt: nullableIso(row.latest_at),
       totalBytes: finiteNumber(row.total_bytes),
     };
@@ -1073,6 +1149,7 @@ export async function collectPostgresDashboard(
         longRunning,
       },
       cacheHitRatio,
+      recentCache,
       transactionRollbackRatio: ratio(rollbacks, commits + rollbacks),
       commits,
       rollbacks,
@@ -1093,8 +1170,12 @@ export async function collectPostgresDashboard(
   };
 }
 
-const readDashboard = concurrentRead('database', async hours =>
-  collectPostgresDashboard(await getPostgresDashboardPool(), { hours }));
+const readDashboard = concurrentRead('database', async hours => {
+  const pool = await getPostgresDashboardPool();
+  const result = await collectPostgresDashboard(pool, { hours, history: trackCache });
+  startCacheSampling(pool);
+  return result;
+});
 
 export function getPostgresDashboard(hours = 24): Promise<PostgresDatabaseDashboard> {
   return readDashboard(clampHours(hours));

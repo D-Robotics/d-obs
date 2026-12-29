@@ -81,8 +81,10 @@ mkdir -p "$BACKUP_DIR"
 OFFSITE_STATUS_FILE="$BACKUP_DIR/offsite-status.json"
 write_offsite_status() {
   local ok="$1" reason="${2:-}"
-  printf '{"ok":%s,"reason":"%s","at":"%s"}\n' "$ok" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OFFSITE_STATUS_FILE"
-  chmod 600 "$OFFSITE_STATUS_FILE" 2>/dev/null || true
+  local tmp
+  tmp="$(mktemp "$OFFSITE_STATUS_FILE.XXXXXXXX")" || exit 1
+  printf '{"ok":%s,"reason":"%s","at":"%s"}\n' "$ok" "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp" || exit 1
+  mv -f "$tmp" "$OFFSITE_STATUS_FILE" || exit 1
 }
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -116,35 +118,61 @@ if [ -n "$OFFSITE" ]; then
     write_offsite_status false ssh_key_unreadable
     OFFSITE_FAILED=1
   else
-    SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10"
-    SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
+    SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
     if [ -n "$OFFSITE_SSH_KEY" ]; then
-      SSH_CMD="$SSH_CMD -i $OFFSITE_SSH_KEY"
-      SSH_OPTS+=(-i "$OFFSITE_SSH_KEY")
+      SSH_OPTS+=(-o IdentitiesOnly=yes -i "$OFFSITE_SSH_KEY")
     fi
-    echo "[db-backup] 异地推送 -> $OFFSITE"
-    if ! rsync -a --checksum -e "$SSH_CMD" "$OUT" "$OUT.sha256" "$OFFSITE/"; then
-      echo "[db-backup] 错误：异地推送失败 -> $OFFSITE" >&2
-      write_offsite_status false rsync_failed
-      OFFSITE_FAILED=1
-    else
-      # 异地保留期：远端同样只清本脚本的命名前缀，防异地盘被时序备份塞满。
+    # rsync parses its own remote-shell string. Quote embedded apostrophes by doubling them.
+    SSH_CMD=ssh
+    for arg in "${SSH_OPTS[@]}"; do
+      SSH_CMD+=" '${arg//\'/\'\'}'"
+    done
+    offsite_sync() {
+      local host="${OFFSITE%%:*}" dir="${OFFSITE#*:}" file="${OUT##*/}" err verified
+      dir="${dir%/}"
+      if [[ "$OFFSITE" != *:* || ! "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ||
+            ! "$dir" =~ ^/?[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ || "/$dir/" == */../* ||
+            ! "$OFFSITE_KEEP_DAYS" =~ ^[0-9]+$ ||
+            ( -n "$OFFSITE_SSH" && "$host" != "$OFFSITE_SSH" ) ||
+            ( -n "$OFFSITE_DIR" && "$dir" != "${OFFSITE_DIR%/}" ) ]]; then
+        write_offsite_status false offsite_config_invalid
+        return 1
+      fi
+      # No interactive fallback, and no raw SSH diagnostics or hostnames in the journal.
+      if ! err="$(LC_ALL=C rsync -a --checksum --timeout=180 -e "$SSH_CMD" "$OUT" "$OUT.sha256" "$host:$dir/" 2>&1)"; then
+        case "$err" in
+          *"Permission denied (publickey"*) write_offsite_status false ssh_key_rejected ;;
+          *"Host key verification failed"*|*"REMOTE HOST IDENTIFICATION HAS CHANGED"*) write_offsite_status false ssh_host_untrusted ;;
+          *"No space left on device"*) write_offsite_status false offsite_disk_full ;;
+          *) write_offsite_status false rsync_failed ;;
+        esac
+        return 1
+      fi
+      # Re-read the remote bytes and the sidecar. Bind both to the local digest
+      # before pruning any older generation. Never execute paths from a sidecar.
+      if ! verified="$(ssh "${SSH_OPTS[@]}" "$host" "cd '$dir' && sha256sum '$file' && cat '$file.sha256'")" ||
+         [[ "$verified" != "$HASH  $file"$'\n'"$HASH  $file" ]]; then
+        write_offsite_status false remote_checksum_failed
+        return 1
+      fi
       if [ -n "$OFFSITE_SSH" ] && [ -n "$OFFSITE_DIR" ]; then
-        if PRUNED_OFF="$(ssh "${SSH_OPTS[@]}" "$OFFSITE_SSH" \
-          "find '$OFFSITE_DIR' -maxdepth 1 -name 'd-obs-db-*.dump*' -mtime +$OFFSITE_KEEP_DAYS -print -delete" | wc -l | tr -d ' ')"; then
-          echo "[db-backup] 异地保留 ${OFFSITE_KEEP_DAYS} 天；本轮清理 ${PRUNED_OFF} 个文件"
-        else
-          echo "[db-backup] 错误：异地备份已推送但远端保留期清理失败" >&2
+        if ! ssh "${SSH_OPTS[@]}" "$host" \
+          "find '$dir' -maxdepth 1 -type f -regextype posix-extended -regex '.*/d-obs-db-[0-9]{8}-[0-9]{6}\.dump(\.sha256)?' -mtime +$OFFSITE_KEEP_DAYS -delete"; then
           write_offsite_status false remote_prune_failed
-          OFFSITE_FAILED=1
+          return 1
         fi
       fi
-      if [ "$OFFSITE_FAILED" = "0" ]; then
-        echo "[db-backup] 异地完成"
-        write_offsite_status true ""
-      fi
+      write_offsite_status true ""
+    }
+    if offsite_sync; then
+      echo "[db-backup] 异地完成，已回读核对 SHA-256"
+    else
+      OFFSITE_FAILED=1
     fi
   fi
+elif [ "$OFFSITE_REQUIRED" = 1 ]; then
+  write_offsite_status false offsite_not_configured
+  OFFSITE_FAILED=1
 fi
 
 # 保留期：只清理本脚本产物，别的东西（手动拷贝、别的工具的文件）不动。

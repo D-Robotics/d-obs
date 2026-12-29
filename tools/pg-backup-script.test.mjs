@@ -69,3 +69,48 @@ head -c 2048 /dev/zero | tr '\\0' 'P'
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('offsite verifies the uploaded bytes and sidecar before retention, fails closed on SSH rejection', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'offsite-'));
+  try {
+    const local = path.join(tmp, 'local');
+    const remote = path.join(tmp, 'other');
+    const marker = path.join(tmp, 'pruned');
+    execFileSync('mkdir', ['-p', remote]);
+    const stub = (name, body) => {
+      const dest = path.join(tmp, name);
+      writeFileSync(dest, '#!/bin/bash\nset -eu\n' + body + '\n', {mode:0o700});
+      return dest;
+    };
+    const dump = stub('dump','head -c 4096 /dev/zero');
+    const restore = stub('restore','true');
+    stub('ssh', [
+      'cmd="${!#}"',
+      'case "$cmd" in',
+      '  cd*) bash -c "$cmd" ;;',
+      '  find*) [ "$CASE" != prune ] || exit 1; touch "$MARKER" ;;',
+      '  *) exit 5 ;;',
+      'esac',
+    ].join('\n'));
+    stub('rsync', [
+      '[[ "$4" == "-e" && "$5" == *IdentitiesOnly* && "$5" == *StrictHostKeyChecking=yes* ]]',
+      'if [ "$CASE" = deny ]; then echo "Permission denied (publickey)." >&2; exit 255; fi',
+      'cp "$6" "$7" "$TARGET/"',
+      'if [ "$CASE" = corrupt ]; then echo x >>"$TARGET/${6##*/}"; fi',
+      'if [ "$CASE" = sidecar ]; then echo x >>"$TARGET/${7##*/}"; fi',
+    ].join('\n'));
+    for (const [variant,reason] of [['deny','ssh_key_rejected'],['corrupt','remote_checksum_failed'],
+        ['sidecar','remote_checksum_failed'],['prune','remote_prune_failed'],['ok','']]) {
+      const run = spawnSync('bash',[SCRIPT_PATH],{encoding:'utf8',env:{
+        PATH:tmp+':'+process.env.PATH, CASE:variant, MARKER:marker,TARGET:remote,PGDUMP_BIN:dump,PGRESTORE_BIN:restore,
+        BACKUP_DIR:local,RDK_CHAT_CREDITS_DB_URL:'postgresql://example/sample',BACKUP_OFFSITE_DEST:'backup@other:'+remote,
+        BACKUP_OFFSITE_SSH:'backup@other',BACKUP_OFFSITE_DIR:remote,BACKUP_OFFSITE_SSH_KEY:dump,
+      }});
+      assert.equal(run.status,reason?1:0,run.stderr);
+      const status=JSON.parse(readFileSync(path.join(local,'offsite-status.json'),'utf8'));
+      assert.equal(status.reason,reason,variant);
+      assert.equal(status.ok,!reason);
+      assert.equal(readdirSync(tmp).includes('pruned'),!reason);
+    }
+  } finally { rmSync(tmp,{recursive:true,force:true}); }
+});
