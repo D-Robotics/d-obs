@@ -157,8 +157,15 @@ export const DIRECTORY_SCRIPT = `
         groups['常用'].forEach((row,i)=>{
           const el=button(rail,row);icon(el,i);quick.set(row[0],el);
         });
+        add(rail,'small','atlas-group','工作台');
+        const section=add(rail,'small','atlas-group','排查');
+        section.before(quick.get('service-levels'));
+        section.after(quick.get('investigate'));
+        glyphs.push('M3 4h10v4H3zM5 8v10h5M5 12h5M10 10h11v4H10zM10 16h7v4h-7z','M5 2h14v20H5zM9 7h6M9 11h6M9 15h3','M4 20v-6M11 20V4M18 20V9','M3 4h18v12H3zM12 16v4M7 20h10');
         const shortcuts=add(rail,'div','task-shortcuts');
-        for(const key of links)quick.set(key,button(shortcuts,byRoute.get(key)));
+        links.forEach((key,i)=>{
+          const el=button(shortcuts,byRoute.get(key));quick.set(key,el);icon(el,i+6);
+        });
         const all=add(rail,'button','task-tools','全部工具');all.type='button';all.setAttribute('aria-haspopup','dialog');
         all.setAttribute('aria-controls',box.id);icon(all,5);
         const badge=add(quick.get('alerts/center'),'span','task-count');
@@ -245,6 +252,52 @@ export const DIRECTORY_SCRIPT = `
         switchPage.setAttribute('aria-label','切换相关页面');switchPage.title='切换相关页面';
         heading.after(switchPage);
         switchPage.onclick=()=>all.click();
+        // Reuse the same search, assistant, theme and mode handlers on all routes.
+        const desktop=matchMedia('(min-width:961px)');
+        const brand=document.querySelector('body > header .brand');
+        const toggle=make('button','atlas-toggle');
+        toggle.type='button';toggle.setAttribute('aria-controls','moduleTabs');
+        glyphs.push('M3 4h18v16H3zM10 4v16');
+        icon(toggle,10);brand?.after(toggle);
+        const utilities=make('div','atlas-utilities');
+        const anchors=new Map();
+        let folded=false;
+        function fitRail(enabled){
+          const wide=desktop.matches&&enabled&&!!drawer&&!!brand;
+          document.body.classList.toggle('atlas',wide);
+          document.body.classList.toggle('atlas-folded',wide&&folded);
+          toggle.hidden=!wide;
+          const investigate=quick.get('investigate'),levels=quick.get('service-levels');
+          if(!wide&&levels.previousElementSibling!==investigate)levels.before(investigate);
+          if(wide&&section.nextElementSibling!==investigate)section.after(investigate);
+          toggle.title=folded?'展开侧栏':'收起侧栏';
+          toggle.setAttribute('aria-label',toggle.title);
+          toggle.setAttribute('aria-expanded',String(!folded));
+          if(wide){
+            if(!utilities.isConnected)nav.after(utilities);
+            for(const id of ['platformAssistantTrigger','themeToggle','headerTelemetryStatus']){
+              const node=$(id);
+              if(!node||node.parentNode===utilities)continue;
+              const anchor=document.createComment(id);
+              anchors.set(node,anchor);node.before(anchor);utilities.append(node);
+            }
+          }else{
+            for(const [node,anchor] of anchors)anchor.replaceWith(node);
+            anchors.clear();utilities.remove();
+          }
+        }
+        toggle.onclick=()=>{folded=!folded;fitRail(true);window.dispatchEvent(new Event('resize'))};
+        desktop.addEventListener('change',sync);
+        const modes=make('div','atlas-modes');
+        modes.setAttribute('role','group');modes.setAttribute('aria-label','视图密度');
+        const mode=$('obsProView');
+        mode.after(modes);
+        const standard=add(modes,'button','','标准'),professional=add(modes,'button','','专业');
+        for(const el of [standard,professional]){
+          el.type='button';
+          el.title=el===professional?'显示更多指标、快捷操作与紧凑列表':'优先显示结论和常用操作';
+          el.onclick=()=>{if(pro()!==(el===professional))mode.click()};
+        }
         function sync(){
           const enabled=!opsMemberMode&&!opsTenantMode&&!document.body.classList.contains('auth-gate');
           if(!enabled&&box.open)box.close();
@@ -255,6 +308,9 @@ export const DIRECTORY_SCRIPT = `
           }
           if(document.body.classList.contains('task-layout')!==enabled)document.body.classList.toggle('task-layout',enabled);
           rail.hidden=!enabled;
+          fitRail(enabled);
+          standard.setAttribute('aria-pressed',String(!pro()));
+          professional.setAttribute('aria-pressed',String(pro()));
           switchPage.hidden=!enabled||!byRoute.has(current())||!current().includes('/')||pro();
           if(!enabled)return;
           const active=current();
@@ -262,7 +318,7 @@ export const DIRECTORY_SCRIPT = `
             el.hidden=!permitted(key);
             if(active===key)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
           }
-          all.classList.toggle('task-active',!quick.has(active)||(!pro()&&links.includes(active)));
+          all.classList.toggle('task-active',!quick.has(active)||(!pro()&&links.includes(active)&&(!desktop.matches||links.indexOf(active)>1)));
           const label=byRoute.get(active)?.[1];
           if(label&&heading.textContent!==label){heading.textContent=label;document.title='地听 · '+label}
           flags();

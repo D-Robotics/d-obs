@@ -65,3 +65,27 @@ test('text brand is shared by header and login, rule names are distinct and sear
   assert.ok(rows.some(([route, label, aliases]) => route === 'alerts/rules' && label === '内置告警规则' && aliases.includes('告警策略')));
   assert.ok(rows.some(([route, label, aliases]) => route === 'alerts/strategies' && label === '自定义告警规则' && aliases.includes('自定义策略')));
 });
+
+test('objective readings distinguish missing samples, exhausted budgets and near-perfect service', () => {
+  const start = COMPARISON_SCRIPT.indexOf('function objectiveReading(');
+  const end = COMPARISON_SCRIPT.indexOf('function displayObjectives(', start);
+  assert.ok(start > 0 && end > start);
+  const read = runInNewContext('(' + COMPARISON_SCRIPT.slice(start, end) + ')');
+  const healthy = {status:'healthy',targetPercent:99.9,compliancePercent:99.9959,minimumSamples:10,sampleCount:100,burnRate:{fast:0,slow:null}};
+  assert.equal(read(healthy).value, '99.9959%');
+  assert.equal(read(healthy).fast, 0);
+  assert.equal(read(healthy).slow, null);
+  for (const patch of [{status:'no_data'}, {compliancePercent:null}, {dataAvailable:false}, {sampleCount:9}, {status:'unknown'}]) {
+    const row = read({...healthy,...patch});
+    assert.equal(row.value, '—');
+    assert.equal(row.category, '样本不足');
+    assert.equal(row.delta, null);
+  }
+  for (const status of ['budget_exhausted','sla_breached']) {
+    const row = read({...healthy,status,compliancePercent:99.8999});
+    assert.equal(row.category, '未达标');
+    assert.equal(row.value, '99.8999%');
+    assert.ok(row.delta > 0);
+  }
+  assert.equal(read({...healthy,status:'at_risk'}).category, '预算告急');
+});
