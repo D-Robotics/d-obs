@@ -419,6 +419,7 @@ export function desktopFailureSignal(meta: Record<string, unknown>) {
   switch (meta.failure_signal) {
     case 'conflicting_status':
     case 'key_rejected':
+    case 'scene_mismatch':
     case 'key_reported':
     case 'upstream_timeout':
       return meta.failure_signal;
@@ -648,6 +649,11 @@ export async function queryTaskLogs(
                       when left(r.error_detail, 256) ~* 'gateway[^0-9]{1,14}401[^0-9].{0,50}invalid api-key([^a-z]|$)' then 'key_rejected'
                       else 'key_reported'
                     end
+                  -- The producer appends private part names. Retain only the fixed gate code.
+                  when starts_with(r.error_detail, 'Completion rejected: 3D assembly claim contradicts saved scene: ')
+                    and length(r.error_detail) <= 2048
+                    and btrim(substr(r.error_detail, length('Completion rejected: 3D assembly claim contradicts saved scene: ') + 1)) <> ''
+                    and r.error_detail !~ '[[:cntrl:]]' then 'scene_mismatch'
                   when left(r.error_detail, 128) ~ '^[[]gateway_[a-z_]{0,26}upstream_timeout[^]]{0,24}504[^0-9]' then 'upstream_timeout'
                 end as failure_signal,
                 -- Only fixed diagnostic hints may leave the DB. Do not export

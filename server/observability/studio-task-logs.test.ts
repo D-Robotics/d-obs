@@ -152,7 +152,7 @@ test('bound subsequent observations and require a known producer marker on parti
 });
 
 test('desktop evidence only projects enumerated status signals for failures without a known producer category', () => {
-  for (const code of ['conflicting_status','key_rejected','key_reported','upstream_timeout']) {
+  for (const code of ['conflicting_status','key_rejected','key_reported','upstream_timeout','scene_mismatch']) {
     const row = { desktop_outcome: 'error', failure_signal: code };
     assert.equal(desktopFailureSignal(row), code);
     assert.equal(desktopFailureSignal({...row, error_category:'network'}), undefined);

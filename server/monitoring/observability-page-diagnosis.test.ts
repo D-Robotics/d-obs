@@ -84,3 +84,24 @@ test('desktop summary signals preserve uncertainty, reject untrusted labels and 
   assert.equal(read({...base, category:'network',diagnosticSignal:'key_rejected'}), null);
   assert.equal(read({...base, delivery:{source:'server'},diagnosticSignal:'upstream_timeout'}), null);
 });
+
+test('separate the scene acceptance decision from concurrent tool errors and preserve the evidence boundary', () => {
+  const read = runInNewContext(logs+'\ntaskSymptom');
+  const task={delivery:{source:'desktop'},category:'unknown',diagnosticSignal:'scene_mismatch',
+    failurePath:{errorSteps:[{stage:'tool'}]},error_detail:'private part name'};
+  const text=read(task).join(' ');
+  assert.match(text,/完成校验未通过.*3D 装配.*保存的场景.*型号/);
+  assert.doesNotMatch(text,/private|网关|工具执行失败/);
+  assert.equal(read({...task,category:'network'}),null);
+  assert.equal(read({...task,delivery:{source:'cloud'}}),null);
+  assert.equal(read({...task,failurePath:null}),null);
+});
+
+test('legacy failure windows use bounded task offsets without claiming downtime', () => {
+  const read = runInNewContext(logs.slice(logs.indexOf('function legacyFailureClues'),logs.indexOf('function taskEvidencePath'))+'legacyFailureClues');
+  const task={delivery:{source:'desktop',spanCount:0},execution:{elapsedMs:600},failurePath:{symptom:'operation_aborted',firstEventMs:12,firstTextMs:30}};
+  assert.match(read(task).detail.join(''),/30 至 600 毫秒.*不代表等待时长/);
+  for(const elapsedMs of [29,-1,null,Infinity,1.2]){
+    assert.doesNotMatch(read({...task,execution:{elapsedMs}}).detail.join(''),/建议核对的日志区间/);
+  }
+});

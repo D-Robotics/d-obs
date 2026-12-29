@@ -560,5 +560,56 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] th:nth-child(2){width:25%}
   body.atlas #mainContent #view-database.desk-brief #databaseContent .database-health-meta>strong{display:none}
   body.atlas #mainContent #view-database.desk-brief #databaseContent .database-table-description>span.desk-match{color:var(--focus-brand-strong)}
+  body.atlas #mainContent button.desk-term{
+    display:inline;color:inherit;font:inherit;letter-spacing:inherit;background:none;border:none;padding:0;min-height:0;
+    white-space:normal;text-align:left;text-decoration:underline dotted;text-underline-offset:4px;text-decoration-color:var(--muted);cursor:help
+  }
+  body.atlas #mainContent button.desk-term:hover{color:var(--focus-brand-strong)}
+  body.atlas #mainContent button.desk-term:focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
+  body.atlas .desk-definition:popover-open{
+    position:fixed;inset:auto;margin:0;box-sizing:border-box;width:344px;max-width:calc(100vw - 24px);max-height:45vh;
+    background:var(--panel);color:var(--text);font-size:14px;line-height:1.6;border:1px solid var(--line);border-radius:10px;
+    padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.15)
+  }
+  body.atlas .desk-definition p{margin:6px 0 0}
+  body.atlas #mainContent #databaseContent [data-columns=all] .database-table-scroll{container-type:inline-size}
+  body.atlas #mainContent #databaseContent [data-columns=all] .database-table{
+    min-width:0!important;width:100%;table-layout:fixed;font-variant-numeric:tabular-nums
+  }
+  body.atlas #mainContent #databaseContent [data-columns=all] tr>:is(th,td){
+    width:auto;max-width:none;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.55;
+    font-size:13px!important;padding:12px 8px!important;vertical-align:middle
+  }
+  body.atlas #mainContent #databaseContent [data-columns=all] tr>:first-child{width:19%;padding-left:16px!important}
+  body.atlas #mainContent #databaseContent [data-columns=all] tr>:nth-child(2){width:19%}
+  body.atlas #mainContent #databaseContent [data-columns=all] tr>:nth-child(n+8){width:11%}
+  body.atlas #mainContent #databaseContent [data-columns=all] tr>:nth-child(n+3):nth-child(-n+7){text-align:right}
+  body.atlas #mainContent #databaseContent [data-columns=all] :is(td button,td span,td small){
+    max-width:100%;min-width:0;white-space:normal!important;overflow-wrap:anywhere;line-height:1.5;text-align:left
+  }
+  body.atlas #mainContent #databaseContent [data-columns=all] .database-table-schema{display:block!important}
+  /* Keep each record together when the rail leaves too little room for nine columns. */
+  @container (max-width:1020px){
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table thead .desk-term{display:none!important}
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table thead{
+      position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden
+    }
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table :is(tbody,tbody tr){
+      display:block;width:100%;box-sizing:border-box
+    }
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table tbody tr{
+      display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.4fr) repeat(3,minmax(0,1fr));gap:12px;
+      padding:16px;border-bottom:1px solid var(--line)
+    }
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table tbody tr td{
+      width:auto;padding:0!important;text-align:left!important;border:0
+    }
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table tbody tr td:first-child{grid-row:span 2}
+    body.atlas #mainContent #databaseContent [data-columns=all] .database-table tbody tr td[colspan]{grid-column:1/-1}
+    body.atlas #mainContent #databaseContent [data-columns=all] td[data-field]::before{
+      content:attr(data-field);display:block;color:var(--muted);font:500 12px/1.5 system-ui;margin:0 0 4px
+    }
+  }
+
 }
 `;

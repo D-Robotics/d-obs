@@ -69,6 +69,75 @@ export const SIMPLIFY_SCRIPT = `
           if(download&&tools&&download.parentElement!==tools)tools.append(download);
         }
         desktopWindow.addEventListener('change',placeDatabaseActions);
+        // Keep the original term searchable. Plain Chinese is the visible label
+        // in standard view and the popover keeps both names for handoffs.
+        const definitions=new Map([
+          ['Idle 事务',['未结束的空闲事务','事务已经开始，连接却在等下一条指令。持续时间过长可能占着锁，先核对连接来源和事务开始时间。']],
+          ['事务回滚率',['事务回滚比例','回滚表示本次更改被撤销。这里看回滚在提交和回滚总数中的占比，主动撤销也会计入。']],
+          ['缓存命中率',['缓存命中率','读取时直接从数据库缓存取到数据的比例。统计从上次重置开始，偏低时结合慢查询和磁盘读取排查。']],
+          ['死行 / 比例',['待清理行占比','这里显示旧行版本的估算数量和占比。更新或删除会留下旧版本，先核对自动清理时间和变化趋势。']],
+          ['索引扫描率',['索引扫描占比','通过索引进行的扫描占全部扫描的比例。小表顺序扫描可能更快，不必只凭这个比例调整索引。']],
+          ['最近 Autovacuum',['最近自动清理','数据库上次自动清理旧行版本的时间。空值表示没有可用记录，无法判断清理是否停用。']],
+          ['最近 Analyze',['最近统计更新','数据库上次自动更新表统计信息的时间。查询变慢时，可以对照最近的大批量数据变更。']],
+          ['OTLP 采集',['监控数据采集','OTLP 是传送链路、指标和日志的协议。采集异常时，先区分采集器导出失败和数据尚未入库。']],
+          ['Collector 抓取与导出',['采集器接收与转发','Collector 是采集器。对比接收和导出状态，确认数据是否已经转交给下游。']],
+          ['Trace 端到端入库',['链路数据入库','Trace 把同一次请求的执行片段串起来。迟迟查不到链路时，先核对上报和最近入库时间。']],
+          ['Nginx 5xx',['入口服务错误','Nginx 是接收请求的入口。5xx 表示服务端未能正常处理请求，需对照入口与上游日志判断出错位置。']],
+          ['异地 TLS',['公网加密连接','TLS 保护浏览器与入口之间的连接。检查证书有效期、域名匹配和握手结果。']],
+          ['异地 DNS',['公网域名解析','DNS 将域名解析成网络地址。先确认能否解析，再核对返回地址与入口是否一致。']]
+        ]);
+        const glossary=make('aside','desk-definition');
+        glossary.id='deskDefinition';
+        glossary.setAttribute('popover','auto');
+        glossary.setAttribute('aria-label','术语说明');
+        document.body.append(glossary);
+        let origin;
+        function closeDefinition(){
+          if(glossary.matches(':popover-open'))glossary.hidePopover();
+          origin=null;
+        }
+        function explainTerms(view,pro){
+          if(origin&&(!view?.contains(origin)||!origin.offsetWidth))closeDefinition();
+          if(!view)return;
+          const nodes=view.querySelectorAll('.database-metric-label,.database-table-panel thead th,.gateway-panel>h2,.gateway-checks li>div:first-child>strong');
+          for(const node of nodes){
+            let link=node.querySelector('.desk-term');
+            const term=link?.dataset.term||node.textContent.trim();
+            const entry=definitions.get(term);
+            if(!entry||(!link&&node.childElementCount))continue;
+            const [plain,meaning]=entry;
+            if(!link){
+              link=make('button','desk-term');
+              link.type='button';
+              link.dataset.term=term;
+              link.popoverTargetElement=glossary;
+              link.addEventListener('click',()=>{
+                if(glossary.matches(':popover-open'))return;
+                origin=link;
+                const box=link.getBoundingClientRect();
+                glossary.replaceChildren();
+                add(glossary,'strong','',term===plain?term:plain+' · '+term);
+                add(glossary,'p','',meaning);
+                glossary.style.left=Math.max(12,Math.min(box.left,innerWidth-356))+'px';
+                const below=box.bottom+186<innerHeight;
+                glossary.style.top=below?box.bottom+8+'px':'auto';
+                glossary.style.bottom=below?'auto':innerHeight-box.top+8+'px';
+              });
+              node.replaceChildren(link);
+            }
+            const name=pro?term:plain;
+            if(link.textContent!==name){
+              link.textContent=name;
+              link.setAttribute('aria-label',name+'，查看术语说明');
+            }
+          }
+        }
+        desktopWindow.addEventListener('change',()=>{
+          closeDefinition();
+          if(!desktopWindow.matches)for(const link of main.querySelectorAll('.desk-term'))link.replaceWith(link.dataset.term);
+        });
+        window.addEventListener('resize',closeDefinition);
+        main.addEventListener('scroll',closeDefinition,true);
         function prepareTable(view){
           placeDatabaseActions();
           const panel=view.querySelector('#database-table-disclosure .database-table-panel');
@@ -106,7 +175,13 @@ export const SIMPLIFY_SCRIPT = `
           }
           const rows=panel.querySelector('tbody');
           if(rows){
+            for(const th of panel.querySelectorAll('thead th'))th.setAttribute('aria-label',th.textContent);
+            const fields=['表名','备注与 AI 权限','估算行数','总占用','索引占用','死行数量与占比','索引扫描率','最近自动清理','最近统计更新'];
             const mark=()=>{
+              for(const row of rows.rows){
+                if(row.cells.length!==fields.length||row.cells[0].dataset.field)continue;
+                for(const cell of row.cells)cell.dataset.field=fields[cell.cellIndex];
+              }
               const query=tools.querySelector('input[type=search]')?.value.trim().toLowerCase();
               for(const note of rows.querySelectorAll('.database-table-description>span')){
                 note.title=note.textContent;
@@ -210,6 +285,7 @@ export const SIMPLIFY_SCRIPT = `
           const limit=limits[key]?.[pro?1:0];
           const database=enabled&&key==='database';
           const gateway=enabled&&key==='gateway/overview';
+          explainTerms(database||gateway?view:null,pro);
           if(database)prepareTable(view);
           if(gateway)prepareGateway(view);
           placeSettings(enabled,pro,limit||database||gateway);

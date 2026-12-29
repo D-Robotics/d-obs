@@ -469,6 +469,12 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           retry?'先找触发自动重试的首条报错，再核对重试后的中止时间。':
           device?'先对照桌面日志中的中止时间与设备命令的返回时间，再检查连接和超时。':
           '先查桌面端停止、超时或断连记录，不能据此判断是用户主动停止。';
+        const elapsed=task.execution.elapsedMs;
+        const point=path.firstTextMs||path.firstEventMs;
+        if(Number.isSafeInteger(elapsed)&&Number.isSafeInteger(point)&&point>0&&elapsed>=point){
+          detail.push('建议核对的日志区间：任务启动后 '+point+' 至 '+elapsed+' 毫秒，从'+
+            (path.firstTextMs?'首次文字输出':'首个事件')+'到任务结束。区间长度不代表等待时长。');
+        }
         if(lastDevice)detail.push('设备命令名称在调用开始时记录。核对最后一次调用有没有退出码或返回结果，不能把缺少结果当作命令失败。');
         if(!noReply)detail.push('中止信号没有注明发起方，不能认定为用户取消。');
         detail.push('未找到可核实的原始步骤或同任务工具报错。请按任务编号核对桌面端日志，不能只凭时间认定根因。');
@@ -516,6 +522,8 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const path=task.failurePath;
         if(!path||task.delivery?.source!=='desktop'||(task.category&&task.category!=='unknown'))return null;
         switch(task.diagnosticSignal){
+          case 'scene_mismatch':
+            return ['完成校验未通过 · 3D 装配与保存的场景不符','桌面端记录的完成说明与已保存场景不一致。先对照当时保存的场景，逐项核对回复中的组件型号、数量和装配状态。'];
           case 'conflicting_status':
             return ['错误码不一致 · 401 / 400','桌面端提示鉴权失败，摘要还提到网关 400。先核对原请求参数和网关状态，暂不能判定密钥无效。'];
           case 'key_rejected':
@@ -541,9 +549,17 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const path=taskEvidencePath(task,status);
         const symptom=taskSymptom(task);
         const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
-        const clues=legacyFailureClues(task);
+        const sceneMismatch=symptom&&task.diagnosticSignal==='scene_mismatch';
+        const clues=sceneMismatch?null:legacyFailureClues(task);
+        if(sceneMismatch){
+          path.details.unshift('依据同一任务的桌面端完成校验记录。可确认拒绝完成的原因，尚不能判断具体缺少哪个组件或是否保存失败。');
+          if(path.lead){
+            path.details.push(path.lead+'报错步骤不一定是根因。');
+            path.lead='';
+          }
+        }
         const modelError=path&&task.failurePath.errorSteps?.find(step=>step.stage==='model');
-        const statusSignal=symptom&&task.diagnosticSignal;
+        const statusSignal=symptom&&!sceneMismatch&&task.diagnosticSignal;
         const headline=clues?.partial?'部分完成的原因':symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
         add(panel,'strong','',headline);
         if(statusSignal){
