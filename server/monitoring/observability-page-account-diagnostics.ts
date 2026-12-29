@@ -6,6 +6,12 @@ export const ACCOUNT_DIAGNOSTICS_STYLE = `
   #accountActivityResult{padding:0 12px 12px;overflow-wrap:anywhere}
   #accountActivityResult .account-diagnostics{padding:12px 0;line-height:1.65;font-size:13px;border-top:1px solid var(--line)}
   #accountActivityResult .account-diagnostics summary{cursor:pointer;font-weight:600}
+  .account-finding{background:var(--panel2);border-left:3px solid var(--muted);padding:10px 14px;margin:10px 0}
+  .account-finding strong{display:block;font-size:14px}
+  .account-finding p{margin:3px 0 0}
+  .account-finding .account-details{margin-bottom:0;grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media(max-width:1000px){.account-finding .account-details{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:520px){.account-diagnostics .account-details{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
   .account-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:8px 16px;margin:10px 0}
   .account-details dt{color:var(--muted);font-size:12px}.account-details dd{margin:0;overflow-wrap:anywhere}
   #accountActivityResult .summary-card:nth-child(2) .summary-value{font-size:16px;line-height:1.5}
@@ -20,7 +26,7 @@ export const ACCOUNT_DIAGNOSTICS_SCRIPT = `
     gateway_auto_upstream_timeout:'网关报告上游超时',headers_timeout:'响应头超时',admission_timeout:'准入超时',
     connect_timeout:'连接超时',dns_error:'域名解析失败',connection_reset:'连接重置',connection_refused:'连接被拒绝',
     network_error:'网络异常',tool_blocked:'工具被阻断',blocked:'执行受阻',aborted:'运行中止',timeout:'超时',
-    provider_error:'模型服务错误'
+    provider_error:'模型服务错误',FLAGSHIP_STATUS_UNAVAILABLE:'账号权益校验失败'
   }));
   function accountFailureLabel(code){return accountFailureLabels.get(code)||code||'未确认'}
   function accountCoverage(row){
@@ -38,28 +44,62 @@ export const ACCOUNT_DIAGNOSTICS_SCRIPT = `
       ?'按会话轮次核对上报：缺 Run '+c.missingRuns+' 轮，缺 Trace '+c.missingTraces+' 轮，无运行 ID '+c.unlinked+' 轮。缺项可能重叠。成功请求可能按策略采样，缺少链路不能判定为失败。延迟上报后可重新查询。'
       :(r.turns.total?'会话均已关联运行和链路。':'所选条件下暂无会话轮次。'));
   }
+  function accountFields(panel,fields){
+    const grid=make('dl','account-details');
+    for(const [name,value] of fields){
+      const field=make('div');add(field,'dt','',name);add(field,'dd','',String(value??'未记录'));grid.appendChild(field);
+    }
+    panel.appendChild(grid);
+  }
+  function accountGatewayFinding(panel,g,d,ms){
+    const box=add(panel,'div','account-finding','');
+    if(g.status!=='matched'){
+      const note={unavailable:'网关审计暂不可用，请稍后重查。',unverified:'缺少可核验的账号绑定或请求时间。',
+        ambiguous:'同一运行有多个候选请求，无法唯一定位。',conflict:'网关与客户端记录有冲突，请核对请求 ID。',
+        not_found:'未找到匹配记录。日志可能尚未入库或已过期，无法判断请求是否到达网关。'};
+      add(box,'strong','','网关日志未关联');add(box,'p','',note[g.status]||'证据不足。');return;
+    }
+    const phase={
+      before_headers:'等待响应头超时',after_headers:'收到响应头后等待首段内容超时',stream:'接收流式内容时超时',
+      upstream:'上游模型服务异常',gateway_admission:'网关准入阶段失败',gateway:'网关请求异常',
+      proxy:'代理响应异常',late_content:'网关首段内容晚于客户端等待时限',pending:'网关尚无完成记录',
+      complete:'网关请求完成',unknown:'故障环节待确认'
+    };
+    add(box,'strong','',(phase[g.phase]||phase.unknown)+' · 已关联网关日志');
+    if(['before_headers','after_headers','stream'].includes(g.phase)){
+      add(box,'p','','网关在等待时限内完成。请排查代理、网络和客户端接收过程。');
+    }
+    const result={pending:'未结束',success:'成功',failed:'失败'};
+    accountFields(box,[
+      ['网关节点',g.node||'未确认'],['实际平台',g.platform||d.platform||'未确认'],
+      ['实际模型',g.model||d.actualModel||'未确认'],['网关结果',(result[g.gatewayResult]||'未知')+(g.httpStatus?' · HTTP '+g.httpStatus:'')],
+      ['网关总耗时',ms(g.durationMs)],['网关首段内容',ms(g.firstContentMs)],['上游耗时',ms(g.upstreamMs)],['客户端等待',ms(d.elapsedMs)]
+    ]);
+  }
   function showAccountDiagnostics(panel,row,outcome,open){
     panel.replaceChildren();
     const d=row.inference_diagnostics||{};
     const reason=d.reason||row.error_category;
     const summary=add(panel,'summary','',when(row.started_at)+' · '+outcome+(reason?' · '+accountFailureLabel(reason):'')+' · 运行诊断');
     const ms=n=>Number.isFinite(n)?n+' ms':'未记录';
+    const g=row.gateway_evidence;
+    const linked=g?.status==='matched';
+    if(g)accountGatewayFinding(panel,g,d,ms);
     const fields=[
-      ['运行 ID',row.run_id],['网关主机',d.gatewayHost],['请求模型',d.requestedModel||row.model],['实际模型',d.actualModel||'未确认'],
-      ['实际平台',d.platform||'未确认'],['提供方',d.provider],['网关请求 ID',d.requestId],['网关运行摘要',d.gatewayRunRef],
-      ['阶段',d.stage],['原因代码',reason],['超时限制',ms(d.timeoutMs)],['收到响应头',ms(d.firstByteMs)],
-      ['本次请求耗时',ms(d.elapsedMs)],['请求次数',d.attempts]
+      ['运行 ID',row.run_id],['网关主机',d.gatewayHost],['请求模型',d.requestedModel||row.model],
+      ['网关请求 ID',linked?g.requestId:d.requestId],['网关运行摘要',d.gatewayRunRef],
+      ['客户端阶段',d.stage],['原因代码',reason],['超时限制',ms(d.timeoutMs)],['收到响应头',ms(d.firstByteMs)],
+      ['请求次数',d.attempts],['提供方',d.provider]
     ];
+    if(!linked)fields.push(['实际模型',d.actualModel||'未确认'],['实际平台',d.platform||'未确认'],['本次请求耗时',ms(d.elapsedMs)]);
+    if(linked&&g.proxyStatus)fields.push(['代理响应','HTTP '+g.proxyStatus]);
     if(!d.actualModel&&d.previousModel)fields.push(['此前确认的模型（仅供参考）',d.previousModel]);
     if(!d.platform&&d.previousPlatform)fields.push(['此前确认的平台（仅供参考）',d.previousPlatform]);
     const tools=row.failed_tool_summary||[];
     if(tools.length)fields.push(['未成功的工具',tools.map(t=>t.toolName+' ('+t.category+')').join('、')]);
-    const grid=make('dl','account-details');
-    for(const [name,value] of fields){
-      const field=make('div');add(field,'dt','',name);add(field,'dd','',String(value??'未记录'));grid.appendChild(field);
-    }
-    panel.appendChild(grid);
-    if(!d.actualModel)add(panel,'div','hint','本次请求没有模型身份回执，不能据请求模型或此前结果判断实际模型。');
+    accountFields(panel,fields);
+    if(reason==='FLAGSHIP_STATUS_UNAVAILABLE')add(panel,'div','hint','权益校验失败，尚未请求模型。');
+    else if(!d.actualModel)add(panel,'div','hint',linked&&g.model?'客户端未收到模型回执，模型信息来自网关审计。':'本次请求没有模型身份回执，不能据请求模型或此前结果判断实际模型。');
     panel.open=open;
     return summary;
   }

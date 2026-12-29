@@ -262,3 +262,63 @@ export async function readGatewayAudit(options: {
   }
   return { collectorAge: audit.collectorAge, nodes: audit.nodes, pendingBytes: audit.pendingBytes, traffic, traceParents };
 }
+
+// One bounded, read-only snapshot for the account page. Start at requests_time
+// (or the request primary key), never scan the events JSON for a digest.
+const LOOKUP_RUNS = String.raw`
+import json, pathlib, sqlite3, sys
+path, raw = sys.argv[1:]
+db = sqlite3.connect(pathlib.Path(path).as_uri() + '?mode=ro', uri=True, timeout=0.4)
+db.row_factory = sqlite3.Row
+db.execute('pragma query_only=on')
+db.execute('begin')
+def lookup(q):
+    owners = q['owners']
+    args = [q['from'], q['to'], *owners]
+    predicates = ['r.started between ? and ?', 'r.user in (' + ','.join('?' for _ in owners) + ')',
+                  "r.source='live'", "r.method='POST'", "r.endpoint in ('/v1/chat/completions','/strict/v1/chat/completions','/v1/responses','/v1/messages')"]
+    if q.get('id'):
+        predicates.append('r.id=?')
+        args.append(q['id'])
+    if q.get('ref'):
+        predicates.append("""exists (
+          select 1 from events e where e.request_id=r.id and e.type in ('auto_capacity','end')
+          and coalesce(json_extract(e.data,'$.auto.gatewayRun'),json_extract(e.data,'$.gatewayRun'))=?
+          and coalesce(json_extract(e.data,'$.auto.owner'),json_extract(e.data,'$.owner'),r.user)=r.user)""")
+        args.append(q['ref'])
+    rows = db.execute("""select r.id, r.node, r.ended, r.outcome, r.status, r.proxy_status,
+        r.duration_ms, r.first_content_ms, r.started, r.user from requests r where """
+        + ' and '.join(predicates) + ' limit 2', args).fetchall()
+    if len(rows)!=1:
+        return {'status':'ambiguous' if rows else 'not_found'}
+    r = rows[0]
+    event = db.execute("select data from events where request_id=? and type='end' order by at desc limit 1", (r['id'],)).fetchone()
+    auto = (json.loads(event[0]).get('auto') if event else None) or {}
+    if (auto.get('owner') and auto['owner'] != r['user']) or (q.get('ref') and auto.get('gatewayRun') and auto['gatewayRun']!=q['ref']):
+        return {'status':'conflict'}
+    attempt = db.execute("""select actual_model,duration_ms,reason from attempts
+        where request_id=? and finished=1 order by started desc limit 1""", (r['id'],)).fetchone()
+    actual = attempt['actual_model'] if attempt else None
+    return dict(status='matched', requestId=r['id'], node=r['node'], http=r['status'], proxy=r['proxy_status'],
+        ended=r['ended']==1, outcome=r['outcome'], durationMs=r['duration_ms'], firstContentMs=r['first_content_ms'],
+        platform=auto.get('platform'), routedModel=auto.get('model'), actual=actual, upstream=auto.get('upstreamRequested'),
+        upstreamMs=attempt['duration_ms'] if attempt else None, attemptReason=attempt['reason'] if attempt else None)
+print(json.dumps([lookup(q) for q in json.loads(raw)]))
+`;
+
+export interface GatewayAuditQuery {
+  from: number; to: number; owners: string[]; ref?: string; id?: string;
+}
+
+let activeLookups = 0;
+export async function lookupGatewayRequests(database: string, queries: GatewayAuditQuery[]): Promise<Record<string, unknown>[]> {
+  if (!database || queries.length > 20 || activeLookups >= 4) throw new Error('gateway_lookup_unavailable');
+  activeLookups++;
+  try {
+    const { stdout } = await execFileAsync('python3', ['-I', '-c', LOOKUP_RUNS, database, JSON.stringify(queries)],
+      { timeout: 2000, maxBuffer: 64 * 1024 });
+    const results = JSON.parse(stdout);
+    if (!Array.isArray(results) || results.length !== queries.length) throw new Error('gateway_lookup_invalid');
+    return results;
+  } finally { activeLookups--; }
+}

@@ -15,6 +15,7 @@ import {
   runEnvironmentSql, runWindowSql, turnQueries,
 } from './account-run-diagnostics.js';
 import { opsEventOccurrenceCountSql } from './ops-event-store.js';
+import { accountGatewayEvidence, gatewayLookupEligible } from './account-gateway-evidence.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
 type Pool = {
@@ -202,7 +203,7 @@ export async function getAccountActivity(
   report.runs.lastStartedAt = iso(runsSummary?.rows[0]?.last_started_at);
   const runsRecent = await sources.query(
     'runs',
-    `select run_id, ${runEnvironmentSql} environment,
+    `select run_id, r.sso_user_id as audit_owner, ${runEnvironmentSql} environment,
             to_jsonb(r)->'inference_diagnostics' inference_diagnostics,
             to_jsonb(r)->'failed_tool_summary' failed_tool_summary,
             outcome, error_category, started_at, completed_at, elapsed_ms,
@@ -213,9 +214,23 @@ export async function getAccountActivity(
       limit 20`,
     scope,
   );
-  report.runs.recent = (runsRecent?.rows ?? []).map(row => ({
+  const runRows = runsRecent?.rows ?? [];
+  // Compute the gateway's pseudonymous owner from key IDs in PostgreSQL. Never
+  // read credentials, expose the binding, or pool keys across account aliases.
+  const accounts = [...new Set(runRows.filter(gatewayLookupEligible).map(row => row.audit_owner)
+    .filter((id): id is string => typeof id === 'string' && ids.includes(id)))];
+  const bindings = accounts.length && process.env.RDK_ALERT_GATEWAY_AUDIT_DB
+    ? await sources.query('gatewayOwners', `select sso_user_id,
+        left(encode(sha256(convert_to(key_id, 'UTF8')), 'hex'), 16) as owner_ref
+      from public.credit_user_key where sso_user_id = any($1::text[])`, [accounts]) : null;
+  const evidence = await accountGatewayEvidence(runRows.map(row => ({
+    row, owners: (bindings?.rows ?? []).filter(key => key.sso_user_id === row.audit_owner)
+      .map(key => String(key.owner_ref)),
+  })));
+  report.runs.recent = runRows.map(({ audit_owner: _owner, ...row }, index) => ({
     ...row, failed_tool_summary: publicFailedTools(row.failed_tool_summary),
     inference_diagnostics: publicInferenceDiagnostics(row.inference_diagnostics),
+    ...(evidence[index] && { gateway_evidence: evidence[index] }),
   }));
 
   const columns = await sources.query('turnSchema',
