@@ -18,13 +18,14 @@ export const SIMPLIFY_SCRIPT = `
         trigger.id='deskView';trigger.type='button';
         trigger.setAttribute('aria-controls',settings.id);
         trigger.popoverTargetElement=settings;
-        trigger.title='切换视图、展开次要信息或查看本页指南';
+        trigger.title='切换视图、更多选项与本页指南';
+        trigger.setAttribute('aria-label','视图选项与本页指南');
         head.append(trigger,settings);
         const positions=new Map();
         function placeSettings(enabled,pro,limit){
           const canGroup=enabled&&typeof settings.showPopover==='function';
           trigger.hidden=!canGroup;
-          const label=pro?'专业 · 指南':'标准 · 指南';
+          const label=pro?'专业视图':'标准视图';
           if(trigger.textContent!==label)trigger.textContent=label;
           for(const node of [$('obsProView'),options,$('workbenchGuideIntro')]){
             if(!node)continue;
@@ -50,6 +51,108 @@ export const SIMPLIFY_SCRIPT = `
           if(typeof e.target?.closest==='function'&&e.target.closest('button')&&settings.matches(':popover-open'))settings.hidePopover();
         });
         window.addEventListener('hashchange',()=>{if(typeof settings.hidePopover==='function'&&settings.matches(':popover-open'))settings.hidePopover()});
+        // Keep the original grid, row listeners, exports and drawer intact.
+        // One column preset applies to filtered, paged and refreshed rows alike.
+        let tableMode='overview';
+        function placeDatabaseActions(){
+          const root=$('databaseContent');
+          if(!root)return;
+          const wide=desktopWindow.matches&&document.body.classList.contains('atlas');
+          const refresh=root.querySelector('.database-refresh');
+          const destination=root.querySelector(wide?'.database-health':'.database-toolbar');
+          if(refresh&&destination&&refresh.parentElement!==destination){
+            destination.append(refresh);
+            refresh.textContent=wide?'刷新数据库':'刷新';
+          }
+          const download=root.querySelector('.database-export-button');
+          const tools=root.querySelector(wide?'.database-table-tools':'.database-table-panel .database-panel-actions');
+          if(download&&tools&&download.parentElement!==tools)tools.append(download);
+        }
+        desktopWindow.addEventListener('change',placeDatabaseActions);
+        function prepareTable(view){
+          placeDatabaseActions();
+          const panel=view.querySelector('#database-table-disclosure .database-table-panel');
+          if(!panel||panel.querySelector('.desk-columns'))return;
+          const tools=panel.querySelector('.database-table-tools');
+          if(!tools)return;
+          const label=make('label','desk-columns database-table-filter');
+          add(label,'span','','显示列');
+          const select=add(label,'select');
+          select.setAttribute('aria-label','表目录显示列');
+          const presets=[['overview','表概览'],['maintenance','维护状态'],['all','全部列']];
+          for(const [value,name] of presets)add(select,'option','',name).value=value;
+          select.value=tableMode;
+          const apply=()=>{
+            tableMode=select.value;
+            panel.dataset.columns=tableMode;
+            const scroll=panel.querySelector('.database-table-scroll');
+            if(scroll)scroll.scrollLeft=0;
+          };
+          select.addEventListener('change',apply);
+          tools.insertBefore(label,tools.querySelector('.database-table-result'));
+          apply();
+          const title=view.querySelector('#database-relations-disclosure summary strong');
+          if(title){
+            const short=make('strong','desk-relation','表关系图');
+            title.after(short);
+          }
+          // The renderer owns the filtered rows. Keep maintenance warnings
+          // visible even when only table names and sizes are requested.
+          const description=panel.querySelector('thead th:nth-child(2)');
+          if(description){
+            const full=make('span','desk-full-heading',description.textContent);
+            description.replaceChildren(full);
+            add(description,'span','desk-permission','查询权限');
+          }
+          const rows=panel.querySelector('tbody');
+          if(rows){
+            const mark=()=>{
+              const query=tools.querySelector('input[type=search]')?.value.trim().toLowerCase();
+              for(const note of rows.querySelectorAll('.database-table-description>span')){
+                note.title=note.textContent;
+                note.classList.toggle('desk-match',!!query&&note.textContent.toLowerCase().includes(query));
+              }
+              const count=rows.querySelectorAll('.database-ratio.warning,.database-ratio.critical').length;
+              const text=count?'维护状态 · '+count+' 项关注':'维护状态';
+              if(select.options[1].text!==text)select.options[1].text=text;
+              const risk=panel.querySelector('.desk-risk');
+              if(risk){
+                risk.hidden=!count;
+                risk.textContent=count?'当前列表 '+count+' 张表死行占比偏高':'';
+              }
+            };
+            const risk=add(tools,'button','desk-risk');
+            risk.type='button';
+            risk.onclick=()=>{select.value='maintenance';apply();select.focus()};
+            new MutationObserver(mark).observe(rows,{childList:true});
+            mark();
+          }
+        }
+        function prepareGateway(view){
+          // Use the renderer's status, never infer severity from error text.
+          for(const item of view.querySelectorAll('.gateway-checks li:not([data-reading])')){
+            const status=item.querySelector('.state-dot');
+            const title=item.querySelector('strong');
+            if(!status||!title)continue;
+            item.dataset.reading='ready';
+            const evidence=item.querySelector('.gateway-evidence');
+            if(evidence&&evidence.textContent.startsWith('查看最近')){
+              evidence.setAttribute('aria-label',evidence.textContent);
+              evidence.title=evidence.textContent;
+              const full=make('span','desk-full-label',evidence.textContent);
+              evidence.replaceChildren(full);
+              add(evidence,'span','desk-short-label','证据');
+            }
+            const ok=status.classList.contains('healthy');
+            if(ok)continue;
+            const lead=item.querySelector('summary')||item.querySelector('p');
+            if(!lead)continue;
+            const message=lead.textContent.trim();
+            const reason=message.split(/[；。]/)[0]||message;
+            const brief=make('p','desk-reason',reason.length>82?reason.slice(0,82)+'…':reason);
+            title.after(brief);
+          }
+        }
         const choices=new Set();
         const routes={
           'overview':['运行详情','.field-reading,.field-foot,.overview-incident-copy small,.focus-summary-meta,.field-tools .field-link,.field-lane .field-link'],
@@ -62,7 +165,7 @@ export const SIMPLIFY_SCRIPT = `
           'traces/runs':['任务详情','.trace-tools,.trace-row-facts,.trace-row-metrics'],
           'traces/session':['全部会话','.trace-fragment'],
           'traces/agent-network':['分析详情','.trace-stat small,.panel p'],
-          'gateway/overview':['流量明细','.gateway-traffic-caption,.gateway-checks li:has(.state-dot.healthy) time'],
+          'gateway/overview':['检查详情','.gateway-traffic-caption:has(+.gateway-route-list),.gateway-checks li[data-reading] > div:first-child > :is(p:not(.desk-reason),details,time)'],
           'gateway/model-pool':['节点详情','.mp-node-sub,.model-pool-toolbar p'],
           'signals/logs':['更多日志','#signalsLogTable .signals-log-table tbody>tr'],
           'signals/metrics':['查询工具','.metric-query-tools,.metric-query-account'],
@@ -105,7 +208,11 @@ export const SIMPLIFY_SCRIPT = `
           const entry=routes[key];
           const expanded=choices.has(id);
           const limit=limits[key]?.[pro?1:0];
-          placeSettings(enabled,pro,limit);
+          const database=enabled&&key==='database';
+          const gateway=enabled&&key==='gateway/overview';
+          if(database)prepareTable(view);
+          if(gateway)prepareGateway(view);
+          placeSettings(enabled,pro,limit||database||gateway);
           const next=[];
           const extras=view?.querySelectorAll('.module-switcher:not(.keep-switcher),.obs-unified-bar:has(.related-entry)')||[];
           if(enabled&&pro&&!limit)for(const e of extras){
@@ -114,15 +221,15 @@ export const SIMPLIFY_SCRIPT = `
             if(key==='signals/panels'&&e.matches('.module-switcher'))continue;
             const modulePanel=e.closest('.view-module');
             if(modulePanel&&getComputedStyle(modulePanel).display==='none')continue;
-            if(!e.contains(document.activeElement)&&!e.querySelector('input,select,[role=alert]'))next.push(e);
+            if(!gateway&&!database&&!e.contains(document.activeElement)&&!e.querySelector('input,select,[role=alert]'))next.push(e);
           }
           const active=e=>e.contains(document.activeElement)||e.matches('[open],.selected,.active,[aria-current=true],[aria-selected=true]')||
             e.querySelector('details[open],[aria-expanded=true],input:checked,[role=alert],.error,.cw-error,.danger,.invalid');
           if(enabled&&entry){
             const rows=Array.from(view.querySelectorAll(entry[1])).filter(e=>!e.closest('.hidden,[hidden],.task-log-matches,.task-log-events,.trace-detail'));
             for(const [index,e] of rows.entries()){
-              if((limit&&index<limit)||active(e))continue;
-              if(!limit&&key!=='service-levels'&&(/失败|过期|报错|错误|不足|不可|未接入|暂停|缺失|敏感|密钥|无权|删除|拒绝|未启用|无数据|异常|未确认|加载中|超时|未配置|未同步|受限|已停用/.test(e.textContent)
+              if((limit&&index<limit)||(!gateway&&active(e)))continue;
+              if(!gateway&&!limit&&key!=='service-levels'&&(/失败|过期|报错|错误|不足|不可|未接入|暂停|缺失|敏感|密钥|无权|删除|拒绝|未启用|无数据|异常|未确认|加载中|超时|未配置|未同步|受限|已停用/.test(e.textContent)
                 || e.querySelector('input:not([type=hidden]),textarea,select')&&!['signals/metrics','alerts/center'].includes(key)))continue;
               if(e.matches('.ic-filter-selects')&&Array.from(e.querySelectorAll('select')).some(t=>t.selectedIndex>0))continue;
               if(key==='service-levels'&&e.matches('.atlas-owner')&&e.textContent.includes('参考线'))continue;
@@ -140,7 +247,7 @@ export const SIMPLIFY_SCRIPT = `
           }
           options.hidden=!activeOptions;
           options.setAttribute('aria-expanded',String(expanded));
-          const message=expanded?'收起':limit?'再显示 '+next.length+' 条':'显示'+(entry?.[0]||'详情');
+          const message=expanded?'收起':gateway?'展开检查详情':database?'指标与备注':limit?'再显示 '+next.length+' 条':'显示'+(entry?.[0]||'详情');
           if(options.textContent!==message)options.textContent=message;
           options.title=expanded?'收起次要信息':'展开'+(entry?.[0]||'详情');
           if(last&&last!==view)last.classList.remove('desk-brief');
@@ -224,7 +331,7 @@ export const SIMPLIFY_SCRIPT = `
         }
         // Text-only notes can be folded. Never collapse status, form, empty or error content.
         const notes={
-          'gateway/overview':'.gateway-traffic-caption',
+
           'gateway/model-pool':'.model-pool-toolbar p',
           'gateway/semantic':'.obs-semantic-embed-copy p',
           'devices/logs':'.rdk-logs-heading p',

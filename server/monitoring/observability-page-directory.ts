@@ -25,7 +25,7 @@ export const workbenchDirectory: Record<string, string[][]> = {
     ['semantic', '语义排查', '独立工作区'],
     ['devices/list', '设备清单', '设备管理 端侧大模型'],
     ['devices/logs', '设备日志', 'RDK 日志调查'],
-    ['devices/register', '注册设备', '接入设备'],
+    ['devices/register', '注册设备', '接入设备 添加设备 绑定设备'],
     ['plugins', '插件与诊断', '诊断插件'],
     ['edge', '端侧大模型', 'X5'],
   ],
@@ -34,7 +34,7 @@ export const workbenchDirectory: Record<string, string[][]> = {
     ['alerts/strategies', '自定义告警规则', '自定义策略 PromQL 规则 查询表达式'],
     ['alerts/objects', '告警对象', '监测对象'],
     ['alerts/metrics', '指标与数据源', '告警指标'],
-    ['alerts/channels', '通知模板', '渠道 路由'],
+    ['alerts/channels', '通知模板', '渠道 路由 修改通知 告警通知'],
     ['alerts/silence', '告警屏蔽', '静默 维护窗口'],
   ],
   '数据采集': [
@@ -61,11 +61,11 @@ export const workbenchDirectory: Record<string, string[][]> = {
     ['evolution', '每日自我进化', '复盘 待审核'],
   ],
   '平台设置': [
-    ['platform/general', '巡检设置', '平台配置 评估器'],
+    ['platform/general', '巡检设置', '平台配置 评估器 检查频率 定时巡检'],
     ['platform/probing', '业务拨测', '真实业务拨测'],
     ['platform/logs', '日志错误签名', '错误签名'],
     ['platform/heal', '自愈策略', '自动恢复'],
-    ['tenants/list', '租户列表', '租户管理 团队权限'],
+    ['tenants/list', '租户列表', '租户管理 团队权限 成员权限 分配权限'],
     ['tenants/create', '创建租户', '创建团队'],
   ],
 };
@@ -180,9 +180,108 @@ export const DIRECTORY_SCRIPT = `
           'alerts/rules':'调整现有阈值',
           'alerts/strategies':'用 PromQL 新建或编辑'
         };
+        // Shortcuts navigate to existing controls. Never run the destination
+        // action (not even an export) on behalf of a search result.
+        const shortcutsByIntent=[
+          ['database','表关系图','关系与 Schema 外键 表结构 ER 图','relations'],
+          ['database','表维护状态','死行 比例 索引扫描率 自动清理 autovacuum analyze','maintenance'],
+          ['database','导出表清单','导出表目录 CSV 下载清单','export'],
+          ['database','搜索数据库表','表名 权限 只读预览 查表','tables'],
+          ['gateway/overview','网关检查详情','网关回执 主备模型目标 采集心跳 公网入口 OTLP','receipts'],
+          ['gateway/overview','网关可用性与延迟','首字延迟达标率 网关拨测','latency'],
+          ['gateway/overview','网关请求质量','失败率 网关流量 路由回退','traffic']
+        ].map(([view,label,terms,intent])=>{
+          const hint=byRoute.get(view)[1];
+          return {view,label,hint,keywords:terms+' '+hint+label,intent,icon:'↳',group:'直达操作'};
+        });
+        const suggestions=add(box,'div','desk-suggestions');
+        box.insertBefore(suggestions,results);
+        let cancelJump;
+        function canJump(item){
+          return desktop.matches&&permitted(item.view)&&
+            (item.view!=='gateway/overview'||typeof gatewayPlatformAvailable!=='function'||gatewayPlatformAvailable());
+        }
+        function jump(item){
+          if(!canJump(item))return;
+          cancelJump?.();
+          if(typeof commandState!=='undefined'&&commandState.open)setCommandPalette(false);
+          dismiss();
+          if(current()!==item.view)openPage(item.view);
+          const alive=()=>current()===item.view&&canJump(item);
+          const observer=new MutationObserver(scheduleJump);
+          let frame=0;
+          const timeout=setTimeout(()=>{
+            stop();
+            if(alive()&&typeof toast==='function')toast('暂时无法定位，请检查本页加载状态后重试。',false);
+          },12000);
+          function stop(){
+            observer.disconnect();clearTimeout(timeout);cancelAnimationFrame(frame);
+            window.removeEventListener('pointerdown',stop,true);
+            window.removeEventListener('keydown',stop,true);
+            cancelJump=null;
+          }
+          function scheduleJump(){
+            if(!frame)frame=requestAnimationFrame(locate);
+          }
+          function locate(){
+            frame=0;
+            if(!alive()){stop();return}
+            const selector={
+              relations:'#database-relations-disclosure > summary',
+              maintenance:'#database-table-disclosure .desk-columns select',
+              export:'#database-table-disclosure .database-export-button',
+              tables:'#database-table-disclosure input[type=search]',
+              receipts:'#gatewayOverviewContent .gateway-checks',
+              latency:'#gatewayOverviewContent .gateway-reliability',
+              traffic:'#gatewayOverviewContent .gateway-traffic'
+            }[item.intent];
+            const target=main.querySelector(selector);
+            if(!target)return;
+            if(item.intent==='receipts'){
+              const more=$('deskMore');
+              if(!more||more.hidden)return;
+              if(more.getAttribute('aria-expanded')!=='true'){
+                if(!more.getClientRects().length)return;
+                more.click();scheduleJump();return;
+              }
+            }
+            const section=target.closest('details.database-disclosure');
+            if(section&&!section.open)section.open=true;
+            if(!target.getClientRects().length)return;
+            stop();
+            if(item.intent==='maintenance'){
+              target.value='maintenance';
+              target.dispatchEvent(new Event('change'));
+            }
+            if(target.tabIndex<0)target.tabIndex=-1;
+            target.focus({preventScroll:true});
+            target.scrollIntoView({block:'center',inline:'nearest'});
+          }
+          cancelJump=stop;
+          window.addEventListener('pointerdown',stop,true);
+          window.addEventListener('keydown',stop,true);
+          observer.observe(main,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','aria-expanded']});
+          scheduleJump();
+        }
+        function showIntents(q){
+          suggestions.replaceChildren();
+          if(!desktop.matches)return;
+          const matches=shortcutsByIntent.filter(item=>{
+            if(!canJump(item))return false;
+            if(!q)return current()===item.view;
+            const terms=(item.label+' '+item.keywords).toLowerCase();
+            return q.split(/\\s+/).every(word=>terms.includes(word));
+          });
+          for(const item of matches){
+            const go=add(suggestions,'button','',item.label);
+            go.type='button';go.dataset.intent=item.intent;
+            go.onclick=()=>jump(item);
+          }
+        }
         let expanded='';
         function renderCatalog(){
           const q=search.value.trim().toLowerCase();
+          showIntents(q);
           results.replaceChildren();
           for(const [title,rows] of Object.entries(groups)){
             const alias=['看板与指标','实验与改进'].includes(title)?'分析与实验':'';
@@ -190,6 +289,20 @@ export const DIRECTORY_SCRIPT = `
             if(!entries.length)continue;
             const group=add(results,'details','task-group');group.name='task-categories';
             const summary=add(group,'summary','',title);
+            const examples={
+              '常用':['alerts/center','actions'],
+              '排查问题':['traces/runs','signals/logs'],
+              '服务与设备':['database','gateway/overview','devices/list'],
+              '告警设置':['alerts/rules','alerts/silence'],
+              '数据采集':['collection/sources','data-health'],
+              '看板与指标':['signals/panels','signals/catalog'],
+              '实验与改进':['data/datasets','data/loops'],
+              '平台设置':['platform/probing','tenants/list']
+            };
+            if(!q){
+              const names=(examples[title]||[]).filter(key=>entries.includes(byRoute.get(key))).map(key=>byRoute.get(key)[1]);
+              if(names.length)add(summary,'span','desk-examples',names.join(' · '));
+            }
             if(title==='实验与改进'&&!review.hidden)add(summary,'span','task-count','待审核');
             const list=add(group,'div','task-options');
             if(q)group.removeAttribute('name');
@@ -209,7 +322,7 @@ export const DIRECTORY_SCRIPT = `
               if(row[0]===current())el.setAttribute('aria-current','page');
             }
           }
-          notice.hidden=results.childElementCount>0;
+          notice.hidden=results.childElementCount>0||suggestions.childElementCount>0;
         }
         all.onclick=()=>{
           if(opsTenantMode||opsMemberMode)return;
@@ -224,7 +337,9 @@ export const DIRECTORY_SCRIPT = `
         search.addEventListener('input',renderCatalog);
         search.addEventListener('keydown',e=>{
           if(e.isComposing)return;
-          const hits=results.querySelectorAll('details[open] button');
+          const hits=box.querySelectorAll('.desk-suggestions button,.task-results details[open] button');
+          const exact=desktop.matches&&Array.from(hits).find(el=>el.textContent.trim()===search.value.trim());
+          if(e.key==='Enter'&&exact){e.preventDefault();exact.click();return}
           if(e.key==='Enter'&&hits.length===1){e.preventDefault();hits[0].click()}
           if(e.key==='ArrowDown'&&hits.length){e.preventDefault();hits[0].focus()}
         });
@@ -240,6 +355,7 @@ export const DIRECTORY_SCRIPT = `
           }
           const originalOpen=commandOpenItem;
           commandOpenItem=function(item){
+            if(shortcutsByIntent.includes(item))return jump(item);
             if(item!==queueItem)return originalOpen(item);
             if(!permitted('actions'))return;
             setCommandPalette(false);openPage('actions');
@@ -302,6 +418,11 @@ export const DIRECTORY_SCRIPT = `
           const enabled=!opsMemberMode&&!opsTenantMode&&!document.body.classList.contains('auth-gate');
           if(!enabled&&box.open)box.close();
           if(palette){
+            for(const action of shortcutsByIntent){
+              const at=commandItems.indexOf(action);
+              if(enabled&&canJump(action)&&at<0)commandItems.push(action);
+              if((!enabled||!canJump(action))&&at>=0)commandItems.splice(at,1);
+            }
             const index=commandItems.indexOf(queueItem);
             if(enabled&&index<0)commandItems.push(queueItem);
             if(!enabled&&index>=0)commandItems.splice(index,1);
@@ -309,6 +430,8 @@ export const DIRECTORY_SCRIPT = `
           if(document.body.classList.contains('task-layout')!==enabled)document.body.classList.toggle('task-layout',enabled);
           rail.hidden=!enabled;
           fitRail(enabled);
+          search.placeholder=desktop.matches?'搜页面或操作，例如「表维护」「网关回执」':'查找页面或旧名称';
+          if(box.open)showIntents(search.value.trim().toLowerCase());
           standard.setAttribute('aria-pressed',String(!pro()));
           professional.setAttribute('aria-pressed',String(pro()));
           switchPage.hidden=!enabled||!byRoute.has(current())||!current().includes('/')||pro();

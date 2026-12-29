@@ -89,3 +89,46 @@ test('objective readings distinguish missing samples, exhausted budgets and near
   }
   assert.equal(read({...healthy,status:'at_risk'}).category, '预算告急');
 });
+
+test('desktop shortcuts target known routes and recheck permissions at the destination', () => {
+  const snippet = DIRECTORY_SCRIPT.slice(DIRECTORY_SCRIPT.indexOf('function canJump('),
+    DIRECTORY_SCRIPT.indexOf('function jump('));
+  const context = {
+    desktop: { matches: true },
+    permitted: (route: string) => route !== 'unavailable',
+    gatewayPlatformAvailable: () => false,
+  };
+  const canJump = runInNewContext('(' + snippet.trim() + ')', context) as (item: { view: string }) => boolean;
+  assert.equal(canJump({ view: 'database' }), true);
+  assert.equal(canJump({ view: 'gateway/overview' }), false);
+  context.gatewayPlatformAvailable = () => true;
+  assert.equal(canJump({ view: 'gateway/overview' }), true);
+  assert.equal(canJump({ view: 'unavailable' }), false);
+  context.desktop.matches = false;
+  assert.equal(canJump({ view: 'database' }), false);
+});
+
+test('tool suggestions match task aliases without invoking exports or reading rows', () => {
+  const raw = DIRECTORY_SCRIPT.slice(DIRECTORY_SCRIPT.indexOf('const shortcutsByIntent='),
+    DIRECTORY_SCRIPT.indexOf("const suggestions=add"));
+  const search = DIRECTORY_SCRIPT.slice(DIRECTORY_SCRIPT.indexOf('function showIntents('),
+    DIRECTORY_SCRIPT.indexOf("let expanded='';"));
+  const hits: string[] = [];
+  const show = runInNewContext(raw + search + 'showIntents', {
+    byRoute: new Map(Object.values(workbenchDirectory).flat().map(row => [row[0], row])),
+    desktop: { matches: true }, current: () => 'database',
+    canJump: () => true, suggestions: { replaceChildren() { hits.length = 0; } },
+    add: (_: unknown, tag: string, cls: string, name: string) => {
+      assert.equal(tag, 'button'); hits.push(name); return { dataset: {} };
+    },
+  }) as (q: string) => void;
+  for (const [q, label] of [['数据库 外键','表关系图'],['autovacuum','表维护状态'],
+    ['csv','导出表清单'],['网关回执','网关检查详情'],['路由回退','网关请求质量']]) {
+    show(q);
+    assert.deepEqual(hits, [label]);
+  }
+  show('不存在的操作');
+  assert.equal(hits.length, 0);
+  const jump = DIRECTORY_SCRIPT.slice(DIRECTORY_SCRIPT.indexOf('function jump('), DIRECTORY_SCRIPT.indexOf('function showIntents('));
+  assert.doesNotMatch(jump, /target\.click|exportDatabaseTable|openDatabaseTableDetail/);
+});

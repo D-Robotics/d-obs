@@ -454,4 +454,111 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas.task-layout #mainContent .view .trace-toolbar:has(.trace-objective) .trace-search{flex:1 1 200px;min-width:160px}
   body.atlas.task-layout #mainContent:has(.view:not(.hidden) .trace-objective) #overviewScopeBar{display:none!important}
 }
+
+.desk-columns,.desk-relation,.desk-reason,.desk-risk,.desk-suggestions{display:none!important}
+@media(min-width:961px){
+  body.atlas #taskCatalog .desk-suggestions:not(:empty){
+    display:flex!important;gap:4px 8px;align-items:center;flex-wrap:wrap;margin:0 0 12px
+  }
+  body.atlas #taskCatalog .desk-suggestions:before{content:"直达";color:var(--muted);font-size:13px}
+  body.atlas #taskCatalog .desk-suggestions button,body.atlas #mainContent .desk-risk{
+    font:inherit;font-size:13px;min-height:34px;cursor:pointer;background:var(--focus-brand-soft);color:var(--focus-brand-strong);
+    padding:6px 12px;border-radius:6px;border:0;width:auto
+  }
+  body.atlas #taskCatalog .desk-suggestions button:hover{text-decoration:underline}
+  body.atlas #mainContent :is(.gateway-checks,.gateway-panel,.database-disclosure summary):focus-visible,
+  body.atlas #mainContent .desk-columns select:focus-visible{outline:2px solid var(--focus-brand);outline-offset:4px}
+  body.atlas #mainContent #databaseContent .desk-columns{display:flex!important;flex-direction:column;gap:4px}
+  body.atlas #mainContent #databaseContent .desk-relation{display:inline!important}
+  body.atlas #mainContent #databaseContent .database-disclosure summary strong:has(+.desk-relation),
+  body.atlas #mainContent #databaseContent .database-table-panel .database-panel-head h3,
+  body.atlas #mainContent #databaseContent .database-panel-actions>span,
+  body.atlas #mainContent #databaseContent .database-disclosure>.detail-summary>span,
+  body.atlas #mainContent #databaseContent .database-table-panel .database-panel-head>div:first-child:not(:has(p)),
+  body.atlas #mainContent #databaseContent .database-toolbar-copy>span{display:none!important}
+  body.atlas #mainContent #view-database:not(.desk-brief) .database-toolbar-copy>span{display:inline!important}
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=overview] tr>:nth-child(n+5),
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=maintenance] tr>:is(:nth-child(2),:nth-child(3),:nth-child(4)){display:none!important}
+  body.atlas #mainContent #databaseContent .database-table-panel:not([data-columns=all]) .database-table{
+    min-width:0!important;table-layout:fixed;width:100%
+  }
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=overview] th:first-child{width:32%}
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=overview] th:nth-child(2){width:38%}
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=maintenance] th:first-child{width:26%}
+  body.atlas #mainContent #databaseContent .database-table-panel:not([data-columns=all]) :is(th,td,td button,td span){
+    min-width:0!important;max-width:100%;white-space:normal!important;overflow-wrap:anywhere;text-align:left;line-height:1.55
+  }
+  body.atlas #mainContent #databaseContent .database-table-panel:not([data-columns=all]) :is(td,th){padding:12px 14px!important;font-size:13px!important}
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=overview] tr>:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+  body.atlas #mainContent #databaseContent .database-table-panel[data-columns=overview] .desk-risk:not([hidden]){display:inline-flex!important;color:var(--orange);background:none}
+  body.atlas #mainContent #databaseContent .database-table-tools{flex-wrap:wrap;gap:12px}
+  body.atlas #mainContent #databaseContent .database-table-tools :is(input,select){min-height:36px;font-size:14px}
+  body.atlas #mainContent #databaseContent .database-table-result{font-size:13px}
+  body.atlas #mainContent #databaseContent .database-table-panel{position:relative}
+  body.atlas #mainContent #databaseContent .database-disclosure{scroll-margin-top:16px}
+  body.atlas #mainContent #databaseContent .database-table-panel .database-panel-head{padding-block:8px}
+  body.atlas #mainContent #databaseContent .database-table-description small{display:block;margin:0;color:var(--muted)}
+  body.atlas #mainContent #databaseContent .database-table-description .restricted{color:var(--orange)}
+  body.atlas #mainContent #databaseContent .database-metric:is(.warning,.critical){box-shadow:inset 3px 0 var(--orange)!important}
+  body.atlas #mainContent #databaseContent .database-metric.critical{box-shadow:inset 3px 0 var(--red)!important}
+  body.atlas #mainContent #databaseContent .database-table-schema{display:inline!important;margin-right:6px}
+  body.atlas #mainContent #databaseContent .database-metrics{gap:12px}
+  body.atlas #mainContent #view-gateway.desk-brief .gateway-checks .desk-reason{display:block!important;margin:8px 0 0;line-height:1.55;color:var(--text)}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks li{padding:14px 0;gap:8px 16px;font-size:14px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks li:has(.state-dot:is(.critical,.warning)){
+    border-left:3px solid var(--orange);padding-left:14px
+  }
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks li:has(.state-dot.critical){border-left-color:var(--red)}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks :is(time,p,summary){font-size:13px;overflow-wrap:anywhere}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks .gateway-evidence{margin-top:4px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-route-list li{font-size:14px;padding-block:12px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-traffic-caption{font-size:13px;line-height:1.6}
+}
+@media(min-width:961px){
+  body.atlas #mainContent #view-database.desk-brief #databaseContent :is(.database-toolbar,.database-table-panel .database-panel-head){display:none!important}
+  body.atlas #mainContent #databaseContent .database-health:has(.database-refresh){grid-template-columns:auto minmax(0,1fr) auto auto}
+  body.atlas #mainContent #databaseContent .database-health .database-refresh{margin-left:12px}
+
+  body.atlas #mainContent #databaseContent .database-table-search{flex:1 1 180px;min-width:160px}
+  body.atlas #mainContent #databaseContent .database-table-tools{align-items:flex-end;padding:12px 16px}
+  body.atlas #mainContent #databaseContent .database-table-result{line-height:36px}
+  body.atlas #mainContent #databaseContent .database-table-tools .database-export-button{min-height:36px;margin-left:auto}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-checks li .gateway-status{font-size:13px}
+  body.atlas #mainContent #view-gateway.desk-brief #gatewayOverviewContent .gateway-checks li:has(.state-dot.healthy) .gateway-evidence{margin-top:0}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-panel h2{font-size:16px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-traffic-caption{margin-bottom:8px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-route-list li{align-items:center}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-route-list li:has(.gateway-route-facts){grid-template-columns:minmax(0,1fr) auto auto;column-gap:20px}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-route-list .gateway-route-facts:not([open]){grid-column:auto}
+  body.atlas #mainContent #gatewayOverviewContent .gateway-route-list .gateway-route-facts[open]{grid-column:1/-1}
+}
+@media(min-width:1280px){
+  body.atlas #mainContent #gatewayOverviewContent{grid-template-columns:repeat(3,minmax(0,1fr))}
+  body.atlas #mainContent #view-gateway:not(.desk-brief) #gatewayOverviewContent{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.desk-examples,.desk-short-label{display:none}
+@media(min-width:961px){
+  body.atlas #taskCatalog .task-group:not([open]) .desk-examples{display:inline;float:right;margin-right:6px;font-size:13px;line-height:23px;color:var(--muted);font-weight:400}
+  body.atlas #mainContent #databaseContent .database-table-description small{width:fit-content}
+  body.atlas #mainContent #databaseContent .database-health h3:after{content:'只读';margin-left:10px;font-weight:400;font-size:12px;color:var(--muted)}
+  body.atlas #mainContent #view-gateway.desk-brief .gateway-checks li:has(.state-dot.healthy):has(.desk-short-label){
+    grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px
+  }
+  body.atlas #mainContent #view-gateway.desk-brief .gateway-checks li:has(.state-dot.healthy) .gateway-evidence:has(.desk-short-label){
+    grid-column:auto;min-height:32px!important;padding:4px 6px!important;color:var(--focus-brand-strong)!important;border:0!important;background:transparent!important
+  }
+  body.atlas #mainContent #view-gateway.desk-brief .gateway-checks li:has(.state-dot.healthy) .desk-short-label{display:inline}
+  body.atlas #mainContent #view-gateway.desk-brief .gateway-checks li:has(.state-dot.healthy) .desk-full-label{display:none}
+}
+.desk-permission{display:none}
+@media(min-width:961px){
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] .database-table-description>span:not(.desk-match),
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] .desk-full-heading{display:none!important}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] .desk-permission{display:inline}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] td{height:62px;vertical-align:middle}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] th:first-child{width:39%}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent [data-columns=overview] th:nth-child(2){width:25%}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent .database-health-meta>strong{display:none}
+  body.atlas #mainContent #view-database.desk-brief #databaseContent .database-table-description>span.desk-match{color:var(--focus-brand-strong)}
+}
 `;
