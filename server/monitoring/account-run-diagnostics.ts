@@ -1,4 +1,5 @@
 import { sanitizeOpsSummary } from './ops-event-store.js';
+import { clientDiagnostic, safeDiagnosticLabel, type ClientDiagnostic } from './client-diagnostic.js';
 
 const label = /^[a-z0-9][a-z0-9_.:-]{0,127}$/i;
 function safeLabel(text: unknown): text is string {
@@ -18,18 +19,21 @@ export function publicFailedTools(value: unknown) {
 export function publicInferenceDiagnostics(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  const output: Record<string, number | string> = {};
+  const output: Record<string, number | string | ClientDiagnostic> = {};
+  const client = clientDiagnostic(row.client);
+  if (client) output.client = client;
   for (const key of ['provider', 'platform', 'previousPlatform', 'requestId', 'stage', 'reason']) {
     const text = row[key];
-    if (safeLabel(text) && label.test(text)) output[key] = text;
+    if (safeLabel(text) && safeDiagnosticLabel(text) && label.test(text)) output[key] = text;
   }
   for (const key of ['requestedModel', 'actualModel', 'previousModel']) {
     const text = row[key];
     if (safeLabel(text) && /^[\p{L}\d][\p{L}\d_.:+-]*(?:\/[\p{L}\d_.:+-]+)*$/u.test(text) &&
-      !text.includes('..')) output[key] = text;
+      safeDiagnosticLabel(text) && !text.includes('..')) output[key] = text;
   }
   if (safeLabel(row.gatewayRunRef) && /^[a-f0-9]{16}$/.test(row.gatewayRunRef)) output.gatewayRunRef = row.gatewayRunRef;
-  if (safeLabel(row.gatewayHost) && /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d{1,5})?$/i.test(row.gatewayHost)) {
+  if (client?.route !== 'custom' && safeLabel(row.gatewayHost) && safeDiagnosticLabel(row.gatewayHost) &&
+      /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d{1,5})?$/i.test(row.gatewayHost)) {
     output.gatewayHost = row.gatewayHost;
   }
   for (const key of ['timeoutMs', 'elapsedMs', 'firstByteMs', 'attempts']) {
@@ -43,6 +47,7 @@ export const ACCOUNT_ENVIRONMENTS = ['production', 'development', 'staging', 'te
 export type AccountEnvironment = typeof ACCOUNT_ENVIRONMENTS[number];
 
 export interface AccountRunFilter {
+  deviceRef?: string;
   environment?: AccountEnvironment;
   runId?: string;
 }
@@ -57,7 +62,9 @@ const visibleRun = `not exists (
       and (t.session_id is null or t.session_id = r.session_id)
       and t.trace_id is null and t.grant_id is null
   )`;
+const deviceFilter = `to_jsonb(r)#>>'{inference_diagnostics,client,deviceRef}' = $6::text`;
 export const runWindowSql = `r.sso_user_id = any($1::text[])
+  and ($6::text is null or ${deviceFilter})
   and r.started_at between $2::timestamptz and $3::timestamptz
   and ${runEnvironmentSql} = $4::text
   and ($5::text is null or r.run_id = $5::text)
@@ -70,7 +77,10 @@ export function turnQueries(columns: Set<string>) {
   and c.recorded_at between $2::timestamptz and $3::timestamptz
   and (case when lower(trim(c.client_type)) = 'local-dev' then 'development'
        else coalesce(nullif(lower(trim(${environment})), ''), 'production') end) = $4::text
-  and ($5::text is null or ${runId} = $5::text)`;
+  and ($5::text is null or ${runId} = $5::text)
+  and ($6::text is null or exists(select 1 from public.agent_run_records r
+    where r.sso_user_id=c.sso_user_id and r.run_id=${runId} and ${runEnvironmentSql}=$4::text
+    and ${visibleRun} and ${deviceFilter}))`;
 
   // Count by turn, not joined rows. Missing run IDs cannot safely be matched by time or session.
   // Do not apply the selection window to the parent: a long run can begin before its first turn.
@@ -79,7 +89,7 @@ export function turnQueries(columns: Set<string>) {
     count(*) filter (where run_id is not null and not has_run)::int missing_runs,
     count(*) filter (where run_id is not null and not has_trace)::int missing_traces,
     jsonb_agg(jsonb_build_object('account', sso_user_id, 'run', run_id, 'has_run', has_run, 'has_trace', has_trace))
-      filter (where run_id = any($6::text[])) recent
+      filter (where run_id = any($7::text[])) recent
   from (
     select c.sso_user_id, nullif(trim(${runId}), '') run_id,
       exists(select 1 from public.agent_run_records r where r.sso_user_id = c.sso_user_id

@@ -171,7 +171,7 @@ export async function getAccountActivity(
   if (!ACCOUNT_ENVIRONMENTS.includes(report.environment)) throw new Error('invalid_environment');
   report.resolvedIds = await resolveAccountIds(sources, identifier);
   const ids = report.resolvedIds;
-  const scope = [ids, window.from, window.to, report.environment, filter.runId?.trim() || null];
+  const scope = [ids, window.from, window.to, report.environment, filter.runId?.trim() || null, filter.deviceRef || null];
 
   // 注册账本：最早账号创建时间与来源。
   const registered = await sources.query(
@@ -208,7 +208,7 @@ export async function getAccountActivity(
             to_jsonb(r)->'failed_tool_summary' failed_tool_summary,
             outcome, error_category, started_at, completed_at, elapsed_ms,
             coalesce(prompt_tokens, 0) prompt_tokens, coalesce(completion_tokens, 0) completion_tokens,
-            model, channel, client_type, device_id, session_id
+            model, channel, client_type, device_id, session_id, to_jsonb(r)->>'app_version' app_version
        from public.agent_run_records r where ${runWindowSql}
       order by started_at desc, run_id
       limit 20`,
@@ -227,11 +227,16 @@ export async function getAccountActivity(
     row, owners: (bindings?.rows ?? []).filter(key => key.sso_user_id === row.audit_owner)
       .map(key => String(key.owner_ref)),
   })));
-  report.runs.recent = runRows.map(({ audit_owner: _owner, ...row }, index) => ({
-    ...row, failed_tool_summary: publicFailedTools(row.failed_tool_summary),
-    inference_diagnostics: publicInferenceDiagnostics(row.inference_diagnostics),
-    ...(evidence[index] && { gateway_evidence: evidence[index] }),
-  }));
+  report.runs.recent = runRows.map(({ audit_owner: _owner, ...row }, index) => {
+    const diagnostics = publicInferenceDiagnostics(row.inference_diagnostics);
+    return {
+      ...row,
+      model: publicInferenceDiagnostics({ requestedModel: row.model })?.requestedModel ?? null,
+      failed_tool_summary: publicFailedTools(row.failed_tool_summary),
+      inference_diagnostics: diagnostics,
+      ...(evidence[index] && { gateway_evidence: evidence[index] }),
+    };
+  });
 
   const columns = await sources.query('turnSchema',
     `select attname from pg_catalog.pg_attribute

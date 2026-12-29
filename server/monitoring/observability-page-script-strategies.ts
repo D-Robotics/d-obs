@@ -394,7 +394,8 @@ ${OPS_OBSERVABILITY_SILENCE_SCRIPT}
           if($('accountIdentifier').value.trim())loadAccountActivity();
         }));
         $('accountRunId').addEventListener('keydown',e=>{if(e.key==='Enter')loadAccountActivity()});
-        ['accountIdentifier','accountRunId'].forEach(id=>$(id).addEventListener('input',()=>{
+        $('accountDeviceRef').addEventListener('keydown',e=>{if(e.key==='Enter')loadAccountActivity()});
+        ['accountIdentifier','accountRunId','accountDeviceRef'].forEach(id=>$(id).addEventListener('input',()=>{
           accountRequest++;accountActivityData=null;$('accountActivityResult').replaceChildren();$('accountSearchBtn').disabled=false;
         }));
       }
@@ -440,7 +441,9 @@ ${OPS_OBSERVABILITY_SILENCE_SCRIPT}
       async function loadAccountActivity(){
         const identifier=$('accountIdentifier').value.trim();if(!identifier){toast('请输入账号 ID 或用户名',false);return}
         const current=++accountRequest;
-        const search=new URLSearchParams({identifier,hours:$('accountHours').value,environment:$('accountEnvironment').value,runId:$('accountRunId').value.trim()});
+        const deviceRef=$('accountDeviceRef').value.trim().toLowerCase();
+        if(deviceRef&&!/^[a-f0-9]{16}$/.test(deviceRef)){toast('请输入 16 位客户端匿名编号',false);return}
+        const search=new URLSearchParams({identifier,hours:$('accountHours').value,environment:$('accountEnvironment').value,runId:$('accountRunId').value.trim(),deviceRef});
         const btn=$('accountSearchBtn');btn.disabled=true;
         const root=$('accountActivityResult');root.replaceChildren(make('div','signals-empty','正在检索账号行为…'));
         try{

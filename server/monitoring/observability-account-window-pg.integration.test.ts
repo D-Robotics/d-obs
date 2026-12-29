@@ -146,6 +146,21 @@ test('account time windows and source availability use a dedicated real PostgreS
       assert.deepEqual(linked.coverage, { missingRuns: 0, missingTraces: 0, unlinked: 0 });
       assert.equal(linked.turns.recent[0].has_trace, true);
       assert.equal(linked.turns.recent[0].has_run, true);
+      const deviceRef='f'.repeat(16);
+      const snapshot={version:1,route:'custom',deviceRef,wireHeadersMs:340,log:[{event:'sent',atMs:20}]};
+      await client.query(`update public.agent_run_records set inference_diagnostics=inference_diagnostics ||
+        jsonb_build_object('client',$1::jsonb) where run_id='dev-run'`,
+        [JSON.stringify({...snapshot,secret:'private',log:[...snapshot.log,{event:'private',atMs:21}]})]);
+      const scoped=await getAccountActivity(client,'fixture-account',48,{environment:'development',deviceRef});
+      assert.equal(scoped.turns.total,1);
+      assert.equal(scoped.runs.total,1);
+      const evidence=scoped.runs.recent[0].inference_diagnostics as Record<string,unknown>;
+      assert.deepEqual(evidence.client,snapshot);
+      assert.doesNotMatch(JSON.stringify(evidence),/private|api.example.com/);
+      for (const filter of [{environment:'production',deviceRef},{environment:'development',deviceRef:'a'.repeat(16)}] as const) {
+        const absent=await getAccountActivity(client,'fixture-account',48,filter);
+        assert.equal(absent.runs.total+absent.turns.total,0);
+      }
       await client.query("insert into public.studio_telemetry_tombstones values ('fixture-account','development',null,'dev-run')");
       const hidden = await getAccountActivity(client, 'fixture-account', 48, { environment: 'development', runId: 'dev-run' });
       assert.equal(hidden.runs.total, 0);

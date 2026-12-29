@@ -18,7 +18,7 @@ function fixturePool() {
       const ids = Array.isArray(params[0]) ? params[0] as string[] : [];
       if (!ids.includes(existingId)) return { rows: [] };
       if (sql.includes('from public.credit_account')) return { rows: [{ created_at: '2026-01-01T00:00:00Z', source: 'fixture' }] };
-      if (sql.includes('from public.agent_run_records') && sql.includes('count(*)::int total')) return { rows: [{ total: 2, errors: 0, total_tokens: 50, last_started_at: '2026-01-02T00:00:00Z' }] };
+      if (sql.includes('from public.agent_run_records') && !sql.includes('from public.conversation_turns') && sql.includes('count(*)::int total')) return { rows: [{ total: 2, errors: 0, total_tokens: 50, last_started_at: '2026-01-02T00:00:00Z' }] };
       if (sql.includes('from public.conversation_turns') && sql.includes('count(*)::int total')) return { rows: [{ total: 3, errors: 0, last_recorded_at: '2026-01-02T00:00:00Z' }] };
       if (sql.includes('from public.studio_daily_usage')) return { rows: [{ active_days: 1, first_day: '2026-01-02', last_day: '2026-01-02' }] };
       if (sql.includes('select session_id, max(at)')) return { rows: [{ session_id: 'fixture-account-session' }] };
