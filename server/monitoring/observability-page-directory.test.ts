@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Script, runInNewContext } from 'node:vm';
+import { workbenchDirectory, DIRECTORY_SCRIPT } from './observability-page-directory.js';
+import { COMPARISON_SCRIPT } from './observability-page-comparison.js';
+import { SIMPLIFY_SCRIPT } from './observability-page-simplify.js';
+import { OPS_OBSERVABILITY_HTML as html } from './observability-page.js';
+import { getObservabilityPageAssets } from './observability-page-assets.js';
+
+test('every workspace leaf is indexed once, including nested routes and old names', () => {
+  const pages = Object.values(workbenchDirectory).flat();
+  const index = new Map(pages.map(row => [row[0], row]));
+  assert.equal(index.size, pages.length);
+  assert.equal(new Set(pages.map(row => row[1])).size, pages.length);
+  const literal = html.match(/const viewModuleChildren = (\{[\s\S]*?\n\s*\});/)?.[1];
+  assert.ok(literal);
+  const children = runInNewContext('(' + literal + ')') as Record<string, string[]>;
+  for (const [, key] of html.matchAll(/<section id="view-([\w-]+)"/g)) {
+    for (const leaf of children[key]?.map(child => key + '/' + child) || [key]) {
+      assert.ok(index.has(leaf), leaf);
+    }
+  }
+  for (const [, leaf] of html.matchAll(/ data-module-tab="([\w/-]+)"/g)) assert.ok(index.has(leaf), leaf);
+  assert.deepEqual(workbenchDirectory['常用'].map(row => row[0]), ['overview','alerts/center','actions','investigate','service-levels']);
+  for(const [route,oldName] of [['actions','事故副驾待办'],['service-levels','错误预算'],['signals/logs','日志查询'],['platform/general','平台配置']]){
+    assert.ok(index.get(route)?.join(' ').includes(oldName));
+  }
+});
+
+test('shipped assets include the directory and preserve the existing router and controls', () => {
+  const assets = getObservabilityPageAssets();
+  const js = assets.js.raw.toString();
+  for(const source of [DIRECTORY_SCRIPT,COMPARISON_SCRIPT,SIMPLIFY_SCRIPT]){
+    new Script(source);
+    assert.ok(js.includes(source));
+    assert.doesNotMatch(source,/\b(?:fetch|XMLHttpRequest|innerHTML|localStorage|sessionStorage)\b/);
+  }
+  assert.match(assets.css.raw.toString(),/#calmRail/);
+  assert.match(assets.htmlShellTemplate,/id="moduleTabs"/);
+});
+
+test('directory respects the router, role restrictions and unavailable modules', () => {
+  const start=DIRECTORY_SCRIPT.indexOf('function permitted(');
+  const end=DIRECTORY_SCRIPT.indexOf('\n        }',start);
+  assert.ok(start>0&&end>start);
+  const predicate=DIRECTORY_SCRIPT.slice(start,end+10);
+  const env={
+    external:{}, document:{body:{classList:{contains:()=>false}}}, opsTenantMode:false, opsMemberMode:false, viewNames:['overview','alerts'],
+    resolveViewRequest:(key:string)=>({name:key.split('/')[0],source:key==='alerts/other'?'alerts/center':key}),
+    $:(id:string)=>id==='view-alerts',commandAllowed:({view}:{view:string})=>view!=='alerts/rules',
+  };
+  const allowed=runInNewContext('('+predicate+')',env) as (key:string)=>boolean;
+  assert.equal(allowed('alerts/center'),true);
+  for(const key of ['alerts/other','alerts/rules','overview','unknown'])assert.equal(allowed(key),false);
+  env.opsMemberMode=true;
+  assert.equal(allowed('actions'),false);
+  env.opsMemberMode=false;env.opsTenantMode=true;
+  assert.equal(allowed('alerts/center'),false);
+});

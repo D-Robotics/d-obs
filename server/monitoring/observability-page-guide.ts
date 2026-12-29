@@ -42,6 +42,12 @@ export const OPS_OBSERVABILITY_GUIDE_SCRIPT = String.raw`
           add(help,'p','',answer);
           return help;
         }
+        function guideDirectoryPath(route){
+          if(!document.getElementById('calmRail')||opsTenantMode||opsMemberMode)return '';
+          return ({overview:'总览','alerts/center':'告警中心','traces/runs':'全部工具 → 排查问题 → 链路追踪',
+            'signals/logs':'全部工具 → 排查问题 → 应用日志','devices/list':'全部工具 → 服务与设备 → 设备清单',
+            'collection/tasks':'全部工具 → 数据采集 → 采集任务'})[route]||'';
+        }
         function guideAction(parent,label,action,primary=false){
           const button=add(parent,'button',primary?'btn primary':'btn',label);
           button.type='button';
@@ -95,7 +101,7 @@ export const OPS_OBSERVABILITY_GUIDE_SCRIPT = String.raw`
                 const row=add(tasks,'li','workbench-guide-task');
                 const copy=add(row,'div');
                 add(copy,'strong','',name);
-                add(copy,'div','workbench-guide-note',description);
+                add(copy,'div','workbench-guide-note',guideDirectoryPath(route)||description);
                 guideAction(row,label,()=>goTo(route));
               }
               const actions=add(card,'div','workbench-guide-actions');

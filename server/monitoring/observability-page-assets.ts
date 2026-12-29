@@ -11,6 +11,7 @@
  * Pre-compressing once in memory keeps per-request CPU near zero while cutting
  * cold wire transfer by ~85-90% and warm repeat loads by ~98% (disk cache hit).
  */
+import { TASK_LAYOUT_CSS } from './observability-page-layout-style.js';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { DITING_LOGO_FILE, OPS_OBSERVABILITY_HTML } from './observability-page.js';
@@ -69,6 +70,9 @@ function encodeVlq(value: number): string {
 }
 
 const CLIENT_MODULE_ANCHORS: ReadonlyArray<{ marker: string; source: string }> = [
+  { marker: 'function installTaskDirectory()', source: 'server/monitoring/observability-page-directory.ts' },
+  { marker: 'function installServiceComparison()', source: 'server/monitoring/observability-page-comparison.ts' },
+  { marker: 'function installPageHierarchy()', source: 'server/monitoring/observability-page-simplify.ts' },
   { marker: 'const viewNames =', source: 'server/monitoring/observability-page-script-routing.ts' },
   { marker: 'function studioSessionHeaders()', source: 'server/monitoring/observability-page-script-auth.ts' },
   { marker: 'const navGroupByView =', source: 'server/monitoring/observability-page-script-navigation.ts' },
@@ -201,7 +205,7 @@ export function buildObservabilityPageAssets(sourceHtml: string): ObservabilityP
     styleChunks.push(cssBody);
     return '';
   });
-  const combinedCss = styleChunks.join('\n').trim();
+  const combinedCss = styleChunks.length ? [...styleChunks, TASK_LAYOUT_CSS].join('\n').trim() : '';
   if (!combinedCss) {
     throw new Error('observability page HTML missing inline <style> blocks');
   }

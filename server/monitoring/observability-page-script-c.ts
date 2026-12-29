@@ -1,3 +1,7 @@
+import { DIRECTORY_SCRIPT } from './observability-page-directory.js';
+import { COMPARISON_SCRIPT } from './observability-page-comparison.js';
+import { SIMPLIFY_SCRIPT } from './observability-page-simplify.js';
+
 /** Shared top-level scope control; exported separately for focused request-race tests. */
 export const OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WINDOW = `
       function invalidateOverviewTraceWindow(){nativeTraceWorkspace.scopeChanged({reason:'time-window'});state.overview=null;state.investigationOverview=null}
@@ -154,4 +158,12 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
         });
       }
       obsPollSchedule();
+      ${DIRECTORY_SCRIPT}
+      ${COMPARISON_SCRIPT}
+      ${SIMPLIFY_SCRIPT}
+      if(typeof document!=='undefined'&&document.body&&typeof window!=='undefined'&&typeof window.MutationObserver==='function'){
+        installTaskDirectory();
+        installServiceComparison();
+        installPageHierarchy();
+      }
     })();`;
