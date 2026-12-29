@@ -178,3 +178,52 @@ test('fixed cohort exits to a normal period even when already selected',async()=
     assert.deepEqual(calls,['cancel','refresh','load']);
   }
 });
+
+const originMeta = {
+  desktop_outcome: 'error', origin_session: 'ui-1767300000000-aBc4567',
+  origin_device: 'fixture-board-private', origin_model: 'RDK X5 (private)', origin_version: '1.3.5',
+  origin_start_ms: Date.parse(task.execution.startedAt)
+};
+const originKey = desktopFileCheck(id, originMeta)!;
+const deviceCard = {type:'terminal',toolName:'device_exec',status:'error',toolCallId:'private-command',lines:['private output']};
+const reply = {runId:id,role:'ai',startedAt:diagnostic.startedAt,text:'private text',blocks:[deviceCard]};
+const snap = {studioSessionId:originMeta.origin_session,device:{id:originMeta.origin_device},chatMessages:[reply]};
+const readSnap = (data:unknown)=>readArchive({size:512,name:'dock-ui-snapshot.json',text:async()=>JSON.stringify(data)},
+  {...task,fileCheck:originKey},true);
+
+test('Studio search exposes only a generated date and allowlisted board family',()=>{
+  assert.equal(originKey.sessionCreatedMs,1767300000000);
+  assert.equal(originKey.board,'RDK X5');
+  assert.equal(originKey.version,'1.3.5');
+  assert.ok(originKey.originDigest);
+  assert.doesNotMatch(JSON.stringify(originKey),/aBc4567|fixture|private|12345678-0123/);
+  const invalid=desktopFileCheck(id,{...originMeta,origin_device:'unknown',origin_start_ms:1,origin_model:'private',origin_version:'3.private'})!;
+  assert.deepEqual(Object.keys(invalid),['salt','digest']);
+  assert.equal(desktopFileCheck(id,{...originMeta,desktop_outcome:'completed'})!.originDigest,undefined);
+  assert.equal(desktopFileCheck(id,{...originMeta,origin_session:'free-form'})!.sessionCreatedMs,undefined);
+});
+
+test('snapshot is opt-in and strictly scoped to device, session and one assistant run',async()=>{
+  assert.match(await inspectRows(snap),/文件格式不匹配/);
+  assert.match(await readSnap({...snap,studioSessionId:'other'}),/会话不一致/);
+  assert.match(await readSnap({...snap,device:{id:'other'}}),/板卡或会话不一致/);
+  assert.match(await readSnap({...snap,device:null}),/缺少板卡/);
+  assert.match(await readSnap({...snap,chatMessages:[{...reply,role:'user'},{...reply,runId:'different'}]}),/未包含本任务/);
+  assert.match(await readSnap({...snap,chatMessages:[reply,reply]}),/无法唯一/);
+  assert.match(await readSnap({...snap,chatMessages:[{...reply,startedAt:reply.startedAt+120001}]}),/时间不一致/);
+  assert.match(await readSnap({...snap,chatMessages:Array(4001).fill(null)}),/超过 4000/);
+});
+test('snapshot counts terminal cards conservatively, excluding private text and detached outcomes',async()=>{
+  const cards=[deviceCard,{...deviceCard,toolCallId:'2',status:'cancelled'},{...deviceCard,toolCallId:'3',observationEnded:true},
+    {...deviceCard,toolCallId:'4',runDetached:true},{...deviceCard,toolCallId:'5',status:'success'},
+    {...deviceCard,toolCallId:''},{...deviceCard,toolName:'other'}];
+  const result=await readSnap({...snap,chatMessages:[{...reply,blocks:cards}]});
+  assert.match(result,/成功 1 次、报错 1 次、取消 1 次、未确认 3 次/);
+  assert.doesNotMatch(result,/private|aBc4567|12345678-0123/);
+  assert.match(await readSnap({...snap,chatMessages:[{...reply,blocks:[deviceCard,deviceCard]}]}),/重复记录/);
+  assert.match(await readSnap({...snap,chatMessages:[{...reply,blocks:[]}]}),/没有设备命令/);
+});
+test('snapshot mode never opens the run summary entry by mistake',async()=>{
+  const file=new File([new Uint8Array(studioZip([rootEntry]))],'diagnostics.zip');
+  assert.match(await readArchive(file,{...task,fileCheck:originKey},true),/没有界面快照/);
+});

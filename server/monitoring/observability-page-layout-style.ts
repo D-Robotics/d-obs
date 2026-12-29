@@ -669,6 +669,12 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas #mainContent #signalsLogTable .task-milestones{font-variant-numeric:tabular-nums;line-height:1.65;overflow-wrap:anywhere}
   body.atlas #mainContent #signalsLogTable .task-local-proof{margin-block:8px;padding-block:8px;border-top:1px solid var(--line)}
   body.atlas #mainContent #signalsLogTable .task-local-proof summary{cursor:pointer;font-weight:600;color:var(--focus-brand-strong)}
+  body.atlas #mainContent #signalsLogTable .task-local-proof[open]{max-width:760px;line-height:1.6}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-origin-hint{font-weight:600}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-origin-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-block:8px}
+  body.atlas #mainContent #signalsLogTable .task-origin-row code{font-size:14px;user-select:all;color:inherit}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-proof-mode{font-size:13px;color:var(--focus-brand-strong);border:0;background:transparent;padding-inline:0}
+  body.atlas #mainContent #signalsLogTable .task-local-proof small{font-size:13px;display:block;color:var(--muted)}
   body.atlas #mainContent #signalsLogTable .task-local-proof input{display:block;max-width:100%;margin-block:8px;font:inherit}
   body.atlas #mainContent #signalsLogTable .task-local-proof :is(input,summary):focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
   body.atlas #mainContent #signalsLogTable .task-local-proof [role=status]{white-space:pre-line;overflow-wrap:anywhere}

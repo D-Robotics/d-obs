@@ -622,10 +622,32 @@ export function failureCheckpoint(meta: Record<string, unknown>) {
 // Per-response comparison for a user-selected Studio diagnostic file.
 // Only the already authorized, collision-checked desktop UUID is eligible.
 // This is a local equality check, never proof of origin or authorization.
-export function desktopFileCheck(runId: string) {
+export function desktopFileCheck(runId: string, meta?: Record<string, unknown>): {
+  salt: string; digest: string; sessionCreatedMs?: number; board?: string; version?: string; originDigest?: string;
+} | undefined {
   if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) return;
   const salt = randomUUID();
-  return { salt, digest: createHash('sha256').update(salt + ':' + runId).digest('hex') };
+  const hash = (value: string) => createHash('sha256').update(salt + ':' + value).digest('hex');
+  const check = { salt, digest: hash(runId) };
+  if (!meta || !['error', 'failed', 'timeout'].includes(String(meta.desktop_outcome))) return check;
+  const plain = (v: unknown) => typeof v === 'string' && v.length <= 256 &&
+    !/[\x00-\x1f\x7f]/.test(v) && !/^(?:unknown|none|null|n\/a|default|global|local|-)?$/i.test(v.trim()) ? v.trim() : '';
+  const device = plain(meta.origin_device);
+  const session = plain(meta.origin_session);
+  // Studio's task search accepts a substring. Use only the generated creation
+  // time, never the random suffix, account identifier or free-form device label.
+  const stamp = Number(/^ui-(\d{13})-[a-zA-Z0-9_-]{3,64}$/.exec(session)?.[1]);
+  const hasStamp = stamp >= Date.UTC(2020, 0, 1) && stamp <= Number(meta.origin_start_ms) + 120_000;
+  const board = /\bRDK[ _-]?(X3|X5|S100P?|ULTRA)\b/i.exec(plain(meta.origin_model))?.[1]?.toUpperCase();
+  const version = plain(meta.origin_version);
+  return {
+    ...check,
+    ...(hasStamp ? { sessionCreatedMs: stamp } : {}),
+    ...(board ? { board: 'RDK ' + board } : {}),
+    ...(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? { version } : {}),
+    // A single local comparison of both fields, scoped to this response.
+    ...(device && session ? { originDigest: hash(JSON.stringify([device, session])) } : {}),
+  };
 }
 
 export function desktopSupplement(meta: Record<string, unknown>) {
@@ -691,7 +713,7 @@ export async function queryTaskLogs(
                   then exists (select 1 from jsonb_array_elements(to_jsonb(r)->'failed_tool_summary') ft
                     where ft->>'toolName'='device_exec' and ft->>'category' ~ '^[a-zA-Z0-9_.:-]{1,128}$')
                   else false end as device_failure,
-                r.prompt_tokens, r.completion_tokens, r.started_at, r.device_id, r.app_version, r.model,
+                r.prompt_tokens, r.completion_tokens, r.started_at, r.device_id, r.app_version, r.model, to_jsonb(r)->>'device_model' as device_model,
                 case when r.outcome = 'completed_partial' then (
                   select case when count(*) = 1 then min(substr(marker, 16)) end
                     from unnest(string_to_array(r.error_detail, ';')) marker
@@ -895,6 +917,11 @@ export async function queryTaskLogs(
               (select failure_signal from desktop) failure_signal,
               (select outcome from desktop) desktop_outcome,
               (select signature from desktop) signature,
+              (select device_id from desktop) origin_device,
+              (select session_id from desktop) origin_session,
+              (select device_model from desktop) origin_model,
+              (select app_version from desktop) origin_version,
+              (select floor(extract(epoch from started_at) * 1000) from desktop) origin_start_ms,
               (select client_reason from desktop) client_reason,
               (select device_failure from desktop) device_failure,
               (select elapsed_ms from desktop) duration_ms,
@@ -954,7 +981,7 @@ export async function queryTaskLogs(
     ...(signal ? { diagnosticSignal: signal } : {}),
     ...(review ? { review } : {}),
     ...(supplement ? { supplement } : {}),
-    ...(checkpoint && delivery.spanCount === 0 ? { fileCheck: desktopFileCheck(scope.runId) } : {}),
+    ...(checkpoint && delivery.spanCount === 0 ? { fileCheck: desktopFileCheck(scope.runId, meta) } : {}),
     ...(checkpoint ? { checkpoint } : {}),
     ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {

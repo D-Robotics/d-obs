@@ -648,12 +648,13 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       }
       // Read the Studio export in this page only. Do not add local data to
       // task, clipboard, network, analytics, storage or shared page state.
-      async function inspectDesktopFile(file,task){
+      async function inspectDesktopFile(file,task,snapshot=false){
         const limit=8*1024*1024;
         const name=String(file?.name||'').toLowerCase();
         const zip=name.endsWith('.zip');
-        const manual='请先解压诊断包，再选择 agent-run-observability.json（不超过 8 MB）。';
-        if(!file?.size||(!zip&&file.size>limit))return '请选择非空且不超过 8 MB 的诊断摘要。';
+        const target=snapshot?'dock-ui-snapshot.json':'agent-run-observability.json';
+        const manual='请先解压诊断包，再选择 '+target+'（不超过 8 MB）。';
+        if(!file?.size||(!zip&&file.size>limit))return '请选择非空且不超过 8 MB 的 '+target+'。';
         if(zip&&file.size>128*1024*1024)return '诊断包超过 128 MB。'+manual;
         if(!zip&&!name.endsWith('.json'))return '请选择 Studio 导出的 ZIP 或 JSON 文件。';
         const key=task.fileCheck;
@@ -661,10 +662,11 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(!key?.salt||!key.digest||!Number.isFinite(start)||!globalThis.crypto?.subtle)return '无法核对任务，请刷新并使用安全连接。';
         let data;
         let text;
-        try{text=zip?await readStudioArchive(file,limit):await file.text()}
+        try{text=zip?await readStudioArchive(file,limit,target):await file.text()}
         catch{return zip?'无法安全读取此 ZIP。'+manual:'读取失败，请重选原文件。'}
-        if(text===null)return '压缩包中没有运行摘要。请核对原会话，旧版可能没有保存这项记录。';
+        if(text===null)return snapshot?'没有界面快照，请从原会话重新导出，旧版可能没有保存。':'压缩包中没有运行摘要。请核对原会话，旧版可能没有保存这项记录。';
         try{data=JSON.parse(text)}catch{return '无法读取 JSON，请重新选择原始诊断摘要。'}
+        if(snapshot)return inspectDesktopSnapshot(data,key,start);
         if(!Array.isArray(data)){
           if(data?.status==='empty'&&Array.isArray(data.summaries)&&!data.summaries.length)return '诊断包没有任务记录，请核对设备和会话。';
           return '文件格式不匹配，请使用诊断包里的 agent-run-observability.json。';
@@ -727,10 +729,55 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         return '本机文件匹配 · '+(points.length?points.join(' '):'没有明确的错误线索，请核对原始日志。')+
           ' 文件来源未验证，单项报错不能直接判定整次任务的根因。';
       }
-      // Only Studio's exact root entry. Read the index and that entry, never
-      // unpack sibling session, conversation or device files into memory.
-      async function readStudioArchive(file,limit){
-        const target='agent-run-observability.json';
+      // Only after explicit opt-in. Do not read message text, shell output,
+      // device IP, filenames or session-level errors as evidence for a run.
+      async function inspectDesktopSnapshot(data,key,start){
+        const device=data?.device?.id,session=data?.studioSessionId;
+        const valid=id=>typeof id==='string'&&id.length>0&&id.length<=256&&id===id.trim();
+        if(!key.originDigest||!valid(device)||!valid(session))return '缺少板卡或会话编号，无法核对。请选原会话导出的界面快照。';
+        const digest=async value=>{
+          const bytes=new TextEncoder().encode(key.salt+':'+value);
+          return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+        };
+        if(await digest(JSON.stringify([device,session]))!==key.originDigest)
+          return '板卡或会话不一致。请回 Studio 切换板卡，再搜索原会话。';
+        const messages=data.chatMessages;
+        if(!Array.isArray(messages)||messages.length>4000)return '快照消息缺失或超过 4000 条，无法核对本任务。';
+        const matches=[];
+        for(const m of messages){
+          if(m?.role==='ai'&&typeof m.runId==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(m.runId)
+            && await digest(m.runId)===key.digest)matches.push(m);
+        }
+        if(!matches.length)return '板卡和会话匹配，但快照未包含本任务。请在保存原对话的电脑上重新导出。';
+        if(matches.length!==1)return '同一任务有多条回复，无法唯一核对。请检查原始记录。';
+        const message=matches[0];
+        if(message.startedAt!=null&&(!Number.isSafeInteger(message.startedAt)||Math.abs(message.startedAt-start)>120000))
+          return '快照与线上开始时间不一致，暂不采用工具状态。';
+        const blocks=message.blocks;
+        if(!Array.isArray(blocks)||blocks.length>2000)return '已匹配任务，但没有可核对的工具明细或记录过多。';
+        const seen=new Set();
+        let failed=0,cancelled=0,ok=0,unknown=0;
+        for(const b of blocks){
+          if(b?.type!=='terminal'||b.toolName!=='device_exec')continue;
+          if(!valid(b.toolCallId)){unknown++;continue}
+          if(seen.has(b.toolCallId))return '同一命令有重复记录，暂不统计。请核对原始命令结果。';
+          seen.add(b.toolCallId);
+          if(b.observationEnded!==undefined||b.runDetached!==undefined&&b.runDetached!==false)unknown++;
+          else if(b.status==='error')failed++;
+          else if(b.status==='success')ok++;
+          else if(b.status==='cancelled')cancelled++;
+          else unknown++;
+        }
+        const counts=failed+ok+cancelled+unknown
+          ?'设备命令显示成功 '+ok+' 次、报错 '+failed+' 次、取消 '+cancelled+' 次、未确认 '+unknown+' 次。'
+          :'没有设备命令明细。';
+        const advice=failed?'先查报错命令的退出码和错误输出。':unknown?'先核对未确认的命令，避免重复执行。':'请核对原始运行日志。';
+        return '本机快照 · 板卡、会话和任务匹配。'+(message.startedAt==null?'快照未提供开始时间。':'')+
+          counts+advice+'仅反映界面当时的记录，不能确认整次任务的根因。';
+      }
+      // Read only the requested Studio entry. Never unpack sibling files.
+      async function readStudioArchive(file,limit,target){
+        if(!['agent-run-observability.json','dock-ui-snapshot.json'].includes(target))throw Error('unsupported entry');
         const ensure=ok=>{if(!ok)throw Error('unsupported archive')};
         const view=async(start,length)=>{
           ensure(start>=0&&length>=0&&start+length<=file.size);
@@ -790,22 +837,54 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       }
       function renderDesktopFileCheck(parent,task,current){
         const area=add(parent,'details','task-local-proof');
-        add(area,'summary','','用本机诊断包核对原因');
-        add(area,'p','','在原设备打开 RDK Studio，选中出错的会话。点击会话列表顶部“开始新任务”旁的下载图标，选择“下载诊断包”。');
-        add(area,'p','','从浏览器下载记录或下载文件夹找 rdkstudio-run-diagnostics- 开头的 ZIP，直接选择即可。也可选择解压后的 agent-run-observability.json。');
-        add(area,'small','','只在本页核对运行摘要，不上传、不保存、不写入复制内容。旧版未留存时，请按下方时段查原设备日志。');
+        const key=task.fileCheck;
+        add(area,'summary','','找回原会话 · 用本机诊断包核对原因');
+        const when=new Date(task.execution.startedAt);
+        const info=[key.board||'板卡型号未知',key.version?'Studio '+key.version:'',Number.isFinite(when.getTime())?'任务开始于 '+when.toLocaleString('zh-CN')+'（本机时间）':''];
+        add(area,'p','task-origin-hint',info.filter(Boolean).join(' · '));
+        const stamp=key.sessionCreatedMs;
+        if(Number.isSafeInteger(stamp)&&stamp>0){
+          const search='ui-'+stamp+'-';
+          add(area,'p','','在使用过 Studio 的电脑上登录同一账号，选择对应板卡，在历史任务的“搜索任务”里粘贴下方搜索词。也查一下“已归档”。');
+          const row=add(area,'div','task-origin-row');
+          add(row,'code','',search);
+          const copy=add(row,'button','btn','复制会话搜索词');
+          copy.type='button';
+          copy.onclick=async()=>{
+            try{await navigator.clipboard.writeText(search);copy.textContent='已复制搜索词'}
+            catch{copy.textContent='请手动选中左侧搜索词'}
+          };
+          add(area,'small','','搜索词来自会话创建时间。板卡型号不能确定电脑；找到候选会话后，再按任务时间核对。');
+        }else{
+          add(area,'p','','在使用过 Studio 的电脑上登录同一账号，按板卡和任务开始时间查历史任务及已归档会话。没有可用的会话搜索词。');
+        }
+        add(area,'p','','选中会话，点击“开始新任务”旁的下载图标。选择下载记录中的 rdkstudio-run-diagnostics- 开头的 ZIP，无需解压。');
+        const hint=add(area,'small','','只在本页核对运行摘要，不上传、不保存、不写入复制内容。也可选择 agent-run-observability.json。');
         const input=add(area,'input','');
         input.type='file';input.accept='.zip,.json';input.setAttribute('aria-label','选择诊断包 ZIP 或运行摘要 JSON');
         const status=add(area,'p','');
         status.setAttribute('role','status');
-        let version=0;
+        let version=0,snapshot=false;
+        if(key.originDigest){
+          const mode=add(area,'button','btn task-proof-mode','缺少运行摘要？改用界面快照补查');
+          mode.type='button';
+          const original=hint.textContent,label=mode.textContent;
+          mode.onclick=()=>{
+            snapshot=!snapshot;
+            version++;input.value='';status.textContent='';
+            mode.textContent=snapshot?'返回运行摘要核对':label;
+            hint.textContent=snapshot?'请选择原 ZIP 或 dock-ui-snapshot.json。快照可能含对话，只在本机比对编号和设备命令状态，不展示正文、不上传。':original;
+            input.setAttribute('aria-label',snapshot?'选择诊断包 ZIP 或界面快照 JSON':'选择诊断包 ZIP 或运行摘要 JSON');
+            input.focus();
+          };
+        }
         input.onchange=async()=>{
           const file=input.files?.[0];input.value='';
           if(!file)return;
           const id=++version;
-          status.textContent='正在本机核对任务…';
+          status.textContent=snapshot?'正在本机核对界面快照…':'正在本机核对任务…';
           let result;
-          try{result=await inspectDesktopFile(file,task)}
+          try{result=await inspectDesktopFile(file,task,snapshot)}
           catch{result='读取失败，请重新选择诊断摘要。'}
           if(current()&&area.isConnected&&id===version)status.textContent=result;
         };
