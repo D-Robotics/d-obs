@@ -25,6 +25,8 @@ export type ClientDiagnostic = {
   route: 'auto' | 'strict' | 'custom' | 'admission';
   deviceRef?: string;
   endpointRef?: string;
+  endpointScope?: 'loopback' | 'private' | 'public' | 'unknown';
+  requestCount?: number;
   connection?: 'new' | 'reused';
   httpStatus?: number;
   log: { event: ClientEvent; atMs: number }[];
@@ -40,6 +42,23 @@ export function clientDiagnostic(input: unknown): ClientDiagnostic | undefined {
   )
     return;
   const output: ClientDiagnostic = { version: 1, route, log: [] };
+  if (route === 'custom') {
+    const { endpointScope, requestCount } = raw;
+    if (
+      endpointScope === 'loopback' ||
+      endpointScope === 'private' ||
+      endpointScope === 'public' ||
+      endpointScope === 'unknown'
+    )
+      output.endpointScope = endpointScope;
+    if (
+      typeof requestCount === 'number' &&
+      Number.isSafeInteger(requestCount) &&
+      requestCount >= 1 &&
+      requestCount <= 10000
+    )
+      output.requestCount = requestCount;
+  }
   for (const key of ['deviceRef', 'endpointRef'] as const) {
     const v = raw[key];
     if (typeof v === 'string' && /^[a-f0-9]{16}$/.test(v)) output[key] = v;

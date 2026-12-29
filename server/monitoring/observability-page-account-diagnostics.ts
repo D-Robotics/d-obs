@@ -81,7 +81,20 @@ export const ACCOUNT_DIAGNOSTICS_SCRIPT = `
       ['网关总耗时',ms(g.durationMs)],['网关首段内容',ms(g.firstContentMs)],['上游耗时',ms(g.upstreamMs)],['客户端等待',ms(d.elapsedMs)]
     ]);
   }
-  function accountClientDiagnosis(panel,row,d,ms){
+  function accountTimeoutPhase(row,d){
+    const c=d.client;
+    if(!c||row.gateway_evidence?.phase||!['first_chunk_timeout','headers_timeout'].includes(d.reason))return;
+    const logged=event=>c.log?.some(item=>item.event===event);
+    if(d.stage==='prepare'||d.stage==='admission'||d.stage==='stream'||d.stage==='completed'||
+      Number.isFinite(c.firstContentMs)||logged('first_content'))return;
+    if(Number.isFinite(d.firstByteMs)||logged('headers'))
+      return d.reason==='first_chunk_timeout'?'Studio 收到响应头后等待首段输出超时':undefined;
+    if(Number.isFinite(c.wireHeadersMs)||logged('wire_headers'))
+      return '网络层已收到响应头，Studio 等待响应交付时超时';
+    if(d.stage==='request'&&Number.isFinite(c.sentMs)&&!c.httpStatus&&!logged('http_error'))
+      return '等待响应头超时';
+  }
+  function accountClientDiagnosis(panel,row,d,ms,timeoutPhase){
     const c=d.client;
     if(!c){add(panel,'p','hint','该次运行没有客户端诊断记录。');return}
     const box=add(panel,'section','account-finding','');
@@ -89,26 +102,29 @@ export const ACCOUNT_DIAGNOSTICS_SCRIPT = `
     add(box,'strong','','客户端诊断 · '+(route[c.route]||'来源未知'));
     const reused=c.connection==='reused';
     const phase=n=>reused?'复用连接':ms(n);
+    const scope={loopback:'本机',private:'内网',public:'外部',unknown:'范围未知'};
+    const address=c.route==='custom'?[scope[c.endpointScope],c.endpointRef&&'已脱敏 · '+c.endpointRef].filter(Boolean).join(' · '):d.gatewayHost;
     const fields=[
       ['客户端', [row.client_type,row.app_version].filter(Boolean).join(' ')||'未知'],
-      ['客户端匿名编号',c.deviceRef],['服务地址',d.gatewayHost||(c.endpointRef?'已脱敏 · '+c.endpointRef:'未记录')],
+      ['客户端匿名编号',c.deviceRef],['服务地址',address||'未记录'],
       ['网络层状态',c.httpStatus?'HTTP '+c.httpStatus:'未收到状态码'],
       ['DNS 解析',phase(c.dnsMs)],['TCP 连接',phase(c.tcpMs)],['TLS 握手',phase(c.tlsMs)],
       ['发出请求',ms(c.sentMs)],['网络层收到响应头',ms(c.wireHeadersMs)],
-      ['Studio 收到响应头',ms(d.firstByteMs)],['首段输出',ms(c.firstContentMs)],['请求耗时',ms(d.elapsedMs)]
+      ['Studio 收到响应头',ms(d.firstByteMs)],['首段输出',ms(c.firstContentMs)],['最后一次请求耗时',ms(d.elapsedMs)]
     ];
     const beforeDispatch=d.stage==='prepare'||(c.route==='admission'&&row.error_category==='FLAGSHIP_STATUS_UNAVAILABLE');
     accountFields(box,beforeDispatch?[...fields.slice(0,2),['检查耗时',ms(d.elapsedMs)]]:fields);
     if(d.stage==='prepare')add(box,'p','','当前请求仅记录了初始化过程，没有记录到发送事件。');
-    if(d.reason==='first_chunk_timeout'&&!row.gateway_evidence?.phase){
-      add(box,'p','',Number.isFinite(d.firstByteMs)?'Studio 收到响应头后等待首段输出超时。':
-        Number.isFinite(c.wireHeadersMs)?'网络层已收到响应头，Studio 等待响应交付时超时。':'Studio 未记录响应头，无法确认超时发生在哪一段。');
+    if(timeoutPhase){
+      add(box,'p','',timeoutPhase==='等待响应头超时'?'请求已发出，等待响应头超时。仅凭客户端记录无法确定根因。':timeoutPhase+'。');
+    }else if(d.reason==='first_chunk_timeout'&&!row.gateway_evidence?.phase){
+      add(box,'p','','客户端记录不足，无法确认超时发生在哪一段。');
     }
     if(!c.log?.length)return;
     const names={admission:'准入检查',dispatch:'开始请求',lookup:'域名解析完成',connected:'已连接',tls:'握手完成',sent:'发送请求',
       wire_headers:'网络层收到响应头',headers:'Studio 收到响应头',first_content:'首段输出',stream_error:'流异常',
       aborted:'请求中止',transport_error:'传输失败',http_error:'HTTP 异常',done:'输出完成',failed:'失败',timeout:'超时',cancelled:'用户取消'};
-    add(box,'div','hint',beforeDispatch?'客户端日志 · 从检查开始计时':'本次请求日志 · 从请求开始计时');
+    add(box,'div','hint',beforeDispatch?'客户端日志 · 从检查开始计时':'最后一次请求日志 · 从请求开始计时');
     const list=add(box,'ol','client-events','');
     for(const item of c.log){
       const li=add(list,'li','','');add(li,'time','','+'+ms(item.atMs));add(li,'span','',names[item.event]||'未识别事件');
@@ -118,17 +134,21 @@ export const ACCOUNT_DIAGNOSTICS_SCRIPT = `
     panel.replaceChildren();
     const d=row.inference_diagnostics||{};
     const reason=d.reason||row.error_category;
-    const summary=add(panel,'summary','',when(row.started_at)+' · '+outcome+(reason?' · '+accountFailureLabel(reason):'')+' · 运行诊断');
+    const timeoutPhase=accountTimeoutPhase(row,d);
+    const summary=add(panel,'summary','',when(row.started_at)+' · '+outcome+(reason?' · '+(timeoutPhase||accountFailureLabel(reason)):'')+' · 运行诊断');
     const ms=n=>Number.isFinite(n)?n+' ms':'未记录';
     const g=row.gateway_evidence;
     const linked=g?.status==='matched';
     if(g)accountGatewayFinding(panel,g,d,ms);
-    accountClientDiagnosis(panel,row,d,ms);
+    accountClientDiagnosis(panel,row,d,ms,timeoutPhase);
+    const count=n=>Number.isSafeInteger(n)&&n>=0?n+' 次':'未记录';
     const fields=[
       ['运行 ID',row.run_id],['请求模型',d.requestedModel||(!d.client&&row.model)||'未记录'],
-      ['网关请求 ID',linked?g.requestId:d.requestId],['网关运行摘要',d.gatewayRunRef],
+      ...(d.client?.route==='custom'?(d.requestId?[['服务请求 ID',d.requestId]]:[]):
+        [['网关请求 ID',linked?g.requestId:d.requestId],['网关运行摘要',d.gatewayRunRef]]),
       ['客户端阶段',d.stage],['原因代码',reason],['超时限制',ms(d.timeoutMs)],
-      ['请求次数',d.attempts],['提供方',d.provider]
+      d.client?.route==='custom'?['本轮请求次数',count(d.client.requestCount)]:['本次尝试次数',count(d.attempts)],
+      ['本轮重试次数',count(row.retry_count)],['本轮总耗时',ms(row.elapsed_ms)],['提供方',d.provider]
     ];
     if(!d.client)fields.push(['网关主机',d.gatewayHost],['收到响应头',ms(d.firstByteMs)],['本次请求耗时',ms(d.elapsedMs)]);
     if(!linked)fields.push(['实际模型',d.actualModel||'未确认'],['实际平台',d.platform||'未确认']);

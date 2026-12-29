@@ -13,6 +13,13 @@ const row = {
   inference_diagnostics: { stage: 'request', reason: 'first_chunk_timeout', gatewayRunRef: ref, elapsedMs: 45_000 },
 };
 const input = { row, owners: [owner] };
+test('custom service receipts cannot be mistaken for production gateway request IDs', async () => {
+  const custom = { ...row, inference_diagnostics: {
+    ...row.inference_diagnostics, client: { route: 'custom', version: 1 }, requestId: id,
+  } };
+  assert.deepEqual(await accountGatewayEvidence([{ ...input, row: custom }], ''), [null]);
+});
+
 function fixture(db: string, rows: unknown[]) {
   const r = spawnSync('python3', ['-I', '-c', `
 import json, sqlite3, sys

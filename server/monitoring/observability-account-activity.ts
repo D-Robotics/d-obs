@@ -205,6 +205,7 @@ export async function getAccountActivity(
     'runs',
     `select run_id, r.sso_user_id as audit_owner, ${runEnvironmentSql} environment,
             to_jsonb(r)->'inference_diagnostics' inference_diagnostics,
+            to_jsonb(r)->'retry_count' retry_count,
             to_jsonb(r)->'failed_tool_summary' failed_tool_summary,
             outcome, error_category, started_at, completed_at, elapsed_ms,
             coalesce(prompt_tokens, 0) prompt_tokens, coalesce(completion_tokens, 0) completion_tokens,
