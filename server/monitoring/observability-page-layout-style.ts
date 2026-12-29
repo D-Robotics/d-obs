@@ -665,6 +665,8 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>strong{margin:0;font-size:16px;line-height:1.5}
   body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>strong:last-child{grid-column:1/-1;text-align:center}
   body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>small{font-size:11px;margin:0}
+  body.atlas #mainContent .trace-objective .trace-objective-window{width:auto;max-width:100%;min-height:36px;font:inherit;color:inherit}
+  body.atlas #mainContent #signalsLogTable .task-milestones{font-variant-numeric:tabular-nums;line-height:1.65;overflow-wrap:anywhere}
   body.atlas #mainContent #signalsLogTable .task-local-proof{margin-block:8px;padding-block:8px;border-top:1px solid var(--line)}
   body.atlas #mainContent #signalsLogTable .task-local-proof summary{cursor:pointer;font-weight:600;color:var(--focus-brand-strong)}
   body.atlas #mainContent #signalsLogTable .task-local-proof input{display:block;max-width:100%;margin-block:8px;font:inherit}

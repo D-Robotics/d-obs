@@ -36,6 +36,13 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACES =
         const label=({tools1h:'工具报错',tools6h:'工具报错',slow1h:'首字超时',slow6h:'首字超时',ai1h:'对话未完成',ai6h:'对话未完成'})[key];
         return label?label+' · 近 '+(key.endsWith('6h')?'6':'1')+' 小时':'';
       }
+      // An SLO drilldown is a fixed cohort (1h/6h). A normal window
+      // intentionally leaves it, even if the global selector already says 24h.
+      function leaveObjectiveForWindow(value){
+        if(!['2','24','168'].includes(value)||!objectiveTraceLabel(state.traceOutcome))return;
+        state.traceOutcome='all';
+        return changeOverviewWindow(value,true);
+      }
       function traceServerOutcome(){
         if(objectiveTraceLabel(state.traceOutcome)&&!state.traceRunId)return state.traceOutcome;
         return state.traceOutcome==='error'||state.traceOutcome==='completed'?state.traceOutcome:'all';
@@ -502,6 +509,16 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
           add(cohort,'strong','',objectiveTraceLabel(state.traceOutcome));
           add(cohort,'span','',state.traceOutcome.startsWith('tools')?'按同账号、环境、任务匹配。工具出错后任务仍可完成。':
             state.traceOutcome.startsWith('slow')?'仅含首字延迟超过阈值的已完成任务，不含合成拨测。':'仅含报错和部分完成的对话。');
+          if(typeof window!=='undefined'&&window.matchMedia?.('(min-width:961px)').matches){
+            const select=add(cohort,'select','trace-objective-window');
+            select.setAttribute('aria-label','切换统计周期，退出当前指标筛选');
+            const prompt=add(select,'option','','切换统计周期');
+            prompt.value='';prompt.disabled=true;prompt.selected=true;
+            for(const [hours,label] of [['2','2 小时'],['24','24 小时'],['168','7 天']]){
+              add(select,'option','','全部任务 · 最近 '+label).value=hours;
+            }
+            select.onchange=()=>leaveObjectiveForWindow(select.value);
+          }
           const back=add(cohort,'button','btn','返回服务指标');back.type='button';back.onclick=()=>setView('service-levels');
         }
         traceFilterToggle(toolbar,environmentSelect,search);

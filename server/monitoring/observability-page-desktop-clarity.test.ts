@@ -105,3 +105,76 @@ test('only bounded facts supplement a failed desktop run with missing spans',()=
   assert.equal(desktopSupplement({...meta,desktop_outcome:'completed'}),undefined);
   assert.equal(desktopSupplement({...meta,client_reason:'sensitive',device_failure:'true'}),undefined);
 });
+
+import { crc32, deflateRawSync } from 'node:zlib';
+import { OPS_OBSERVABILITY_SCRIPT_TRACES as traceScript } from './observability-page-script-traces.js';
+import { OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WINDOW as windows } from './observability-page-script-c.js';
+
+// Same single-volume DEFLATE layout as the Studio exporter, including a
+// sibling file that must never be interpreted as a task summary.
+function studioZip(names:string[],stored=false){
+  const headers:Buffer[]=[], index:Buffer[]=[];
+  let offset=0;
+  for(const name of names){
+    const bytes=Buffer.from(name==='agent-run-observability.json'
+      ? JSON.stringify([{...diagnostic,sse:{eventCounts:{tool_start:7,tool_result:5}}}]) : 'private text');
+    const packed=stored?bytes:deflateRawSync(bytes);
+    const h=Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50);h.writeUInt16LE(20,4);h.writeUInt16LE(stored?0:8,8);
+    h.writeUInt32LE(crc32(bytes),14);h.writeUInt32LE(packed.length,18);
+    h.writeUInt32LE(bytes.length,22);h.writeUInt16LE(name.length,26);
+    const c=Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50);h.copy(c,6,4,30);c.writeUInt32LE(offset,42);
+    headers.push(h,Buffer.from(name),packed);index.push(c,Buffer.from(name));
+    offset+=30+name.length+packed.length;
+  }
+  const end=Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);end.writeUInt16LE(names.length,8);end.writeUInt16LE(names.length,10);
+  end.writeUInt32LE(Buffer.concat(index).length,12);end.writeUInt32LE(offset,16);
+  return Buffer.concat([...headers,...index,end]);
+}
+const readArchive=runInNewContext(logs.slice(logs.indexOf('async function inspectDesktopFile'),
+  logs.indexOf('function renderDesktopFileCheck'))+'inspectDesktopFile',
+  {crypto:webcrypto,TextEncoder,TextDecoder,DecompressionStream});
+const archive=(bytes:Buffer)=>readArchive(new File([new Uint8Array(bytes)],'studio.zip'),{...task,fileCheck:desktopFileCheck(id)});
+const rootEntry='agent-run-observability.json';
+
+test('Studio ZIP matches only the root summary and compares local returns',async()=>{
+  for(const stored of [true,false]){
+    const result=await archive(studioZip(['agent-session.jsonl',rootEntry],stored));
+    assert.match(result,/本机文件匹配.*启动 7 次，返回 5 次.*不能据此判断执行失败/);
+    assert.doesNotMatch(result,/private|12345678/);
+  }
+  assert.match(await archive(studioZip(['other/'+rootEntry])),/没有运行摘要/);
+});
+test('Studio ZIP refuses duplicate, truncated, oversize and corrupt entries',async()=>{
+  assert.match(await archive(studioZip([rootEntry,rootEntry])),/无法安全读取/);
+  const bytes=studioZip([rootEntry],true);
+  assert.match(await archive(bytes.subarray(1,20)),/无法安全读取/);
+  bytes[30+rootEntry.length]^=1;
+  assert.match(await archive(bytes),/无法安全读取/);
+  const zip=studioZip([rootEntry]);
+  zip.writeUInt32LE(1,22);zip.writeUInt32LE(1,zip.length-22-46-rootEntry.length+24);
+  assert.match(await archive(zip),/无法安全读取/);
+  assert.match(await readArchive({name:'large.zip',size:134217729},{}),/128 MB/);
+});
+test('old task milestones never substitute a follow-up or an invalid clock',()=>{
+  const record={...task,review:{step:'partial_tools'},execution:{...task.execution,toolCallCount:167},verified:{recordedTools:41}};
+  assert.match(lookup(record).timeline,/首个事件.*首次文字.*中止.*41 \/ 167/);
+  assert.equal(lookup({...record,execution:{...record.execution,elapsedMs:8000}}).timeline,'');
+  assert.equal(lookup({...record,failurePath:{firstEventMs:600,firstTextMs:5}}).timeline,'');
+});
+test('fixed cohort exits to a normal period even when already selected',async()=>{
+  for(const hours of ['2','24','168']){
+    const calls:string[]=[];
+    const state={traceOutcome:'tools1h',overviewHours:24,traceEnvironment:'production',traceQuery:'keep'};
+    const leave=runInNewContext(windows+traceScript.slice(traceScript.indexOf('function objectiveTraceLabel'),traceScript.indexOf('function traceServerOutcome'))+'leaveObjectiveForWindow',{
+      state,$:()=>null,nativeTraceWorkspace:{scopeChanged:()=>calls.push('cancel'),refresh:()=>calls.push('refresh')},loadAll:()=>calls.push('load')});
+    await leave('1');
+    assert.equal(state.traceOutcome,'tools1h');
+    await leave(hours);await leave(hours);
+    assert.equal(state.traceOutcome,'all');assert.equal(state.overviewHours,Number(hours));
+    assert.equal(state.traceQuery,'keep');assert.equal(state.traceEnvironment,'production');
+    assert.deepEqual(calls,['cancel','refresh','load']);
+  }
+});

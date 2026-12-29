@@ -5,7 +5,7 @@ import { SIMPLIFY_SCRIPT } from './observability-page-simplify.js';
 /** Shared top-level scope control; exported separately for focused request-race tests. */
 export const OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WINDOW = `
       function invalidateOverviewTraceWindow(){nativeTraceWorkspace.scopeChanged({reason:'time-window'});state.overview=null;state.investigationOverview=null}
-      async function changeOverviewWindow(value){const node=$('overviewWindow');const hours=Number(value);if(![2,24,168].includes(hours)){if(node)node.value=String(Number(state.overviewHours)||24);return}if(hours===(Number(state.overviewHours)||24))return;state.overviewHours=hours;state.overviewLoadRequestToken=(Number(state.overviewLoadRequestToken)||0)+1;if(node)node.value=String(hours);invalidateOverviewTraceWindow();nativeTraceWorkspace.refresh();await loadAll(true)}
+      async function changeOverviewWindow(value,forceRefresh=false){const node=$('overviewWindow');const hours=Number(value);if(![2,24,168].includes(hours)){if(node)node.value=String(Number(state.overviewHours)||24);return}if(!forceRefresh&&hours===(Number(state.overviewHours)||24))return;state.overviewHours=hours;state.overviewLoadRequestToken=(Number(state.overviewLoadRequestToken)||0)+1;if(node)node.value=String(hours);invalidateOverviewTraceWindow();nativeTraceWorkspace.refresh();await loadAll(true)}
       function bindOverviewWindow(){const node=$('overviewWindow');if(!node||node.dataset.overviewWindowBound==='true')return;node.dataset.overviewWindowBound='true';node.value=String(Number(state.overviewHours)||24);node.addEventListener('change',event=>changeOverviewWindow(event.target.value))}
 `;
 

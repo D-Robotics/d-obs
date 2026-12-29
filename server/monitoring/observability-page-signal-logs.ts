@@ -609,8 +609,18 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           local='本机时间 '+first+' – '+last;
         }catch{ /* The exact UTC range is still available. */ }
         const context=desktopPriorEvidence(review,fact);
+        const milestones=[];
+        if(review&&!inconsistent&&span===duration){
+          const seconds=ms=>Number((ms/1000).toFixed(3))+' 秒';
+          if(path.firstEventMs>0)milestones.push('首个事件 +'+seconds(path.firstEventMs));
+          if(path.firstTextMs>0)milestones.push('首次文字 +'+seconds(path.firstTextMs));
+          milestones.push((review.step==='completion'?'结束时无最终回复':'中止')+' +'+seconds(span));
+          const calls=fact.toolCallCount,listed=task.verified?.recordedTools;
+          if(Number.isSafeInteger(listed)&&listed>0&&Number.isSafeInteger(calls)&&calls>=listed)
+            milestones.push('有名称的工具记录 '+listed+' / '+calls);
+        }
         return {label:'从'+(whole?'任务启动':name)+'查到任务结束',range:range+' UTC',local,context,
-          hint:!inconsistent&&advice?advice:hint,proof:proof.join('。')};
+          hint:!inconsistent&&advice?advice:hint,proof:proof.join('。'),timeline:milestones.join(' → ')};
       }
       function desktopPriorEvidence(review,fact){
         const previous=review?.previous;
@@ -640,13 +650,21 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       // task, clipboard, network, analytics, storage or shared page state.
       async function inspectDesktopFile(file,task){
         const limit=8*1024*1024;
-        if(!file||!file.size||file.size>limit)return '请选择非空且不超过 8 MB 的诊断摘要。';
-        if(!file.name.toLowerCase().endsWith('.json'))return '请先解压诊断包，再选择 agent-run-observability.json。';
+        const name=String(file?.name||'').toLowerCase();
+        const zip=name.endsWith('.zip');
+        const manual='请先解压诊断包，再选择 agent-run-observability.json（不超过 8 MB）。';
+        if(!file?.size||(!zip&&file.size>limit))return '请选择非空且不超过 8 MB 的诊断摘要。';
+        if(zip&&file.size>128*1024*1024)return '诊断包超过 128 MB。'+manual;
+        if(!zip&&!name.endsWith('.json'))return '请选择 Studio 导出的 ZIP 或 JSON 文件。';
         const key=task.fileCheck;
         const start=Date.parse(task.execution?.startedAt);
         if(!key?.salt||!key.digest||!Number.isFinite(start)||!globalThis.crypto?.subtle)return '无法核对任务，请刷新并使用安全连接。';
         let data;
-        try{data=JSON.parse(await file.text())}catch{return '无法读取 JSON，请重新选择原始诊断摘要。'}
+        let text;
+        try{text=zip?await readStudioArchive(file,limit):await file.text()}
+        catch{return zip?'无法安全读取此 ZIP。'+manual:'读取失败，请重选原文件。'}
+        if(text===null)return '压缩包中没有运行摘要。请核对原会话，旧版可能没有保存这项记录。';
+        try{data=JSON.parse(text)}catch{return '无法读取 JSON，请重新选择原始诊断摘要。'}
         if(!Array.isArray(data)){
           if(data?.status==='empty'&&Array.isArray(data.summaries)&&!data.summaries.length)return '诊断包没有任务记录，请核对设备和会话。';
           return '文件格式不匹配，请使用诊断包里的 agent-run-observability.json。';
@@ -677,6 +695,14 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(typeof end.errorCategory==='string'&&Object.hasOwn(causes,end.errorCategory))points.push('结束记录提示'+causes[end.errorCategory]);
         if(end.stopReason==='length'||end.stopReason==='max_tokens')points.push('输出达到长度上限，请检查回复是否被截断。');
         if(end.toolLoopGuardFallback===true)points.push('触发了连续调用保护，请核对重复操作前的首条错误。');
+        const events=run.sse?.eventCounts;
+        const starts=events?.tool_start,results=events?.tool_result;
+        if(count(starts)&&count(results)&&starts+results>0){
+          const comparison=count(task.execution.toolCallCount)&&starts!==task.execution.toolCallCount
+            ?'与线上启动次数不一致，先核对记录范围。'
+            :starts!==results?'次数不一致，按调用编号核对，不能据此判断执行失败。':'数量一致，仍需核对返回状态。';
+          points.push('本机工具启动 '+starts+' 次，返回 '+results+' 次。'+comparison);
+        }
         const tools=run.tools;
         if(Array.isArray(tools)&&tools.length<=1000){
           let failed=0,device=0;
@@ -688,6 +714,9 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(device)points.push('设备命令报错 '+device+' 次。请按调用编号核对退出码和错误输出。');
           if(failed>device)points.push('其他工具报错 '+(failed-device)+' 次，先查首条失败记录。');
         }
+        if(Array.isArray(end.failedToolNames)&&end.failedToolNames.length<=1000&&
+          end.failedToolNames.includes('device_exec')&&!points.some(x=>x.startsWith('设备命令报错')))
+          points.push('结束摘要列出设备命令失败，请核对退出码。');
         const approvals=run.approvals,send=run.channelDeliveries;
         if(count(approvals?.denied)&&count(approvals.decisions)&&approvals.denied>0&&approvals.denied<=approvals.decisions)
           points.push('有 '+approvals.denied+' 次审批未通过，核对被拒绝的操作。');
@@ -698,12 +727,75 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         return '本机文件匹配 · '+(points.length?points.join(' '):'没有明确的错误线索，请核对原始日志。')+
           ' 文件来源未验证，单项报错不能直接判定整次任务的根因。';
       }
+      // Only Studio's exact root entry. Read the index and that entry, never
+      // unpack sibling session, conversation or device files into memory.
+      async function readStudioArchive(file,limit){
+        const target='agent-run-observability.json';
+        const ensure=ok=>{if(!ok)throw Error('unsupported archive')};
+        const view=async(start,length)=>{
+          ensure(start>=0&&length>=0&&start+length<=file.size);
+          return new DataView(await file.slice(start,start+length).arrayBuffer());
+        };
+        const u16=(v,i)=>v.getUint16(i,true),u32=(v,i)=>v.getUint32(i,true);
+        // Studio uses single-disk ZIP without comments or ZIP64.
+        const end=await view(file.size-22,22);
+        const count=u16(end,10),size=u32(end,12),offset=u32(end,16);
+        ensure(u32(end,0)===0x06054b50&&!u32(end,4)&&u16(end,8)===count&&count<=512&&
+          !u16(end,20)&&size<=524288&&offset+size===file.size-22);
+        const index=await view(offset,size);
+        const sameName=(v,i,len)=>len===target.length&&Array.from(target).every((c,k)=>c.charCodeAt(0)===v.getUint8(i+k));
+        let pos=0,entry;
+        for(let i=0;i<count;i++){
+          ensure(u32(index,pos)===0x02014b50);
+          const n=u16(index,pos+28);
+          if(sameName(index,pos+46,n)){
+            ensure(!entry&&!u16(index,pos+34));
+            entry={flags:u16(index,pos+8),method:u16(index,pos+10),crc:u32(index,pos+16),
+              packed:u32(index,pos+20),length:u32(index,pos+24),at:u32(index,pos+42)};
+          }
+          pos+=46+n+u16(index,pos+30)+u16(index,pos+32);
+        }
+        ensure(pos===size);
+        if(!entry)return null;
+        const {flags,method,crc,packed,length,at}=entry;
+        ensure((flags&~0x800)===0&&(method===0||method===8)&&length>0&&length<=limit&&packed<=limit+65536);
+        const header=await view(at,30+target.length);
+        ensure(u32(header,0)===0x04034b50&&u16(header,6)===flags&&u16(header,8)===method&&
+          u32(header,14)===crc&&u32(header,18)===packed&&u32(header,22)===length&&
+          sameName(header,30,u16(header,26)));
+        const start=at+30+target.length+u16(header,28);
+        ensure(start+packed<=offset);
+        const src=file.slice(start,start+packed).stream();
+        const reader=(method===8?src.pipeThrough(new DecompressionStream('deflate-raw')):src).getReader();
+        const bytes=new Uint8Array(length);
+        let used=0;
+        try{
+          while(true){
+            const {done,value}=await reader.read();
+            if(done)break;
+            ensure(used+value.length<=length);
+            bytes.set(value,used);used+=value.length;
+          }
+        }finally{await reader.cancel()}
+        ensure(used===length);
+        // Standard ZIP CRC-32 checks accidental corruption, not provenance.
+        const table=Uint32Array.from({length:256},(_,x)=>{
+          for(let i=0;i<8;i++)x=x&1?(x>>>1)^0xedb88320:x>>>1;
+          return x;
+        });
+        let sum=0xffffffff;
+        for(const b of bytes)sum=(sum>>>8)^table[(sum^b)&255];
+        ensure(((~sum)>>>0)===crc);
+        return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      }
       function renderDesktopFileCheck(parent,task,current){
         const area=add(parent,'details','task-local-proof');
         add(area,'summary','','用本机诊断包核对原因');
-        add(area,'p','','在原设备的 RDK Studio 会话列表导出运行诊断包，解压后选择 agent-run-observability.json。文件只在本页读取，不上传，也不写入排障摘要。');
+        add(area,'p','','在原设备打开 RDK Studio，选中出错的会话。点击会话列表顶部“开始新任务”旁的下载图标，选择“下载诊断包”。');
+        add(area,'p','','从浏览器下载记录或下载文件夹找 rdkstudio-run-diagnostics- 开头的 ZIP，直接选择即可。也可选择解压后的 agent-run-observability.json。');
+        add(area,'small','','只在本页核对运行摘要，不上传、不保存、不写入复制内容。旧版未留存时，请按下方时段查原设备日志。');
         const input=add(area,'input','');
-        input.type='file';input.accept='.json';input.setAttribute('aria-label','选择运行诊断摘要');
+        input.type='file';input.accept='.zip,.json';input.setAttribute('aria-label','选择诊断包 ZIP 或运行摘要 JSON');
         const status=add(area,'p','');
         status.setAttribute('role','status');
         let version=0;
@@ -798,6 +890,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(statusSignal&&modelError)add(panel,'p','task-failure-source','模型请求报错 '+modelError.count+' 次 · 首条耗时 '+modelError.durationMs+' 毫秒');
           else if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
           else if(path.signal)add(panel,'p','',path.signal);
+          if(lookup&&task.fileCheck)renderDesktopFileCheck(panel,task,current);
           const evidence=add(panel,'details','task-evidence-path');
           disclosure=evidence;
           add(evidence,'summary','',path.coverage+(lookup?' · 查看核对时段与证据':' · 查看证据'));
@@ -806,11 +899,12 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
             add(box,'strong','',lookup.label);
             if(lookup.local)add(box,'span','task-local-clock',lookup.local);
             add(box,'code','',lookup.range);
+            if(lookup.timeline)add(box,'p','task-milestones','任务记录 · '+lookup.timeline);
             if(lookup.context)add(box,'p','task-prior',lookup.context);
             if(lookup.proof)add(box,'p','',lookup.proof+'。');
             add(box,'small','',lookup.hint+'请用同一任务编号核对桌面日志，时间相近不代表相关。');
           }
-          if(lookup&&task.fileCheck)renderDesktopFileCheck(evidence,task,current);
+
           if(path.lead)add(evidence,'p','',path.signal);
           path.details.forEach(detail=>add(evidence,'p','',detail));
           add(evidence,'p','',path.note+path.sources);
