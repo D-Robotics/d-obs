@@ -53,7 +53,8 @@ function trendQuery(includeRunReferences: boolean): string {
       where r.started_at >= (select min(at) from times) - make_interval(mins => $2::int)
         and r.started_at <= (select max(at) from times) + interval '${CLOCK_SKEW_MINUTES} minutes'
         and r.created_at <= (select max(at) from times)
-        and coalesce(r.client_type, '') <> 'local-dev'
+        and coalesce(lower(trim(r.client_type)), '') <> 'local-dev'
+        and coalesce(nullif(lower(trim(r.environment)), ''), 'production') = 'production'
     ), latest as materialized (
       select distinct on (t.at, r.run_id) t.at, r.*
       from times t join candidate_runs r

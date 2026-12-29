@@ -132,6 +132,8 @@ with runs as (
          started_at
     from public.agent_run_records
    where started_at >= now() - make_interval(days => $1::int)
+     and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+     and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
      and coalesce(btrim(sso_user_id), '') <> ''
 ),
 seq as (
@@ -192,6 +194,8 @@ with runs as (
          started_at
     from public.agent_run_records
    where started_at >= now() - make_interval(days => $1::int)
+     and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+     and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
      and coalesce(btrim(sso_user_id), '') <> ''
 ),
 seq as (
@@ -227,6 +231,8 @@ const BREAKDOWN_SQL = `
 select lower(btrim(outcome)) as outcome, count(*) as count
   from public.agent_run_records
  where started_at >= now() - make_interval(days => $1::int)
+   and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+   and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
    and coalesce(btrim(sso_user_id), '') <> ''
  group by 1
  order by count desc

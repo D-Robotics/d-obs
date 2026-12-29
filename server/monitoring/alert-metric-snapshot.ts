@@ -668,7 +668,8 @@ export async function collectAlertMetricSnapshot(
                from public.agent_run_records
               where started_at >= date_trunc('hour', $1::timestamptz) - interval '23 hours'
                 and started_at <= $1::timestamptz
-                and coalesce(client_type, '') <> 'local-dev'
+                and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+                and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
               order by run_id, created_at desc
            ), hourly as (
              select date_trunc('hour', started_at) as bucket,
@@ -706,7 +707,8 @@ export async function collectAlertMetricSnapshot(
                from public.agent_run_records
               where started_at >= $1::timestamptz - interval '2 hours'
                 and started_at <= $1::timestamptz
-                and coalesce(client_type, '') <> 'local-dev'
+                and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+                and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
               group by 1
            )
            select b.bucket as t,
@@ -740,6 +742,8 @@ export async function collectAlertMetricSnapshot(
                from public.agent_run_records
               where started_at >= $1::timestamptz - interval '1 hour'
                 and started_at <= $1::timestamptz
+                and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+                and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
                 and (lower(coalesce(error_category, '')) in ('auth', 'quota_exceeded', 'rate_limit')
                      or lower(coalesce(error_detail, '')) ~ '(no_api_key|unauthori[sz]ed|api.?key|token.*limit|quota|余额不足|用量上限)')
               group by 1
@@ -776,7 +780,10 @@ export async function collectAlertMetricSnapshot(
           },
           'tool-failure-repeat': {
             title: '工具调用失败数（每 5 分钟）',
-            predicate: "event_code = 'tool_call' and outcome = 'error'",
+            predicate: `event_code = 'tool_call' and outcome = 'error'
+              and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
+              and coalesce(lower(trim(correlation->>'client_type')), '') <> 'local-dev'
+              and coalesce(nullif(correlation->>'environment', ''), nullif(metadata->>'environment', ''), 'production') <> 'development'`,
           },
           'sso-infrastructure-failure': {
             title: 'SSO 认证基础设施与中继失败数（每 5 分钟）',
@@ -976,7 +983,8 @@ export async function collectAlertMetricSnapshot(
                from public.agent_run_records
               where started_at >= $1::timestamptz - interval '2 hours'
                 and started_at <= $1::timestamptz
-                and coalesce(client_type, '') <> 'local-dev'
+                and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+                and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
               order by run_id, created_at desc
            ), stats as (
              select to_timestamp(floor(extract(epoch from started_at) / 600) * 600) as bucket,

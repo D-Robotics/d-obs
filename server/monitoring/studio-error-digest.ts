@@ -165,7 +165,7 @@ export async function collectDailyErrorDigest(
          where occurred_at >= $1::timestamptz - make_interval(hours => $2::int)
            and occurred_at <= $1::timestamptz + interval '5 minutes'
            and outcome in ('error', 'degraded')
-           and coalesce(metadata->>'client_type', '') <> 'local-dev'
+           and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
            and coalesce(metadata->>'environment', 'production') not in ('development', 'test')
            and not (coalesce(metadata->>'code', '') = any($3::text[]))
            and coalesce(metadata->>'route', '') not like '%://localhost:5173/%'
@@ -254,7 +254,8 @@ export async function collectDailyErrorDigest(
          from public.agent_run_records
          where started_at >= $1::timestamptz - make_interval(hours => $2::int)
            and started_at <= $1::timestamptz + interval '5 minutes'
-           and coalesce(client_type, '') <> 'local-dev'
+           and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+           and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
          order by run_id, created_at desc
        )
        select count(*)::int total,

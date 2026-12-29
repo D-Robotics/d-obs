@@ -1,3 +1,4 @@
+import { ACCOUNT_DIAGNOSTICS_SCRIPT } from './observability-page-account-diagnostics.js';
 import { OPS_OBSERVABILITY_SILENCE_SCRIPT } from './observability-page-silence-workspace.js';
 
 export const OPS_OBSERVABILITY_STRATEGIES_STYLE = `
@@ -384,18 +385,45 @@ export const OPS_OBSERVABILITY_SCRIPT_STRATEGIES = `
 ${OPS_OBSERVABILITY_SILENCE_SCRIPT}
 
       // ---- 账号行为视角（#platform/accounts，只读审计） ----
-      let accountActivityData=null;
-      function renderAccountActivity(){const btn=$('accountSearchBtn');if(btn&&!btn.dataset.bound){btn.dataset.bound='1';btn.addEventListener('click',()=>loadAccountActivity())}const input=$('accountIdentifier');if(input&&!input.dataset.bound){input.dataset.bound='1';input.addEventListener('keydown',event=>{if(event.key==='Enter')loadAccountActivity()})}const root=$('accountActivityResult');if(!root)return;if(!accountActivityData){root.replaceChildren();return}const r=accountActivityData;root.replaceChildren();const RUN_OUTCOME_LABELS={completed:'完成',completed_partial:'部分完成',error:'失败',cancelled:'已取消'};
+      ${ACCOUNT_DIAGNOSTICS_SCRIPT}
+      let accountActivityData=null,accountRequest=0;
+      function bindAccountFilters(){
+        const form=$('accountEnvironment');if(!form||form.dataset.bound)return;
+        form.dataset.bound='1';
+        ['accountEnvironment','accountHours'].forEach(id=>$(id).addEventListener('change',()=>{
+          if($('accountIdentifier').value.trim())loadAccountActivity();
+        }));
+        $('accountRunId').addEventListener('keydown',e=>{if(e.key==='Enter')loadAccountActivity()});
+        ['accountIdentifier','accountRunId'].forEach(id=>$(id).addEventListener('input',()=>{
+          accountRequest++;accountActivityData=null;$('accountActivityResult').replaceChildren();$('accountSearchBtn').disabled=false;
+        }));
+      }
+      function renderAccountActivity(){bindAccountFilters();const btn=$('accountSearchBtn');if(btn&&!btn.dataset.bound){btn.dataset.bound='1';btn.addEventListener('click',()=>loadAccountActivity())}const input=$('accountIdentifier');if(input&&!input.dataset.bound){input.dataset.bound='1';input.addEventListener('keydown',event=>{if(event.key==='Enter')loadAccountActivity()})}const root=$('accountActivityResult');if(!root)return;if(!accountActivityData){root.replaceChildren();return}const r=accountActivityData;root.replaceChildren();const RUN_OUTCOME_LABELS={completed:'完成',completed_partial:'部分完成',error:'失败',cancelled:'已取消'};
         const humanDuration=ms=>{const v=Number(ms)||0;if(v>=3600000)return (v/3600000).toFixed(1)+' 小时';if(v>=90000)return (v/60000).toFixed(1)+' 分钟';if(v>=1000)return (v/1000).toFixed(1)+' s';return v+' ms'};
         const humanTokens=n=>{const v=Number(n)||0;if(v>=100000000)return (v/100000000).toFixed(2)+' 亿';if(v>=10000)return (v/10000).toFixed(1)+' 万';return String(v)};
         
-        const ids=make('div','hint');ids.style.margin='4px 0 10px';ids.textContent='聚合账号：'+(r.resolvedIds||[]).join('、')+(r.registeredAt?(' · 注册于 '+when(r.registeredAt)+(r.registeredSource?('（'+r.registeredSource+'）'):'')):'');root.appendChild(ids);
-        const summary=make('div','rule-summary');[['Agent Run',r.runs.total,'',r.runs.errors+' 次失败 · '+humanTokens(r.runs.totalTokens)+' token'],['最近活动',r.runs.lastStartedAt?when(r.runs.lastStartedAt):'—','',r.turns.lastRecordedAt?('会话 '+when(r.turns.lastRecordedAt)):'无会话记录'],['会话轮次',r.turns.total,'',r.turns.errors+' 轮异常'],['活跃天数',r.usage.activeDays,'',r.usage.lastDay?('最近 '+r.usage.lastDay):'—']].forEach(item=>{const card=make('div','panel summary-card');add(card,'div','summary-label',item[0]);add(card,'div','summary-value '+item[2],String(item[1]));add(card,'div','summary-note',item[3]);summary.appendChild(card)});root.appendChild(summary);
+        const ids=make('div','hint');ids.style.margin='4px 0 10px';ids.textContent='运行和会话 · '+({production:'生产',development:'开发',staging:'预发布',test:'测试'}[r.environment]||'环境未知')+' · '+(r.resolvedIds||[]).join('、')+(r.registeredAt?(' · 注册于 '+when(r.registeredAt)+(r.registeredSource?('（'+r.registeredSource+'）'):'')):'');root.appendChild(ids);
+        const summary=make('div','rule-summary');[['Agent Run',r.runs.total,'',r.runs.errors+' 次失败 · '+(r.runs.partial||0)+' 次部分完成 · '+humanTokens(r.runs.totalTokens)+' token'],['最近活动',r.runs.lastStartedAt?when(r.runs.lastStartedAt):'—','',r.turns.lastRecordedAt?('会话 '+when(r.turns.lastRecordedAt)):'无会话记录'],['会话轮次',r.turns.total,'',r.turns.errors+' 轮未完成'],['账号活跃天数（全环境）',r.usage.activeDays,'',r.usage.lastDay?('最近 '+r.usage.lastDay):'—']].forEach(item=>{const card=make('div','panel summary-card');add(card,'div','summary-label',item[0]);add(card,'div','summary-value '+item[2],String(item[1]));add(card,'div','summary-note',item[3]);summary.appendChild(card)});root.appendChild(summary);
+        renderAccountCoverage(root,r);
+        const diagnosticPanel=make('details','account-diagnostics');
+        const failure=r.runs.recent.find(row=>row.outcome==='error'||row.outcome==='completed_partial');
+        if(r.runs.recent.length){
+          const row=failure||r.runs.recent[0];
+          showAccountDiagnostics(diagnosticPanel,row,RUN_OUTCOME_LABELS[row.outcome]||row.outcome,!!failure||!!$('accountRunId').value);
+          root.appendChild(diagnosticPanel);
+        }
         const jumpBar=make('div','form-actions');jumpBar.style.margin='8px 0 2px';const metricBtn=add(jumpBar,'button','btn','按此账号查指标');metricBtn.type='button';metricBtn.title='跳转观测查询并预填 sso_user_id 过滤（指标序列需应用上报账号标签后才出数）';metricBtn.addEventListener('click',()=>{const sso=(r.resolvedIds&&r.resolvedIds.length?String(r.resolvedIds[0]):'')||String(($('accountIdentifier')||{}).value||'').trim();const input=$('signalSsoUser');if(input)input.value=sso;setView('signals')});root.appendChild(jumpBar);
-        if(r.runs.recent.length){const panel=make('section','panel table-panel');const head=make('div','table-title');add(head,'h2','','最近 Agent Run');add(head,'span','summary-note','「查链路」按 run_id 精确定位低敏链路');panel.appendChild(head);const scroll=make('div','scroll');const table=make('table');const thead=make('thead');const hr=make('tr');['开始','结果','模型','token','耗时','客户端','操作'].forEach(h=>add(hr,'th','',h));thead.appendChild(hr);table.appendChild(thead);const tbody=make('tbody');
-          r.runs.recent.forEach(row=>{const tr=make('tr');add(tr,'td','',when(row.started_at));add(tr,'td','',RUN_OUTCOME_LABELS[String(row.outcome||'')]||String(row.outcome||'—'));add(tr,'td','',String(row.model||'—'));add(tr,'td','',humanTokens((Number(row.prompt_tokens)||0)+(Number(row.completion_tokens)||0)));add(tr,'td','',humanDuration(row.elapsed_ms));add(tr,'td','',String(row.client_type||'—'));const op=make('td');const q=add(op,'button','btn','查链路');q.type='button';q.title='按 run_id 精确定位该运行';q.addEventListener('click',()=>{state.traceRunId=String(row.run_id||'');state.traceQuery=String(row.run_id||'');const environment=String(row.environment||'').trim().toLowerCase();state.traceEnvironment=['production','staging','development','test'].includes(environment)?environment:(String(row.client_type||'').toLowerCase()==='local-dev'?'development':'production');state.traceOutcome='all';setView('traces')});op.appendChild(q);tr.appendChild(op);tbody.appendChild(tr)});
+        if(r.runs.recent.length){const panel=make('section','panel table-panel');const head=make('div','table-title');add(head,'h2','','最近 Agent Run');add(head,'span','summary-note','「查链路」按 run_id 精确定位低敏链路');panel.appendChild(head);const scroll=make('div','scroll');const table=make('table');const thead=make('thead');const hr=make('tr');['开始','结果','请求模型','token','耗时','客户端','操作'].forEach(h=>add(hr,'th','',h));thead.appendChild(hr);table.appendChild(thead);const tbody=make('tbody');
+          r.runs.recent.forEach(row=>{const tr=make('tr');add(tr,'td','',when(row.started_at));add(tr,'td','',RUN_OUTCOME_LABELS[String(row.outcome||'')]||String(row.outcome||'—'));add(tr,'td','',String(row.inference_diagnostics?.requestedModel||row.model||'—'));add(tr,'td','',humanTokens((Number(row.prompt_tokens)||0)+(Number(row.completion_tokens)||0)));add(tr,'td','',humanDuration(row.elapsed_ms));add(tr,'td','',String(row.client_type||'—'));const op=make('td');
+            const diagnostics=add(op,'button','btn','诊断');diagnostics.type='button';
+            diagnostics.addEventListener('click',()=>{
+              const target=showAccountDiagnostics(diagnosticPanel,row,RUN_OUTCOME_LABELS[row.outcome]||row.outcome,true);
+              target.focus();target.scrollIntoView({block:'nearest'});
+            });
+            const q=add(op,'button','btn','查链路');q.type='button';q.title='按 run_id 精确定位该运行';q.addEventListener('click',()=>{state.traceRunId=String(row.run_id||'');state.traceQuery=String(row.run_id||'');const environment=String(row.environment||'').trim().toLowerCase();state.traceEnvironment=['production','staging','development','test'].includes(environment)?environment:(String(row.client_type||'').toLowerCase()==='local-dev'?'development':'production');state.traceOutcome='all';setView('traces')});op.appendChild(q);tr.appendChild(op);tbody.appendChild(tr)});
           table.appendChild(tbody);scroll.appendChild(table);panel.appendChild(scroll);root.appendChild(panel)}
-        if(r.turns.recent.length)root.appendChild(buildTable('最近会话轮次',['时间','渠道','结果','工具数','版本'],r.turns.recent.map(row=>[when(row.recorded_at),String(row.channel||'—'),String(row.outcome||'—'),String(row.tools_count??0),String(row.app_version||'—')]),'暂无会话记录'));
+        if(r.turns.recent.length)root.appendChild(buildTable('最近会话轮次',['时间','结果','上报状态','运行 ID','渠道','工具类型数','版本'],r.turns.recent.map(row=>[when(row.recorded_at),(RUN_OUTCOME_LABELS[row.outcome]||row.outcome||'—')+(row.failure_reason?' · '+accountFailureLabel(row.failure_reason):''),accountCoverage(row),String(row.run_id||'—'),String(row.channel||'—'),String(row.tools_count??0),String(row.app_version||'—')]),'暂无会话记录'));
+        add(root,'h3','','账号活动（全环境）');
         if(r.loginAudit.length)root.appendChild(buildTable('登录记录',['时间','动作'],r.loginAudit.map(row=>[when(row.occurred_at),row.action==='sso_login'?'登录':'退出']),'暂无登录记录'));
         if(r.configAudit.length)root.appendChild(buildTable('配置变更',['时间','动作','摘要'],r.configAudit.map(row=>[when(row.occurred_at),String(row.action||''),String(row.summary||'')]),'暂无配置变更'));
         if(r.incidentActivity.length)root.appendChild(buildTable('事故处置',['时间','事故','动作','摘要'],r.incidentActivity.map(row=>[when(row.occurred_at),String(row.alert_key||''),String(row.action||''),String(row.summary||'')]),'暂无处置记录'));
@@ -409,5 +437,21 @@ ${OPS_OBSERVABILITY_SILENCE_SCRIPT}
             if(!(logData.events||[]).length){detailRoot.appendChild(make('div','empty','所选条件下没有事件记录'));return}
             detailRoot.appendChild(buildTable('事件明细（最近 '+(logData.events.length)+' 条）',['时间','组件','事件','结果','摘要'],logData.events.map(row=>[when(row.occurred_at),String(row.component||''),String(row.event_code||''),String(row.outcome||''),String(row.safe_summary||'')]),'暂无事件'))}catch(error){detailRoot.replaceChildren();detailRoot.appendChild(make('div','empty','明细加载失败：'+friendlyError(error.message)))}finally{loadBtn.disabled=false}})}
         if(!r.runs.total&&!r.turns.total&&!r.configAudit.length&&!r.incidentActivity.length&&!r.opsEvents.length){root.appendChild(make('div','empty','时间窗内没有该账号的任何行为记录'))}}
-      async function loadAccountActivity(){const input=$('accountIdentifier');const identifier=input?input.value.trim():'';if(!identifier){toast('请输入账号 ID 或用户名',false);return}const hours=$('accountHours')?Number($('accountHours').value):168;const btn=$('accountSearchBtn');if(btn)btn.disabled=true;const root=$('accountActivityResult');if(root){root.replaceChildren();root.appendChild(make('div','signals-empty','正在检索账号行为…'))}try{const data=await request('/api/ops/observability/account-activity?identifier='+encodeURIComponent(identifier)+'&hours='+hours);accountActivityData=data&&data.ok?data.report:null}catch(error){accountActivityData=null;toast('检索失败：'+friendlyError(error.message),false)}finally{if(btn)btn.disabled=false}renderAccountActivity()}
+      async function loadAccountActivity(){
+        const identifier=$('accountIdentifier').value.trim();if(!identifier){toast('请输入账号 ID 或用户名',false);return}
+        const current=++accountRequest;
+        const search=new URLSearchParams({identifier,hours:$('accountHours').value,environment:$('accountEnvironment').value,runId:$('accountRunId').value.trim()});
+        const btn=$('accountSearchBtn');btn.disabled=true;
+        const root=$('accountActivityResult');root.replaceChildren(make('div','signals-empty','正在检索账号行为…'));
+        try{
+          const data=await request('/api/ops/observability/account-activity?'+search);
+          if(current!==accountRequest)return;
+          accountActivityData=data&&data.ok?data.report:null;
+          renderAccountActivity();
+        }catch(error){
+          if(current!==accountRequest)return;
+          accountActivityData=null;
+          root.replaceChildren(make('div','empty','检索失败，请检查条件并重试。'+friendlyError(error.message)));
+        }finally{if(current===accountRequest)btn.disabled=false}
+      }
 `;

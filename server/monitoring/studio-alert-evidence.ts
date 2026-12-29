@@ -133,8 +133,9 @@ export function alertEvidenceEventSource(alertKey: string, tenantId: string, exa
     where e.occurred_at >= ${exactStart ? '$2::timestamptz' : '$1::timestamptz - make_interval(mins => $2::int)'}
       and e.occurred_at <= $1::timestamptz
       and e.tenant_id = $3::text
-      and coalesce(e.metadata->>'client_type', '') <> 'local-dev'
-      and coalesce(e.correlation->>'client_type', '') <> 'local-dev'
+      and coalesce(lower(trim(e.metadata->>'client_type')), '') <> 'local-dev'
+      and coalesce(lower(trim(e.correlation->>'client_type')), '') <> 'local-dev'
+      and coalesce(nullif(e.correlation->>'environment', ''), nullif(e.metadata->>'environment', ''), 'production') <> 'development'
       and (${predicate})`;
 }
 
@@ -160,7 +161,8 @@ function runSource(alertKey: string): string {
       from public.agent_run_records r
       where r.started_at >= $1::timestamptz - make_interval(mins => $2::int)
         and r.started_at <= $1::timestamptz and r.created_at <= $1::timestamptz
-        and coalesce(r.client_type, '') <> 'local-dev' and $3::text = 'platform'
+        and coalesce(lower(trim(r.client_type)), '') <> 'local-dev'
+        and coalesce(nullif(lower(trim(r.environment)), ''), 'production') = 'production' and $3::text = 'platform'
       order by nullif(trim(r.sso_user_id), ''), coalesce(nullif(to_jsonb(r)->>'environment', ''), 'production'), r.run_id, r.created_at desc
     ) latest where (${predicate})`;
 }

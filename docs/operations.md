@@ -14,7 +14,7 @@ README 之外的深入参考：API 清单、鉴权细节、告警规则语义、
 | GET | `/api/ops/observability/access` | 当前请求是否运营 admin（探活/自检） |
 | GET | `/api/ops/observability/overview?hours=24` | 总览：检查、事故、告警状态、行动队列 |
 | GET | `/api/ops/observability/overview?traceEnvironment=production&traceRunId=<run_id>` | 按单个 Run ID 精确读取低敏链路列表；列表只返回匿名 `runRef`，不会回显原始 ID |
-| GET | `/api/ops/observability/account-activity?identifier=<sso_id_or_username>&hours=168` | 按 SSO ID 或用户名聚合 Run、会话、用量、配置/登录审计、事故和运维事件 |
+| GET | `/api/ops/observability/account-activity?identifier=<sso_id_or_username>&hours=168&environment=production` | 按 SSO ID 或用户名聚合 Run、会话、用量、配置/登录审计、事故和运维事件 |
 | GET | `/api/ops/observability/account-activity/events?identifier=<sso_id_or_username>&hours=168&limit=200&eventCode=<code>` | 查看该账号的事件明细（最多 200 条，可按事件码筛选） |
 | GET | `/api/ops/observability/config` | 告警配置（definitions + rules + 通道） |
 | POST | `/api/ops/observability/run-checks` | 立即评估一轮（不等 60s 周期） |
@@ -41,8 +41,11 @@ README 之外的深入参考：API 清单、鉴权细节、告警规则语义、
 `remediate`（直连自愈）与 `run-evolution`（直触进化）已退役为 410 fail-closed，
 必须走行动环。
 
-SSO 查询入口在工作台“系统配置 → 账号行为”：输入 SSO ID 或用户名，选择时间窗后检索。
-账号页的最近 Run 表格可直接跳到“运行链路”，也可以复制上表的 API 请求给值班脚本使用。
+在工作台“账号行为审计”输入 SSO ID 或用户名，选择运行环境和时间窗。环境默认为生产（`production`），本地开发客户端 `local-dev` 归入开发（`development`）。可另选 `staging`、`test`，或传 `runId` 精确查找。环境和运行 ID 仅筛选 Run 与会话，账号注册、活跃天数和操作流水保持全环境口径。
+
+- “诊断”展示网关主机、请求 ID、运行摘要、请求与回执模型、失败阶段、原因、超时限制、收到响应头的耗时与未成功的工具。实际身份未知时不以请求模型或此前回执补全。响应头耗时不能当成首个模型输出耗时。
+- “查链路”带上运行环境与运行 ID。上报完整性按账号、环境与运行 ID 核对每个会话轮次。无 ID 的旧记录单列，延迟上报、成功请求采样和保留期到期都可能导致暂时或永久缺少链路。缺项计数可以重叠，不计入故障率。
+- 生产任务失败率、首字时间和工具调用 SLO 排除本地开发任务。单次开发故障可从账号页查找，无需等待聚合告警。
 
 ## 2. 告警规则语义
 

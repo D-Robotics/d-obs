@@ -523,7 +523,14 @@ export function createOpsObservabilityRouter(): Router {
         const hours = queryInteger(req.query as Record<string, unknown>, 'hours', 168, 1, 8_760);
         const { getAccountActivity } = await import('./observability-account-activity.js');
         const { getOpsObservabilityPool } = await import('./ops-observability-pool.js');
-        const report = await getAccountActivity(await getOpsObservabilityPool(), identifier, hours);
+        const { ACCOUNT_ENVIRONMENTS } = await import('./account-run-diagnostics.js');
+        const environment = ACCOUNT_ENVIRONMENTS.find(e => e === (req.query.environment ?? 'production'));
+        const runId = req.query.runId ?? '';
+        if (!environment || typeof runId !== 'string' || runId.length > 256) {
+          res.status(400).json({ ok: false, error: 'invalid_account_run_filter' });
+          return;
+        }
+        const report = await getAccountActivity(await getOpsObservabilityPool(), identifier, hours, { environment, runId });
         res.json({ ok: true, report });
       } catch (error) {
         res

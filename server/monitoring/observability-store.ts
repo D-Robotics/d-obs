@@ -1335,7 +1335,8 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
          from public.agent_run_records
          where started_at >= now() - make_interval(hours => $1::int)
            and started_at <= now() + interval '5 minutes'
-           and coalesce(client_type, '') <> 'local-dev'
+           and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+           and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
          order by run_id, created_at desc
        )
        select count(*)::int total,
@@ -1359,7 +1360,8 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
          from public.agent_run_records
          where started_at >= now() - make_interval(hours => $1::int)
            and started_at <= now() + interval '5 minutes'
-           and coalesce(client_type, '') <> 'local-dev'
+           and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+           and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
          order by run_id, created_at desc
        )
        select date_trunc('hour', started_at) bucket,
@@ -1377,7 +1379,7 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
       `select count(*)::int total_events,
               count(*) filter (
                 where event_code = 'tool_call' and outcome = 'error'
-                  and coalesce(metadata->>'client_type', '') <> 'local-dev'
+                  and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
               )::int tool_failures,
               coalesce(sum(
                 case when event_code = 'client_error' and outcome = 'error'
@@ -1432,7 +1434,7 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
        from public.studio_ops_events
        where occurred_at >= now() - make_interval(hours => $1::int)
          and occurred_at <= now() + interval '5 minutes'
-         and coalesce(metadata->>'client_type', '') <> 'local-dev'
+         and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
          -- 平台看板只统计平台自身埋点；租户事件按 tenant_id 隔离，不污染平台错误率。
          and tenant_id = 'platform'`,
       [hours, [...CLIENT_ERROR_NON_ACTIONABLE_API_CODES]],
@@ -1443,7 +1445,7 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
       `select date_trunc('hour', occurred_at) bucket,
               count(*) filter (
                 where event_code = 'tool_call' and outcome = 'error'
-                  and coalesce(metadata->>'client_type', '') <> 'local-dev'
+                  and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
               )::int tool_failures,
               coalesce(sum(
                 case when event_code = 'client_error' and outcome = 'error'
@@ -1495,7 +1497,7 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
        from public.studio_ops_events
        where occurred_at >= now() - make_interval(hours => $1::int)
          and occurred_at <= now() + interval '5 minutes'
-         and coalesce(metadata->>'client_type', '') <> 'local-dev'
+         and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
          and tenant_id = 'platform'
        group by 1 order by 1`,
       [hours, [...CLIENT_ERROR_NON_ACTIONABLE_API_CODES]],
@@ -1511,7 +1513,7 @@ async function collectOverview(hours: number, tenantScope: OpsTenantScope): Prom
          from public.studio_ops_events
          where occurred_at >= now() - make_interval(hours => $1::int)
            and occurred_at <= now() + interval '5 minutes'
-           and coalesce(metadata->>'client_type', '') <> 'local-dev'
+           and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
            and tenant_id = 'platform'
            and coalesce(metadata->>'route', '') not like '%://localhost:5173/%'
            and safe_summary !~* '(vite.*(failed to reload|failed to connect)|localhost:5173|requested module [''"]/src/|resource failed to load: /src/)'

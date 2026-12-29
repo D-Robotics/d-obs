@@ -10,6 +10,10 @@
  * 全部只读、逐源 fail-soft（表不存在/库异常显式标 unavailable，不拖垮整体）；
  * 不返回对话正文与消息内容，只返回行为元数据。
  */
+import {
+  ACCOUNT_ENVIRONMENTS, type AccountEnvironment, type AccountRunFilter, publicFailedTools, publicInferenceDiagnostics,
+  runEnvironmentSql, runWindowSql, turnQueries,
+} from './account-run-diagnostics.js';
 import { opsEventOccurrenceCountSql } from './ops-event-store.js';
 
 type PgQueryResult = { rows: Array<Record<string, unknown>>; rowCount?: number | null };
@@ -41,7 +45,10 @@ export interface AccountActivityReport {
   registrationScope: 'all_history';
   registeredAt: string | null;
   registeredSource: string | null;
+  environment: AccountEnvironment;
+  coverage: { missingRuns: number; missingTraces: number; unlinked: number } | null;
   runs: {
+    partial: number;
     total: number;
     errors: number;
     totalTokens: number;
@@ -79,7 +86,9 @@ function emptyReport(identifier: string, resolvedIds: string[], window: AccountT
     registrationScope: 'all_history',
     registeredAt: null,
     registeredSource: null,
-    runs: { total: 0, errors: 0, totalTokens: 0, lastStartedAt: null, recent: [] },
+    environment: 'production',
+    coverage: null,
+    runs: { partial: 0, total: 0, errors: 0, totalTokens: 0, lastStartedAt: null, recent: [] },
     turns: { total: 0, errors: 0, lastRecordedAt: null, recent: [] },
     usage: { activeDays: 0, firstDay: null, lastDay: null, precision: 'day', fromDay: null, toDay: null, timeZone: null },
     configAudit: [],
@@ -148,6 +157,7 @@ export async function getAccountActivity(
   p: Pool,
   identifierRaw: string,
   hoursInput = 168,
+  filter: AccountRunFilter = {},
 ): Promise<AccountActivityReport> {
   const identifier = String(identifierRaw ?? '').trim().slice(0, 120);
   if (!identifier) throw new Error('account_identifier_required');
@@ -156,22 +166,11 @@ export async function getAccountActivity(
   const sources = new AccountQuerySources(p);
   const report = emptyReport(identifier, [identifier], window);
 
-  // 名字 → id 反查（仅当按 name 记账的表里能找到映射）。
-  const nameMatch = await sources.query(
-    'accountResolution',
-    `select distinct nullif(trim(sso_user_id), '') as sso_user_id
-       from public.conversation_turns
-      where sso_user_name = $1::text and sso_user_id is not null
-      limit 5`,
-    [identifier],
-  );
-  const resolved = new Set<string>([identifier]);
-  for (const row of nameMatch?.rows ?? []) {
-    const id = String(row.sso_user_id ?? '').trim();
-    if (id) resolved.add(id);
-  }
-  report.resolvedIds = [...resolved];
+  report.environment = filter.environment ?? 'production';
+  if (!ACCOUNT_ENVIRONMENTS.includes(report.environment)) throw new Error('invalid_environment');
+  report.resolvedIds = await resolveAccountIds(sources, identifier);
   const ids = report.resolvedIds;
+  const scope = [ids, window.from, window.to, report.environment, filter.runId?.trim() || null];
 
   // 注册账本：最早账号创建时间与来源。
   const registered = await sources.query(
@@ -186,64 +185,77 @@ export async function getAccountActivity(
     ? String(registered.rows[0].source)
     : null;
 
-  // Agent Run 行为：总量/错误/token/最近 20 条（元数据，不含 prompt/正文）。
   const runsSummary = await sources.query(
     'runs',
     `select count(*)::int total,
             count(*) filter (where outcome = 'error')::int errors,
+            count(*) filter (where outcome = 'completed_partial')::int partial,
             coalesce(sum(coalesce(prompt_tokens, 0) + coalesce(completion_tokens, 0)), 0)::bigint total_tokens,
             max(started_at) as last_started_at
-       from public.agent_run_records
-      where nullif(trim(sso_user_id), '') = any($1::text[])
-        and started_at >= $2::timestamptz and started_at <= $3::timestamptz`,
-    [ids, window.from, window.to],
+       from public.agent_run_records r where ${runWindowSql}`,
+    scope,
   );
   report.runs.total = Number(runsSummary?.rows[0]?.total ?? 0);
   report.runs.errors = Number(runsSummary?.rows[0]?.errors ?? 0);
+  report.runs.partial = Number(runsSummary?.rows[0]?.partial ?? 0);
   report.runs.totalTokens = Number(runsSummary?.rows[0]?.total_tokens ?? 0);
   report.runs.lastStartedAt = iso(runsSummary?.rows[0]?.last_started_at);
   const runsRecent = await sources.query(
     'runs',
-    `select run_id,
-            to_jsonb(r)->>'environment' environment,
+    `select run_id, ${runEnvironmentSql} environment,
+            to_jsonb(r)->'inference_diagnostics' inference_diagnostics,
+            to_jsonb(r)->'failed_tool_summary' failed_tool_summary,
             outcome, error_category, started_at, completed_at, elapsed_ms,
             coalesce(prompt_tokens, 0) prompt_tokens, coalesce(completion_tokens, 0) completion_tokens,
             model, channel, client_type, device_id, session_id
-       from public.agent_run_records r
-      where nullif(trim(sso_user_id), '') = any($1::text[])
-        and started_at >= $2::timestamptz and started_at <= $3::timestamptz
-      order by started_at desc
+       from public.agent_run_records r where ${runWindowSql}
+      order by started_at desc, run_id
       limit 20`,
-    [ids, window.from, window.to],
+    scope,
   );
-  report.runs.recent = runsRecent?.rows ?? [];
+  report.runs.recent = (runsRecent?.rows ?? []).map(row => ({
+    ...row, failed_tool_summary: publicFailedTools(row.failed_tool_summary),
+    inference_diagnostics: publicInferenceDiagnostics(row.inference_diagnostics),
+  }));
 
-  // 对话轮次：只给元数据（时间/渠道/结果/工具数），不给正文。
+  const columns = await sources.query('turnSchema',
+    `select attname from pg_catalog.pg_attribute
+      where attrelid = to_regclass('public.conversation_turns')
+        and attname in ('run_id', 'environment') and not attisdropped`, []);
+  const { runId, turnWindowSql, coverageSql } = turnQueries(new Set(columns?.rows.map(c => String(c.attname))));
   const turnsSummary = await sources.query(
     'turns',
     `select count(*)::int total,
             count(*) filter (where outcome <> 'completed')::int errors,
             max(recorded_at) as last_recorded_at
-       from public.conversation_turns
-      where nullif(trim(sso_user_id), '') = any($1::text[])
-        and recorded_at >= $2::timestamptz and recorded_at <= $3::timestamptz`,
-    [ids, window.from, window.to],
+       from public.conversation_turns c where ${turnWindowSql}`,
+    scope,
   );
   report.turns.total = Number(turnsSummary?.rows[0]?.total ?? 0);
   report.turns.errors = Number(turnsSummary?.rows[0]?.errors ?? 0);
   report.turns.lastRecordedAt = iso(turnsSummary?.rows[0]?.last_recorded_at);
   const turnsRecent = await sources.query(
     'turns',
-    `select recorded_at, channel, outcome, error_detail, session_id,
+    `select recorded_at, channel, outcome, session_id, ${runId} run_id, sso_user_id,
+            case when error_detail ilike 'No response from the model within%' then 'first_chunk_timeout'
+                 when error_detail in ('partial_reason=blocked', 'partial_reason=denied') then 'tool_blocked'
+                 when error_detail = 'run_aborted' then 'aborted' end failure_reason,
             coalesce(array_length(tools_used, 1), 0) tools_count, app_version
-       from public.conversation_turns
-      where nullif(trim(sso_user_id), '') = any($1::text[])
-        and recorded_at >= $2::timestamptz and recorded_at <= $3::timestamptz
-      order by recorded_at desc
+       from public.conversation_turns c where ${turnWindowSql}
+      order by recorded_at desc, run_id
       limit 15`,
-    [ids, window.from, window.to],
+    scope,
   );
-  report.turns.recent = turnsRecent?.rows ?? [];
+  const recent = turnsRecent?.rows ?? [];
+  const coverage = (await sources.query('coverage', coverageSql, [...scope, recent.map(t => t.run_id).filter(Boolean)]))?.rows[0];
+  if (coverage) report.coverage = {
+    missingRuns: Number(coverage.missing_runs), missingTraces: Number(coverage.missing_traces), unlinked: Number(coverage.unlinked),
+  };
+  const checks = Array.isArray(coverage?.recent) ? coverage.recent : [];
+  report.turns.recent = recent.map(({ sso_user_id, ...row }) => {
+    const check = checks.find(c => c.account === sso_user_id && c.run === row.run_id);
+    return { ...row, has_run: check?.has_run ?? null, has_trace: check?.has_trace ?? null };
+  });
 
   // 活跃天数（与 north-star 活跃口径同源）。
   const usage = await sources.query(

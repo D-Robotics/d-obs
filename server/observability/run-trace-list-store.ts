@@ -488,8 +488,8 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
        select r.run_id,
               nullif(trim(r.sso_user_id), '') account_scope_id,
               case
-                when coalesce(to_jsonb(r)->>'client_type', '') = 'local-dev' then 'development'
-                else coalesce(nullif(to_jsonb(r)->>'environment', ''), 'production')
+                when coalesce(lower(trim(to_jsonb(r)->>'client_type')), '') = 'local-dev' then 'development'
+                else coalesce(nullif(lower(trim(to_jsonb(r)->>'environment')), ''), 'production')
               end run_environment,
               r.device_id, r.device_model, r.channel, r.outcome,
               r.started_at, r.completed_at, r.elapsed_ms,
@@ -508,7 +508,7 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
           and ($8::text is not null or r.started_at <= to_timestamp($2::double precision / 1000.0))
           and r.created_at <= to_timestamp($3::double precision / 1000.0)
           and nullif(trim(r.sso_user_id), '') is not null
-          and (coalesce(to_jsonb(r)->>'client_type', '') <> 'local-dev' or $4::text = 'development')
+          and (coalesce(lower(trim(to_jsonb(r)->>'client_type')), '') <> 'local-dev' or $4::text = 'development')
           and ($8::text is null or (r.run_id = $8::text and r.started_at > now() - interval '35 days'))
      ), latest as (
        select distinct on (account_scope_id, run_environment, run_id) *

@@ -194,6 +194,8 @@ export async function collectNorthStarSnapshot(pool: NorthStarPool): Promise<Nor
            left join public.agent_run_records r
              on nullif(trim(r.sso_user_id), '') = n.sso_user_id
             and r.started_at >= n.created_at
+            and coalesce(lower(trim(r.client_type)), '') <> 'local-dev'
+            and coalesce(nullif(lower(trim(r.environment)), ''), 'production') = 'production'
           group by n.sso_user_id, n.created_at
        ),
        retention_cohort as (
@@ -211,10 +213,14 @@ export async function collectNorthStarSnapshot(pool: NorthStarPool): Promise<Nor
          select nullif(trim(sso_user_id), ''), recorded_at
            from public.conversation_turns
           where recorded_at >= now() - interval '31 days'
+            and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+            and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
          union all
          select nullif(trim(sso_user_id), ''), started_at
            from public.agent_run_records
           where started_at >= now() - interval '31 days'
+            and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+            and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
        )
        select
          (select count(*)::int from new_accounts) registered_30d,

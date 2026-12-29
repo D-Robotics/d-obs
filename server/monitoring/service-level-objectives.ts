@@ -416,6 +416,8 @@ async function queryAiTtftWindows(p: ServiceLevelPool): Promise<ServiceLevelWind
        select distinct on (run_id) run_id, outcome, first_text_ms, started_at
        from public.agent_run_records
        where started_at >= now() - make_interval(days => $1::int)
+         and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+         and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
        order by run_id, created_at desc
      ),
      run_samples as (
@@ -558,6 +560,8 @@ async function queryAiRunWindows(p: ServiceLevelPool): Promise<ServiceLevelWindo
        select distinct on (run_id) run_id, outcome, started_at
        from public.agent_run_records
        where started_at >= now() - make_interval(days => $1::int)
+         and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+         and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
        order by run_id, created_at desc
      ),
      eligible as (
@@ -603,6 +607,8 @@ async function queryToolWindows(p: ServiceLevelPool): Promise<ServiceLevelWindow
        select distinct on (run_id) run_id, tool_call_count, started_at
        from public.agent_run_records
        where started_at >= now() - make_interval(days => $1::int)
+         and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+         and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
        order by run_id, created_at desc
      ),
      calls as (
@@ -629,6 +635,9 @@ async function queryToolWindows(p: ServiceLevelPool): Promise<ServiceLevelWindow
          )::bigint slow_bad
        from public.studio_ops_events
        where event_code = 'tool_call'
+         and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
+         and coalesce(lower(trim(correlation->>'client_type')), '') <> 'local-dev'
+         and coalesce(nullif(correlation->>'environment', ''), nullif(metadata->>'environment', ''), 'production') = 'production'
          and outcome = 'error'
          and occurred_at >= now() - make_interval(days => $1::int)
      )

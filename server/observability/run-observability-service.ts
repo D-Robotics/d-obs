@@ -647,10 +647,8 @@ export function createRunObservabilityService(deps: RunObservabilityServiceDepen
          where r.sso_user_id = $1
            and r.run_id = $2
            and r.started_at > now() - interval '35 days'
-           and coalesce(
-             nullif(to_jsonb(r)->>'environment', ''),
-             case when coalesce(r.client_type, '') = 'local-dev' then 'development' else 'production' end
-           ) = $3
+           and (case when lower(trim(r.client_type)) = 'local-dev' then 'development'
+             else coalesce(nullif(lower(trim(to_jsonb(r)->>'environment')), ''), 'production') end) = $3
            and not exists (
              select 1 from public.studio_telemetry_tombstones tombstone
              where tombstone.account_scope_id = $1

@@ -1,3 +1,4 @@
+import { ACCOUNT_DIAGNOSTICS_STYLE } from './observability-page-account-diagnostics.js';
 import { OPS_OBSERVABILITY_SETTINGS_WORKSPACE_STYLE } from './observability-page-settings-workspace.js';
 import { OPS_OBSERVABILITY_NOTIFICATION_WORKSPACE_STYLE } from './observability-page-notification-workspace.js';
 import { OPS_OBSERVABILITY_OBJECT_WORKSPACE_STYLE } from './observability-page-object-workspace.js';
@@ -131,7 +132,7 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
 <style>${OPS_OBSERVABILITY_SIMPLE_NAV_STYLE + OPS_OBSERVABILITY_SIMPLE_STYLE + OPS_OBSERVABILITY_SIMPLE_OVERVIEW_STYLE}</style>
 <style>${COLLECTION_WORKSPACE_STYLE + DATA_CENTER_WORKSPACE_STYLE + COLLECTION_SHELL_STYLE}</style>
 <style>${PLUGIN_CENTER_STYLE}</style>
-<style>${OPS_OBSERVABILITY_CONSOLIDATION_STYLE}</style>
+<style>${OPS_OBSERVABILITY_CONSOLIDATION_STYLE + ACCOUNT_DIAGNOSTICS_STYLE}</style>
 </head>
 <body class="ops-observability">
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
@@ -424,7 +425,10 @@ ${OPS_OBSERVABILITY_SSH_LOGS_HTML}
       <div class="view-module" data-view-module="platform/probing" role="tabpanel" aria-label="真实业务拨测" hidden><div id="settingsContentProbing"></div></div>
       <div class="view-module" data-view-module="platform/logs" role="tabpanel" aria-label="日志错误签名" hidden><div id="settingsContentLogs"></div></div>
       <div class="view-module" data-view-module="platform/heal" role="tabpanel" aria-label="自愈策略" hidden><div id="settingsContentHeal"></div></div>
-      <div class="view-module" data-view-module="platform/accounts" role="tabpanel" aria-label="账号行为视角" hidden><div class="panel"><div class="toolbar"><div><strong>账号行为视角</strong><small style="display:block;color:var(--muted)">按 SSO 账号聚合 Agent Run、会话轮次、活跃天数、配置变更、事故处置与事件流水；只读审计，不含对话正文。</small></div></div><div class="fields" style="grid-template-columns:2fr 1fr auto;align-items:end;padding:12px"><div><label style="font-size:11px;color:var(--muted)">账号 ID 或用户名</label><input id="accountIdentifier" type="text" placeholder="如 lx199710" style="width:100%" /></div><div><label style="font-size:11px;color:var(--muted)">时间窗</label><select id="accountHours" style="width:100%"><option value="24">最近 24 小时</option><option value="168" selected>最近 7 天</option><option value="720">最近 30 天</option><option value="2160">最近 90 天</option><option value="8760">最近 1 年</option></select></div><button id="accountSearchBtn" class="btn primary" type="button">检索</button></div><div id="accountActivityResult"></div></div></div>
+      <div class="view-module" data-view-module="platform/accounts" role="tabpanel" aria-label="账号行为视角" hidden><div class="panel"><div class="toolbar"><div><strong>账号行为视角</strong><small style="display:block;color:var(--muted)">按 SSO 账号聚合 Agent Run、会话轮次、活跃天数、配置变更、事故处置与事件流水；只读审计，不含对话正文。</small></div></div><div class="account-filters"><div><label for="accountIdentifier">账号 ID 或用户名</label><input id="accountIdentifier" type="text" placeholder="输入 SSO 账号" /></div>
+        <div><label for="accountEnvironment">运行环境</label><select id="accountEnvironment"><option value="production">生产</option><option value="development">开发 · local-dev</option><option value="staging">预发布</option><option value="test">测试</option></select></div>
+        <div><label for="accountRunId">运行 ID（可选）</label><input id="accountRunId" maxlength="256" placeholder="精确查找一次运行" /></div>
+        <div><label for="accountHours">时间窗</label><select id="accountHours" style="width:100%"><option value="24">最近 24 小时</option><option value="168" selected>最近 7 天</option><option value="720">最近 30 天</option><option value="2160">最近 90 天</option><option value="8760">最近 1 年</option></select></div><button id="accountSearchBtn" class="btn primary" type="button">检索</button></div><div id="accountActivityResult" aria-live="polite"></div></div></div>
       <div class="form-actions" id="settingsActions" hidden><button class="btn primary" id="saveSettings" type="button">保存系统设置</button><span class="feedback" id="settingsFeedback"></span></div>
     </section>
     <section id="view-alerts" class="view hidden" aria-label="告警中心与策略">

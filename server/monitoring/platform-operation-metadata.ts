@@ -74,7 +74,8 @@ export const PLATFORM_OPERATION_METADATA: Record<string, PlatformOperationMetada
   'GET /api/ops/observability/account-activity': {
     tenantAccessible: false,
     group: '账号行为', description: '按 SSO ID 或用户名聚合运行、会话、用量、配置审计、登录审计和事故；管理员专用。',
-    query: { identifier: '必填被查询账号的 SSO ID 或用户名。', hours: '可选回看小时数，1–8760，默认 168。' },
+    query: { identifier: '必填被查询账号的 SSO ID 或用户名。', hours: '可选回看小时数，1–8760，默认 168。',
+      environment: '运行与会话环境，production（默认）、development、staging 或 test。', runId: '按运行 ID 精确筛选运行与会话，最长 256 字符。' },
   },
   'GET /api/ops/observability/account-activity/events': {
     tenantAccessible: false,

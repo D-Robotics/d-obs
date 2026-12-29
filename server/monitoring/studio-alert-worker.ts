@@ -451,7 +451,9 @@ export const TOOL_FAILURE_OBSERVATION_QUERY = `with tool_errors as (
   where occurred_at >= now() - make_interval(mins => $1::int)
     and occurred_at <= now() + interval '5 minutes'
     and event_code = 'tool_call' and outcome = 'error'
-    and coalesce(metadata->>'client_type', '') <> 'local-dev'
+    and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
+    and coalesce(lower(trim(correlation->>'client_type')), '') <> 'local-dev'
+    and coalesce(nullif(correlation->>'environment', ''), nullif(metadata->>'environment', ''), 'production') <> 'development'
     -- Platform rules must not be opened by tenant event ingestion.
     and tenant_id = 'platform'
 )
@@ -546,7 +548,8 @@ async function collectDatabaseObservations(
          from public.agent_run_records
          where started_at >= now() - make_interval(mins => $1::int)
            and started_at <= now() + interval '5 minutes'
-           and coalesce(client_type, '') <> 'local-dev'
+           and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+           and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
          order by run_id, created_at desc
        )
        select count(*) filter (
@@ -630,7 +633,7 @@ async function collectDatabaseObservations(
            )::int balance_events
          from public.studio_ops_events
          where occurred_at <= now() + interval '5 minutes'
-           and coalesce(metadata->>'client_type', '') <> 'local-dev'
+           and coalesce(lower(trim(metadata->>'client_type')), '') <> 'local-dev'
            -- 平台规则只看平台自身埋点（租户事件按 tenant_id 隔离）。
            and tenant_id = 'platform'`,
         [
@@ -719,7 +722,8 @@ async function collectDatabaseObservations(
            from public.agent_run_records
            where started_at >= now() - make_interval(mins => $1::int)
              and started_at <= now() + interval '5 minutes'
-             and coalesce(client_type, '') <> 'local-dev'
+             and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+             and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
            order by run_id, created_at desc
          )
          select coalesce(sum(coalesce(prompt_tokens, 0) + coalesce(completion_tokens, 0)), 0)::bigint token_total,
@@ -744,7 +748,8 @@ async function collectDatabaseObservations(
                from public.agent_run_records
                where started_at >= now() - make_interval(mins => $1::int)
                  and started_at <= now() + interval '5 minutes'
-                 and coalesce(client_type, '') <> 'local-dev'
+                 and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+                 and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
                order by run_id, created_at desc
              ), per_account as (
                select coalesce(account_id, '') as account_id,

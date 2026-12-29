@@ -141,6 +141,8 @@ export async function getOperatorMetrics(daysInput = 30): Promise<OperatorMetric
                   coalesce(completion_tokens, 0)::bigint completion_tokens
              from public.agent_run_records
             where started_at >= now() - make_interval(days => $1::int)
+              and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+              and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
               and started_at <= now() + interval '5 minutes'
             order by run_id, coalesce(completed_at, started_at) desc, created_at desc
          )
@@ -159,6 +161,8 @@ export async function getOperatorMetrics(daysInput = 30): Promise<OperatorMetric
         `select recorded_at::date::text as day, count(*)::int conversations
            from public.conversation_turns
           where recorded_at >= now() - make_interval(days => $1::int)
+            and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+            and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
           group by 1 order by 1`,
         [windowDays],
       )
@@ -174,6 +178,8 @@ export async function getOperatorMetrics(daysInput = 30): Promise<OperatorMetric
                   coalesce(completion_tokens, 0)::bigint completion_tokens
              from public.agent_run_records
             where started_at >= now() - make_interval(days => $1::int)
+              and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+              and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
               and started_at <= now() + interval '5 minutes'
             order by run_id, coalesce(completed_at, started_at) desc, created_at desc
          )
@@ -205,6 +211,8 @@ export async function getOperatorMetrics(daysInput = 30): Promise<OperatorMetric
               end host_preflight_assignments
          from public.agent_run_records
         where started_at >= now() - make_interval(days => $1::int)
+          and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+          and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
           and started_at <= now() + interval '5 minutes'
           and agent_dispatch_plan is not null
         order by started_at asc`,

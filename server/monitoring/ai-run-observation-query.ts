@@ -10,7 +10,8 @@ export const AI_RUN_OBSERVATION_QUERY = `with latest as (
   from public.agent_run_records
   where started_at >= now() - make_interval(mins => $1::int)
     and started_at <= now() + interval '5 minutes'
-    and coalesce(client_type, '') <> 'local-dev'
+    and coalesce(lower(trim(client_type)), '') <> 'local-dev'
+    and coalesce(nullif(lower(trim(environment)), ''), 'production') = 'production'
   order by run_id, created_at desc
 )
 select count(*)::int total,
