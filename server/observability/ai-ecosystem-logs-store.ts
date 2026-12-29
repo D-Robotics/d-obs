@@ -586,7 +586,22 @@ export function desktopRunReview(meta: Record<string, unknown>) {
     listed < calls ? 'partial_tools' : tail ? 'device_return' :
     !calls && path.firstEventMs && !path.firstTextMs ? 'before_text' : null;
   if (!step) return;
-  return { step, missingToolNames: calls - listed, consecutiveDeviceStarts: tail };
+  // The comparison is context only. It must never choose a cause, change
+  // the current outcome or expose another task's identifiers or raw text.
+  const previous = [];
+  if (Array.isArray(meta.prior_runs) && meta.prior_runs.length <= 2) {
+    for (const row of meta.prior_runs) {
+      if (!row || row.peers !== 1 ||
+          !['completed','completed_partial','cancelled','timeout','error','failed'].includes(row.outcome)) break;
+      const gap = count(row.gapMs), tools = count(row.tools), attempts = count(row.retries);
+      if (gap === null || gap > 86_400_000 || tools === null || attempts === null ||
+          (previous.length && gap <= previous[0].gapMs)) break;
+      previous.push({ gapMs: gap, outcome: String(row.outcome), tools, retries: attempts,
+        sameSymptom: row.sameSymptom === true && row.outcome === 'error' });
+    }
+  }
+  return { step, missingToolNames: calls - listed, consecutiveDeviceStarts: tail,
+    ...(previous.length ? { previous } : {}) };
 }
 
 export function failureCheckpoint(meta: Record<string, unknown>) {
@@ -709,6 +724,29 @@ export async function queryTaskLogs(
          -- platform-owned task, independently of how many records the page shows.
          select distinct reason from tool_errors where reason in ('repeat_guard','timeout','policy_denied',
               'device_command_failed','dependency_unavailable','execution_failed','not_found')
+       ), prior_runs as (
+         -- Only non-overlapping, already finished desktop runs within the
+         -- existing visibility boundary. Count ties before limiting the rows.
+         select r.completed_at, jsonb_build_object(
+                  'gapMs', floor(extract(epoch from (d.started_at - r.completed_at)) * 1000)::bigint,
+                  'peers', count(*) over (partition by r.completed_at),
+                  'outcome', r.outcome, 'tools', r.tool_call_count, 'retries', r.retry_count,
+                  'sameSymptom', (d.signature = 'operation_aborted' and r.error_detail = 'This operation was aborted')
+                     or (d.signature = 'empty_response' and r.error_detail = 'Agent completed without a visible assistant response')
+                ) as fact
+           from public.agent_run_records r join desktop d
+             on d.outcome = 'error' and d.signature in ('operation_aborted','empty_response')
+            and d.completed_at between d.started_at and now()
+            and r.session_id = d.session_id and r.run_id <> d.run_id
+            and r.device_id = d.device_id and r.model = d.model and r.app_version = d.app_version
+            and lower(trim(d.session_id)) not in ('','unknown','none','null','-','n/a')
+            and lower(trim(d.device_id)) not in ('','unknown','none','null','-','n/a')
+            and lower(trim(d.model)) not in ('','unknown','none','null','-','n/a')
+            and lower(trim(d.app_version)) not in ('','unknown','none','null','-','n/a')
+            and r.started_at >= d.started_at - interval '24 hours'
+            and r.completed_at between r.started_at and d.started_at
+           ${desktopWhere} and not exists (select 1 from live)
+          order by r.completed_at desc limit 2
        ), subsequent as (
          select r.started_at, r.id, r.outcome,
                 floor(extract(epoch from (r.started_at - d.completed_at)) * 1000)::bigint as gap_ms,
@@ -843,6 +881,7 @@ export async function queryTaskLogs(
               (select count(*) from tool_errors) tool_error_count,
               (select max(offset_ms) from tool_errors) last_tool_error_ms,
               (select array_agg(reason) from tool_facts) tool_failures,
+              (select jsonb_agg(fact order by completed_at desc) from prior_runs) prior_runs,
               (select tool_call_count from desktop) total_calls,
               (select retry_count from desktop) retry_count,
               (select jsonb_array_length(tools) from desktop) recorded_tools,

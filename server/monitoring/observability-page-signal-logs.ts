@@ -599,8 +599,41 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(review.step==='completion'&&path.firstTextMs)proof.push('有中途文字记录，不能证明最终回复已交付');
           if(review.step==='before_text'&&!inconsistent&&path.firstEventMs)proof.push('首个事件后 '+(span-path.firstEventMs)+' 毫秒任务结束，未记录首次文字输出');
         }
-        return {label:'从'+(whole?'任务启动':name)+'查到任务结束',range:range+' UTC',
+        // Both endpoints use the browser's zone, including the offset on
+        // that date. UTC remains the portable handoff and clipboard value.
+        let local='';
+        try{
+          const clock=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',
+            hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23',timeZoneName:'longOffset'});
+          const first=clock.format(new Date(from)),last=clock.format(new Date(until));
+          local='本机时间 '+first+' – '+last;
+        }catch{ /* The exact UTC range is still available. */ }
+        const context=desktopPriorEvidence(review,fact);
+        return {label:'从'+(whole?'任务启动':name)+'查到任务结束',range:range+' UTC',local,context,
           hint:!inconsistent&&advice?advice:hint,proof:proof.join('。')};
+      }
+      function desktopPriorEvidence(review,fact){
+        const previous=review?.previous;
+        if(!Array.isArray(previous)||!previous.length||previous.length>2)return '';
+        const previousStatus={completed:'完成',completed_partial:'部分完成',error:'失败',failed:'失败',timeout:'超时',cancelled:'取消'};
+        const count=n=>Number.isSafeInteger(n)&&n>=0;
+        if(!previous.every((r,i)=>r&&Object.hasOwn(previousStatus,r.outcome)&&count(r.tools)&&count(r.retries)&&
+          count(r.gapMs)&&r.gapMs<=86400000&&(!i||r.gapMs>previous[i-1].gapMs)))return '';
+        const prior=previous[0];
+        const scope='同一会话、设备、版本和模型下，';
+        const retry=review.step==='retry'&&count(fact.retryCount)&&fact.retryCount>0;
+        if(retry&&previous.length===2&&previous.every(r=>r.outcome==='cancelled'&&r.retries===fact.retryCount)){
+          return scope+'前两条任务都在重试 '+fact.retryCount+' 次后取消。先对比三条任务第一轮的首条报错，不能判定取消与本次中止同因。';
+        }
+        const gap=prior.gapMs<1000?'不到 1 秒':Math.floor(prior.gapMs/1000)+' 秒';
+        const lead=scope+'上一条可比任务在本次开始前 '+gap+'结束（'+previousStatus[prior.outcome]+'）。';
+        if(prior.sameSymptom&&prior.outcome==='error')return lead+'两次提示相同，优先对比中断位置，原因可能不同。';
+        if(prior.outcome!=='completed'||!count(fact.toolCallCount))return lead+'仅供对照，不能认定两次执行原因相同。';
+        const difference='工具调用从 '+prior.tools+' 次变为 '+fact.toolCallCount+' 次。';
+        const focus={before_text:'本次没有记录工具调用，先查请求为何在输出文字前中断。',
+          completion:'先查本次生成的内容有没有送到界面。',partial_tools:'先补齐本次缺少的调用明细。',
+          device_return:'先找本次发出后没有对应结果的命令。',retry:'先对照重试前的错误。'};
+        return lead+difference+(focus[review.step]||'')+'任务内容可能不同，次数差异不能说明原因。';
       }
       function renderTaskDiagnosis(target,task,status,current,refresh){
         const fact=task.execution;
@@ -646,6 +679,18 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           const title=lookup&&({retry:'先查重试前的错误',device_return:'先核对设备命令返回',partial_tools:'先补齐调用记录',
             completion:'核对最终回复',before_text:'核对首次文字前的中止'})[task.review?.step];
           if(title)heading.textContent=headline+' · '+title;
+          if(lookup&&task.review){
+            // Give a decision rule, not a diagnosis inferred from missing events.
+            const check={device_return:'找到退出码后，先看命令是否成功。若只有发起记录，无法判断设备执行结果。',
+              partial_tools:'先查缺少的命令记录。未确认设备是否执行前，请勿重复下发。',
+              retry:'先看第一轮的首条报错，再对比每轮提示是否相同。',
+              before_text:'先查是否收到取消请求。若没有，再查超时和断连。',
+              completion:'若最终文字已发出，查界面显示。若没有发出，查回复的组装与过滤。'};
+            if(Object.hasOwn(check,task.review.step)){
+              path.details.unshift(clues.next);
+              clues.next=check[task.review.step];
+            }
+          }
           add(panel,'p','',clues.summary);
           add(panel,'p','',clues.next+(clues.partial?'':' 任务根因仍需核实。'));
           path.details.push(...clues.detail);
@@ -661,7 +706,9 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(lookup){
             const box=add(evidence,'div','task-lookup');
             add(box,'strong','',lookup.label);
+            if(lookup.local)add(box,'span','task-local-clock',lookup.local);
             add(box,'code','',lookup.range);
+            if(lookup.context)add(box,'p','task-prior',lookup.context);
             if(lookup.proof)add(box,'p','',lookup.proof+'。');
             add(box,'small','',lookup.hint+'请用同一任务编号核对桌面日志，时间相近不代表相关。');
           }
@@ -691,7 +738,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
-            headline,...(lookup?[lookup.label,lookup.range,...(lookup.proof?[lookup.proof]:[]),lookup.hint,'须核对同一任务，时段仅用于查找']:[]),...(clues?[clues.summary,clues.next,clues.partial?'':'任务根因仍需核实。',clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            headline,...(lookup?[lookup.label,lookup.range,...(lookup.context?[lookup.context]:[]),...(lookup.proof?[lookup.proof]:[]),lookup.hint,'须核对同一任务，时段仅用于查找']:[]),...(clues?[clues.summary,clues.next,clues.partial?'':'任务根因仍需核实。',clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
             '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check+laterTime,...(clues?[]:[action])].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);

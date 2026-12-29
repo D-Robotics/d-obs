@@ -97,6 +97,19 @@ export const SIMPLIFY_SCRIPT = `
         // Keep the original term searchable. Plain Chinese is the visible label
         // in standard view and the popover keeps both names for handoffs.
         const definitions=new Map([
+          ['Run 样本',['已加载任务','Run 指任务的一次执行。只统计当前加载的记录，筛选和翻页都会改变范围。']],
+          ['完整链路',['步骤记录完整','链路记录一次执行经过的步骤。记录完整的任务也可能失败，判断是否完成要看任务结果。']],
+          ['P95 总耗时',['总耗时（95%）','P95 是把耗时从短到长排列后，约 95% 的任务不超过的时间。少量更慢的任务要单独查看。']],
+          ['P95 首字',['首字等待（95%）','从请求开始到出现第一段文字。统计有首字耗时记录的任务，约 95% 不超过此值，未记录首字的任务不参与。']],
+          ['发生重试',['自动重试过','一次任务可能自动再试多次，这里按任务计数。查看第一轮的错误，才能知道为什么重试。']],
+          ['退出码',['命令结束时的结果','设备命令结束时返回的数字。通常 0 表示成功，其他值要结合命令说明和错误输出判断。没有退出码时，先确认命令是否结束。']],
+          ['回执',['收到记录的确认','桌面上报回执只说明服务端收到了任务。命令回执要与同一次调用配对，再看返回内容。缺回执时先核对上报时间，避免重复执行。']],
+          ['UTC',['统一时间标准','不同地区用同一套时钟核对日志。上方本机时间按当前浏览器的时区换算，跨地区交接请使用 UTC。']],
+          ['原始链路',['每一步的执行记录','链路记录一次任务经过的步骤和耗时。旧版本可能只上报了结果。缺少链路时，优先核对同一任务的日志。']],
+          ['执行片段',['单个步骤的记录','一个执行片段（Span）记录一次请求或操作。片段报错后可能重试成功，先核对整项任务的结果。']],
+          ['调用编号',['单次操作的编号','一次任务可以发出多条命令。按同一调用编号匹配发出和返回的记录，不能只看时间先后。']],
+          ['自动重试',['失败后自动再试','这是同一任务内的再次尝试。查看每轮的第一条报错，最后的提示可能只记录了中止。']],
+          ['入库',['记录保存到服务端','离线补传会使保存时间晚于任务发生时间。查桌面日志时用任务开始和结束时间。']],
           ['Idle 事务',['未结束的空闲事务','事务已经开始，连接却在等下一条指令。持续时间过长可能占着锁，先核对连接来源和事务开始时间。']],
           ['事务回滚率',['事务回滚比例','回滚表示本次更改被撤销。这里看回滚在提交和回滚总数中的占比，主动撤销也会计入。']],
           ['缓存命中率',['缓存命中率','命中率是直接从数据库缓存读到数据的比例。大数字显示近期值，采样不足时显示累计值。低于 95% 的提示会标明时间范围。近期正常而累计偏低时，先查看慢查询，再核对是否刚做过全量备份。近期按实际采样时长计算，最多 15 分钟。累计值从上次统计重置算起。未命中也可能由操作系统缓存提供，排查时需对照慢查询和磁盘读取。']],
@@ -124,7 +137,26 @@ export const SIMPLIFY_SCRIPT = `
         function explainTerms(view,pro){
           if(origin&&(!view?.contains(origin)||!origin.offsetWidth))closeDefinition();
           if(!view)return;
-          const nodes=view.querySelectorAll('.database-metric-label,.database-table-panel thead th,.gateway-panel>h2,.gateway-checks li>div:first-child>strong');
+          // Only annotate static explanatory text. Never touch raw log rows,
+          // summaries, clipboard input, editable controls or nested buttons.
+          const seen=new Set();
+          for(const text of view.querySelectorAll('.task-diagnosis>p,.task-lookup small,.task-lookup p,.task-lookup code,.task-evidence-path>p,.task-history p')){
+            if(text.childElementCount){
+              for(const mark of text.querySelectorAll('[data-task-term]'))seen.add(mark.dataset.taskTerm);
+              continue;
+            }
+            if(text.closest('button,summary,a,[contenteditable]'))continue;
+            const value=text.textContent;
+            const key=['退出码','回执','UTC','原始链路','执行片段','调用编号','自动重试','入库'].find(k=>!seen.has(k)&&value.includes(k));
+            if(!key)continue;
+            seen.add(key);
+            const mark=make('span','');
+            mark.dataset.taskTerm=key;
+            mark.textContent=key;
+            const i=value.indexOf(key);
+            text.replaceChildren(value.slice(0,i),mark,value.slice(i+key.length));
+          }
+          const nodes=view.querySelectorAll('.database-metric-label,.database-table-panel thead th,.gateway-panel>h2,.gateway-checks li>div:first-child>strong,.trace-stat>span,[data-task-term]');
           for(const node of nodes){
             let link=node.querySelector('.desk-term');
             const term=link?.dataset.term||node.textContent.trim();
@@ -150,7 +182,7 @@ export const SIMPLIFY_SCRIPT = `
               });
               node.replaceChildren(link);
             }
-            const name=pro?term:plain;
+            const name=pro||node.dataset.taskTerm?term:plain;
             if(link.textContent!==name){
               link.textContent=name;
               link.setAttribute('aria-label',name+'，查看术语说明');
@@ -159,7 +191,10 @@ export const SIMPLIFY_SCRIPT = `
         }
         desktopWindow.addEventListener('change',()=>{
           closeDefinition();
-          if(!desktopWindow.matches)for(const link of main.querySelectorAll('.desk-term'))link.replaceWith(link.dataset.term);
+          if(!desktopWindow.matches){
+            for(const link of main.querySelectorAll('.desk-term'))link.replaceWith(link.dataset.term);
+            for(const span of main.querySelectorAll('[data-task-term]'))span.replaceWith(span.dataset.taskTerm);
+          }
         });
         window.addEventListener('resize',closeDefinition);
         main.addEventListener('scroll',closeDefinition,true);
@@ -310,7 +345,7 @@ export const SIMPLIFY_SCRIPT = `
           const limit=limits[key]?.[pro?1:0];
           const database=enabled&&key==='database';
           const gateway=enabled&&key==='gateway/overview';
-          explainTerms(database||gateway?view:null,pro);
+          explainTerms(enabled?view:null,pro);
           placeRefresh(database||(enabled&&key==='data-health'));
           if(database)prepareTable(view);
           if(gateway)prepareGateway(view);

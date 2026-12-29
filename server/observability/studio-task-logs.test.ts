@@ -192,3 +192,20 @@ test('legacy reviews select a verification step using scoped, bounded evidence',
     assert.equal(desktopRunReview({...run,...invalid}),undefined);
   }
 });
+
+test('prior context is bounded and cannot disclose identifiers or override the current finding', () => {
+  const run = { desktop_outcome:'error', span_count:'0', signature:'operation_aborted',
+    total_calls:2, recorded_tools:2, device_commands:0, device_tail:false, device_suffix:0,
+    tool_error_count:0, retry_count:2, duration_ms:5000, first_event_ms:15, first_text_ms:22 };
+  const record={gapMs:250,peers:1,outcome:'cancelled',tools:3,retries:2,run_id:'hidden',sameSymptom:true};
+  const read=(...prior_runs: unknown[])=>desktopRunReview({...run,prior_runs});
+  const a=read(record,{...record,gapMs:86400000});
+  assert.equal(a?.step,'retry');
+  assert.equal(a?.previous?.length,2);
+  assert.deepEqual(a?.previous?.[0],{gapMs:250,outcome:'cancelled',tools:3,retries:2,sameSymptom:false});
+  for(const diff of [{gapMs:-1},{gapMs:86400001},{outcome:'free text'},{tools:null},{retries:-1},{peers:2}]){
+    assert.equal(read({...record,...diff})?.previous,undefined);
+  }
+  assert.equal(read(record,record)?.previous?.length,1);
+  assert.equal(read(record,record,record)?.previous,undefined);
+});

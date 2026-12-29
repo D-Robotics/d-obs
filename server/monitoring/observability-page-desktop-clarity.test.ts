@@ -55,3 +55,15 @@ test('early retries and clipped tool names require the entire run', () => {
   assert.match(lookup({...base,review:{step:'completion'}}).hint,/组装与过滤/);
   assert.match(lookup({...base,review:{step:'device_return'}}).hint,/配对命令/);
 });
+
+test('local lookup includes dates and repeated cancellations stay contextual',()=>{
+  const row={outcome:'cancelled',tools:0,retries:2,gapMs:3000};
+  const read=(previous:unknown[])=>lookup({...task,execution:{...task.execution,retryCount:2,toolCallCount:18},
+    review:{step:'retry',previous}});
+  const result=read([row,{...row,gapMs:6000}]);
+  assert.match(result.local,/本机时间.*2026.*GMT.*2026.*GMT/);
+  assert.match(result.context,/前两条任务.*重试 2 次.*不能判定/);
+  assert.match(read([{...row,outcome:'completed'}]).context,/从 0 次变为 18 次.*不能说明原因/);
+  assert.equal(read([row,row]).context,'');
+  assert.equal(read([{...row,outcome:'malformed'}]).context,'');
+});
