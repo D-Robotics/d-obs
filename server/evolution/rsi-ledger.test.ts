@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -161,4 +161,29 @@ test('strict low-sensitivity schemas reject arbitrary code, extra fields, unsafe
   for (let index = 1; index < 50; index += 1) await service.createLoop(owner, { title: 'loop ' + index, cases: DEMO_CASES });
   await assert.rejects(service.seedDemo(owner), error('loop_limit')); assert.equal((await service.overview(owner)).counts.loops, 50);
   assert.equal(service.capabilities().quota.maxVersionsPerLoop, 100); assert.equal(service.capabilities().quota.maxCasesPerLoop, 200);
+});
+
+test('a slow live writer is not evicted or hammered with speculative lock writes', async () => {
+  const path = join(directory, ownerDigest(owner) + '.lock');
+  const record = { pid: process.pid, createdAt: new Date().toISOString(), nonce: randomUUID() };
+  await writeFile(path, JSON.stringify(record), {mode: 0o600});
+  const spy = Object.getPrototypeOf(service);
+  const original = spy.exclusive;
+  let attempts = 0;
+  Object.defineProperty(service, 'exclusive', { value: function (...args: unknown[]) {
+    attempts++;
+    return original.apply(this, args);
+  }});
+  const work = service.seedDemo(owner);
+  // Also observe rejection while a scheduler is slow so that the failure
+  // is reported by this test rather than as an unhandled promise rejection.
+  void work.catch(() => {});
+  await new Promise<void>(done => setTimeout(done, 3_250));
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
+  assert.equal(attempts, 0);
+  await unlink(path);
+  const result = await work;
+  assert.equal((await service.detail(owner, result.id)).id, result.id);
+  assert.ok(attempts > 0);
+  assert.equal((await readdir(directory)).filter(name => /[.](lock|guard|tmp)$/.test(name)).length, 0);
 });

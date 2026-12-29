@@ -4,6 +4,7 @@ import { chmod, link, lstat, mkdir, open, readFile, rename, unlink } from 'node:
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import { writerBackoff } from '../writer-backoff.js';
 import {
   BASELINE_RULES, DEFAULT_RSI_BUDGET, DEMO_CASES, ReplayReportSchema, RsiBudgetSchema,
   RsiCasesSchema, RsiRuleSchema, RsiRulesSchema,
@@ -74,7 +75,6 @@ export class RsiLedgerError extends Error {
 function fail(code: string, status = 400): never { throw new RsiLedgerError('rsi_' + code, status); }
 const codeIs = (error: unknown, code: string) => (error as NodeJS.ErrnoException)?.code === code;
 const queues = new Map<string, Promise<void>>();
-const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const iso = () => new Date().toISOString();
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -329,23 +329,37 @@ export class RsiLedgerService {
   private async lock(owner: string): Promise<() => Promise<void>> {
     await mkdir(this.stateDir, { recursive: true, mode: 0o700 }); const info = await lstat(this.stateDir);
     if (!info.isDirectory() || info.isSymbolicLink()) fail('unsafe_state_path', 503); await chmod(this.stateDir, 0o700);
-    const lockPath = join(this.stateDir, owner + '.lock'); const guardPath = join(this.stateDir, owner + '.guard'); const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      const guard: Lock = { pid: process.pid, nonce: randomUUID(), createdAt: iso() };
-      if (!(await this.exclusive(guardPath, guard))) {
-        const held = await this.lockRecord(guardPath); if (held && !alive(held.pid)) fail('stale_lock', 503); await pause(20); continue;
+    const lockPath = join(this.stateDir, owner + '.lock');
+    const guardPath = join(this.stateDir, owner + '.guard');
+    const wait = writerBackoff();
+    let observed: string | undefined;
+    do {
+      const pending = await this.lockRecord(guardPath);
+      if (pending) {
+        if (!alive(pending.pid)) fail('stale_lock', 503);
+        continue;
       }
-      let acquired: Lock | null = null;
-      try {
-        const held = await this.lockRecord(lockPath);
-        // The guard serializes lock creation and dead-owner cleanup across processes.
-        if (held && !alive(held.pid)) await this.release(lockPath, held.nonce);
-        const record: Lock = { pid: process.pid, nonce: randomUUID(), createdAt: iso() };
-        if (await this.exclusive(lockPath, record)) acquired = record;
-      } finally { await this.release(guardPath, guard.nonce); }
-      if (acquired) { const nonce = acquired.nonce; return () => this.release(lockPath, nonce); }
-      await pause(20);
-    }
+      const held = await this.lockRecord(lockPath);
+      if (held) {
+        observed = held.nonce;
+        if (alive(held.pid)) continue;
+        // Only recovery needs a second lock. Serialize reapers and recheck
+        // ownership before unlinking. A concurrent new holder wins the link.
+        const guard: Lock = { pid: process.pid, nonce: randomUUID(), createdAt: iso() };
+        if (!(await this.exclusive(guardPath, guard))) continue;
+        try {
+          const current = await this.lockRecord(lockPath);
+          if (current?.nonce === held.nonce && current.pid === held.pid && !alive(current.pid)) {
+            await this.release(lockPath, current.nonce);
+          }
+        } finally { await this.release(guardPath, guard.nonce); }
+        continue;
+      }
+      // link(2) is the only acquisition point, even if another writer saw
+      // the same empty slot or a reaper has just finished.
+      const record: Lock = { pid: process.pid, nonce: randomUUID(), createdAt: iso() };
+      if (await this.exclusive(lockPath, record)) return () => this.release(lockPath, record.nonce);
+    } while (await wait(observed));
     fail('writer_busy', 409);
   }
   private async mutate(owner: string, operation: (state: State) => RsiLoop | Promise<RsiLoop>): Promise<RsiLoop> {

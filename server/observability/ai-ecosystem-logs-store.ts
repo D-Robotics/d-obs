@@ -565,6 +565,30 @@ export function desktopFailureEvidence(meta: Record<string, unknown>) {
 
 // Summaries describe observations, not a reconstructed span tree. Do not
 // infer a success, a cancellation by the user or a root cause from missing data.
+// Older Studio builds retain a bounded list of tool starts, sometimes only
+// a suffix. No command names, arguments or inferred exit codes leave storage.
+export function desktopRunReview(meta: Record<string, unknown>) {
+  if (meta.desktop_outcome !== 'error' || (meta.span_count !== 0 && meta.span_count !== '0') ||
+      (meta.signature !== 'operation_aborted' && meta.signature !== 'empty_response')) return;
+  const count = (raw: unknown) => {
+    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^(0|[1-9][0-9]*)$/.test(raw))) return null;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  const calls = count(meta.total_calls), listed = count(meta.recorded_tools);
+  const device = count(meta.device_commands), tail = count(meta.device_suffix);
+  const retries = count(meta.retry_count);
+  if (calls === null || listed === null || device === null || retries === null || tail === null ||
+      listed > calls || device > listed || tail > device || listed > 50 || (tail > 0) !== (meta.device_tail === true)) return;
+  const path = taskFailurePath(meta);
+  if (!path || count(meta.tool_error_count) !== 0) return;
+  const step = meta.signature === 'empty_response' ? 'completion' : retries ? 'retry' :
+    listed < calls ? 'partial_tools' : tail ? 'device_return' :
+    !calls && path.firstEventMs && !path.firstTextMs ? 'before_text' : null;
+  if (!step) return;
+  return { step, missingToolNames: calls - listed, consecutiveDeviceStarts: tail };
+}
+
 export function failureCheckpoint(meta: Record<string, unknown>) {
   if (!['error','failed','timeout','completed_partial'].includes(String(meta.desktop_outcome))) return;
   const path = taskFailurePath(meta);
@@ -626,7 +650,7 @@ export async function queryTaskLogs(
             )
        ), desktop as (
          select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
-                r.elapsed_ms, r.first_event_ms, r.first_text_ms,
+                r.elapsed_ms, r.first_event_ms, r.first_text_ms, r.tool_call_count, r.retry_count,
                 r.prompt_tokens, r.completion_tokens, r.started_at, r.device_id, r.app_version, r.model,
                 case when r.outcome = 'completed_partial' then (
                   select case when count(*) = 1 then min(substr(marker, 16)) end
@@ -819,7 +843,13 @@ export async function queryTaskLogs(
               (select count(*) from tool_errors) tool_error_count,
               (select max(offset_ms) from tool_errors) last_tool_error_ms,
               (select array_agg(reason) from tool_facts) tool_failures,
+              (select tool_call_count from desktop) total_calls,
+              (select retry_count from desktop) retry_count,
               (select jsonb_array_length(tools) from desktop) recorded_tools,
+              (select jsonb_array_length(d.tools) - coalesce((
+                 select max(ord) from jsonb_array_elements_text(d.tools) with ordinality as x(tool,ord)
+                 where tool is distinct from 'device_exec'
+               ),0) from desktop d where jsonb_array_length(d.tools) <= 50) device_suffix,
               (select count(*) from desktop d, jsonb_array_elements_text(d.tools) tool
                 where tool = 'device_exec') device_commands,
               (select prompt_tokens from desktop) input_tokens,
@@ -848,12 +878,14 @@ export async function queryTaskLogs(
   );
   const failurePath = taskFailurePath(meta || {});
   const signal = delivery.source === 'desktop' && meta && desktopFailureSignal(meta);
+  const review = delivery.source === 'desktop' && meta && desktopRunReview(meta);
   const checkpoint = delivery.source === 'desktop' && meta && failureCheckpoint(meta);
   const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
   return {
     delivery,
     ...(failurePath ? { failurePath } : {}),
     ...(signal ? { diagnosticSignal: signal } : {}),
+    ...(review ? { review } : {}),
     ...(checkpoint ? { checkpoint } : {}),
     ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {

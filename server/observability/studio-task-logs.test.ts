@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { desktopFailureSignal, desktopFailureEvidence, taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
+import { desktopRunReview, desktopFailureSignal, desktopFailureEvidence, taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
 
 const id = '12345678-0000-4000-a000-000000000001';
 const start = '[agent:trace:run_start] run_start · runId=' + id + ' · sessionId=masked';
@@ -173,4 +173,22 @@ test('missing spans never invent timing, raw attributes, classifications or succ
   assert.equal(failureCheckpoint({...row,last_tool_error_ms:701})?.stage,'response_seen');
   assert.equal(failureCheckpoint({...row,last_tool_error_ms:null,first_event_ms:null})?.stage,'termination_only');
   assert.equal(failureCheckpoint({...row,desktop_outcome:'completed'}), undefined);
+});
+
+test('legacy reviews select a verification step using scoped, bounded evidence', () => {
+  const run = { desktop_outcome:'error', span_count:'0', signature:'operation_aborted',
+    total_calls:167, recorded_tools:41, device_commands:'41', device_tail:true, device_suffix:'41',
+    tool_error_count:'0', retry_count:0, duration_ms:5000, first_event_ms:91, first_text_ms:2651 };
+  assert.deepEqual(desktopRunReview(run), {step:'partial_tools',missingToolNames:126,consecutiveDeviceStarts:41});
+  assert.equal(desktopRunReview({...run,total_calls:41})?.step,'device_return');
+  assert.equal(desktopRunReview({...run,total_calls:41,retry_count:2})?.step,'retry');
+  assert.equal(desktopRunReview({...run,signature:'empty_response'})?.step,'completion');
+  const early={...run,total_calls:0,recorded_tools:0,device_commands:0,device_tail:null,device_suffix:'0',first_text_ms:0};
+  assert.equal(desktopRunReview(early)?.step,'before_text');
+  assert.equal(desktopRunReview({...early,first_event_ms:0}),undefined);
+  for(const invalid of [{span_count:1},{span_count:null},{signature:'unrecognised'},{desktop_outcome:'completed'},
+    {tool_error_count:1},{tool_error_count:null},{total_calls:40},{retry_count:-1},{device_suffix:42},
+    {device_suffix:0},{device_commands:42},{recorded_tools:51},{total_calls:'1e4'}]){
+    assert.equal(desktopRunReview({...run,...invalid}),undefined);
+  }
 });

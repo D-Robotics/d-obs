@@ -6,6 +6,7 @@ import { chmod, link, lstat, mkdir, open, rename, unlink } from 'node:fs/promise
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import { writerBackoff } from '../writer-backoff.js';
 import { platformAssistantHistoryContent, type PlatformAssistantResult, type PlatformAssistantProposal,
   type PlatformAssistantOperationResult } from '../observability/platform-assistant.js';
 import { validatePlatformAssistantContext, type PlatformAssistantWorkContext } from '../observability/platform-assistant-context.js';
@@ -63,7 +64,6 @@ const errno = (error: unknown, code: string) => (error as NodeJS.ErrnoException)
 const iso = () => new Date().toISOString();
 const clone = <T>(value: T): T => structuredClone(value);
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}';
@@ -370,8 +370,23 @@ export class PlatformAssistantTaskService {
     finally { await release(); }
   }
   private async lock(scope: string): Promise<() => Promise<void>> {
-    const filename = join(this.stateDir, scope + '.lock'); const deadline = Date.now() + 3_000;
-    do { const release = await this.exclusive(filename); if (release) return release; await this.recoverLock(filename); await pause(20); } while (Date.now() < deadline);
+    const filename = join(this.stateDir, scope + '.lock');
+    const wait = writerBackoff();
+    let observed: Lock | null = null;
+    let checkAfter = 0;
+    do {
+      const held = await this.lockRecord(filename);
+      if (!held) {
+        const release = await this.exclusive(filename);
+        if (release) return release;
+      } else if (held.nonce !== observed?.nonce || performance.now() >= checkAfter) {
+        // Avoid repeatedly spawning ps on macOS for the same live holder.
+        // Recovery re-reads both process identity and nonce under its own guard.
+        observed = held;
+        checkAfter = performance.now() + 250;
+        if (!alive(held)) await this.recoverLock(filename);
+      }
+    } while (await wait(observed?.nonce));
     fail('writer_busy', 409);
   }
   private async transaction<T>(scope: string, action: (state: State) => T, mutating = false): Promise<T> {

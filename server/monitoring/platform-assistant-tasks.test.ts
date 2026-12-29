@@ -321,3 +321,30 @@ test('unexpectedly public state-file permissions are rejected and never silently
   await assert.rejects(service.create(owner, { goal: '禁止复用权限错误数据' }), error('unsafe_state_permissions', 503));
   assert.equal(await readFile(stateFile(), 'utf8'), disk); assert.equal((await lstat(stateFile())).mode & 0o777, 0o644);
 });
+
+test('a slow live writer is not evicted or hammered with speculative lock writes', async () => {
+  const task = await service.create(owner, { goal: 'check writer isolation' });
+  const { processBirth } = JSON.parse(await readFile(stateFile(), 'utf8')).payload.tasks[0].lease;
+  const path = join(directory, scopeDigest(owner) + '.lock');
+  const record = { pid: process.pid, processBirth, nonce: randomUUID() };
+  await writeFile(path, JSON.stringify(record), {mode: 0o600});
+  const spy = Object.getPrototypeOf(service);
+  const original = spy.exclusive;
+  let attempts = 0;
+  Object.defineProperty(service, 'exclusive', { value: function (...args: unknown[]) {
+    attempts++;
+    return original.apply(this, args);
+  }});
+  const work = service.list(owner);
+  // Also observe rejection while a scheduler is slow so that the failure
+  // is reported by this test rather than as an unhandled promise rejection.
+  void work.catch(() => {});
+  await new Promise<void>(done => setTimeout(done, 3_250));
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
+  assert.equal(attempts, 0);
+  await unlink(path);
+  const result = await work;
+  assert.deepEqual(result.tasks.map(row => row.id), [task.id]);
+  assert.ok(attempts > 0);
+  assert.equal((await readdir(directory)).filter(name => /[.](lock|guard|tmp)$/.test(name)).length, 0);
+});

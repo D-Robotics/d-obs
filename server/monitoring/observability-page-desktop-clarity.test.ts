@@ -41,3 +41,17 @@ test('a healthy recent value never masks another issue, an unsampled window or a
     assert.equal(notice({...health,recentCache:{hitRatio}}),null);
   }
 });
+
+test('early retries and clipped tool names require the entire run', () => {
+  const base = {...task, execution:{...task.execution,retryCount:2}, checkpoint:{source:'scoped_run'}};
+  const retry = lookup({...base,review:{step:'retry'}});
+  assert.match(retry.range,/23:59:59.000/);
+  assert.match(retry.proof,/2 次自动重试/);
+  const partial = lookup({...base,review:{step:'partial_tools',missingToolNames:126,consecutiveDeviceStarts:41}});
+  assert.match(partial.range,/23:59:59.000/);
+  assert.match(partial.proof,/缺 126.*不能确定.*41.*不代表命令相同或执行失败/);
+  const early = lookup({...base,failurePath:{firstEventMs:100},review:{step:'before_text'}});
+  assert.match(early.proof,/2900 毫秒/);
+  assert.match(lookup({...base,review:{step:'completion'}}).hint,/组装与过滤/);
+  assert.match(lookup({...base,review:{step:'device_return'}}).hint,/配对命令/);
+});
