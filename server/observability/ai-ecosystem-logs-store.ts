@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 /**
  * OTLP logs 落库与查询（低敏感白名单，与 traces 同一策略家族）。
  *
@@ -618,6 +619,25 @@ export function failureCheckpoint(meta: Record<string, unknown>) {
   return { stage, ...(tool ? { tool } : {}), source: 'scoped_run' as const };
 }
 
+// Per-response comparison for a user-selected Studio diagnostic file.
+// Only the already authorized, collision-checked desktop UUID is eligible.
+// This is a local equality check, never proof of origin or authorization.
+export function desktopFileCheck(runId: string) {
+  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) return;
+  const salt = randomUUID();
+  return { salt, digest: createHash('sha256').update(salt + ':' + runId).digest('hex') };
+}
+
+export function desktopSupplement(meta: Record<string, unknown>) {
+  if ((meta.span_count !== '0' && meta.span_count !== 0) ||
+      !['error', 'timeout', 'failed'].includes(String(meta.desktop_outcome))) return;
+  const reasons = ['first_chunk_timeout','headers_timeout','stream_idle_timeout','connect_timeout',
+    'dns_error','tls_error','connection_reset','connection_refused','gateway_auto_upstream_timeout','admission_timeout'];
+  const reason = typeof meta.client_reason === 'string' && reasons.includes(meta.client_reason)
+    ? meta.client_reason : undefined;
+  return reason || meta.device_failure === true ? { reason, deviceFailure: meta.device_failure === true } : undefined;
+}
+
 export async function queryTaskLogs(
   scope: import('./run-locator.js').VerifiedRunLocator,
   fromMs: number,
@@ -666,6 +686,11 @@ export async function queryTaskLogs(
        ), desktop as (
          select r.run_id, r.session_id, r.completed_at, r.outcome, r.error_category,
                 r.elapsed_ms, r.first_event_ms, r.first_text_ms, r.tool_call_count, r.retry_count,
+                to_jsonb(r)#>>'{inference_diagnostics,reason}' as client_reason,
+                case when jsonb_typeof(to_jsonb(r)->'failed_tool_summary')='array'
+                  then exists (select 1 from jsonb_array_elements(to_jsonb(r)->'failed_tool_summary') ft
+                    where ft->>'toolName'='device_exec' and ft->>'category' ~ '^[a-zA-Z0-9_.:-]{1,128}$')
+                  else false end as device_failure,
                 r.prompt_tokens, r.completion_tokens, r.started_at, r.device_id, r.app_version, r.model,
                 case when r.outcome = 'completed_partial' then (
                   select case when count(*) = 1 then min(substr(marker, 16)) end
@@ -870,6 +895,8 @@ export async function queryTaskLogs(
               (select failure_signal from desktop) failure_signal,
               (select outcome from desktop) desktop_outcome,
               (select signature from desktop) signature,
+              (select client_reason from desktop) client_reason,
+              (select device_failure from desktop) device_failure,
               (select elapsed_ms from desktop) duration_ms,
               (select first_event_ms from desktop) first_event_ms,
               (select first_text_ms from desktop) first_text_ms,
@@ -917,6 +944,7 @@ export async function queryTaskLogs(
   );
   const failurePath = taskFailurePath(meta || {});
   const signal = delivery.source === 'desktop' && meta && desktopFailureSignal(meta);
+  const supplement = delivery.source === 'desktop' && meta && desktopSupplement(meta);
   const review = delivery.source === 'desktop' && meta && desktopRunReview(meta);
   const checkpoint = delivery.source === 'desktop' && meta && failureCheckpoint(meta);
   const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
@@ -925,6 +953,8 @@ export async function queryTaskLogs(
     ...(failurePath ? { failurePath } : {}),
     ...(signal ? { diagnosticSignal: signal } : {}),
     ...(review ? { review } : {}),
+    ...(supplement ? { supplement } : {}),
+    ...(checkpoint && delivery.spanCount === 0 ? { fileCheck: desktopFileCheck(scope.runId) } : {}),
     ...(checkpoint ? { checkpoint } : {}),
     ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {

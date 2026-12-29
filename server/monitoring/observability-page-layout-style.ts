@@ -647,5 +647,28 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas #mainContent #signalsLogTable .task-lookup code{white-space:normal;overflow-wrap:anywhere;font-size:13px}
   body.atlas #mainContent #signalsLogTable .task-lookup small{font-size:13px;color:var(--muted)}
   body.atlas #mainContent #signalsLogTable .task-evidence-path summary:focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
+  /* Only the Run sample disclosure. Keep all six labels above their
+     values so long durations cannot push the last sample to another line. */
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stats{
+    display:grid;grid-template-columns:repeat(6,minmax(max-content,1fr));gap:0;
+    max-width:100%;box-sizing:border-box;overflow-x:auto;padding:8px 0
+  }
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat{
+    display:grid;grid-template-columns:max-content auto;grid-template-rows:auto auto;
+    justify-content:center;align-content:center;align-items:baseline;gap:4px;
+    padding:8px 4px;border-radius:0;white-space:nowrap
+  }
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>span{
+    grid-column:1/-1;font-size:12px;text-align:center;line-height:1.6
+  }
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat .desk-term{white-space:nowrap}
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>strong{margin:0;font-size:16px;line-height:1.5}
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>strong:last-child{grid-column:1/-1;text-align:center}
+  body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>small{font-size:11px;margin:0}
+  body.atlas #mainContent #signalsLogTable .task-local-proof{margin-block:8px;padding-block:8px;border-top:1px solid var(--line)}
+  body.atlas #mainContent #signalsLogTable .task-local-proof summary{cursor:pointer;font-weight:600;color:var(--focus-brand-strong)}
+  body.atlas #mainContent #signalsLogTable .task-local-proof input{display:block;max-width:100%;margin-block:8px;font:inherit}
+  body.atlas #mainContent #signalsLogTable .task-local-proof :is(input,summary):focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
+  body.atlas #mainContent #signalsLogTable .task-local-proof [role=status]{white-space:pre-line;overflow-wrap:anywhere}
 }
 `;

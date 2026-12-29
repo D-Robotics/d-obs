@@ -67,3 +67,41 @@ test('local lookup includes dates and repeated cancellations stay contextual',()
   assert.equal(read([row,row]).context,'');
   assert.equal(read([{...row,outcome:'malformed'}]).context,'');
 });
+
+import { webcrypto } from 'node:crypto';
+import { desktopFileCheck, desktopSupplement } from '../observability/ai-ecosystem-logs-store.js';
+const inspect = runInNewContext(logs.slice(logs.indexOf('async function inspectDesktopFile'),logs.indexOf('function renderDesktopFileCheck'))+'inspectDesktopFile',{crypto:webcrypto,TextEncoder});
+const id='12345678-0123-4567-89ab-123456789012';
+const diagnostic={schema:'agent_run_observability.v1',runId:id,startedAt:Date.parse(task.execution.startedAt),
+  completion:{status:'error',finalTextChars:0,errorDetail:'private-detail',errorCategory:'timeout'},
+  tools:[{toolName:'device_exec',count:2,errors:1}],approvals:{decisions:3,denied:1},channelDeliveries:{attempts:2,failures:1}};
+const inspectRows=(rows:unknown)=>inspect({size:100,name:'report.json',text:async()=>JSON.stringify(rows)},
+  {...task,review:{step:'completion'},fileCheck:desktopFileCheck(id)});
+
+test('local desktop evidence matches one UUID and never projects raw diagnostic text',async()=>{
+  const first=desktopFileCheck(id)!;
+  assert.notEqual(first.digest,desktopFileCheck(id)!.digest);
+  assert.equal(JSON.stringify(first).includes(id),false);
+  assert.equal(desktopFileCheck('wrong'),undefined);
+  const text=await inspectRows([{...diagnostic,runId:id.replace('1','2')},diagnostic]);
+  assert.match(text,/本机文件匹配.*超时.*设备命令报错 1 次.*审批.*发送失败.*0 字.*来源未验证/);
+  assert.doesNotMatch(text,/private-detail|12345678/);
+});
+
+test('local desktop file refuses ambiguous, stale, inconsistent and unsupported evidence',async()=>{
+  assert.match(await inspectRows([diagnostic,diagnostic]),/多条/);
+  assert.match(await inspectRows([{...diagnostic,runId:id.replace('1','2')}]),/没有匹配/);
+  assert.match(await inspectRows([{...diagnostic,startedAt:diagnostic.startedAt-120001}]),/时间不一致/);
+  assert.match(await inspectRows([{...diagnostic,completion:{status:'completed'}}]),/不一致/);
+  assert.match(await inspectRows([{...diagnostic,schema:'other'}]),/只支持/);
+  assert.match(await inspect({size:8388609},{}),/8 MB/);
+  assert.match(await inspectRows({status:'empty',summaries:[]}),/没有任务记录/);
+});
+
+test('only bounded facts supplement a failed desktop run with missing spans',()=>{
+  const meta={span_count:'0',desktop_outcome:'error',client_reason:'headers_timeout',device_failure:true};
+  assert.deepEqual(desktopSupplement(meta),{reason:'headers_timeout',deviceFailure:true});
+  assert.equal(desktopSupplement({...meta,span_count:1}),undefined);
+  assert.equal(desktopSupplement({...meta,desktop_outcome:'completed'}),undefined);
+  assert.equal(desktopSupplement({...meta,client_reason:'sensitive',device_failure:'true'}),undefined);
+});

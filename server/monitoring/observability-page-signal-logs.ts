@@ -625,7 +625,8 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         if(retry&&previous.length===2&&previous.every(r=>r.outcome==='cancelled'&&r.retries===fact.retryCount)){
           return scope+'前两条任务都在重试 '+fact.retryCount+' 次后取消。先对比三条任务第一轮的首条报错，不能判定取消与本次中止同因。';
         }
-        const gap=prior.gapMs<1000?'不到 1 秒':Math.floor(prior.gapMs/1000)+' 秒';
+        const seconds=Math.floor(prior.gapMs/1000);
+        const gap=seconds<1?'不到 1 秒':seconds<60?seconds+' 秒':seconds<3600?'约 '+Math.floor(seconds/60)+' 分钟':'约 '+Math.floor(seconds/3600)+' 小时';
         const lead=scope+'上一条可比任务在本次开始前 '+gap+'结束（'+previousStatus[prior.outcome]+'）。';
         if(prior.sameSymptom&&prior.outcome==='error')return lead+'两次提示相同，优先对比中断位置，原因可能不同。';
         if(prior.outcome!=='completed'||!count(fact.toolCallCount))return lead+'仅供对照，不能认定两次执行原因相同。';
@@ -634,6 +635,88 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           completion:'先查本次生成的内容有没有送到界面。',partial_tools:'先补齐本次缺少的调用明细。',
           device_return:'先找本次发出后没有对应结果的命令。',retry:'先对照重试前的错误。'};
         return lead+difference+(focus[review.step]||'')+'任务内容可能不同，次数差异不能说明原因。';
+      }
+      // Read the Studio export in this page only. Do not add local data to
+      // task, clipboard, network, analytics, storage or shared page state.
+      async function inspectDesktopFile(file,task){
+        const limit=8*1024*1024;
+        if(!file||!file.size||file.size>limit)return '请选择非空且不超过 8 MB 的诊断摘要。';
+        if(!file.name.toLowerCase().endsWith('.json'))return '请先解压诊断包，再选择 agent-run-observability.json。';
+        const key=task.fileCheck;
+        const start=Date.parse(task.execution?.startedAt);
+        if(!key?.salt||!key.digest||!Number.isFinite(start)||!globalThis.crypto?.subtle)return '无法核对任务，请刷新并使用安全连接。';
+        let data;
+        try{data=JSON.parse(await file.text())}catch{return '无法读取 JSON，请重新选择原始诊断摘要。'}
+        if(!Array.isArray(data)){
+          if(data?.status==='empty'&&Array.isArray(data.summaries)&&!data.summaries.length)return '诊断包没有任务记录，请核对设备和会话。';
+          return '文件格式不匹配，请使用诊断包里的 agent-run-observability.json。';
+        }
+        if(data.length>1000)return '记录超过 1000 条，请导出对应会话的诊断摘要。';
+        const valid=data.filter(row=>typeof row?.runId==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.runId));
+        const encoder=new TextEncoder();
+        const matches=[];
+        for(const row of valid){
+          const hash=await crypto.subtle.digest('SHA-256',encoder.encode(key.salt+':'+row.runId));
+          const digest=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+          if(digest===key.digest)matches.push(row);
+        }
+        if(!matches.length)return '没有匹配本任务的记录。请核对原设备和会话，旧版可能未保存此记录。';
+        if(matches.length!==1)return '同一任务出现多条记录，无法唯一核对。请检查原始文件。';
+        const run=matches[0];
+        if(run.schema!=='agent_run_observability.v1')return '当前只支持 Studio v1 运行摘要，请检查导出的文件。';
+        if(!Number.isSafeInteger(run.startedAt)||Math.abs(start-run.startedAt)>120000)return '编号匹配，但开始时间不一致。请核对设备时钟和原始文件。';
+        const end=run.completion;
+        if(!end||typeof end!=='object'||Array.isArray(end))return '缺少任务结束摘要，请检查原始诊断包。';
+        if(end.status&&end.status!=='unknown'&&end.status!=='error'&&end.status!=='interrupted')
+          return '本地任务状态与线上失败记录不一致。请先核对最终状态，暂不推断原因。';
+        const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000;
+        const points=[];
+        const causes={timeout:'请求超时，核对等待时限和连接状态。',network:'网络异常，核对连接中断时间。',
+          authentication:'身份验证失败，检查登录状态和服务配置。',rate_limit:'请求受到限流，查看重试间隔。',
+          permission_denied:'权限不足，核对被拒绝的操作。',context_length:'上下文超限，核对输入长度。'};
+        if(typeof end.errorCategory==='string'&&Object.hasOwn(causes,end.errorCategory))points.push('结束记录提示'+causes[end.errorCategory]);
+        if(end.stopReason==='length'||end.stopReason==='max_tokens')points.push('输出达到长度上限，请检查回复是否被截断。');
+        if(end.toolLoopGuardFallback===true)points.push('触发了连续调用保护，请核对重复操作前的首条错误。');
+        const tools=run.tools;
+        if(Array.isArray(tools)&&tools.length<=1000){
+          let failed=0,device=0;
+          for(const t of tools){
+            if(!count(t?.count)||!count(t?.errors)||t.errors>t.count)continue;
+            failed+=t.errors;
+            if(t.toolName==='device_exec')device+=t.errors;
+          }
+          if(device)points.push('设备命令报错 '+device+' 次。请按调用编号核对退出码和错误输出。');
+          if(failed>device)points.push('其他工具报错 '+(failed-device)+' 次，先查首条失败记录。');
+        }
+        const approvals=run.approvals,send=run.channelDeliveries;
+        if(count(approvals?.denied)&&count(approvals.decisions)&&approvals.denied>0&&approvals.denied<=approvals.decisions)
+          points.push('有 '+approvals.denied+' 次审批未通过，核对被拒绝的操作。');
+        if(count(send?.failures)&&count(send.attempts)&&send.failures>0&&send.failures<=send.attempts)
+          points.push('渠道发送失败 '+send.failures+' 次，核对接收端和发送回执。');
+        if(task.review?.step==='completion'&&count(end.finalTextChars))
+          points.push(end.finalTextChars?'本地最终文字非空，与线上无可见回复存在差异，核对发送和界面显示。':'本地最终文字为 0 字，先检查生成与组装环节。');
+        return '本机文件匹配 · '+(points.length?points.join(' '):'没有明确的错误线索，请核对原始日志。')+
+          ' 文件来源未验证，单项报错不能直接判定整次任务的根因。';
+      }
+      function renderDesktopFileCheck(parent,task,current){
+        const area=add(parent,'details','task-local-proof');
+        add(area,'summary','','用本机诊断包核对原因');
+        add(area,'p','','在原设备的 RDK Studio 会话列表导出运行诊断包，解压后选择 agent-run-observability.json。文件只在本页读取，不上传，也不写入排障摘要。');
+        const input=add(area,'input','');
+        input.type='file';input.accept='.json';input.setAttribute('aria-label','选择运行诊断摘要');
+        const status=add(area,'p','');
+        status.setAttribute('role','status');
+        let version=0;
+        input.onchange=async()=>{
+          const file=input.files?.[0];input.value='';
+          if(!file)return;
+          const id=++version;
+          status.textContent='正在本机核对任务…';
+          let result;
+          try{result=await inspectDesktopFile(file,task)}
+          catch{result='读取失败，请重新选择诊断摘要。'}
+          if(current()&&area.isConnected&&id===version)status.textContent=result;
+        };
       }
       function renderTaskDiagnosis(target,task,status,current,refresh){
         const fact=task.execution;
@@ -656,6 +739,21 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const statusSignal=symptom&&!sceneMismatch&&task.diagnosticSignal;
         const headline=clues?.partial?'部分完成的原因':symptom?(clues?.label||label):label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
         const heading=add(panel,'strong','',headline);
+        if(lookup&&task.supplement){
+          const labels={headers_timeout:'等候响应头超时',first_chunk_timeout:'等待首段模型输出超时',
+            stream_idle_timeout:'输出过程中等待超时',connect_timeout:'建立连接超时',dns_error:'域名解析出错',
+            tls_error:'加密连接异常',connection_reset:'连接被重置',connection_refused:'连接被拒绝',
+            gateway_auto_upstream_timeout:'网关报告上游等待超时',admission_timeout:'请求准入超时'};
+          const reason=task.supplement.reason;
+          const facts=[];
+          if(Object.hasOwn(labels,reason))facts.push(labels[reason]);
+          if(task.supplement.deviceFailure)facts.push('设备命令有失败记录');
+          if(facts.length){
+            const note='同任务桌面诊断：'+facts.join('、')+'。先核对当前请求和命令返回，单项报错不一定造成最终失败。';
+            add(panel,'p','task-failure-source',note);
+            path.details.unshift(note);
+          }
+        }
         if(statusSignal){
           path.details.unshift('错误码来自本任务的桌面端错误摘要，未经独立网关日志核实。');
         }
@@ -712,6 +810,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
             if(lookup.proof)add(box,'p','',lookup.proof+'。');
             add(box,'small','',lookup.hint+'请用同一任务编号核对桌面日志，时间相近不代表相关。');
           }
+          if(lookup&&task.fileCheck)renderDesktopFileCheck(evidence,task,current);
           if(path.lead)add(evidence,'p','',path.signal);
           path.details.forEach(detail=>add(evidence,'p','',detail));
           add(evidence,'p','',path.note+path.sources);
