@@ -12,6 +12,7 @@
  * 只接受固定检查 key、布尔状态、计数和短摘要。租户上报的 alert_key 统一
  * 命名空间化为 `t.<tenantId>.<key>`，与平台自身的裸 key 互不冲突。
  */
+import { addMissingColumn } from './overview-queries.js';
 import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { sanitizeOpsSummary } from './ops-event-store.js';
@@ -187,7 +188,7 @@ export function tenantAlertKey(tenantId: string, checkKey: string): string {
   return `t.${tenantId}.${checkKey}`;
 }
 
-async function ensureTenantColumns(p: Pool): Promise<void> {
+export async function ensureTenantColumns(p: Pool): Promise<void> {
   await p.query(
     `create table if not exists public.studio_external_probe_status (
        tenant_id text not null default 'platform',
@@ -201,10 +202,9 @@ async function ensureTenantColumns(p: Pool): Promise<void> {
   // 旧部署升级：表可能以旧形态存在（无 tenant_id 列，主键可能是单列
   // source、也可能整个没有主键）。先补列，再处理主键，顺序不能反：
   // 复合 PK 引用 tenant_id，列缺失时 add primary key 会失败。
-  await p.query(
-    `alter table public.studio_external_probe_status
-       add column if not exists tenant_id text not null default 'platform'`,
-  );
+  // This also runs on every probe. An unconditional ALTER queues all later
+  // catalog reads behind pg_dump's shared lock, even on an up-to-date table.
+  await p.query(addMissingColumn('studio_external_probe_status', 'tenant_id', "text not null default 'platform'"));
   // 每分钟拨测都会走到这里：先查现有主键再决定是否补建，
   // 否则 PG 服务端每次都会把 42P16 写进日志（应用层吞掉也挡不住）。
   const pkRows = await p

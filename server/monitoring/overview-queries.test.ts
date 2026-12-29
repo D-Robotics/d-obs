@@ -103,3 +103,25 @@ test('database totals reuse the trend and current warnings do not mask cumulativ
   assert.equal(dashboard.health.status, 'warning');
   assert.deepEqual(dashboard.health.reasons, ['近期缓存命中率低于 95%']);
 });
+
+test('recurring external probes and table-size reads complete while a dump holds a shared lock',
+  { skip: !databaseUrl, timeout: 15_000 }, async () => {
+    const { ensureTenantColumns } = await import('./external-probe-ingest.js');
+    const { Client } = (await import('pg' as string)).default;
+    const makeClient = () => new Client({ connectionString: databaseUrl, statement_timeout: 4000 });
+    const dump = makeClient(), probe = makeClient(), catalog = makeClient();
+    try {
+      await Promise.all([dump.connect(), probe.connect(), catalog.connect()]);
+      await ensureTenantColumns(probe);
+      await dump.query('begin read only');
+      await dump.query('lock table public.studio_external_probe_status in access share mode');
+      await probe.query("set lock_timeout = '500ms'");
+      await catalog.query("set lock_timeout = '500ms'");
+      await ensureTenantColumns(probe);
+      const size = await catalog.query("select pg_total_relation_size('public.studio_external_probe_status') as bytes");
+      assert.ok(Number(size.rows[0].bytes) >= 0);
+      await dump.query('rollback');
+    } finally {
+      await Promise.all([dump.end(), probe.end(), catalog.end()]);
+    }
+  });
