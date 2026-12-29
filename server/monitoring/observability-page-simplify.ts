@@ -90,10 +90,45 @@ export const SIMPLIFY_SCRIPT = `
             refresh.textContent=wide?'刷新数据库':'刷新';
           }
           const download=root.querySelector('.database-export-button');
-          const tools=root.querySelector(wide?'.database-table-tools':'.database-table-panel .database-panel-actions');
+          const tools=wide?(root.querySelector('.desk-table-fields')||root.querySelector('.database-table-tools')):root.querySelector('.database-table-panel .database-panel-actions');
           if(download&&tools&&download.parentElement!==tools)tools.append(download);
         }
-        desktopWindow.addEventListener('change',placeDatabaseActions);
+        // Keep the same controls and listeners, including export permissions.
+        // Restore the original inline form outside the desktop layout.
+        let tableOptionsOpen=false;
+        function groupTableTools(){
+          const tools=$('databaseContent')?.querySelector('.database-table-tools');
+          if(!tools)return;
+          const columns=tools.querySelector('.desk-columns');
+          const permission=tools.querySelector('.database-table-filter:not(.desk-columns)');
+          if(!columns||!permission)return;
+          const existing=tools.querySelector('.desk-table-options');
+          const wide=desktopWindow.matches&&document.body.classList.contains('atlas');
+          if(!wide){
+            if(existing)existing.replaceWith(...existing.querySelector('.desk-table-fields').children);
+            return;
+          }
+          if(existing)return;
+          const group=make('details','desk-table-options');
+          const title=add(group,'summary');
+          const fields=add(group,'div','desk-table-fields');
+          const focused=document.activeElement;
+          permission.before(group);
+          fields.append(permission,columns);
+          const download=tools.querySelector('.database-export-button');
+          if(download)fields.append(download);
+          const describe=()=>{
+            const active=Array.from(fields.querySelectorAll('select')).filter(el=>el.selectedIndex>0).map(el=>el.selectedOptions[0].textContent);
+            const text=[download?'权限、列与导出':'权限与显示列',...active].join(' · ');
+            if(title.textContent!==text)title.textContent=text;
+          };
+          group.open=tableOptionsOpen;
+          group.addEventListener('toggle',()=>{if(group.isConnected)tableOptionsOpen=group.open});
+          group.addEventListener('change',describe);
+          describe();
+          if(fields.contains(focused)){group.open=true;focused.focus({preventScroll:true})}
+        }
+        desktopWindow.addEventListener('change',()=>{placeDatabaseActions();groupTableTools()});
         // Keep the original term searchable. Plain Chinese is the visible label
         // in standard view and the popover keeps both names for handoffs.
         const definitions=new Map([
@@ -258,7 +293,11 @@ export const SIMPLIFY_SCRIPT = `
             };
             const risk=add(tools,'button','desk-risk');
             risk.type='button';
-            risk.onclick=()=>{select.value='maintenance';apply();select.focus()};
+            risk.onclick=()=>{
+              const group=select.closest('.desk-table-options');
+              if(group)group.open=true;
+              select.value='maintenance';select.dispatchEvent(new Event('change',{bubbles:true}));select.focus();
+            };
             new MutationObserver(mark).observe(rows,{childList:true});
             mark();
           }
@@ -300,7 +339,7 @@ export const SIMPLIFY_SCRIPT = `
           'traces/runs':['任务详情','.trace-tools,.trace-row-facts,.trace-row-metrics'],
           'traces/session':['全部会话','.trace-fragment'],
           'traces/agent-network':['分析详情','.trace-stat small,.panel p'],
-          'gateway/overview':['检查详情','.gateway-traffic-caption:has(+.gateway-route-list),.gateway-checks li[data-reading] > div:first-child > :is(p:not(.desk-reason),details,time)'],
+          'gateway/overview':['检查详情','.gateway-traffic-caption:has(+.gateway-route-list),.gateway-checks li[data-reading] > div:first-child > :is(p:not(.desk-reason),details,time),.gateway-checks li:has(.state-dot.healthy) .gateway-evidence:has(.desk-short-label)'],
           'gateway/model-pool':['节点详情','.mp-node-sub,.model-pool-toolbar p'],
           'signals/logs':['更多日志','#signalsLogTable .signals-log-table tbody>tr'],
           'signals/metrics':['查询工具','.metric-query-tools,.metric-query-account'],
@@ -323,8 +362,8 @@ export const SIMPLIFY_SCRIPT = `
           'data/overview':['流程说明','.flow-step p,.summary-card .btn']
         };
         const limits={
-          'collection/sources':[4,5],'alerts/rules':[5,7],'alerts/objects':[4,5],'alerts/metrics':[5,6],
-          'investigate':[4,5],'traces/session':[5,7],'signals/logs':[4,5],
+          'collection/sources':[4,5],'alerts/rules':[4,5],'alerts/objects':[4,5],'alerts/metrics':[5,6],
+          'investigate':[4,5],'traces/session':[3,4],'signals/logs':[4,5],
           'signals/catalog':[4,5],'signals/tokens':[4,5],'data-health':[4,5],'tenants/list':[4,5]
         };
         const route=()=>state.viewSource||state.view;
@@ -346,8 +385,8 @@ export const SIMPLIFY_SCRIPT = `
           const database=enabled&&key==='database';
           const gateway=enabled&&key==='gateway/overview';
           explainTerms(enabled?view:null,pro);
-          placeRefresh(database||(enabled&&key==='data-health'));
-          if(database)prepareTable(view);
+          placeRefresh(database||(enabled&&(key==='data-health'||key==='traces/session'&&!!view.querySelector('#nativeSessionTraceContent .trace-toolbar button'))));
+          if(database){prepareTable(view);groupTableTools()}
           if(gateway)prepareGateway(view);
           placeSettings(enabled,pro,limit||database||gateway);
           const next=[];
@@ -365,7 +404,7 @@ export const SIMPLIFY_SCRIPT = `
           if(enabled&&entry){
             const rows=Array.from(view.querySelectorAll(entry[1])).filter(e=>!e.closest('.hidden,[hidden],.task-log-matches,.task-log-events,.trace-detail'));
             for(const [index,e] of rows.entries()){
-              if((limit&&index<limit)||(!gateway&&active(e)))continue;
+              if((limit&&index<limit)||(!gateway&&active(e))||e.contains(document.activeElement))continue;
               if(!gateway&&!limit&&key!=='service-levels'&&(/失败|过期|报错|错误|不足|不可|未接入|暂停|缺失|敏感|密钥|无权|删除|拒绝|未启用|无数据|异常|未确认|加载中|超时|未配置|未同步|受限|已停用/.test(e.textContent)
                 || e.querySelector('input:not([type=hidden]),textarea,select')&&!['signals/metrics','alerts/center'].includes(key)))continue;
               if(e.matches('.ic-filter-selects')&&Array.from(e.querySelectorAll('select')).some(t=>t.selectedIndex>0))continue;

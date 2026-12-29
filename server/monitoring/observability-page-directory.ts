@@ -247,6 +247,8 @@ export const DIRECTORY_SCRIPT = `
             }
             const section=target.closest('details.database-disclosure');
             if(section&&!section.open)section.open=true;
+            const tableOptions=target.closest('details.desk-table-options');
+            if(tableOptions&&!tableOptions.open)tableOptions.open=true;
             if(!target.getClientRects().length)return;
             stop();
             if(item.intent==='maintenance'){

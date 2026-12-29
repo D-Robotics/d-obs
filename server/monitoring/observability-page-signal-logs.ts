@@ -619,7 +619,13 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(Number.isSafeInteger(listed)&&listed>0&&Number.isSafeInteger(calls)&&calls>=listed)
             milestones.push('有名称的工具记录 '+listed+' / '+calls);
         }
-        return {label:'从'+(whole?'任务启动':name)+'查到任务结束',range:range+' UTC',local,context,
+        // A measured interval is not a timeout and cannot establish cancellation.
+        let interval='';
+        if(milestones.length&&review.step==='before_text'&&path.firstEventMs>0&&!path.firstTextMs)
+          interval='首个事件后 '+(span-path.firstEventMs)+' 毫秒中止，未记录首次文字。';
+        if(milestones.length&&review.step==='completion'&&path.firstTextMs>0)
+          interval='首次文字后 '+(span-path.firstTextMs)+' 毫秒结束，未见最终回复。';
+        return {interval,label:'从'+(whole?'任务启动':name)+'查到任务结束',range:range+' UTC',local,context,
           hint:!inconsistent&&advice?advice:hint,proof:proof.join('。'),timeline:milestones.join(' → ')};
       }
       function desktopPriorEvidence(review,fact){
@@ -756,24 +762,42 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const blocks=message.blocks;
         if(!Array.isArray(blocks)||blocks.length>2000)return '已匹配任务，但没有可核对的工具明细或记录过多。';
         const seen=new Set();
-        let failed=0,cancelled=0,ok=0,unknown=0;
+        let failed=0,cancelled=0,ok=0,unknown=0,ordinal=0;
+        let exit='',conflict=false;
+        // Only fixed, structured Studio values on this exact assistant turn.
+        // Block order is display order, not a causal timeline.
+        const reasons={tool_wait_timeout:'等待工具返回超时',max_tokens:'达到输出长度上限',
+          max_turns_reached:'达到对话轮数上限',tool_followup_cap_reached:'达到工具跟进上限',
+          provider_error_after_tool_results:'工具返回后模型请求报错',reply_incomplete:'回复不完整',
+          self_check_failed:'自检未通过',action_no_tool_completion_claim:'完成声明缺少工具执行记录'};
+        const stops=new Set();
         for(const b of blocks){
+          if(b?.type==='continue-run'&&typeof b.stopReason==='string'&&Object.hasOwn(reasons,b.stopReason))
+            stops.add(reasons[b.stopReason]);
           if(b?.type!=='terminal'||b.toolName!=='device_exec')continue;
+          ordinal++;
           if(!valid(b.toolCallId)){unknown++;continue}
           if(seen.has(b.toolCallId))return '同一命令有重复记录，暂不统计。请核对原始命令结果。';
           seen.add(b.toolCallId);
           if(b.observationEnded!==undefined||b.runDetached!==undefined&&b.runDetached!==false)unknown++;
-          else if(b.status==='error')failed++;
-          else if(b.status==='success')ok++;
+          else if(b.status==='success'||b.status==='error'){
+            const code=b.exitCode;
+            if(Number.isSafeInteger(code)&&code>=0&&code<=255){
+              if(!exit&&code!==0)exit='快照中第 '+ordinal+' 条设备命令退出码为 '+code+'。';
+              if((code===0)!==(b.status==='success'))conflict=true;
+            }
+            if(b.status==='error')failed++;else ok++;
+          }
           else if(b.status==='cancelled')cancelled++;
           else unknown++;
         }
         const counts=failed+ok+cancelled+unknown
           ?'设备命令显示成功 '+ok+' 次、报错 '+failed+' 次、取消 '+cancelled+' 次、未确认 '+unknown+' 次。'
           :'没有设备命令明细。';
-        const advice=failed?'先查报错命令的退出码和错误输出。':unknown?'先核对未确认的命令，避免重复执行。':'请核对原始运行日志。';
+        const stop=stops.size===1?'界面记录的暂停原因：'+[...stops][0]+'。':stops.size>1?'出现多种暂停提示，请按原会话逐项核对。':'';
+        const advice=conflict?'退出码与界面状态不一致，请先核对原始回执。':exit?'先核对此命令的错误输出和后续重试。':failed?'先查报错命令的退出码和错误输出。':unknown?'先核对未确认的命令，避免重复执行。':'请核对原始运行日志。';
         return '本机快照 · 板卡、会话和任务匹配。'+(message.startedAt==null?'快照未提供开始时间。':'')+
-          counts+advice+'仅反映界面当时的记录，不能确认整次任务的根因。';
+          stop+exit+counts+advice+'仅反映界面当时的记录，不能确认整次任务的根因。';
       }
       // Read only the requested Studio entry. Never unpack sibling files.
       async function readStudioArchive(file,limit,target){
@@ -843,30 +867,44 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const info=[key.board||'板卡型号未知',key.version?'Studio '+key.version:'',Number.isFinite(when.getTime())?'任务开始于 '+when.toLocaleString('zh-CN')+'（本机时间）':''];
         add(area,'p','task-origin-hint',info.filter(Boolean).join(' · '));
         const stamp=key.sessionCreatedMs;
-        if(Number.isSafeInteger(stamp)&&stamp>0){
+        const hasSearch=Number.isSafeInteger(stamp)&&stamp>0;
+        const find=add(area,'div','task-origin-find');
+        add(find,'p','',hasSearch?'在原电脑打开 Studio，用同一账号选中板卡，在「历史任务 → 搜索任务」粘贴搜索词。':'在原电脑用同一账号打开 Studio，选中板卡，按任务时间查「历史任务」和「已归档」。');
+        const next=add(area,'button','btn task-proof-next','已有诊断包，直接核对');
+        next.type='button';
+        const fileStep=add(area,'div','task-proof-file');
+        const reveal=()=>{
+          fileStep.hidden=false;next.hidden=true;
+          next.setAttribute('aria-expanded','true');
+        };
+        fileStep.hidden=true;
+        next.setAttribute('aria-expanded','false');
+        if(hasSearch){
           const search='ui-'+stamp+'-';
-          add(area,'p','','在使用过 Studio 的电脑上登录同一账号，选择对应板卡，在历史任务的“搜索任务”里粘贴下方搜索词。也查一下“已归档”。');
-          const row=add(area,'div','task-origin-row');
+          const row=add(find,'div','task-origin-row');
           add(row,'code','',search);
           const copy=add(row,'button','btn','复制会话搜索词');
           copy.type='button';
           copy.onclick=async()=>{
             try{await navigator.clipboard.writeText(search);copy.textContent='已复制搜索词'}
             catch{copy.textContent='请手动选中左侧搜索词'}
+            if(area.isConnected&&current())reveal();
           };
-          add(area,'small','','搜索词来自会话创建时间。板卡型号不能确定电脑；找到候选会话后，再按任务时间核对。');
+          add(find,'small','','用任务时间确认会话。找不到？查「已归档」或换用连接过这块板卡的电脑。');
+          copy.title='搜索词来自会话创建时间，板卡型号不能确定电脑';
         }else{
-          add(area,'p','','在使用过 Studio 的电脑上登录同一账号，按板卡和任务开始时间查历史任务及已归档会话。没有可用的会话搜索词。');
+          next.textContent='找到会话后，下载并核对诊断包';
         }
-        add(area,'p','','选中会话，点击“开始新任务”旁的下载图标。选择下载记录中的 rdkstudio-run-diagnostics- 开头的 ZIP，无需解压。');
-        const hint=add(area,'small','','只在本页核对运行摘要，不上传、不保存、不写入复制内容。也可选择 agent-run-observability.json。');
-        const input=add(area,'input','');
+        add(fileStep,'p','','在会话中点“开始新任务”旁的下载图标，选择 rdkstudio-run-diagnostics- 开头的 ZIP，无需解压。');
+        const hint=add(fileStep,'small','','仅本机核对，不上传、不保存、不写入复制内容。也可选 agent-run-observability.json。');
+        const input=add(fileStep,'input','');
+        next.onclick=()=>{reveal();input.focus({preventScroll:true});fileStep.scrollIntoView({block:'nearest'})};
         input.type='file';input.accept='.zip,.json';input.setAttribute('aria-label','选择诊断包 ZIP 或运行摘要 JSON');
-        const status=add(area,'p','');
+        const status=add(fileStep,'p','');
         status.setAttribute('role','status');
         let version=0,snapshot=false;
         if(key.originDigest){
-          const mode=add(area,'button','btn task-proof-mode','缺少运行摘要？改用界面快照补查');
+          const mode=add(fileStep,'button','btn task-proof-mode','缺少运行摘要？改用界面快照补查');
           mode.type='button';
           const original=hint.textContent,label=mode.textContent;
           mode.onclick=()=>{
@@ -957,7 +995,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
               completion:'若最终文字已发出，查界面显示。若没有发出，查回复的组装与过滤。'};
             if(Object.hasOwn(check,task.review.step)){
               path.details.unshift(clues.next);
-              clues.next=check[task.review.step];
+              clues.next=lookup.interval?lookup.interval+' '+check[task.review.step]:check[task.review.step];
             }
           }
           add(panel,'p','',clues.summary);

@@ -667,6 +667,22 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas #mainContent #view-traces .trace-list-diagnostics .trace-stat>small{font-size:11px;margin:0}
   body.atlas #mainContent .trace-objective .trace-objective-window{width:auto;max-width:100%;min-height:36px;font:inherit;color:inherit}
   body.atlas #mainContent #signalsLogTable .task-milestones{font-variant-numeric:tabular-nums;line-height:1.65;overflow-wrap:anywhere}
+  body.atlas #mainContent #databaseContent .desk-table-options{min-width:0;max-width:100%;margin:0}
+  body.atlas #mainContent #databaseContent .desk-table-options>summary{cursor:pointer;min-height:36px;box-sizing:border-box;padding:8px 12px;border-radius:8px;border:1px solid var(--line);color:var(--text);font-size:14px;line-height:20px}
+  body.atlas #mainContent #databaseContent .desk-table-options[open]{flex:1 1 100%}
+  body.atlas #mainContent #databaseContent .desk-table-options[open]>summary{width:fit-content}
+  body.atlas #mainContent #databaseContent .desk-table-fields{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-block:12px 4px}
+  body.atlas #mainContent #databaseContent .desk-table-options summary:focus-visible,
+  body.atlas #mainContent #signalsLogTable .task-local-proof button:focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
+  body.atlas #mainContent #signalsLogTable .task-local-proof [hidden]{display:none!important}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-proof-next{margin-top:8px;color:var(--focus-brand-strong);background:transparent;border:0;padding-inline:0}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-proof-file{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  body.atlas #mainContent #signalsLogTable .task-local-proof .task-origin-row button{background:var(--focus-brand-strong);color:var(--focus-surface);min-height:36px;padding-inline:12px}
+  @media(hover:hover) and (pointer:fine){
+    /* Rule names open the full detail and editor. Keep the keyboard shortcut
+       beside the focused name, and keep edit visible on touch devices. */
+    body.atlas.task-layout #mainContent .rule-list-entry:not(:hover):not(:focus-within)>.btn{visibility:hidden}
+  }
   body.atlas #mainContent #signalsLogTable .task-local-proof{margin-block:8px;padding-block:8px;border-top:1px solid var(--line)}
   body.atlas #mainContent #signalsLogTable .task-local-proof summary{cursor:pointer;font-weight:600;color:var(--focus-brand-strong)}
   body.atlas #mainContent #signalsLogTable .task-local-proof[open]{max-width:760px;line-height:1.6}

@@ -227,3 +227,38 @@ test('snapshot mode never opens the run summary entry by mistake',async()=>{
   const file=new File([new Uint8Array(studioZip([rootEntry]))],'diagnostics.zip');
   assert.match(await readArchive(file,{...task,fileCheck:originKey},true),/没有界面快照/);
 });
+
+test('desktop intervals require a consistent same-run duration and positive milestone', () => {
+  const early={...task,checkpoint:{source:'scoped_run'},failurePath:{firstEventMs:91},review:{step:'before_text'}};
+  assert.match(lookup(early).interval,/2909 毫秒中止/);
+  assert.match(lookup({...task,review:{step:'completion'}}).interval,/2420 毫秒结束/);
+  assert.equal(lookup({...early,execution:{...task.execution,elapsedMs:3001}}).interval,'');
+  assert.equal(lookup({...early,failurePath:{firstEventMs:4000}}).interval,'');
+  assert.equal(lookup({...early,failurePath:{firstEventMs:0}}).interval,'');
+});
+
+const checkBlocks=(blocks:unknown[])=>readSnap({...snap,chatMessages:[{...reply,blocks}]});
+test('matched Studio cards show a bounded exit code in display order without disclosing output',async()=>{
+  const result=await checkBlocks([{...deviceCard,toolCallId:'1',status:'success',exitCode:0},
+    {...deviceCard,exitCode:127},{...deviceCard,toolCallId:'3',exitCode:2}]);
+  assert.match(result,/第 2 条设备命令退出码为 127/);
+  assert.doesNotMatch(result,/private|退出码为 2|原始回执/);
+  assert.match(result,/不能确认整次任务的根因/);
+  assert.match(await checkBlocks([{...deviceCard,status:'success',exitCode:1}]),/不一致/);
+  assert.match(await checkBlocks([{...deviceCard,exitCode:0}]),/不一致/);
+});
+test('unobserved, invalid or conflicting cards cannot lend a task an exit code',async()=>{
+  for(const patch of [{runDetached:true},{observationEnded:true},{status:'running'},{status:'cancelled'},
+    {toolName:'other'},{toolCallId:''},{exitCode:256},{exitCode:-9},{exitCode:'2'},{exitCode:1.5}]){
+    assert.doesNotMatch(await checkBlocks([{...deviceCard,exitCode:2,...patch}]),/退出码为/);
+  }
+  assert.doesNotMatch(await checkBlocks([{...deviceCard,exitCode:2},deviceCard]),/退出码为/);
+});
+test('pause evidence only describes allowlisted reasons within the matched turn',async()=>{
+  const paused={type:'continue-run',stopReason:'tool_wait_timeout',hint:'private'};
+  const result=await checkBlocks([paused,paused,{...paused,stopReason:'private'}]);
+  assert.match(result,/等待工具返回超时/);
+  assert.doesNotMatch(result,/private/);
+  assert.match(await checkBlocks([paused,{...paused,stopReason:'max_tokens'}]),/多种暂停/);
+  assert.doesNotMatch(await checkBlocks([{...paused,type:'other'},{...paused,stopReason:'constructor'}]),/暂停原因/);
+});
