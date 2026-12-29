@@ -101,9 +101,25 @@ export const COMPARISON_SCRIPT = `
             const destination=Object.hasOwn(destinations,item.key)&&destinations[item.key];
             if(destination&&(typeof commandAllowed!=='function'||commandAllowed({view:destination[0]}))){
               add(panel,'p','atlas-advice',(fast===null?'近 1 小时样本不足。':'近 1 小时错误率为上限的 '+burn(fast)+'。')+destination[2]);
-              const go=add(panel,'button','atlas-go','打开'+destination[1]+' ↗');
+              const cohort=({'tool-call-success':'tools','ai-run-success':'ai','ai-ttft':'slow'})[item.key];
+              const go=add(panel,'button','atlas-go',cohort?'查看近 1 小时异常任务':'打开'+destination[1]+' ↗');
               go.type='button';go.dataset.atlasFocus='go:'+item.title;
-              go.onclick=()=>{setView(destination[0]);$('mainContent').focus({preventScroll:true});window.scrollTo(0,0)};
+              function openTarget(hours){
+                if(cohort){
+                  cancelTracePageLoad();
+                  resetTraceDetailForPage();
+                  state.traceEnvironment='production';state.traceQuery='';state.traceRunId='';
+                  state.traceOutcome=cohort+hours+'h';
+                }
+                setView(destination[0]);
+                if(cohort&&!state.tracePageLoading)loadTracePage(true);
+                $('mainContent').focus({preventScroll:true});window.scrollTo(0,0);
+              }
+              go.onclick=()=>openTarget(1);
+              if(cohort){
+                const longer=add(panel,'button','cohort-more','查看近 6 小时');
+                longer.type='button';longer.onclick=()=>openTarget(6);
+              }
             }
             const card=original.get(item.title);
             const source=card.querySelector('.slo-definition');

@@ -19,7 +19,7 @@ function makePool(coverageOverrides: Record<string, unknown> = {}) {
     pool: {
       async query(sql: string, params: unknown[] = []) {
         calls.push({ sql, params });
-        if (sql.includes('with candidates as')) {
+        if (sql.includes('with candidates as') || sql.includes('with tool_events as materialized')) {
           return {
             rows: [
               {
@@ -204,7 +204,7 @@ test('筛选结果可以翻页，分页凭证不能用于其他结果或环境',
     const query = pool.query;
     pool.query = async (sql, params) => {
       const page = await query(sql, params);
-      if (sql.includes('with candidates as')) (page.rows as unknown[]).push(...page.rows);
+      if (sql.includes('with candidates as') || sql.includes('with tool_events as materialized')) (page.rows as unknown[]).push(...page.rows);
       return page;
     };
     const opts = { hours: 168, limit: 1, outcomeFilter, pool };
@@ -226,4 +226,28 @@ test('only counts errors from visible spans and suppresses inconsistent counts',
     assert.equal(page.runTraces[0].evidence.errorSpanCount, n === 2 ? 2 : undefined);
     assert.ok(fixture.calls.some(({ sql }) => sql.includes('filter (where s.errored)') && sql.includes('from visible_spans s')));
   }
+});
+
+test('objective drill-down applies scoped event evidence before pagination, including completed runs', async () => {
+  const fixture = makePool();
+  await getRunTraceList({hours:24,pool:fixture.pool,outcomeFilter:'tools1h'});
+  const {sql,params} = fixture.calls[0];
+  assert.equal(Number(params[1])-Number(params[0]),3600000);
+  for (const condition of ['e.account_id=keyed.account_scope_id','e.session_id=keyed.session_id',
+    'e.run_id=keyed.run_id', "e.event_code='tool_call'", 'studio_telemetry_tombstones']) {
+    assert.ok(sql.includes(condition) && sql.indexOf(condition) < sql.indexOf('limit $7::int'));
+  }
+  assert.ok(!sql.includes("outcome in ('error','failed','timeout')"));
+  await assert.rejects(getRunTraceList({hours:24,pool:fixture.pool,outcomeFilter:'tools6h',runId:RUN_ID}), /invalid_objective_scope/);
+});
+
+test('first text and partial run cohorts use the objective thresholds and windows', async () => {
+  const {pool,calls} = makePool();
+  await assert.rejects(getRunTraceList({hours:24,pool,outcomeFilter:'slow1h'}), /invalid_first_text_budget/);
+  await getRunTraceList({hours:24,pool,outcomeFilter:'slow6h',firstTextBudgetMs:9500});
+  assert.equal(calls[0].params[8],9500);
+  assert.equal(Number(calls[0].params[1])-Number(calls[0].params[0]),21600000);
+  assert.ok(calls[0].sql.includes("outcome='completed' and first_text_ms::bigint > $9"));
+  await getRunTraceList({hours:24,pool,outcomeFilter:'ai1h'});
+  assert.ok(calls.some(c=>c.sql.includes("outcome in ('completed_partial','error')")));
 });

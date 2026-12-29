@@ -29,13 +29,22 @@ type QueryPool = { query: (sql: string, params?: unknown[]) => Promise<QueryResu
 
 export const OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE = 'ops-admin';
 
+// Objective cohorts use task outcomes only when the objective itself does.
+// A tool can fail in a run that ultimately succeeds.
+export const objectiveCohorts = ['tools1h','tools6h','slow1h','slow6h','ai1h','ai6h'] as const;
+type ObjectiveCohort = typeof objectiveCohorts[number];
+export function isObjectiveCohort(value: unknown): value is ObjectiveCohort {
+  return objectiveCohorts.some(key => key === value);
+}
+
 export interface RunTraceListOptions {
   hours: number;
   environment?: StudioDeploymentEnvironment;
   limit?: number;
   cursor?: string;
   /** Apply the terminal result to the latest row, before pagination. */
-  outcomeFilter?: 'error' | 'completed';
+  outcomeFilter?: 'error' | 'completed' | ObjectiveCohort;
+  firstTextBudgetMs?: number;
   /** Optional exact bounded run-id lookup used by cross-view "查链路" links. */
   runId?: string;
   /** Scope used to verify cursors. Admin listings use a fixed opaque scope. */
@@ -430,7 +439,16 @@ function fallbackPage(
 
 /** Read the latest account-scoped row for each run, with no raw identifiers returned. */
 export async function getRunTraceList(options: RunTraceListOptions): Promise<RunTraceListPage> {
-  const hours = Math.max(1, Math.min(168, Math.floor(Number(options.hours) || 24)));
+  const cohort = isObjectiveCohort(options.outcomeFilter) ? options.outcomeFilter : null;
+  const hours = cohort ? (cohort.endsWith('6h') ? 6 : 1)
+    : Math.max(1, Math.min(168, Math.floor(Number(options.hours) || 24)));
+  const toolErrors = cohort?.startsWith('tools');
+  const slow = cohort?.startsWith('slow');
+  const threshold = options.firstTextBudgetMs;
+  if (slow && (typeof threshold !== 'number' || !Number.isSafeInteger(threshold) || threshold < 500 || threshold > 120000)) {
+    throw new Error('invalid_first_text_budget');
+  }
+  if (cohort && (options.cursorScope || options.runId)) throw new Error('invalid_objective_scope');
   const environmentValue = ENVIRONMENTS.has(options.environment ?? 'production')
     ? (options.environment ?? 'production')
     : 'production';
@@ -438,7 +456,7 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
   const cursorScope = options.cursorScope ?? {
     kind: 'administrator',
     selectedAccountScopeId: options.outcomeFilter
-      ? OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE + ':' + options.outcomeFilter
+      ? OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE + ':' + options.outcomeFilter + (slow ? ':' + threshold : '')
       : OPS_OBSERVABILITY_TRACE_CURSOR_SCOPE,
   };
   const now = Date.now();
@@ -456,7 +474,17 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
   // `environment` is present on current central rows.  The JSON fallback is
   // retained for older rows created before the explicit column was added.
   const result = await pool.query(
-    `with candidates as (
+    `with ${toolErrors ? `tool_events as materialized (
+       select e.correlation->>'run_id' run_id,
+              coalesce(e.correlation->>'account_scope_id', e.correlation->>'user_id') account_id,
+              nullif(e.correlation->>'session_id','') session_id, e.occurred_at
+       from public.studio_ops_events e
+       where e.tenant_id='platform' and e.component='agent-tool'
+         and e.event_code='tool_call' and e.outcome='error'
+         and coalesce(nullif(e.correlation->>'environment',''),'production')=$4
+         and e.occurred_at between to_timestamp($1::double precision/1000) and to_timestamp($2::double precision/1000)
+         and e.created_at <= to_timestamp($3::double precision/1000)
+     ), ` : ''}candidates as (
        select r.run_id,
               nullif(trim(r.sso_user_id), '') account_scope_id,
               case
@@ -474,7 +502,9 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
               nullif(trim(to_jsonb(r)->>'session_id'), '') session_id,
               r.created_at
          from public.agent_run_records r
-        where ($8::text is not null or r.started_at >= to_timestamp($1::double precision / 1000.0))
+        where ${toolErrors ? `r.started_at >= to_timestamp($1::double precision / 1000.0) - interval '35 days'
+          and exists (select 1 from tool_events e where e.run_id=r.run_id and e.account_id=r.sso_user_id)` :
+          '($8::text is not null or r.started_at >= to_timestamp($1::double precision / 1000.0))'}
           and ($8::text is not null or r.started_at <= to_timestamp($2::double precision / 1000.0))
           and r.created_at <= to_timestamp($3::double precision / 1000.0)
           and nullif(trim(r.sso_user_id), '') is not null
@@ -504,7 +534,13 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
          from latest
      )
      select * from keyed
-      where ${options.outcomeFilter === 'error' ? "outcome in ('error','failed','timeout') and" :
+      where ${toolErrors ? `exists (
+               select 1 from tool_events e where e.run_id=keyed.run_id and e.account_id=keyed.account_scope_id
+                 and (e.session_id is null or e.session_id=keyed.session_id)
+                 and e.occurred_at between keyed.started_at and coalesce(keyed.completed_at,to_timestamp($2::double precision/1000))
+             ) and` : slow ? "outcome='completed' and first_text_ms::bigint > $9::int and" :
+               cohort ? "outcome in ('completed_partial','error') and" :
+               options.outcomeFilter === 'error' ? "outcome in ('error','failed','timeout') and" :
                options.outcomeFilter === 'completed' ? "outcome = 'completed' and" : ''}
             ($5::bigint is null
          or sort_time_ms < $5::bigint
@@ -520,6 +556,7 @@ export async function getRunTraceList(options: RunTraceListOptions): Promise<Run
       cursor?.tieBreaker ?? '',
       limit + 1,
       requestedRunId,
+      ...(slow ? [threshold] : []),
     ],
   );
 

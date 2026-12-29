@@ -32,11 +32,16 @@ export const OPS_OBSERVABILITY_SCRIPT_TRACES =
       function nativeRunTraces(){return Array.isArray(state.overview&&state.overview.runTraces)?state.overview.runTraces:[]}
       function nativeTracePage(){const page=state.overview&&state.overview.runTracePage||{};const environment=['production','staging','development','test'].includes(page.environment)?page.environment:state.traceEnvironment;return {environment:environment||'production',limit:Number(page.limit)||40,nextCursor:traceText(page.nextCursor,'',4096)}}
       function traceEnvironmentName(value){return ({production:'生产',staging:'预发',development:'开发',test:'测试'})[String(value||'')]||'生产'}
+      function objectiveTraceLabel(key){
+        const label=({tools1h:'工具报错',tools6h:'工具报错',slow1h:'首字超时',slow6h:'首字超时',ai1h:'对话未完成',ai6h:'对话未完成'})[key];
+        return label?label+' · 近 '+(key.endsWith('6h')?'6':'1')+' 小时':'';
+      }
       function traceServerOutcome(){
+        if(objectiveTraceLabel(state.traceOutcome)&&!state.traceRunId)return state.traceOutcome;
         return state.traceOutcome==='error'||state.traceOutcome==='completed'?state.traceOutcome:'all';
       }
       function traceOverviewPath(hours){const runId=traceRunIdQuery();return '/api/ops/observability/overview?hours='+encodeURIComponent(String(hours||24))+'&traceEnvironment='+encodeURIComponent(state.traceEnvironment||'production')+'&traceLimit=40'+(state.view==='traces'&&state.viewChild==='runs'&&traceServerOutcome()!=='all'?'&traceOutcome='+traceServerOutcome():'')+(runId?'&traceRunId='+encodeURIComponent(runId):'')}
-      function traceRunIdQuery(){const explicit=traceText(state.traceRunId,'',200);if(explicit&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(explicit))return explicit;const value=traceText(state.traceQuery,'',200);return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)?value:''}
+      function traceRunIdQuery(){if(objectiveTraceLabel(state.traceOutcome)&&!state.traceRunId)return '';const explicit=traceText(state.traceRunId,'',200);if(explicit&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(explicit))return explicit;const value=traceText(state.traceQuery,'',200);return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)?value:''}
       function refreshTraceSearch(){if(alertRunDrilldown||state.view==='traces'&&state.viewChild==='session')return false;const runId=traceRunIdQuery();if(runId===state.traceSearchLoaded&&!state.tracePageLoading)return false;const hadServerSearch=Boolean(state.traceSearchLoaded);const hadPageLoading=Boolean(state.tracePageLoading);if(hadPageLoading)cancelTracePageLoad();state.traceSearchLoaded=runId;if(runId||hadServerSearch||hadPageLoading){loadTracePage(true);return true}return false}
       function cancelTracePageLoad(preserveSearch=false){state.tracePageRequestToken+=1;if(state.tracePageController)state.tracePageController.abort();state.tracePageController=null;state.tracePageLoading=false;state.tracePageError='';if(!preserveSearch)state.traceSearchLoaded=''}
       function resetTraceDetailForPage(){if(alertRunDrilldown){const detail=$('nativeTraceDetail');if(detail)detail.remove();alertRunDrilldown=null;}state.traceDetailRequestToken+=1;if(state.traceDetailController)state.traceDetailController.abort();state.traceDetailController=null;state.traceDetailLocator=null;state.traceDetailRunRef=null;state.traceDetailOverview=null;state.traceDetailStatus='idle';state.traceDetailData=null;state.traceDetailError=null;clearTraceDetailInteraction()}
@@ -70,6 +75,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
       function traceOutcomeName(value){return value==='timeout'?'超时':(traceRunFailed(value)?'失败':outcomeName(value))}
       function traceOutcomeStatus(value){return traceRunFailed(value)?'critical':(value==='completed'?'healthy':(value==='completed_partial'?'warning':'stale'))}
       function traceOutcomeMatches(trace,filter){
+        if(objectiveTraceLabel(filter))return state.overview?.runTracePage?.outcomeFilter===filter;
         if(filter==='all')return true;
         if(filter==='attention')return traceRunFailed(trace.outcome)||trace.outcome==='completed_partial'||traceCoverage(trace).state!=='complete'||!trace.locator;
         return filter==='error'?traceRunFailed(trace.outcome):trace.outcome===filter;
@@ -223,7 +229,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
         if(sharedReason)sharedReason.remove();
         status.textContent=all.length||(!state.tracePageLoading&&!state.tracePageError)?'显示 '+traces.length+' / '+all.length+' 条已加载':'';
         if(!state.tracePageLoading&&!state.tracePageError&&state.overview?.runTracePage?.outcomeFilter===outcome&&outcome!=='all'){
-          status.textContent=(outcome==='error'?'失败':'成功')+' · '+(serverRunId?'指定任务':'所选时段')+' · '+(nativeTracePage().nextCursor?'已载入 '+all.length+' 条，仍有更多':'共 '+all.length+' 条')+(query?'，当前页匹配 '+traces.length+' 条':'');
+          status.textContent=(objectiveTraceLabel(outcome)||(outcome==='error'?'失败':'成功'))+' · '+(serverRunId?'指定任务':'所选时段')+' · '+(nativeTracePage().nextCursor?'已载入 '+all.length+' 条，仍有更多':'共 '+all.length+' 条')+(query?'，当前页匹配 '+traces.length+' 条':'');
         }
         // Keep the full description for assistive technology. Never abbreviate a server-scoped count.
         else if(all.length){
@@ -241,7 +247,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
             empty.setAttribute('role','status');add(empty,'strong','','正在读取运行…');return;
           }
           const filtered=!all.length&&outcome!=='all'&&state.overview?.runTracePage?.outcomeFilter===outcome;
-          add(empty,'strong','',filtered?(serverRunId?'指定任务':'所选时段和环境')+'没有'+(outcome==='error'?'失败':'成功')+'的运行':all.length?'已加载记录中没有匹配的 Run':'最近 '+(state.overviewHours||24)+' 小时暂无 Agent Run');
+          add(empty,'strong','',filtered&&objectiveTraceLabel(outcome)?'没有可核对的关联任务，检查环境、时段和上报覆盖。':filtered?(serverRunId?'指定任务':'所选时段和环境')+'没有'+(outcome==='error'?'失败':'成功')+'的运行':all.length?'已加载记录中没有匹配的 Run':'最近 '+(state.overviewHours||24)+' 小时暂无 Agent Run');
           if(filtered&&outcome==='error')add(empty,'span','','单个工具失败后，任务仍可能完成。可切换「需关注」，或从告警中心查看工具失败证据。');
           if(!all.length&&!filtered&&state.overview?.ai?.total>0)add(empty,'span','','总览统计与链路样本的范围可能不同，请核对运行环境、筛选条件及链路上报情况。');
           if(all.length&&nativeTracePage().nextCursor)add(empty,'span','','尚未查完。点「加载更多」继续查找符合条件的任务。');
@@ -294,6 +300,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
           add(title,'strong','',trace.runRef||'未提供 Run 引用');
           add(title,'span','',when(trace.startedAt)+(trace.model?' · '+trace.model:''));
           add(identity,'span','trace-outcome '+tone,'任务'+traceOutcomeName(trace.outcome));
+          if(objectiveTraceLabel(outcome))add(identity,'span','trace-objective-mark',objectiveTraceLabel(outcome).split(' · ')[0]);
           const coverageLine=add(main,'div','trace-row-coverage');
           add(coverageLine,'span','trace-coverage-pill '+coverageTone,'记录 · '+traceCoverageName(coverage.state));
           const simpleCoverage=({complete:'运行记录完整',partial:'运行记录不完整',summary_only:'仅收到任务摘要',unavailable:'运行记录暂不可用',loading:'正在获取运行记录',error:'运行记录读取失败'})[coverage.state]||'记录完整度待确认';
@@ -422,7 +429,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
         summary.dataset.traceFocusKey='run-list:diagnostics';
         const body=add(details,'div','trace-list-diagnostics-body');
         add(body,'p','trace-list-note trace-compact-only','仅展示低敏信息，详情按账号权限读取。');
-        add(body,'p','trace-list-note',traceEnvironmentName(environment)+' · 最近 '+(state.overviewHours||24)+' 小时 · 统计仅基于已加载记录');
+        add(body,'p','trace-list-note',traceEnvironmentName(environment)+' · '+(objectiveTraceLabel(state.traceOutcome)||'最近 '+(state.overviewHours||24)+' 小时')+' · 统计仅基于已加载记录');
         const elapsed=all.map(item=>item.elapsedMs).filter(value=>Number.isFinite(value)&&value>=0);
         const firstText=all.map(item=>item.firstTextMs).filter(value=>Number.isFinite(value)&&value>0);
         const errors=all.filter(item=>traceRunFailed(item.outcome)).length;
@@ -479,6 +486,7 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
         const root=$('nativeTraceContent');if(!root)return;const host=$('nativeRunTraceHost');if(host&&root.parentElement!==host)host.appendChild(root);root.replaceChildren();if(!state.overview){const loading=make('section','panel trace-loading','正在读取 Agent Run 链路…');loading.setAttribute('role','status');loading.setAttribute('aria-live','polite');root.appendChild(loading);return}
         const all=nativeRunTraces(),page=nativeTracePage();
         const selectedEnvironment=state.traceEnvironment||page.environment;
+        if(state.traceRunId&&objectiveTraceLabel(state.traceOutcome))state.traceOutcome='all';
         const served=state.overview.runTracePage;
         if(state.view==='traces'&&!state.tracePageLoading&&!state.tracePageError&&served?.outcomeFilter&&!alertRunDrilldown){
           if(served.available===false)state.tracePageError='trace_unavailable';
@@ -488,6 +496,14 @@ ${OPS_OBSERVABILITY_SCRIPT_TRACE_PAGINATION}
         const workspace=make('div','trace-workspace'+(state.traceDetailLocator?' has-detail':''));const explorer=make('section','panel trace-explorer');const toolbar=make('div','trace-toolbar');const environmentLabel=make('label','trace-environment');add(environmentLabel,'span','','运行环境');const environmentSelect=make('select');environmentSelect.setAttribute('aria-label','筛选运行环境');[['production','生产'],['staging','预发'],['development','开发'],['test','测试']].forEach(option=>{const node=add(environmentSelect,'option','',option[1]);node.value=option[0]});environmentSelect.value=selectedEnvironment;environmentSelect.disabled=state.tracePageLoading;environmentSelect.addEventListener('change',event=>{state.traceEnvironment=event.target.value;loadTracePage(true)});environmentLabel.appendChild(environmentSelect);toolbar.appendChild(environmentLabel);const searchLabel=make('label','trace-search');add(searchLabel,'span','','搜索链路');const search=make('input','search');search.type='search';search.placeholder='任务编号、模型、工具或错误';search.setAttribute('aria-label','搜索链路');search.value=state.traceQuery;search.autocomplete='off';search.setAttribute('aria-controls','nativeTraceResults');searchLabel.appendChild(search);toolbar.appendChild(searchLabel);const filters=make('div','trace-filters');filters.setAttribute('role','group');filters.setAttribute('aria-label','按运行结果筛选');[['all','全部'],['attention','需关注'],['completed','成功'],['error','失败']].forEach(option=>{const button=add(filters,'button','btn '+(state.traceOutcome===option[0]?'active':''),option[1]);button.type='button';button.setAttribute('aria-pressed',String(state.traceOutcome===option[0]));button.dataset.traceFocusKey='run-list:filter:'+option[0];button.addEventListener('click',()=>{const prior=traceServerOutcome();state.traceOutcome=option[0];
         if(prior!==traceServerOutcome()&&state.overview?.runTracePage?.outcomeFilter){cancelTracePageLoad(true);loadTracePage(true)}
         else renderNativeTraces()})});toolbar.appendChild(filters);
+        if(objectiveTraceLabel(state.traceOutcome)){
+          const cohort=add(toolbar,'div','trace-objective');
+          search.placeholder='在已加载的异常任务中查找';
+          add(cohort,'strong','',objectiveTraceLabel(state.traceOutcome));
+          add(cohort,'span','',state.traceOutcome.startsWith('tools')?'按同账号、环境、任务匹配。工具出错后任务仍可完成。':
+            state.traceOutcome.startsWith('slow')?'仅含首字延迟超过阈值的已完成任务，不含合成拨测。':'仅含报错和部分完成的对话。');
+          const back=add(cohort,'button','btn','返回服务指标');back.type='button';back.onclick=()=>setView('service-levels');
+        }
         traceFilterToggle(toolbar,environmentSelect,search);
         const count=add(toolbar,'span','trace-count','');count.setAttribute('role','status');count.setAttribute('aria-live','off');explorer.appendChild(toolbar);if(!all.length)renderTracePageFailure(explorer);const results=make('div','trace-results');results.id='nativeTraceResults';explorer.appendChild(results);renderTracePagination(explorer);workspace.appendChild(explorer);renderTraceSharedDetail(workspace);root.appendChild(workspace);renderNativeTraceResults(results,count);search.dataset.traceFocusKey='run-list:search';environmentSelect.dataset.traceFocusKey='run-list:environment';search.addEventListener('input',event=>{count.setAttribute('aria-live','polite');state.traceRunId='';state.traceQuery=event.target.value;const loading=refreshTraceSearch();if(!loading)renderNativeTraceResults(results,count)});queueTraceInteractionRestore();
       }

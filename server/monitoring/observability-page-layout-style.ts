@@ -387,4 +387,71 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
   body.atlas.task-layout #mainContent .atlas-sheet .slo-definition .slo-facts :is(span,strong){font-size:13px}
   body.atlas.task-layout #mainContent .atlas-sheet .slo-definition .slo-head h3{font-size:15px!important}
 }
+#deskMore,.desk-time{display:none}
+@media(min-width:961px){
+  body.ops-observability.atlas.task-layout #mainContent .page-head :is(.atlas-modes,.task-siblings,.desk-stamped,.simple-page-kicker),
+  body.atlas.task-layout #mainContent .view.desk-brief [data-secondary],
+  body.atlas.task-layout #mainContent .view.desk-brief .evidence-more.desk-pending,
+
+  body.atlas.task-layout #mainContent #globalIncidentFact:not(:has(.critical,.warning,.error)){display:none!important}
+  body.atlas.task-layout #mainContent .page-head .desk-time:not(:empty){display:inline-block;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  body.ops-observability.atlas.task-layout #mainContent .page-head .page-head-copy #obsProView{
+    display:inline-flex!important;margin-left:auto;align-items:center;min-height:34px;padding:6px 10px;
+    border:1px solid var(--line)!important;border-radius:6px;background:var(--panel)!important;color:var(--muted)!important;font-size:13px!important
+  }
+  body.ops-observability.atlas.task-layout #mainContent .page-head #obsProView[aria-pressed=true]{
+    color:var(--focus-brand-strong)!important;background:var(--focus-brand-soft)!important
+  }
+  body.atlas.task-layout #mainContent .page-head #deskMore:not([hidden]){
+    display:inline-flex;align-items:center;gap:6px;order:-1;border:0;background:none;color:var(--focus-brand-strong);
+    border-radius:6px;cursor:pointer;min-height:34px;font-size:13px;padding:6px 10px
+  }
+  body.atlas.task-layout #mainContent .page-head #pageTitle{order:-2}
+  body.atlas #deskMore:after{content:'⌄';font-size:15px}
+  body.atlas #deskMore[aria-expanded=true]:after{transform:rotate(180deg)}
+  body.atlas.task-layout #mainContent #deskMore:hover{background:var(--focus-brand-soft)!important}
+  body.atlas.task-layout #mainContent .view.desk-brief :is(.evidence-row,.rule-list-entry,.tenant-row,.metric-entry,.ao-entry,.database-source,.trace-fragment){
+    border-color:var(--line)!important
+  }
+  body.atlas.task-layout #mainContent #investigationContent .evidence-list{gap:0}
+  body.atlas.task-layout #mainContent #investigationContent .evidence-row{align-items:center;padding-inline:12px!important}
+  body.atlas.task-layout #mainContent #investigationContent .evidence-row:focus-within{box-shadow:inset 3px 0 var(--focus-brand)!important;background:var(--focus-brand-soft)}
+  body.atlas.task-layout #mainContent #investigationContent .evidence-row:not(:first-child,:hover,:focus-within) .copy-evidence-id{display:none!important}
+  body.atlas.task-layout #mainContent #investigationContent .evidence-row .copy-evidence-id{min-width:68px}
+  body.atlas #mainContent .trace-objective{flex:1 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:12px;background:var(--focus-brand-soft);border-radius:6px;color:var(--text);font-size:13px}
+  .trace-objective .btn{margin-left:auto}
+  .trace-objective-mark{font-size:13px;color:var(--status-negative)}
+  body.atlas #mainContent .atlas-sheet .cohort-more{color:var(--focus-brand-strong);font-size:13px;display:block;margin:6px auto 0;padding:8px}
+  body.atlas #mainContent #signalsLogTable .task-checkpoint{padding:16px;margin-block:12px;background:var(--focus-subtle);border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:14px}
+  .task-checkpoint div{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0;font-variant-numeric:tabular-nums}
+  .task-checkpoint div span+span:before{content:'→';padding-right:8px;color:var(--muted)}
+  .task-checkpoint small{font-size:13px;color:var(--muted)}
+}
+#deskView,#deskMenu{display:none}
+@media(min-width:961px){
+  body.atlas.task-layout #mainContent .page-head #deskView:not([hidden]){
+    margin-left:auto;display:flex;gap:8px;align-items:center;min-height:34px;border:1px solid var(--line);
+    border-radius:6px;padding:6px 12px;background:var(--panel);color:var(--muted);font-size:13px;cursor:pointer
+  }
+  #deskView:after{content:'⌄'}
+  body.atlas.task-layout #mainContent .page-head #deskView:is(:hover,[aria-expanded=true]){color:var(--focus-brand-strong);background:var(--focus-brand-soft)}
+  body.atlas.task-layout #mainContent .page-head #deskMenu:popover-open{
+    display:grid;gap:4px;position:fixed;margin:0;padding:8px;width:220px;box-sizing:border-box;
+    border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:var(--shadow);color:var(--text)
+  }
+  body.ops-observability.atlas.task-layout #mainContent .page-head .page-head-copy #deskMenu :is(button,#obsProView,#deskMore:not([hidden]),#workbenchGuideIntro button){
+    padding:8px 12px!important;text-align:left!important;margin:0!important;justify-content:flex-start!important;
+    color:var(--text)!important;border:0!important;font:inherit!important;font-size:14px!important;width:100%;min-height:38px
+  }
+  body.atlas.task-layout #mainContent .page-head #deskMenu #workbenchGuideIntro{margin:0}
+  body.ops-observability.atlas.task-layout #mainContent .page-head .page-head-copy #deskMenu :is(button:hover,#obsProView:hover,#workbenchGuideIntro button:hover){
+    background:var(--focus-brand-soft)!important
+  }
+  body.atlas #deskMenu #obsProView{order:-2}
+  body.atlas.task-layout #mainContent .page-head #deskMenu #deskMore[hidden]{display:none!important}
+  body.atlas.task-layout #mainContent .view.desk-brief .evidence-row:not(:first-child,:focus-within,:hover) .event-extra:not([open]){display:none}
+  body.atlas.task-layout #mainContent .view .trace-toolbar:has(.trace-objective){display:flex!important;flex-wrap:wrap!important;gap:12px}
+  body.atlas.task-layout #mainContent .view .trace-toolbar:has(.trace-objective) .trace-search{flex:1 1 200px;min-width:160px}
+  body.atlas.task-layout #mainContent:has(.view:not(.hidden) .trace-objective) #overviewScopeBar{display:none!important}
+}
 `;

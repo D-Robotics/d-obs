@@ -668,6 +668,21 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
               (delivery.spanCount?' · '+delivery.spanCount+' 个执行片段':' · 未收到执行片段'));
             detail.classList.add('task-log-archive');
           }
+          if(desktop&&task.checkpoint?.source==='scoped_run'&&typeof window!=='undefined'&&window.matchMedia?.('(min-width:961px)').matches){
+            const checkpoint=task.checkpoint;
+            const path=task.failurePath||{};
+            const factLines=[];
+            if(path.firstEventMs)factLines.push([path.firstEventMs,'首次响应']);
+            if(path.firstTextMs)factLines.push([path.firstTextMs,'首次文字输出']);
+            if(checkpoint.tool)factLines.push([checkpoint.tool.offsetMs,'最近一次工具报错（共 '+checkpoint.tool.count+' 次）']);
+            const proof=add(target,'section','task-checkpoint');
+            const label=({span_error:'已定位报错步骤',tool_event:'已匹配工具错误',text_seen:'已产生文字',response_seen:'已收到响应',termination_only:'仅能确认任务结束'})[checkpoint.stage];
+            add(proof,'strong','',delivery.spanCount?'有原始链路片段 · '+label:'无原始链路 · '+label);
+            const line=add(proof,'div','');
+            for(const [ms,name] of factLines.sort((a,b)=>a[0]-b[0]))add(line,'span','',name+' +'+ms+' ms');
+            add(line,'span','',status+(Number.isFinite(fact.elapsedMs)?' +'+fact.elapsedMs+' ms':''));
+            add(proof,'small','','依据任务记录'+(checkpoint.tool?'、同任务工具事件':'')+(task.verified?.failureReceipt?'和失败回执':'')+'。时间相对任务启动，不能单凭先后判断原因。');
+          }
           renderTaskDiagnosis(target,task,status,current,refresh);
           if(desktop)renderDesktopHistory(target,task,scope,current);
         }

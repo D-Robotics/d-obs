@@ -95,7 +95,7 @@ export const OPS_OBSERVABILITY_SETTINGS_WORKSPACE_SCRIPT = `
             });
             add(card,'p','settings-copy','拨测会执行真实登录、AI 对话和只读工具调用，并消耗少量 AI 额度。凭据已保存不代表拨测已成功，以实际评估为准。');
           }else if(pane==='logs'){
-            add(card,'h2','','固定文本匹配与安全白名单');add(card,'p','settings-copy','应用 journal 与 PostgreSQL 日志每行一个签名，不使用正则；安全白名单支持每行一条 IPv4/IPv6 或 CIDR，原始日志不会进入通知。');
+            add(card,'h2','','固定文本匹配与安全白名单');add(card,'p','settings-copy','签名按行匹配纯文本。白名单每行填一个 IPv4、IPv6 或 CIDR。通知不含原始日志。');
             const fields=add(card,'div','fields');
             addSettingsControl(fields,pane,'appSignatures','应用 journal 签名','logSignatures','application','lines',{full:true});
             addSettingsControl(fields,pane,'pgSignatures','PostgreSQL 签名','logSignatures','postgres','lines',{full:true});

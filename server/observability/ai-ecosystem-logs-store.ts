@@ -562,6 +562,22 @@ export function desktopFailureEvidence(meta: Record<string, unknown>) {
   };
 }
 
+// Summaries describe observations, not a reconstructed span tree. Do not
+// infer a success, a cancellation by the user or a root cause from missing data.
+export function failureCheckpoint(meta: Record<string, unknown>) {
+  if (!['error','failed','timeout','completed_partial'].includes(String(meta.desktop_outcome))) return;
+  const path = taskFailurePath(meta);
+  if (!path) return;
+  const total = Number(meta.tool_error_count);
+  const last = Number(meta.last_tool_error_ms);
+  const tool = Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(last) &&
+    meta.last_tool_error_ms != null && last >= 0 && last <= Number(meta.duration_ms)
+    ? { count: total, offsetMs: last } : undefined;
+  const stage = path.errorSteps?.length ? 'span_error' : tool ? 'tool_event' :
+    path.firstTextMs ? 'text_seen' : path.firstEventMs ? 'response_seen' : 'termination_only';
+  return { stage, ...(tool ? { tool } : {}), source: 'scoped_run' as const };
+}
+
 export async function queryTaskLogs(
   scope: import('./run-locator.js').VerifiedRunLocator,
   fromMs: number,
@@ -646,10 +662,9 @@ export async function queryTaskLogs(
                 floor(extract(epoch from r.created_at) * 1000)::bigint as archived_ms
            from public.agent_run_records r
           ${desktopWhere} and r.run_id = $3
-       ), tool_facts as (
-         -- The 100-row event list is paginated. Summarize only the exact, active,
-         -- platform-owned task, independently of how many records the page shows.
-         select distinct e.metadata->>'failure_category' as reason
+       ), tool_errors as materialized (
+         select e.metadata->>'failure_category' as reason,
+                floor(extract(epoch from (e.occurred_at - d.started_at)) * 1000)::bigint as offset_ms
            from desktop d join public.studio_ops_events e
              on e.correlation->>'run_id' = d.run_id
             and e.tenant_id = 'platform' and e.component = 'agent-tool'
@@ -659,7 +674,10 @@ export async function queryTaskLogs(
             and (nullif(e.correlation->>'session_id', '') is null or e.correlation->>'session_id' = d.session_id)
             and e.occurred_at between d.started_at and d.completed_at
           where d.outcome in ('error','failed','timeout','completed_partial')
-            and e.metadata->>'failure_category' in ('repeat_guard','timeout','policy_denied',
+       ), tool_facts as (
+         -- The 100-row event list is paginated. Summarize only the exact, active,
+         -- platform-owned task, independently of how many records the page shows.
+         select distinct reason from tool_errors where reason in ('repeat_guard','timeout','policy_denied',
               'device_command_failed','dependency_unavailable','execution_failed','not_found')
        ), subsequent as (
          select r.started_at, r.id, r.outcome,
@@ -792,6 +810,8 @@ export async function queryTaskLogs(
               (select outcome from comparison) next_outcome,
               (select repeated from comparison) next_repeated,
               (select tools->>-1 = 'device_exec' from desktop) device_tail,
+              (select count(*) from tool_errors) tool_error_count,
+              (select max(offset_ms) from tool_errors) last_tool_error_ms,
               (select array_agg(reason) from tool_facts) tool_failures,
               (select jsonb_array_length(tools) from desktop) recorded_tools,
               (select count(*) from desktop d, jsonb_array_elements_text(d.tools) tool
@@ -822,11 +842,13 @@ export async function queryTaskLogs(
   );
   const failurePath = taskFailurePath(meta || {});
   const signal = delivery.source === 'desktop' && meta && desktopFailureSignal(meta);
+  const checkpoint = delivery.source === 'desktop' && meta && failureCheckpoint(meta);
   const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
   return {
     delivery,
     ...(failurePath ? { failurePath } : {}),
     ...(signal ? { diagnosticSignal: signal } : {}),
+    ...(checkpoint ? { checkpoint } : {}),
     ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {
       category: safeFailureCategory(meta.error_category),

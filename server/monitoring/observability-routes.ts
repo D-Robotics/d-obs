@@ -119,7 +119,8 @@ import {
 import { getRemediationOverview } from './alert-remediation.js';
 import { isAlertDeliveryChannel } from './alert-notification-channels.js';
 import { sendAlertTestNotification } from './studio-alert-worker.js';
-import { getConfiguredServiceLevelOverview } from './service-level-objectives.js';
+import { isObjectiveCohort } from '../observability/run-trace-list-store.js';
+import { aiTtftBudgetMs, getConfiguredServiceLevelOverview } from './service-level-objectives.js';
 import {
   getGatewayConfigSummary,
   getGatewayProviderHealth,
@@ -668,7 +669,7 @@ export function createOpsObservabilityRouter(): Router {
         const traceLimit = queryInteger(query, 'traceLimit', 40, 1, 80);
         const traceCursor = queryText(query, 'traceCursor', 4_096);
         const outcomeFilter = query.traceOutcome;
-        if (outcomeFilter !== undefined && outcomeFilter !== 'error' && outcomeFilter !== 'completed') {
+        if (outcomeFilter !== undefined && outcomeFilter !== 'error' && outcomeFilter !== 'completed' && !isObjectiveCohort(outcomeFilter)) {
           res.status(400).json({ ok: false, error: 'invalid_trace_outcome' });
           return;
         }
@@ -680,6 +681,10 @@ export function createOpsObservabilityRouter(): Router {
         let tenantScope = tenantAccess ? tenantAccess.tenantId : null;
         if (!tenantScope) {
           tenantScope = await resolveAdminTenantScope(req);
+        }
+        if (isObjectiveCohort(outcomeFilter) && (tenantScope || traceRunId || !isOpsAdminRequest(req))) {
+          res.status(400).json({ ok: false, error: 'invalid_objective_scope' });
+          return;
         }
         const [overview, serviceLevels] = await Promise.all([
           getOpsObservabilityOverview(hours, tenantScope),
@@ -696,6 +701,7 @@ export function createOpsObservabilityRouter(): Router {
               environment: traceEnvironment,
               limit: traceLimit,
               ...(outcomeFilter ? { outcomeFilter } : {}),
+              ...(isObjectiveCohort(outcomeFilter) ? { firstTextBudgetMs: aiTtftBudgetMs() } : {}),
               ...(traceCursor ? { cursor: traceCursor } : {}),
               ...(traceRunId ? { runId: traceRunId } : {}),
             });

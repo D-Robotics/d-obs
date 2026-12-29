@@ -164,3 +164,13 @@ test('desktop evidence only projects enumerated status signals for failures with
     assert.equal(desktopFailureSignal({desktop_outcome:'error',failure_signal}), undefined);
   }
 });
+
+test('missing spans never invent timing, raw attributes, classifications or successful recovery', async () => {
+  const {failureCheckpoint} = await import('./ai-ecosystem-logs-store.js');
+  const row = { desktop_outcome:'error', duration_ms:700, first_event_ms:30,
+    tool_error_count:'2', last_tool_error_ms:'480', error_detail:'private' };
+  assert.deepEqual(failureCheckpoint(row), {stage:'tool_event',source:'scoped_run',tool:{count:2,offsetMs:480}});
+  assert.equal(failureCheckpoint({...row,last_tool_error_ms:701})?.stage,'response_seen');
+  assert.equal(failureCheckpoint({...row,last_tool_error_ms:null,first_event_ms:null})?.stage,'termination_only');
+  assert.equal(failureCheckpoint({...row,desktop_outcome:'completed'}), undefined);
+});
