@@ -109,6 +109,11 @@ export const SIMPLIFY_SCRIPT = `
           const next=[];
           const extras=view?.querySelectorAll('.module-switcher:not(.keep-switcher),.obs-unified-bar:has(.related-entry)')||[];
           if(enabled&&pro&&!limit)for(const e of extras){
+            // The board owns its toolbar. Sibling signal panels remain mounted
+            // even when inactive and must not offer an empty disclosure here.
+            if(key==='signals/panels'&&e.matches('.module-switcher'))continue;
+            const modulePanel=e.closest('.view-module');
+            if(modulePanel&&getComputedStyle(modulePanel).display==='none')continue;
             if(!e.contains(document.activeElement)&&!e.querySelector('input,select,[role=alert]'))next.push(e);
           }
           const active=e=>e.contains(document.activeElement)||e.matches('[open],.selected,.active,[aria-current=true],[aria-selected=true]')||
