@@ -5,10 +5,10 @@
 export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
       // 主站会话镜像（localStorage）：键名必须与 apiHeaders 的小写会话头一致，
       // 避免大小写不同被 fetch 合并成逗号值导致服务端 64-hex 校验失败。
-      function studioSessionHeaders() {
+      function studioSessionHeaders(sharedOnly = false) {
         try {
           const headers = {};
-          if (!sessionStorage.getItem('d_obs_sso_session')) {
+          if (sharedOnly || !sessionStorage.getItem('d_obs_sso_session')) {
             const session = localStorage.getItem('rdk_sso_session_mirror');
             if (session) headers['x-rdk-sso-session'] = session;
             const cloud = localStorage.getItem('rdk_sso_session_mirror_cloud');
@@ -27,6 +27,36 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
       function obsActiveTenant() {
         try { return sessionStorage.getItem('d_obs_active_tenant') || ''; } catch { return ''; }
       }
+      // Only an invalidation marker is shared. Each tab authenticates with the
+      // server again. Never put credentials or account details in this marker.
+      const obsIdentityKey = 'd_obs_identity_change:' + base;
+      function obsIdentityMarker() {
+        try { return localStorage.getItem(obsIdentityKey) || ''; } catch { return ''; }
+      }
+      function forgetObsTabIdentity() {
+        try {
+          sessionStorage.removeItem('d_obs_sso_session');
+          sessionStorage.removeItem('d_obs_active_tenant');
+        } catch {}
+      }
+      function rememberObsMarker(value) {
+        try { sessionStorage.setItem(obsIdentityKey, value); } catch {}
+      }
+      function announceObsIdentityChange(signedIn) {
+        const marker = String(Date.now()) + '-' + Math.random().toString(36).slice(2);
+        try {
+          localStorage.setItem(obsIdentityKey, marker);
+          if (signedIn) rememberObsMarker(marker);
+        } catch {}
+      }
+      // A tab can miss a storage event while suspended, including a history restore.
+      const obsBootMarker = obsIdentityMarker();
+      try {
+        const previousMarker = sessionStorage.getItem(obsIdentityKey);
+        if (obsBootMarker && previousMarker && previousMarker !== obsBootMarker) forgetObsTabIdentity();
+        if (obsBootMarker) rememberObsMarker(obsBootMarker);
+      } catch {}
+
       const opsSsoSession = obsSsoSessionId();
       const opsSsoActiveTenant = obsActiveTenant();
       // /auth/me 的启动结果：{user, tenants, admin, relayConfigured}。
@@ -117,15 +147,76 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
           const data = await response.json().catch(() => null);
           if (!response.ok || !data || data.ok !== true) throw new Error('logout_unconfirmed');
           try {
-            ['d_obs_sso_session', 'd_obs_active_tenant', 'd_obs_admin_token', 'd_obs_tenant_token']
+            ['d_obs_sso_session', 'd_obs_active_tenant', 'd_obs_admin_token', 'd_obs_tenant_token', obsIdentityKey]
               .forEach(key => sessionStorage.removeItem(key));
           } catch {}
+          if (!opsAdminToken && !opsTenantMode) announceObsIdentityChange();
           location.reload();
         } catch {
           toast('退出未完成，登录信息尚未清除。请检查连接后重试退出。', false);
         } finally {
           obsLogoutPending = false;
         }
+      }
+
+      let obsGateProbe = null;
+      let obsIdentityChanging = false;
+      function obsReopenForIdentity() {
+        if (obsIdentityChanging) return;
+        obsIdentityChanging = true;
+        forgetObsTabIdentity();
+        if (!state.accessRendered) suspendObsAuthScope();
+        location.reload();
+      }
+      function obsCheckGate() {
+        if (obsGateProbe) return obsGateProbe;
+        if (obsIdentityChanging || obsScopeBlocked || opsAdminToken || opsTenantMode || !state.accessRendered) return;
+        const status = document.getElementById('obsSessionStatus');
+        const check = document.getElementById('obsCheckSession');
+        if (check) check.disabled = true;
+        if (status) status.textContent = '正在核对主站登录状态…';
+        // Recheck shared credentials independently of a stale per-tab header.
+        // Do not grant access from a browser event or replace a live principal.
+        obsGateProbe = (async () => {
+          try {
+            const response = await fetch(base + '/api/ops/auth/me', {
+              cache: 'no-store', credentials: 'same-origin', headers: studioSessionHeaders(true),
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+            });
+            const me = response.ok ? await response.json() : null;
+            if (obsIdentityChanging || !state.accessRendered || obsScopeBlocked) return;
+            if (!me || me.ok !== true || typeof me.admin !== 'boolean' || !('user' in me)) throw new Error();
+            if (me.user && me.user.id) {
+              obsReopenForIdentity();
+            } else if (status) {
+              status.textContent = '当前标签未识别到主站账号。请确认使用的是同一浏览器资料，或在此登录。';
+            }
+          } catch {
+            if (status) status.textContent = '暂时无法核对登录状态，请检查网络后重试。';
+          } finally {
+            if (check) check.disabled = false;
+          }
+        })().finally(() => { obsGateProbe = null; });
+        return obsGateProbe;
+      }
+      function obsResumeIdentity() {
+        if (obsIdentityChanging || opsAdminToken || opsTenantMode || obsLogoutPending) return;
+        const marker = obsIdentityMarker();
+        if (marker && marker !== obsBootMarker) {
+          obsReopenForIdentity();
+        } else if (state.accessRendered) {
+          return obsCheckGate();
+        } else if (obsAuthState.me && obsAuthState.me.user) {
+          return refreshObsAuthScope();
+        }
+      }
+      if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('storage', event => {
+          if (event.key === obsIdentityKey || event.key === 'rdk_sso_session_mirror' ||
+              event.key === 'rdk_sso_session_mirror_cloud') obsResumeIdentity();
+        });
+        window.addEventListener('pageshow', event => { if (event.persisted) obsResumeIdentity(); });
+        window.addEventListener('focus', () => { if (state.accessRendered) obsResumeIdentity(); });
       }
 
       async function obsAccessEnabled() {
@@ -356,7 +447,7 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
           'p',
           '',
           relayReady
-            ? '本页数据受运营账号权限保护。可使用主站账号登录，也可使用运营令牌入口。'
+            ? '使用主站账号登录可处理行动队列。运营令牌可查看数据，不能代替个人审批。'
             : '本页数据受运营账号权限保护。当前环境仅开放运营令牌入口，请联系平台管理员获取令牌。',
         );
 
@@ -393,7 +484,9 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
               });
               const data = await response.json().catch(() => ({}));
               if (response.ok && data.ok && data.sessionId) {
-                sessionStorage.setItem('d_obs_sso_session', data.sessionId);
+                forgetObsTabIdentity();
+                try { sessionStorage.setItem('d_obs_sso_session', data.sessionId); } catch {}
+                announceObsIdentityChange(true);
                 location.reload();
                 return;
               }
@@ -413,6 +506,13 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
             submit.textContent = '登录';
           });
           box.appendChild(accountForm);
+          const check = add(box, 'button', 'btn', '已在其他标签登录？检查登录状态');
+          check.id = 'obsCheckSession';
+          check.type = 'button';
+          check.addEventListener('click', obsCheckGate);
+          const status = add(box, 'div', 'hint', '');
+          status.id = 'obsSessionStatus';
+          status.setAttribute('role', 'status');
           const divider = make('div', 'hint');
           divider.style.margin = '14px 0 6px';
           divider.textContent = '也可以使用运营令牌（管理员直连）：';

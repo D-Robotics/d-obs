@@ -135,6 +135,9 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
       async function obsPollTick(){
         obsPollTimer=null;
         if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;
+        if(state.accessRendered && typeof obsResumeIdentity==='function'){
+          await obsResumeIdentity();obsPollSchedule();return
+        }
         try{await loadAll(false)}catch{}
         if(obsLastOkAt&&Date.now()-obsLastOkAt<obsPollInterval())obsPollFailures=0;
         else obsPollFailures+=1;
@@ -143,6 +146,8 @@ export const OPS_OBSERVABILITY_SCRIPT_C = OPS_OBSERVABILITY_SCRIPT_OVERVIEW_WIND
       if(typeof document!=='undefined'&&document.addEventListener){
         document.addEventListener('visibilitychange',()=>{
           if(document.visibilityState==='hidden'){obsPollStop();return}
+          if(typeof obsResumeIdentity==='function')obsResumeIdentity();
+          if(state.accessRendered||obsScopeBlocked){obsPollSchedule();return}
           // 回到前台：只在数据确实过期时补一次，避免频繁切换标签页放大请求。
           if(!obsLastOkAt||Date.now()-obsLastOkAt>=OBS_POLL_BASE_MS)loadAll(false);
           obsPollSchedule();
