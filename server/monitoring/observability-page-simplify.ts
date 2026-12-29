@@ -53,6 +53,31 @@ export const SIMPLIFY_SCRIPT = `
         window.addEventListener('hashchange',()=>{if(typeof settings.hidePopover==='function'&&settings.matches(':popover-open'))settings.hidePopover()});
         // Keep the original grid, row listeners, exports and drawer intact.
         // One column preset applies to filtered, paged and refreshed rows alike.
+        // A database reload and a workspace refresh have separate request scopes.
+        // Move the original workspace control, retaining all role-specific handlers.
+        const globalRefresh=$('refresh');
+        const workspaceSlot=document.createComment('workspace refresh');
+        function syncRefreshLabel(){
+          if(globalRefresh?.parentElement===settings&&!globalRefresh.disabled&&globalRefresh.textContent!=='刷新工作区'){
+            globalRefresh.textContent='刷新工作区';
+          }
+        }
+        if(globalRefresh)new MutationObserver(syncRefreshLabel).observe(globalRefresh,{childList:true,attributes:true,attributeFilter:['disabled']});
+        function placeRefresh(scoped){
+          if(!globalRefresh)return;
+          if(scoped&&typeof settings.showPopover==='function'){
+            if(globalRefresh.parentElement!==settings){
+              globalRefresh.before(workspaceSlot);
+              settings.append(globalRefresh);
+            }
+            syncRefreshLabel();
+          }else if(workspaceSlot.parentNode){
+            // The shell can already have restored the control on a breakpoint change.
+            if(globalRefresh.parentElement===settings)workspaceSlot.replaceWith(globalRefresh);
+            else workspaceSlot.remove();
+            if(!globalRefresh.disabled)globalRefresh.textContent='刷新数据';
+          }
+        }
         let tableMode='overview';
         function placeDatabaseActions(){
           const root=$('databaseContent');
@@ -74,7 +99,7 @@ export const SIMPLIFY_SCRIPT = `
         const definitions=new Map([
           ['Idle 事务',['未结束的空闲事务','事务已经开始，连接却在等下一条指令。持续时间过长可能占着锁，先核对连接来源和事务开始时间。']],
           ['事务回滚率',['事务回滚比例','回滚表示本次更改被撤销。这里看回滚在提交和回滚总数中的占比，主动撤销也会计入。']],
-          ['缓存命中率',['缓存命中率','读取时直接从数据库缓存取到数据的比例。近期按实际采样时长计算，最多 15 分钟。累计值从上次统计重置算起。未命中也可能由操作系统缓存提供，排查时需对照慢查询和磁盘读取。']],
+          ['缓存命中率',['缓存命中率','命中率是直接从数据库缓存读到数据的比例。大数字显示近期值，采样不足时显示累计值。低于 95% 的提示会标明时间范围。近期正常而累计偏低时，先查看慢查询，再核对是否刚做过全量备份。近期按实际采样时长计算，最多 15 分钟。累计值从上次统计重置算起。未命中也可能由操作系统缓存提供，排查时需对照慢查询和磁盘读取。']],
           ['死行 / 比例',['待清理行占比','这里显示旧行版本的估算数量和占比。更新或删除会留下旧版本，先核对自动清理时间和变化趋势。']],
           ['索引扫描率',['索引扫描占比','通过索引进行的扫描占全部扫描的比例。小表顺序扫描可能更快，不必只凭这个比例调整索引。']],
           ['最近 Autovacuum',['最近自动清理','数据库上次自动清理旧行版本的时间。空值表示没有可用记录，无法判断清理是否停用。']],
@@ -286,6 +311,7 @@ export const SIMPLIFY_SCRIPT = `
           const database=enabled&&key==='database';
           const gateway=enabled&&key==='gateway/overview';
           explainTerms(database||gateway?view:null,pro);
+          placeRefresh(database||(enabled&&key==='data-health'));
           if(database)prepareTable(view);
           if(gateway)prepareGateway(view);
           placeSettings(enabled,pro,limit||database||gateway);

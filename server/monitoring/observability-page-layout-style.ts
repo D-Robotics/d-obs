@@ -611,5 +611,41 @@ body.task-layout #serviceLevelContent .objective-stats>.right{padding:12px;font-
     }
   }
 
+  /* Shared desktop scan line. Keep warning tones, controls and focus rings intact. */
+  body.atlas.task-layout #mainContent .view :is(.metrics,.database-metrics,.investigation-summary,.agent-network-stats,.gateway-slo){
+    gap:8px!important;
+    align-items:stretch;
+  }
+  body.atlas.task-layout #mainContent .view :is(.metrics .metric,.database-metric,.agent-network-stats .trace-stat,.gateway-slo article,.investigation-summary .summary-card):not(.critical,.warning,.danger,.error,.active,.selected):not(:hover){
+    background:transparent!important;box-shadow:none!important;border-radius:0!important;
+  }
+  body.atlas.task-layout #mainContent .view :is(.metrics .metric,.database-metric,.agent-network-stats .trace-stat,.gateway-slo article,.investigation-summary .summary-card){
+    min-width:0;padding:12px 16px!important;font-variant-numeric:tabular-nums;
+  }
+  body.atlas.task-layout #mainContent .view :is(.metrics .metric,.database-metric,.agent-network-stats .trace-stat,.gateway-slo article,.investigation-summary .summary-card):not(.critical,.warning,.danger,.error,.active,.selected){
+    border-inline-start:1px solid var(--line)!important
+  }
+  body.atlas.task-layout #mainContent .view :is(.metrics .metric,.database-metric,.agent-network-stats .trace-stat,.gateway-slo article,.investigation-summary .summary-card):first-child{border-inline-start:0!important}
+  body.atlas.task-layout #mainContent #databaseContent .database-metrics{
+    display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+    border-block:1px solid var(--line);padding-block:8px;gap:8px 0!important;
+  }
+  body.atlas.task-layout #mainContent #databaseContent .database-metric:nth-child(4){border-inline-start:0!important}
+  body.atlas.task-layout #mainContent #databaseContent .database-metric-value{font-size:20px!important;line-height:1.35;overflow-wrap:anywhere}
+  body.atlas.task-layout #mainContent #databaseContent :is(.database-cache,.database-metric.warning,.database-metric.critical) .database-metric-value{font-size:24px!important}
+  body.atlas.task-layout #mainContent #databaseContent .database-metric.database-cache:not(.warning){
+    background:var(--focus-subtle)!important;border-radius:8px!important;border-inline-start:0!important
+  }
+  body.atlas.task-layout #mainContent #databaseContent .database-metric:is(.warning,.critical){box-shadow:inset 3px 0 var(--orange)!important}
+  body.atlas.task-layout #mainContent #databaseContent .database-metric.critical{box-shadow:inset 3px 0 var(--red)!important}
+  @media(min-width:1344px){
+    body.atlas.task-layout #mainContent #databaseContent .database-metrics{grid-template-columns:repeat(6,minmax(0,1fr))!important}
+    body.atlas.task-layout #mainContent #databaseContent .database-metric:nth-child(4){border-inline-start:1px solid var(--line)!important}
+  }
+  body.atlas #mainContent:has(#deskMenu #refresh) .page-head .desk-time{display:none!important}
+  body.atlas #mainContent #signalsLogTable .task-lookup{display:grid;gap:4px;padding:12px 16px;background:var(--focus-subtle);border-radius:8px;margin-block:8px}
+  body.atlas #mainContent #signalsLogTable .task-lookup code{white-space:normal;overflow-wrap:anywhere;font-size:13px}
+  body.atlas #mainContent #signalsLogTable .task-lookup small{font-size:13px;color:var(--muted)}
+  body.atlas #mainContent #signalsLogTable .task-evidence-path summary:focus-visible{outline:2px solid var(--focus-brand);outline-offset:3px}
 }
 `;

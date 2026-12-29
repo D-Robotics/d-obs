@@ -562,11 +562,33 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           '桌面端报告没有最终回复。'+(path.firstTextMs>0?'已有文字生成记录，优先检查回复是否在收尾或显示时丢失。':'先检查模型是否返回内容，再核对回复是否显示。')];
         return null;
       }
+      // A time window is a lookup aid, never a join key. Use only this
+      // run's validated milestones, never a later task or its upload time.
+      function desktopLogWindow(task){
+        const {execution:fact,checkpoint,delivery,failurePath:path}=task;
+        if(delivery?.source!=='desktop'||delivery.spanCount!==0||!fact||checkpoint?.source!=='scoped_run')return null;
+        const start=Date.parse(fact.startedAt),end=Date.parse(fact.completedAt);
+        const duration=fact.elapsedMs;
+        if(!Number.isSafeInteger(duration)||duration<0||!Number.isFinite(start)||!Number.isFinite(end)||end<start)return null;
+        const points=[[0,'任务启动'],[path?.firstEventMs,'首个事件'],[path?.firstTextMs,'首次文字输出'],[checkpoint.tool?.offsetMs,'工具报错']];
+        const span=end-start;
+        const inconsistent=(path?.firstTextMs>0&&path.firstTextMs<path.firstEventMs)||points.some(([offset],index)=>index&&offset!=null&&
+          (!Number.isSafeInteger(offset)||offset<0||offset>span||offset>duration));
+        const [offset,name]=points.reduce((last,item)=>!inconsistent&&Number.isSafeInteger(item[0])&&
+          item[0]>=last[0]&&(item[0]>0||item[1]==='工具报错')?item:last,points[0]);
+        const from=new Date(start+offset).toISOString();
+        const until=new Date(end).toISOString();
+        const range=from.slice(0,10)===until.slice(0,10)?from.slice(0,10)+' '+from.slice(11,23)+' – '+until.slice(11,23):from.slice(0,23)+' – '+until.slice(0,23);
+        const hint=inconsistent?'时间记录不一致，按整段任务核对。':name==='工具报错'?'先查该工具的返回结果与退出码。':
+          name==='首次文字输出'?'先核对生成后的中止或交付记录。':name==='首个事件'?'先核对首次文字输出前的请求记录。':'缺少中间步骤，按整段任务核对。';
+        return {label:'从'+name+'查到任务结束',range:range+' UTC',hint};
+      }
       function renderTaskDiagnosis(target,task,status,current,refresh){
         const fact=task.execution;
         if(!['error','failed','timeout','completed_partial'].includes(fact.outcome))return;
         const panel=add(target,'section','task-diagnosis');
         const path=taskEvidencePath(task,status);
+        const lookup=path&&typeof window!=='undefined'&&window.matchMedia?.('(min-width:961px)').matches?desktopLogWindow(task):null;
         const symptom=taskSymptom(task);
         const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
         const sceneMismatch=symptom&&task.diagnosticSignal==='scene_mismatch';
@@ -613,7 +635,13 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           else if(path.signal)add(panel,'p','',path.signal);
           const evidence=add(panel,'details','task-evidence-path');
           disclosure=evidence;
-          add(evidence,'summary','',path.coverage+' · 查看证据');
+          add(evidence,'summary','',path.coverage+(lookup?' · 查看核对时段与证据':' · 查看证据'));
+          if(lookup){
+            const box=add(evidence,'div','task-lookup');
+            add(box,'strong','',lookup.label);
+            add(box,'code','',lookup.range);
+            add(box,'small','',lookup.hint+'请用同一任务编号核对桌面日志，时间相近不代表相关。');
+          }
           if(path.lead)add(evidence,'p','',path.signal);
           path.details.forEach(detail=>add(evidence,'p','',detail));
           add(evidence,'p','',path.note+path.sources);
@@ -640,7 +668,7 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
-            headline,...(clues?[clues.summary,clues.next,clues.partial?'':'任务根因仍需核实。',clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
+            headline,...(lookup?[lookup.label,lookup.range,lookup.hint,'须核对同一任务，时段仅用于查找']:[]),...(clues?[clues.summary,clues.next,clues.partial?'':'任务根因仍需核实。',clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
             '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check+laterTime,...(clues?[]:[action])].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);

@@ -109,16 +109,25 @@ export const OPS_OBSERVABILITY_SCRIPT_DATABASE = `
         const toolbar=make('section','panel database-toolbar');const copy=make('div','database-toolbar-copy');add(copy,'strong','','业务入库只读视图');add(copy,'span','','只统计固定白名单表的数量和时间戳，不读取业务正文 · 更新 '+when(data.generatedAt));toolbar.appendChild(copy);const ranges=make('div','segmented');ranges.setAttribute('role','group');ranges.setAttribute('aria-label','入库数据时间范围');[[24,'24 小时'],[168,'7 天'],[720,'30 天']].forEach(option=>{const button=make('button',Number(data.windowHours)===option[0]?'active':'',option[1]);button.type='button';button.dataset.databaseHours=String(option[0]);button.setAttribute('aria-pressed',String(Number(data.windowHours)===option[0]));button.addEventListener('click',()=>{state.databaseHours=option[0];loadPostgresDashboard(true)});ranges.appendChild(button)});toolbar.appendChild(ranges);const refresh=add(toolbar,'button','btn database-refresh','刷新');refresh.type='button';refresh.setAttribute('aria-label','刷新业务入库数据');refresh.addEventListener('click',()=>loadPostgresDashboard(true));root.appendChild(toolbar);
         root.appendChild(renderDatabaseSources(data));const trendDisclosure=make('details','detail-sections database-disclosure');trendDisclosure.id='data-health-trend-disclosure';const trendSummary=make('summary','detail-summary');add(trendSummary,'strong','','入库趋势');add(trendSummary,'span','',databaseWindowLabel(data.windowHours)+' · 按需展开时间序列');trendDisclosure.appendChild(trendSummary);trendDisclosure.appendChild(renderDatabaseTrend(data));root.appendChild(trendDisclosure);
       }
+      function databaseCacheNotice(health){
+        const reasons=health.reasons||[];
+        const recent=health.recentCache?.hitRatio;
+        if(health.status==='critical'||reasons.length!==1||reasons[0]!=='累计缓存命中率低于 95%'||!Number.isFinite(recent)||recent<.95)return null;
+        return '缓存近期达标';
+      }
       function renderPostgresDashboard(){
         const root=$('databaseContent');if(!root)return;const data=state.database;if(!data){root.setAttribute('aria-busy','true');root.replaceChildren(databaseLoading('正在读取 PostgreSQL 运行状态…'));return}root.removeAttribute('aria-busy');root.replaceChildren();
         const toolbar=make('section','panel database-toolbar');const copy=make('div','database-toolbar-copy');add(copy,'strong','','中心库只读视图');add(copy,'span','','指标来自 pg_stat_* 与固定白名单表，不开放任意 SQL · 更新 '+when(data.generatedAt));toolbar.appendChild(copy);const refresh=add(toolbar,'button','btn database-refresh','刷新');refresh.type='button';refresh.setAttribute('aria-label','刷新 PostgreSQL 运行状态');refresh.addEventListener('click',()=>loadPostgresDashboard(true));root.appendChild(toolbar);
-        const health=data.health;const hero=make('section','panel database-health '+health.status);add(hero,'div','database-health-icon',health.status==='healthy'?'✓':health.status==='critical'?'!':'△');const healthCopy=make('div');add(healthCopy,'h3','',health.status==='healthy'?'PostgreSQL 运行正常':health.status==='critical'?'数据库需要立即处置':'数据库存在待观察信号');add(healthCopy,'p','',(health.reasons||[]).join(' · '));hero.appendChild(healthCopy);const meta=make('div','database-health-meta');add(meta,'strong','','PostgreSQL '+(health.version||'—'));add(meta,'span','','已运行 '+databaseDuration(health.uptimeSeconds)+' · 更新 '+when(data.generatedAt));hero.appendChild(meta);root.appendChild(hero);
+        const health=data.health;const notice=databaseCacheNotice(health);const hero=make('section','panel database-health '+health.status);add(hero,'div','database-health-icon',health.status==='healthy'?'✓':health.status==='critical'?'!':'△');const healthCopy=make('div');add(healthCopy,'h3','',health.status==='healthy'?'PostgreSQL 运行正常':health.status==='critical'?'数据库需要立即处置':(notice||'数据库存在待观察信号'));add(healthCopy,'p','',notice?'累计命中率低于 95%，请留意慢查询':(health.reasons||[]).join(' · '));hero.appendChild(healthCopy);const meta=make('div','database-health-meta');add(meta,'strong','','PostgreSQL '+(health.version||'—'));add(meta,'span','','已运行 '+databaseDuration(health.uptimeSeconds)+' · 更新 '+when(data.generatedAt));hero.appendChild(meta);root.appendChild(hero);
         const metrics=make('div','database-metrics');const connectionTone=(health.connections.ratio||0)>=.9?'critical':(health.connections.ratio||0)>=.7?'warning':'';metrics.appendChild(databaseMetric('数据库容量',databaseBytes(health.databaseSizeBytes),'共享缓冲区 '+(health.sharedBuffers||'—')));metrics.appendChild(databaseMetric('连接使用',health.connections.used+' / '+health.connections.max,databasePercent(health.connections.ratio)+' · '+health.connections.active+' 个活跃',connectionTone));
         const recent=health.recentCache;
         const rate=recent?recent.hitRatio:health.cacheHitRatio;
         const cache=databaseMetric('缓存命中率',databasePercent(rate,2),recent?
           fmt(recent.hits)+' 次命中 · '+fmt(recent.reads)+' 次未命中':'近期值需连续采样至少 1 分钟且访问满 1,000 个数据块。',rate!=null&&rate<.95?'warning':'');
-        const period=recent?'近 '+Math.floor(recent.seconds/60)+' 分钟 · 累计 '+databasePercent(health.cacheHitRatio,2):'累计值 · 近期采样中';
+        const period=recent?'近 '+Math.floor(recent.seconds/60)+' 分钟 · 累计 '+databasePercent(health.cacheHitRatio,2):
+          rate==null?'暂无数据 · 近期采样中':'累计值 · 近期采样中';
+        cache.classList.add('database-cache');
+        cache.querySelector('.database-metric-value').setAttribute('aria-label',(recent?'近期':'累计')+'缓存命中率 '+databasePercent(rate,2));
         add(cache,'div','database-cache-period',period).style.cssText='font-size:12px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere';
         metrics.appendChild(cache);
         metrics.appendChild(databaseMetric('事务回滚率',databasePercent(health.transactionRollbackRatio,3),fmt(health.rollbacks)+' 回滚 / '+fmt(health.commits)+' 提交'));metrics.appendChild(databaseMetric('等待与慢查询',fmt(health.connections.waiting+health.connections.longRunning),health.connections.waiting+' 等待 · '+health.connections.longRunning+' 超过 30 秒',(health.connections.waiting>=5||health.connections.longRunning>=5)?'warning':''));metrics.appendChild(databaseMetric('Idle 事务',fmt(health.connections.idleInTransaction),fmt(health.deadlocks)+' 累计死锁 · 累计临时数据 '+databaseBytes(health.tempBytes),health.connections.idleInTransaction>=5?'critical':health.connections.idleInTransaction?'warning':''));root.appendChild(metrics);
@@ -128,8 +137,57 @@ export const OPS_OBSERVABILITY_SCRIPT_DATABASE = `
       function renderDatabaseViews(){
         renderDataHealthDashboard();renderPostgresDashboard();
       }
+      // Capture only display choices from the current snapshot. Never transfer
+      // a search or a table selection across signed-in workspaces.
+      const databaseDrafts=new WeakMap();
+      function databaseDraft(data){
+        if(!data||typeof window==='undefined'||!window.matchMedia?.('(min-width:961px)').matches)return null;
+        const root=$('databaseContent');
+        const search=root?.querySelector('.database-table-search input');
+        if(!search)return databaseDrafts.get(data);
+        const draft={
+          search:search.value,
+          permission:root.querySelector('.database-table-filter:not(.desk-columns) select')?.value,
+          expanded:root.querySelector('.database-table-toggle')?.getAttribute('aria-expanded')==='true',
+          sections:Array.from(document.querySelectorAll('#databaseContent details[id],#dataHealthContent details[id]'),node=>[node.id,node.open])
+        };
+        databaseDrafts.set(data,draft);
+        return draft;
+      }
+      function restoreDatabaseDraft(draft){
+        if(!draft)return;
+        const root=$('databaseContent');
+        const search=root?.querySelector('.database-table-search input');
+        const permission=root?.querySelector('.database-table-filter:not(.desk-columns) select');
+        if(!search||!permission)return;
+        search.value=draft.search;
+        if(draft.permission)permission.value=draft.permission;
+        search.dispatchEvent(new Event('input'));
+        const more=root.querySelector('.database-table-toggle');
+        if(draft.expanded&&more&&!more.hidden)more.click();
+        for(const [id,open] of draft.sections){
+          const section=$(id);
+          if(section?.tagName==='DETAILS')section.open=open;
+        }
+      }
       async function loadPostgresDashboard(force=false){
         if(state.databaseLoading)return;if(!force&&state.database&&Date.now()-(state.databaseLoadedAt||0)<15000){renderDatabaseViews();return}state.databaseLoading=true;if(!state.database)renderDatabaseViews();
-        try{const result=await request('/api/ops/observability/database?hours='+(state.databaseHours||24));state.database=result.database;state.databaseLoadedAt=Date.now();renderDatabaseViews()}catch(error){[['dataHealthContent','数据健康加载失败'],['databaseContent','数据库看板加载失败']].forEach(item=>{const root=$(item[0]);if(!root)return;root.removeAttribute('aria-busy');const box=make('section','panel database-error');box.setAttribute('role','alert');add(box,'strong','',item[1]);add(box,'span','',databaseFriendlyError(error.message));const retry=add(box,'button','btn','重试');retry.type='button';retry.addEventListener('click',()=>loadPostgresDashboard(true));root.replaceChildren(box)});if(error.message!=='not_authorized')toast('数据库数据加载失败：'+databaseFriendlyError(error.message),false)}finally{state.databaseLoading=false}
+        const previous=state.database;
+        const active=document.activeElement;
+        const fromRefresh=active?.matches?.('.database-refresh,.database-error button');
+        const focusRoot=fromRefresh?active.closest('#databaseContent,#dataHealthContent'):null;
+        const buttons=document.querySelectorAll('.database-refresh,.database-error button');
+        buttons.forEach(button=>{button.disabled=true;button.setAttribute('aria-busy','true')});
+        try{const result=await request('/api/ops/observability/database?hours='+(state.databaseHours||24));const draft=previous===state.database?databaseDraft(previous):null;
+          state.database=result.database;state.databaseLoadedAt=Date.now();renderDatabaseViews();
+          restoreDatabaseDraft(draft);
+        }catch(error){
+          if(previous===state.database)databaseDraft(previous);
+          state.databaseLoadedAt=0;
+          [['dataHealthContent','数据健康加载失败'],['databaseContent','数据库看板加载失败']].forEach(item=>{const root=$(item[0]);if(!root)return;root.removeAttribute('aria-busy');const box=make('section','panel database-error');box.setAttribute('role','alert');add(box,'strong','',item[1]);add(box,'span','',databaseFriendlyError(error.message));const retry=add(box,'button','btn','重试');retry.type='button';retry.addEventListener('click',()=>loadPostgresDashboard(true));root.replaceChildren(box)});if(error.message!=='not_authorized')toast('数据库数据加载失败：'+databaseFriendlyError(error.message),false)}finally{
+          state.databaseLoading=false;
+          buttons.forEach(button=>{button.disabled=false;button.removeAttribute('aria-busy')});
+          if(focusRoot&&document.activeElement===document.body)focusRoot.querySelector('.database-refresh,.database-error button')?.focus({preventScroll:true});
+        }
       }
 `;
