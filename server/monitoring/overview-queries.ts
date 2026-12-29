@@ -1,7 +1,8 @@
 // All callers supply static migration declarations, never names or SQL from requests.
 // Even ADD COLUMN IF NOT EXISTS takes AccessExclusive before checking the column.
 // A queued ALTER behind pg_dump's AccessShare also blocks later table-size reads.
-type ColumnType = 'text null' | 'timestamptz null' | 'jsonb null' | 'int not null default 0'
+type ColumnType = "text not null default 'private'" | 'bigint not null default 1'
+  | 'text null' | 'timestamptz null' | 'jsonb null' | 'int not null default 0'
   | "text not null default 'platform'" | "jsonb not null default '{}'::jsonb";
 
 export function addMissingColumn(table: string, column: string, type: ColumnType): string {

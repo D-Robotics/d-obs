@@ -172,9 +172,9 @@ export interface PostgresDatabaseDashboard {
     estimatedRows: number;
     deadRows: number;
     deadRowRatio: number | null;
-    totalBytes: number;
-    tableBytes: number;
-    indexBytes: number;
+    totalBytes: number | null;
+    tableBytes: number | null;
+    indexBytes: number | null;
     indexScanRatio: number | null;
     lastAutovacuumAt: string | null;
     lastAutoanalyzeAt: string | null;
@@ -404,21 +404,27 @@ const SESSION_SUMMARY_SQL = `
   where datname = current_database()
 `;
 
+// Size functions take a relation lock even on a read-only connection. A queued
+// AccessExclusive request behind a running dump must not stall unrelated tables.
 const TABLE_STATS_SQL = `
-  select schemaname,
-         relname,
-         n_live_tup,
-         n_dead_tup,
-         seq_scan,
-         idx_scan,
-         pg_total_relation_size(relid)::bigint total_bytes,
-         pg_relation_size(relid)::bigint table_bytes,
-         pg_indexes_size(relid)::bigint index_bytes,
-         last_autovacuum,
-         last_autoanalyze,
-         obj_description(relid, 'pg_class') table_comment
-  from pg_stat_user_tables
-  order by pg_total_relation_size(relid) desc, schemaname asc, relname asc
+  with pending as materialized (
+    select distinct relation
+    from pg_locks
+    where locktype = 'relation' and mode = 'AccessExclusiveLock'
+      and database = (select oid from pg_database where datname = current_database())
+  ), busy as (
+    select relation from pending
+    union select indrelid from pg_index join pending on indexrelid = relation
+    union select oid from pg_class join pending on reltoastrelid = relation
+  )
+  select schemaname, relname, n_live_tup, n_dead_tup, seq_scan, idx_scan,
+         relation is not null as size_busy,
+         case when relation is null then pg_total_relation_size(relid) end total_bytes,
+         case when relation is null then pg_relation_size(relid) end table_bytes,
+         case when relation is null then pg_indexes_size(relid) end index_bytes,
+         last_autovacuum, last_autoanalyze, obj_description(relid, 'pg_class') table_comment
+  from pg_stat_user_tables left join busy on relid = relation
+  order by total_bytes desc nulls last, schemaname asc, relname asc
 `;
 
 const RELATIONSHIP_GRAPH_SQL = `
@@ -1004,14 +1010,22 @@ export async function collectPostgresDashboard(
   const bucket: 'hour' | 'day' = hours <= 48 ? 'hour' : 'day';
   // One repeatable-read client executes statements serially. Stop on the
   // first failure instead of queueing more SQL on an aborted transaction.
-  const [databaseResult, sessionResult, tableResult, sources, relationshipResult] =
-    await withReadOnlyStatementTimeout(p, DASHBOARD_QUERY_TIMEOUT_MS, async (target) => [
+  const snapshot = () => withReadOnlyStatementTimeout(p, DASHBOARD_QUERY_TIMEOUT_MS, async (target) => [
       await target.query(DATABASE_SUMMARY_SQL),
       await target.query(SESSION_SUMMARY_SQL),
       await target.query(TABLE_STATS_SQL),
       await availableDataSources(target),
       p.connect ? await target.query(RELATIONSHIP_GRAPH_SQL) : { rows: [] },
     ] as const);
+  // DDL may arrive after pg_locks was sampled. Retry once in a new transaction.
+  const [databaseResult, sessionResult, tableResult, discovered, relationshipResult] =
+    await snapshot().catch((err: unknown) => {
+      if ((err as { code?: string })?.code !== '55P03') throw err;
+      return snapshot();
+    });
+  const locked = new Set(tableResult.rows.filter(row => row.size_busy === true && row.schemaname === 'public')
+    .map(row => String(row.relname)));
+  const sources = discovered.filter(source => !locked.has(source.table));
   const database = databaseResult.rows[0] ?? {};
   const sessions = sessionResult.rows[0] ?? {};
   let sourceSummaryResult: PostgresQueryResult = { rows: [] };
@@ -1103,6 +1117,13 @@ export async function collectPostgresDashboard(
       String(row.relname ?? ''),
     ),
   );
+  if (allowedTableRows.some(row => row.size_busy) || sources.length !== discovered.length) {
+    if (status.status === 'healthy') {
+      status.status = 'warning';
+      status.reasons.length = 0;
+    }
+    status.reasons.push('部分表正被锁定，容量或入库统计暂不可用，请稍后刷新');
+  }
   const tables = allowedTableRows.map((row) => {
     const liveRows = finiteNumber(row.n_live_tup);
     const deadRows = finiteNumber(row.n_dead_tup);
@@ -1114,9 +1135,9 @@ export async function collectPostgresDashboard(
       estimatedRows: liveRows,
       deadRows,
       deadRowRatio: ratio(deadRows, liveRows + deadRows),
-      totalBytes: finiteNumber(row.total_bytes),
-      tableBytes: finiteNumber(row.table_bytes),
-      indexBytes: finiteNumber(row.index_bytes),
+      totalBytes: row.size_busy ? null : finiteNumber(row.total_bytes),
+      tableBytes: row.size_busy ? null : finiteNumber(row.table_bytes),
+      indexBytes: row.size_busy ? null : finiteNumber(row.index_bytes),
       indexScanRatio: ratio(indexScans, indexScans + sequentialScans),
       lastAutovacuumAt: nullableIso(row.last_autovacuum),
       lastAutoanalyzeAt: nullableIso(row.last_autoanalyze),

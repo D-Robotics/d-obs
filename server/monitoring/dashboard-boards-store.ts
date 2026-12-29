@@ -1,3 +1,4 @@
+import { addMissingColumn } from './overview-queries.js';
 /**
  * 自定义看板：把面板（指标查询卡片）组织成可命名的看板，支持导入/导出模板。
  * 按 owner（SSO 账号或运营 token 身份）隔离；表结构与
@@ -266,8 +267,8 @@ create table if not exists public.studio_obs_dashboards (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-alter table public.studio_obs_dashboards add column if not exists visibility text not null default 'private';
-alter table public.studio_obs_dashboards add column if not exists revision bigint not null default 1;
+${addMissingColumn('studio_obs_dashboards', 'visibility', "text not null default 'private'")};
+${addMissingColumn('studio_obs_dashboards', 'revision', "bigint not null default 1")};
 create index if not exists studio_obs_dashboards_owner_idx
   on public.studio_obs_dashboards (owner, position);
 `;

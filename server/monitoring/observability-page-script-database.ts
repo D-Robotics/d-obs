@@ -2,6 +2,7 @@
 export const OPS_OBSERVABILITY_SCRIPT_DATABASE = `
       function databaseFriendlyError(message){const text=String(message||'').trim();if(text==='HTTP 404')return '数据库看板服务端路由尚未发布，请先刷新页面或联系管理员完成路由部署';const mapped=friendlyError(text);if(mapped!==text)return mapped;return '数据库服务暂不可用，请稍后重试或联系管理员'}
       function databaseBytes(value){
+        if(value==null)return '暂不可用';
         const bytes=Math.max(0,Number(value)||0);if(bytes<1024)return bytes+' B';
         const units=['KB','MB','GB','TB'];let scaled=bytes;let unit=-1;
         do{scaled/=1024;unit+=1}while(scaled>=1024&&unit<units.length-1);

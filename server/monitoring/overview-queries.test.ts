@@ -125,3 +125,43 @@ test('recurring external probes and table-size reads complete while a dump holds
       await Promise.all([dump.end(), probe.end(), catalog.end()]);
     }
   });
+
+test('dashboard reads remain available under backup and queued DDL, then recover exact sizes',
+  { skip: !databaseUrl, timeout: 20_000 }, async () => {
+    const { configureDashboardPoolForTest, listBoards } = await import('./dashboard-boards-store.js');
+    const { Client, Pool } = (await import('pg' as string)).default;
+    const config = { connectionString: databaseUrl, statement_timeout: 6000 };
+    const pool = new Pool(config), dump = new Client(config), ddl = new Client(config);
+    let pending: Promise<unknown> | undefined;
+    try {
+      await dump.connect();
+      await ddl.connect();
+      configureDashboardPoolForTest(pool);
+      await listBoards('lock-fixture');
+      await dump.query('begin read only');
+      await dump.query('lock table public.studio_obs_dashboards in access share mode');
+      configureDashboardPoolForTest(pool);
+      await listBoards('lock-fixture');
+      await ddl.query('begin');
+      pending = ddl.query('lock table public.studio_obs_dashboards in access exclusive mode');
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const waiting = await pool.query("select 1 from pg_locks where relation='public.studio_obs_dashboards'::regclass and not granted");
+        if (waiting.rows.length) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      const data = await collectPostgresDashboard(pool);
+      assert.equal(data.tables.find(row => row.name === 'studio_obs_dashboards')?.totalBytes, null);
+      assert.ok(data.health.reasons.some(reason => reason.includes('锁定')));
+      await dump.query('rollback');
+      await pending;
+      await ddl.query('rollback');
+      const ready = await collectPostgresDashboard(pool);
+      assert.ok(ready.tables.find(row => row.name === 'studio_obs_dashboards')!.totalBytes! > 0);
+    } finally {
+      configureDashboardPoolForTest(null);
+      await dump.end();
+      await pending?.catch(() => undefined);
+      await ddl.end();
+      await pool.end();
+    }
+  });
