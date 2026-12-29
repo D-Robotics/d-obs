@@ -25,6 +25,9 @@ body.obs-pro #calmRail .task-shortcuts button{padding-left:42px;font-size:13px}
 #taskCatalog h2{font-size:19px;margin:0}
 #taskCatalog .task-find{width:100%;padding:10px 12px;min-height:44px;background:var(--panel);color:var(--text);border:1px solid var(--line2,var(--line));font:inherit;font-size:16px;border-radius:8px;box-sizing:border-box;margin:8px 0 16px}
 #taskCatalog .task-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding:4px 0 12px}
+#taskCatalog .task-subset{grid-column:1/-1;margin:8px 12px 0;font-size:13px;color:var(--muted);font-weight:500}
+#taskCatalog button.task-purpose{flex-direction:column;align-items:flex-start;gap:4px}
+#taskCatalog .task-purpose small{font-size:13px;line-height:1.4;font-weight:400;color:var(--muted)}
 #taskCatalog .task-group{border-top:1px solid var(--line)}
 #taskCatalog summary{cursor:pointer;padding:12px 4px;font-size:15px;line-height:1.5;font-weight:600}
 #taskCatalog :focus-visible,#calmRail :focus-visible,body.task-layout #mainContent :is(.task-siblings,summary):focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
@@ -32,6 +35,13 @@ body.task-layout #mainContent .task-siblings{min-height:36px;min-width:36px;just
 body.task-layout #mainContent .page-head-copy{row-gap:8px;align-items:center}
 body.task-layout:not(.obs-pro) #mainContent .page-head-copy #pageTitle{font-size:clamp(21px,2vw,28px);font-weight:680;line-height:1.4;letter-spacing:0}
 body.task-layout:not(.obs-pro) #mainContent :is(.page-kicker,#pageIntro,.module-switcher:not(.keep-switcher),#obsUnifiedRulesBarA,#obsUnifiedRulesBarB,#obsUnifiedCatalogBarA,#obsUnifiedCatalogBarB,#obsUnifiedFlywheelBarA,#obsUnifiedFlywheelBarB){display:none!important}
+body.task-layout #mainContent :is(#obsUnifiedRulesBarA,#obsUnifiedRulesBarB){display:none!important}
+#nativeSessionTraceContent .session-failures{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 12px;cursor:pointer;font-size:14px}
+#nativeSessionTraceContent .session-failures input{width:16px;height:16px;accent-color:var(--orange)}
+#nativeSessionTraceContent .session-failures input:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+#nativeSessionTraceContent .trace-evidence-item[hidden]{display:none!important}
+#nativeSessionTraceContent .trace-evidence-item[data-failed=true]{border-inline-start:3px solid var(--red);padding-inline-start:12px}
+#nativeSessionTraceContent .trace-fragment-head .session-error-count{color:var(--red);font-weight:600}
 body.task-layout #mainContent .view:not(.hidden){min-width:0}
 body.task-layout:not(.obs-pro) #mainContent :is(.rule-list-entry,.ic-queue-row,.field-row,.cw-item,.learning-row,.trace-fragment,.ao-entry,.tenant-row,.action-loop-card){border-radius:0;box-shadow:none;border-inline:0;border-bottom:0;border-top:1px solid var(--line)}
 body.task-layout:not(.obs-pro) #mainContent :is(.rule-list-entry,.field-row,.action-loop-card,.cw-item,.ao-entry){padding-block:16px}

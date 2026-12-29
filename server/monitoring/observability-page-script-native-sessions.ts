@@ -1,15 +1,15 @@
 /** Account-scoped session timelines from the same low-sensitivity run store as Agent Trace. */
 export const OPS_OBSERVABILITY_SCRIPT_NATIVE_SESSIONS = `
-      const nativeSessionTrace={sessions:[],page:null,key:'',expanded:new Set(),renderState:null,environment:'production',loading:false,error:'',query:'',unassignedRunCount:0,requestToken:0,controller:null,overviewRef:null,backgroundLoading:false};
+      const nativeSessionTrace={sessions:[],page:null,key:'',expanded:new Set(),failedOnly:new Set(),renderState:null,environment:'production',loading:false,error:'',query:'',unassignedRunCount:0,requestToken:0,controller:null,overviewRef:null,backgroundLoading:false};
       let nativeTraceIdentity=null;
       function nativeSessionKey(){return JSON.stringify([Number(state.overviewHours)||24,nativeSessionTrace.environment,traceDetailIdentityKey()])}
       function nativeSessionRuns(session){return traceList(session&&session.runs)}
       function mergeNativeSessions(previous,incoming){const groups=new Map();traceList(previous).concat(traceList(incoming)).forEach(session=>{const ref=traceText(session&&session.sessionRef,'',100);if(!ref)return;let group=groups.get(ref);if(!group){group={sessionRef:ref,runs:[],seen:new Set()};groups.set(ref,group)}nativeSessionRuns(session).forEach(run=>{const runRef=traceText(run&&run.runRef,'',100);if(!runRef||group.seen.has(runRef)||traceText(run.sessionRef,'',100)!==ref)return;group.seen.add(runRef);group.runs.push(run)})});return Array.from(groups.values()).map(group=>{const runs=group.runs.sort((a,b)=>String(a.startedAt||'').localeCompare(String(b.startedAt||'')));const times=runs.map(run=>traceText(run.startedAt,'',40)).filter(Boolean).sort();return {sessionRef:group.sessionRef,runs,startedAt:times[0]||null,lastRunAt:times[times.length-1]||null,runCount:runs.length,spanCount:runs.reduce((total,run)=>total+(Number(traceCoverage(run).spanCount)||0),0),completeRunCount:runs.filter(run=>traceCoverage(run).state==='complete').length,errorCount:runs.filter(run=>traceRunFailed(run.outcome)).length}}).sort((a,b)=>String(b.lastRunAt||'').localeCompare(String(a.lastRunAt||'')))}
       function nativeSessionError(error){return ({not_authorized:'当前账号无权读取会话链路。',authentication_required:'登录状态已失效，请重新登录。',invalid_trace_cursor:'会话分页凭据已过期，请重新加载。',trace_environment_mismatch:'会话环境不匹配，本次数据已拒绝合并。',session_observability_unavailable:'会话链路存储暂不可用，请稍后重试。',telemetry_audit_unavailable:'审计服务暂不可用，本次读取已停止。'})[traceText(error&&error.message,'',100)]||'会话链路读取失败，请稍后重试。'}
       function ensureNativeSessionTraces(force=false){const ui=nativeSessionTrace;const key=nativeSessionKey();if(force||ui.key!==key||(!ui.loading&&ui.overviewRef!==state.overview)){ui.overviewRef=state.overview;loadNativeSessionTraces(true,{background:!force&&ui.key===key})}}
-      async function loadNativeSessionTraces(reset,options){const ui=nativeSessionTrace;const key=nativeSessionKey();const scopeChanged=ui.key!==key;const contextChanged=Boolean(ui.key)&&scopeChanged;ui.overviewRef=state.overview;if(ui.loading&&!reset)return;const cursor=reset?'':traceText(ui.page&&ui.page.nextCursor,'',4096);if(!reset&&!cursor)return;const token=++ui.requestToken;if(ui.controller)ui.controller.abort();const controller=new AbortController();ui.controller=controller;if(scopeChanged)ui.expanded.clear();ui.key=key;ui.backgroundLoading=Boolean(options&&options.background&&ui.sessions.length);ui.loading=true;ui.error='';if(scopeChanged){ui.sessions=[];ui.page=null;ui.unassignedRunCount=0;if(contextChanged)resetTraceDetailForPage()}renderNativeSessionTraces();
+      async function loadNativeSessionTraces(reset,options){const ui=nativeSessionTrace;const key=nativeSessionKey();const scopeChanged=ui.key!==key;const contextChanged=Boolean(ui.key)&&scopeChanged;ui.overviewRef=state.overview;if(ui.loading&&!reset)return;const cursor=reset?'':traceText(ui.page&&ui.page.nextCursor,'',4096);if(!reset&&!cursor)return;const token=++ui.requestToken;if(ui.controller)ui.controller.abort();const controller=new AbortController();ui.controller=controller;if(scopeChanged){ui.expanded.clear();ui.failedOnly.clear()}ui.key=key;ui.backgroundLoading=Boolean(options&&options.background&&ui.sessions.length);ui.loading=true;ui.error='';if(scopeChanged){ui.sessions=[];ui.page=null;ui.unassignedRunCount=0;if(contextChanged)resetTraceDetailForPage()}renderNativeSessionTraces();
         try{const path='/api/ops/observability/sessions?hours='+encodeURIComponent(String(Number(state.overviewHours)||24))+'&environment='+encodeURIComponent(ui.environment)+'&limit=40'+(cursor?'&cursor='+encodeURIComponent(cursor):'');const data=await request(path,{signal:controller.signal,headers:contextRequestHeaders()});if(token!==ui.requestToken||key!==nativeSessionKey())return;if(!data||data.ok!==true||!data.page||data.page.environment!==ui.environment)throw new Error('trace_environment_mismatch');ui.sessions=mergeNativeSessions(reset?[]:ui.sessions,data.sessions);ui.page=data.page;ui.unassignedRunCount=(reset?0:ui.unassignedRunCount)+Math.max(0,Number(data.unassignedRunCount)||0);ui.error=''}
-        catch(error){if(error&&error.name==='AbortError')return;if(token===ui.requestToken&&key===nativeSessionKey()){ui.error=nativeSessionError(error);if(['not_authorized','authentication_required'].includes(error&&error.message)){ui.sessions=[];ui.page=null;ui.expanded.clear();resetTraceDetailForPage()}}}finally{if(token===ui.requestToken){ui.loading=false;ui.controller=null;if(state.view==='traces'&&state.viewChild==='session')renderNativeSessionTraces()}}
+        catch(error){if(error&&error.name==='AbortError')return;if(token===ui.requestToken&&key===nativeSessionKey()){ui.error=nativeSessionError(error);if(['not_authorized','authentication_required'].includes(error&&error.message)){ui.sessions=[];ui.page=null;ui.expanded.clear();ui.failedOnly.clear();resetTraceDetailForPage()}}}finally{if(token===ui.requestToken){ui.loading=false;ui.controller=null;if(state.view==='traces'&&state.viewChild==='session')renderNativeSessionTraces()}}
       }
       function renderNativeSessionRow(root,session){
         const card=add(root,'details','trace-fragment');
@@ -27,10 +27,26 @@ export const OPS_OBSERVABILITY_SCRIPT_NATIVE_SESSIONS = `
         const identity=add(summary,'div');
         add(identity,'strong','',session.sessionRef);
         add(identity,'span','',when(session.startedAt)+' → '+when(session.lastRunAt));
-        add(summary,'span','',fmt(session.runCount)+' 次运行 · '+fmt(session.spanCount)+' spans · '+fmt(session.errorCount)+' 次失败');
+        add(summary,'span',session.errorCount?'session-error-count':'',fmt(session.runCount)+' 次运行 · '+fmt(session.spanCount)+' spans · '+fmt(session.errorCount)+' 次失败');
+        const filter=nativeSessionTrace.failedOnly;
+        const successes=[];
+        if(session.errorCount>0&&session.errorCount<session.runCount){
+          const label=add(card,'label','session-failures');
+          const toggle=add(label,'input');
+          toggle.type='checkbox';toggle.checked=filter.has(session.sessionRef);
+          toggle.dataset.traceFocusKey='session-list:failed:'+session.sessionRef;
+          add(label,'span','','只看失败任务（'+fmt(session.errorCount)+'）');
+          toggle.addEventListener('change',()=>{
+            if(card.isConnected===false||key!==nativeSessionTrace.key)return;
+            if(toggle.checked)filter.add(session.sessionRef);else filter.delete(session.sessionRef);
+            successes.forEach(row=>{row.hidden=toggle.checked});
+          });
+        }else filter.delete(session.sessionRef);
         const list=add(card,'div','trace-evidence-list');
         nativeSessionRuns(session).forEach(run=>{
           const row=add(list,'article','trace-evidence-item');
+          if(traceRunFailed(run.outcome))row.dataset.failed='true';
+          else{successes.push(row);row.hidden=filter.has(session.sessionRef)}
           const head=add(row,'div');
           add(head,'strong','',traceText(run.runRef,'Agent Run',100));
           add(head,'span','',when(run.startedAt));
@@ -55,7 +71,7 @@ export const OPS_OBSERVABILITY_SCRIPT_NATIVE_SESSIONS = `
       // Session requests and render state are private to the session module.
       const nativeSessionTraceLifecycle=createSessionTraceLifecycle({
         state:nativeSessionTrace,isActive(){return state.view==='traces'&&state.viewChild==='session'},refreshView:renderNativeTraces,
-        clearView(){const root=$('nativeSessionTraceContent');if(root)root.replaceChildren()}
+        clearView(){nativeSessionTrace.failedOnly.clear();const root=$('nativeSessionTraceContent');if(root)root.replaceChildren()}
       });
       const nativeTraceWorkspace=createTraceWorkspaceLifecycle({runs:nativeRunTraceLifecycle,sessions:nativeSessionTraceLifecycle});
       function resetNativeTraceIdentity(){nativeTraceWorkspace.scopeChanged({reason:'identity'})}

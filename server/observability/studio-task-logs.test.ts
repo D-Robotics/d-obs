@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { desktopFailureEvidence, taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
+import { desktopFailureSignal, desktopFailureEvidence, taskFailurePath, safeFailureCategory, taskLogDelivery, signalRetentionDays, studioLogAttributes, type NormalizedLogRecord } from './ai-ecosystem-logs-store.js';
 
 const id = '12345678-0000-4000-a000-000000000001';
 const start = '[agent:trace:run_start] run_start · runId=' + id + ' · sessionId=masked';
@@ -148,5 +148,19 @@ test('bound subsequent observations and require a known producer marker on parti
   assert.equal(desktopFailureEvidence({ ...row, device_commands: 9 })?.lastDeviceCall, undefined);
   for (const gap of [-1, '3.5', 86_400_001, null, {}, 'private']) {
     assert.equal(desktopFailureEvidence({ ...row, next_gap_ms: gap })?.nextComparable, undefined);
+  }
+});
+
+test('desktop evidence only projects enumerated status signals for failures without a known producer category', () => {
+  for (const code of ['conflicting_status','key_rejected','key_reported','upstream_timeout']) {
+    const row = { desktop_outcome: 'error', failure_signal: code };
+    assert.equal(desktopFailureSignal(row), code);
+    assert.equal(desktopFailureSignal({...row, error_category:'network'}), undefined);
+    for (const desktop_outcome of ['completed','completed_partial','cancelled',null]) {
+      assert.equal(desktopFailureSignal({...row,desktop_outcome}), undefined);
+    }
+  }
+  for (const failure_signal of ['constructor', 'raw secret', {}, null, undefined]) {
+    assert.equal(desktopFailureSignal({desktop_outcome:'error',failure_signal}), undefined);
   }
 });

@@ -21,17 +21,17 @@ export const workbenchDirectory: Record<string, string[][]> = {
     ['gateway/overview', '网关', '网关流量 公网'],
     ['gateway/model-pool', '模型池', '模型网关'],
     ['database', '数据库', '基础设施 PostgreSQL'],
+    ['grafana', 'Grafana 大盘', '基础设施'],
+    ['semantic', '语义排查', '独立工作区'],
     ['devices/list', '设备清单', '设备管理 端侧大模型'],
     ['devices/logs', '设备日志', 'RDK 日志调查'],
     ['devices/register', '注册设备', '接入设备'],
     ['plugins', '插件与诊断', '诊断插件'],
     ['edge', '端侧大模型', 'X5'],
-    ['grafana', 'Grafana 大盘', '基础设施'],
-    ['semantic', '语义排查', '独立工作区'],
   ],
   '告警设置': [
-    ['alerts/rules', '告警策略', '系统规则 阈值'],
-    ['alerts/strategies', '自定义策略', 'PromQL 规则'],
+    ['alerts/rules', '内置告警规则', '告警策略 平台内置策略 系统规则 阈值 指标 日志 拨测'],
+    ['alerts/strategies', '自定义告警规则', '自定义策略 PromQL 规则 查询表达式'],
     ['alerts/objects', '告警对象', '监测对象'],
     ['alerts/metrics', '指标与数据源', '告警指标'],
     ['alerts/channels', '通知模板', '渠道 路由'],
@@ -47,11 +47,13 @@ export const workbenchDirectory: Record<string, string[][]> = {
     ['data-health', '数据健康', '数据新鲜度'],
     ['signals/tokens', '接入凭据', '生态接入凭据 应用接入 令牌'],
   ],
-  '分析与实验': [
+  '看板与指标': [
     ['data/overview', '数据总览', '数据与实验'],
     ['operator-metrics', '用户增长'],
     ['signals/panels', '自定义看板', '仪表盘'],
     ['signals/catalog', '指标字典'],
+  ],
+  '实验与改进': [
     ['signals/quality', '质量与反馈'],
     ['data/datasets', '数据集', '固定测试集'],
     ['data/loops', '改善验收', '实验验收'],
@@ -167,22 +169,34 @@ export const DIRECTORY_SCRIPT = `
           if(!badge.hidden)badge.textContent=n.textContent;
           review.hidden=!r||r.hidden;
         }
+        const rulePurpose={
+          'alerts/rules':'调整现有阈值',
+          'alerts/strategies':'用 PromQL 新建或编辑'
+        };
         let expanded='';
         function renderCatalog(){
           const q=search.value.trim().toLowerCase();
           results.replaceChildren();
           for(const [title,rows] of Object.entries(groups)){
-            const entries=rows.filter(row=>permitted(row[0])&&(!q||[title,...row].join(' ').toLowerCase().includes(q)));
+            const alias=['看板与指标','实验与改进'].includes(title)?'分析与实验':'';
+            const entries=rows.filter(row=>permitted(row[0])&&(!q||[title,alias,rulePurpose[row[0]],...row].join(' ').toLowerCase().includes(q)));
             if(!entries.length)continue;
             const group=add(results,'details','task-group');group.name='task-categories';
             const summary=add(group,'summary','',title);
-            if(title==='分析与实验'&&!review.hidden)add(summary,'span','task-count','待审核');
+            if(title==='实验与改进'&&!review.hidden)add(summary,'span','task-count','待审核');
             const list=add(group,'div','task-options');
             if(q)group.removeAttribute('name');
             group.open=!!q||title===expanded;
             summary.addEventListener('click',()=>{expanded=group.open?'':title});
             for(const row of entries){
+              if(!q&&title==='服务与设备'&&['gateway/overview','devices/list'].includes(row[0])){
+                add(list,'h3','task-subset',row[0]==='devices/list'?'设备与插件':'服务与网关');
+              }
               const el=button(list,row);
+              if(rulePurpose[row[0]]){
+                el.classList.add('task-purpose');
+                add(el,'small','',rulePurpose[row[0]]);
+              }
               const count=row[0]==='skill-loop'?$('skillLoopCount'):row[0]==='evolution'?$('evolutionCount'):null;
               if(count&&!count.hidden)add(el,'span','task-count',count.textContent);
               if(row[0]===current())el.setAttribute('aria-current','page');
@@ -211,6 +225,12 @@ export const DIRECTORY_SCRIPT = `
         const queueItem={view:'overview',label:'行动队列',hint:'查看待办、审批和行动记录',keywords:'事故副驾 历史记录 审计',icon:'☷',group:'排查'};
         const palette=typeof commandItems!=='undefined'&&Array.isArray(commandItems)&&typeof commandOpenItem==='function';
         if(palette){
+          for(const item of commandItems){
+            if(!Object.hasOwn(rulePurpose,item.view))continue;
+            const row=byRoute.get(item.view);
+            item.keywords=[item.keywords,item.label,row[2]].join(' ');
+            item.label=row[1];item.hint=rulePurpose[item.view];
+          }
           const originalOpen=commandOpenItem;
           commandOpenItem=function(item){
             if(item!==queueItem)return originalOpen(item);

@@ -307,3 +307,26 @@ test('failed desktop run distinguishes reported errors from absent raw spans', (
   assert.match(h.text('nativeTraceContent'), /核对任务与回执/);
   assert.match(h.text('nativeTraceContent'), /2 个报错片段/);
 });
+
+test('会话内只看失败保留原顺序并可还原，跨身份清除选择', async () => {
+  const h = harness();
+  h.state.viewChild = 'session';
+  h.setRead(async () => response(['completed', 'timeout', 'error', 'cancelled'].map(outcome =>
+    run(outcome, 'session-safe-1', { outcome }))));
+  await h.hooks.load(true);
+  const filter = h.all().find(node => node.dataset.traceFocusKey === 'session-list:failed:session-safe-1');
+  const rows = () => h.all().filter(node => node.className === 'trace-evidence-item');
+  assert.equal(rows().length, 4);
+  filter.checked = true;
+  filter.listeners.change();
+  assert.deepEqual(rows().map(node => !!node.hidden), [true, false, false, true]);
+  filter.checked = false;
+  filter.listeners.change();
+  assert.ok(rows().every(node => !node.hidden));
+  filter.checked = true;
+  filter.listeners.change();
+  await h.hooks.load(true);
+  assert.equal(rows().filter(node => !node.hidden).length, 2);
+  h.hooks.logout();
+  assert.equal(h.hooks.ui.failedOnly.size, 0);
+});

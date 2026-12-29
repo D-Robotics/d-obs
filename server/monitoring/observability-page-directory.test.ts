@@ -57,3 +57,11 @@ test('directory respects the router, role restrictions and unavailable modules',
   env.opsMemberMode=false;env.opsTenantMode=true;
   assert.equal(allowed('alerts/center'),false);
 });
+
+test('text brand is shared by header and login, rule names are distinct and searchable by former names', () => {
+  assert.match(html, /class="diting-wordmark">地听</);
+  assert.doesNotMatch(html, /ditingBrandLogo|elephant-orange|diting-brand-logo/);
+  const rows = workbenchDirectory['告警设置'];
+  assert.ok(rows.some(([route, label, aliases]) => route === 'alerts/rules' && label === '内置告警规则' && aliases.includes('告警策略')));
+  assert.ok(rows.some(([route, label, aliases]) => route === 'alerts/strategies' && label === '自定义告警规则' && aliases.includes('自定义策略')));
+});

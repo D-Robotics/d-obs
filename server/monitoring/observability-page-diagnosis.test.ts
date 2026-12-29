@@ -71,3 +71,16 @@ test('explain producer termination, repeated calls and text events without asser
   assert.match(clues(failure).next, /首条报错/);
   assert.match(clues({ ...failure, failurePath: { symptom: 'empty_response', firstTextMs: 10 } }).next, /收尾时没有可见回复/);
 });
+
+test('desktop summary signals preserve uncertainty, reject untrusted labels and never override a known category', () => {
+  const read = runInNewContext(logs+'\ntaskSymptom');
+  const base = { delivery:{source:'desktop'}, category:'unknown', failurePath:{} };
+  const readCode = (diagnosticSignal:string) => read({...base, diagnosticSignal}).join(' ');
+  assert.match(readCode('conflicting_status'), /401.*400.*暂不能判定密钥无效/);
+  assert.match(readCode('key_rejected'), /鉴权失败.*401.*网关/);
+  assert.match(readCode('key_reported'), /仍需确认/);
+  assert.match(readCode('upstream_timeout'), /超时.*504/);
+  assert.equal(read({...base, diagnosticSignal:'secret'}), null);
+  assert.equal(read({...base, category:'network',diagnosticSignal:'key_rejected'}), null);
+  assert.equal(read({...base, delivery:{source:'server'},diagnosticSignal:'upstream_timeout'}), null);
+});

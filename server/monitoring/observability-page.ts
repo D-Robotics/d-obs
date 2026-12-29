@@ -136,7 +136,7 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
 <body class="ops-observability">
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <header>
-    <div class="brand"><img id="ditingBrandLogo" class="diting-brand-logo" src="./ops-observability/brand/${DITING_LOGO_FILE}" width="2012" height="782" alt="地听" decoding="async"><div class="brand-copy"><small>数据与可观测中心</small></div></div>
+    <div class="brand"><strong class="diting-wordmark">地听</strong><div class="brand-copy"><small>数据与可观测中心</small></div></div>
     <button id="globalSearchTrigger" class="global-search-trigger" type="button" aria-label="搜索工作台模块、对象与事故" aria-haspopup="dialog" aria-controls="commandPaletteBackdrop"><span class="global-search-copy"><strong>搜索或跳转…</strong><small>按名称、ID 或任务查找已注册对象、事故和工作台模块</small></span><kbd>⌘ K</kbd></button>
     <button id="themeToggle" class="theme-toggle" type="button" title="切换亮色 / 暗色主题" aria-label="切换主题">◐</button>
     <div id="headerTelemetryStatus" class="header-live unknown" role="status" aria-live="polite">Telemetry 未确认</div>
@@ -180,8 +180,8 @@ export const OPS_OBSERVABILITY_HTML = `<!doctype html>
         <details class="nav-group" id="nav-group-advanced" data-nav-group="advanced">
           <summary class="nav-section-toggle" aria-controls="nav-group-advanced-items"><span class="nav-toggle-caret" aria-hidden="true"></span><span class="nav-toggle-label">配置与管理</span></summary>
           <div class="nav-group-items" id="nav-group-advanced-items">
-            <button class="module-tab" data-view="alerts/rules" aria-controls="view-alerts" aria-label="告警策略" title="维护规则、阈值与通知路由">告警策略<span id="ruleCount" class="tab-count" title="触发中的策略数" hidden>—</span></button>
-            <button class="module-tab" data-view="alerts/strategies" aria-controls="view-alerts" aria-label="自定义策略" title="维护 PromQL 阈值策略">自定义策略</button>
+            <button class="module-tab" data-view="alerts/rules" aria-controls="view-alerts" aria-label="内置告警规则" title="维护规则、阈值与通知路由">内置告警规则<span id="ruleCount" class="tab-count" title="触发中的策略数" hidden>—</span></button>
+            <button class="module-tab" data-view="alerts/strategies" aria-controls="view-alerts" aria-label="自定义告警规则" title="维护 PromQL 阈值策略">自定义告警规则</button>
             <button class="module-tab" data-view="alerts/channels" aria-controls="view-alerts" aria-label="通知模板" title="配置通知渠道与降噪">通知模板</button>
             <button class="module-tab" data-view="alerts/silence" aria-controls="view-alerts" aria-label="告警屏蔽" title="管理计划内维护窗口">告警屏蔽</button>
             <button class="module-tab" data-view="platform" aria-controls="view-platform" aria-label="平台配置" title="管理模型池、拨测与系统设置">平台配置</button>
@@ -428,8 +428,8 @@ ${OPS_OBSERVABILITY_SSH_LOGS_HTML}
       <div class="form-actions" id="settingsActions" hidden><button class="btn primary" id="saveSettings" type="button">保存系统设置</button><span class="feedback" id="settingsFeedback"></span></div>
     </section>
     <section id="view-alerts" class="view hidden" aria-label="告警中心与策略">
-      <div class="module-switcher" role="tablist" aria-label="告警子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/center" aria-selected="true">告警中心<small>处置队列 · MTTA / MTTR</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/rules" aria-selected="false">告警策略<small>指标 / 日志 / 拨测阈值</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/strategies" aria-selected="false">自定义策略<small>PromQL 阈值 · 公共与租户</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/metrics" aria-selected="false">指标与数据源</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/objects" aria-selected="false">告警对象</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/channels" aria-selected="false">通知模板</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/silence" aria-selected="false">告警屏蔽<small>计划内维护窗口</small></button></div>
-      <div class="view-module" data-view-module="alerts/rules" role="tabpanel" aria-label="告警策略" hidden>
+      <div class="module-switcher" role="tablist" aria-label="告警子模块"><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/center" aria-selected="true">告警中心<small>处置队列 · MTTA / MTTR</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/rules" aria-selected="false">内置告警规则<small>指标 / 日志 / 拨测阈值</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/strategies" aria-selected="false">自定义告警规则<small>PromQL 阈值 · 公共与租户</small></button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/metrics" aria-selected="false">指标与数据源</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/objects" aria-selected="false">告警对象</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/channels" aria-selected="false">通知模板</button><button class="module-switch-tab" type="button" role="tab" data-module-tab="alerts/silence" aria-selected="false">告警屏蔽<small>计划内维护窗口</small></button></div>
+      <div class="view-module" data-view-module="alerts/rules" role="tabpanel" aria-label="内置告警规则" hidden>
         <div class="rule-workspace">
           <div class="rule-workspace-filters">
             <label>搜索策略<input id="ruleSearch" type="search" name="ops-observability-rule-filter" autocomplete="off" data-lpignore="true" data-1p-ignore="true" readonly placeholder="名称、规则键或数据源" /></label>
@@ -460,7 +460,7 @@ ${OPS_OBSERVABILITY_SSH_LOGS_HTML}
           <div id="incidentSummary"></div>
         </div>
       </div>
-      <div class="view-module" data-view-module="alerts/strategies" role="tabpanel" aria-label="自定义策略" hidden>
+      <div class="view-module" data-view-module="alerts/strategies" role="tabpanel" aria-label="自定义告警规则" hidden>
         <div class="strategy-workspace">
           <div class="strategy-workspace-toolbar">
             <span id="strategyListSummary" role="status"></span>

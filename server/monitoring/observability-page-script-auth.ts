@@ -401,16 +401,7 @@ export const OPS_OBSERVABILITY_AUTH_SCRIPT = `
 
       function renderObsLoginBrand() {
         const brand = make('div', 'auth-gate-brand');
-        const src = document.getElementById('ditingBrandLogo')?.getAttribute('src');
-        if (src) {
-          const logo = add(brand, 'img', 'diting-brand-logo');
-          logo.setAttribute('src', src);
-          logo.setAttribute('alt', '地听');
-          logo.setAttribute('width', '2012');
-          logo.setAttribute('height', '782');
-        } else {
-          add(brand, 'strong', '', '地听');
-        }
+        add(brand, 'strong', 'diting-wordmark', '地听');
         add(brand, 'small', 'diting-brand-caption', '数据与可观测中心');
         return brand;
       }

@@ -515,6 +515,16 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
       function taskSymptom(task){
         const path=task.failurePath;
         if(!path||task.delivery?.source!=='desktop'||(task.category&&task.category!=='unknown'))return null;
+        switch(task.diagnosticSignal){
+          case 'conflicting_status':
+            return ['错误码不一致 · 401 / 400','桌面端提示鉴权失败，摘要还提到网关 400。先核对原请求参数和网关状态，暂不能判定密钥无效。'];
+          case 'key_rejected':
+            return ['模型请求鉴权失败 · 401','桌面端记录了密钥被拒绝。核对模型对应的服务商、密钥配置和网关鉴权记录。'];
+          case 'key_reported':
+            return ['桌面端提示鉴权失败 · 401','先核对模型请求和网关返回码，密钥是否失效仍需确认。'];
+          case 'upstream_timeout':
+            return ['上游响应超时 · 504','桌面端记录了网关超时。对比网关等待时长与模型服务耗时。'];
+        }
         if(path.symptom==='operation_aborted'){
           const generated=path.firstTextMs>0;
           return [generated?'开始生成文字后，操作中止':'操作中止，未记录首次文字输出',
@@ -532,8 +542,13 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         const symptom=taskSymptom(task);
         const [label,action]=symptom||taskFailureAdvice(task.category||(fact.outcome==='timeout'?'timeout':'unknown'),task.diagnosticHint);
         const clues=legacyFailureClues(task);
+        const modelError=path&&task.failurePath.errorSteps?.find(step=>step.stage==='model');
+        const statusSignal=symptom&&task.diagnosticSignal;
         const headline=clues?.partial?'部分完成的原因':symptom?label:label==='原因未确定'?label:task.diagnosticHint?'原因未确定 · 错误摘要提及「'+label+'」':'任务记录提示「'+label+'」，仍需核实';
         add(panel,'strong','',headline);
+        if(statusSignal){
+          path.details.unshift('错误码来自本任务的桌面端错误摘要，未经独立网关日志核实。');
+        }
         let disclosure;
         const comparison=task.verified?.nextComparable;
         const compare=task.delivery?.source==='desktop'&&comparison&&Number.isSafeInteger(comparison.gapMs);
@@ -557,7 +572,8 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
           if(!clues.partial)path.details.push(action);
         }else add(panel,'p','',action);
         if(path){
-          if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
+          if(statusSignal&&modelError)add(panel,'p','task-failure-source','模型请求报错 '+modelError.count+' 次 · 首条耗时 '+modelError.durationMs+' 毫秒');
+          else if(path.lead)add(panel,'p','',path.lead+'报错步骤不一定是根因。');
           else if(path.signal)add(panel,'p','',path.signal);
           const evidence=add(panel,'details','task-evidence-path');
           disclosure=evidence;
@@ -574,20 +590,22 @@ export const OPS_OBSERVABILITY_SIGNAL_LOGS_SCRIPT = `
         }
         const later=task.followup;
         const result=({completed:'成功',completed_partial:'部分完成',error:'失败',failed:'失败',timeout:'超时',cancelled:'已取消'})[later?.outcome];
-        const check=later&&result?'同一会话在随后 24 小时内的最近任务于 '+when(later.startedAt)+' 开始，结果为'+result+'。不能据此认定原问题已解决。':
-          task.delivery?.source==='desktop'?'未查到随后 24 小时内可核实的同会话桌面任务。':'尚未核实后续执行结果。';
+        const check=later&&result?'同会话 24 小时内最近任务'+result+'，不能据此认定原问题已解决。':
+          task.delivery?.source==='desktop'?'未查到 24 小时内的同会话后续任务。':'尚未核实后续执行结果。';
+        const laterTime=later&&result?'后续任务开始于 '+when(later.startedAt)+'。':'';
+        if(disclosure&&laterTime)add(disclosure,'p','',laterTime);
         if(clues?.comparison&&path){
           add(panel,'p','',clues.comparison);
           add(disclosure,'p','',check);
-        }else add(panel,'p','',check);
-        add(panel,'p','','确认没有重复执行风险后，用相同条件复测，核对结果和预期输出。');
+        }else add(panel,'p','',check+(disclosure?'':laterTime));
+        add(panel,'p','','复测前请排除重复执行风险。');
         const actions=add(panel,'div','alert-log-actions');
         const copy=add(actions,'button','btn','复制排障摘要');copy.type='button';
         copy.onclick=async()=>{
           if(!current())return;
           const summary=[task.runRef,traceEnvironmentName(task.environment),when(fact.startedAt),status,
             headline,...(clues?[clues.summary,clues.next,clues.comparison].filter(Boolean):[]),...(path?[path.coverage,path.title,path.note,path.sources,path.signal,path.lead,...path.details,...path.rows.map(row=>row.join(' '))].filter(Boolean):[]),'重试 '+fact.retryCount+' 次','执行片段 '+task.delivery.spanCount+' 个',
-            '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check,...(clues?[]:[action])].join(' · ');
+            '应用日志 '+task.rows.length+(task.truncated?' 条（已截断）':' 条'),'平台事件 '+task.events.length+' 条',check+laterTime,...(clues?[]:[action])].join(' · ');
           const ok=await copyEvidenceText(summary);
           if(current())toast(ok?'已复制排障摘要':'复制失败，请手动选择内容',ok);
         };

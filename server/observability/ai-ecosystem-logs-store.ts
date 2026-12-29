@@ -411,6 +411,21 @@ export function safeFailureCategory(value: unknown) {
   return typeof value === 'string' && failureCategories.has(value) ? value : 'unknown';
 }
 
+// A client summary is not an independent gateway observation. Keep this
+// projection separate from the producer category even when both mention 401.
+export function desktopFailureSignal(meta: Record<string, unknown>) {
+  if (!['error', 'failed', 'timeout'].includes(String(meta.desktop_outcome)) ||
+      safeFailureCategory(meta.error_category) !== 'unknown') return;
+  switch (meta.failure_signal) {
+    case 'conflicting_status':
+    case 'key_rejected':
+    case 'key_reported':
+    case 'upstream_timeout':
+      return meta.failure_signal;
+    default: return;
+  }
+}
+
 // Explicit operator action only. Use server commit time for offline uploads.
 // Only aggregates leave this query. Never mark the pre-receipt era as losses.
 async function desktopHistory(p: Pool, account: string, environment: string, runId: string) {
@@ -608,6 +623,17 @@ export async function queryTaskLogs(
                   when 'This operation was aborted' then 'operation_aborted'
                   when 'Agent completed without a visible assistant response' then 'empty_response'
                 end as signature,
+                -- Match only fixed desktop error envelopes. Project no error text,
+                -- tokens or untrusted status codes. A contradictory status wins.
+                case
+                  when starts_with(r.error_detail, 'The API key was rejected (401).') then
+                    case
+                      when left(r.error_detail, 256) ~* 'gateway[^0-9]{1,14}400([^0-9]|$)' then 'conflicting_status'
+                      when left(r.error_detail, 256) ~* 'gateway[^0-9]{1,14}401[^0-9].{0,50}invalid api-key([^a-z]|$)' then 'key_rejected'
+                      else 'key_reported'
+                    end
+                  when left(r.error_detail, 128) ~ '^[[]gateway_[a-z_]{0,26}upstream_timeout[^]]{0,24}504[^0-9]' then 'upstream_timeout'
+                end as failure_signal,
                 -- Only fixed diagnostic hints may leave the DB. Do not export
                 -- error text or overwrite the producer's original category.
                 case when r.outcome in ('error','failed','timeout','completed_partial') then
@@ -755,6 +781,7 @@ export async function queryTaskLogs(
               (select archived_ms from desktop) archived_ms,
               (select error_category from desktop) error_category,
               (select hint from desktop) hint,
+              (select failure_signal from desktop) failure_signal,
               (select outcome from desktop) desktop_outcome,
               (select signature from desktop) signature,
               (select elapsed_ms from desktop) duration_ms,
@@ -794,10 +821,12 @@ export async function queryTaskLogs(
     Number(meta?.span_count ?? 0),
   );
   const failurePath = taskFailurePath(meta || {});
+  const signal = delivery.source === 'desktop' && meta && desktopFailureSignal(meta);
   const verified = delivery.source === 'desktop' && meta && desktopFailureEvidence(meta);
   return {
     delivery,
     ...(failurePath ? { failurePath } : {}),
+    ...(signal ? { diagnosticSignal: signal } : {}),
     ...(verified ? { verified } : {}),
     ...(delivery.source === 'desktop' ? {
       category: safeFailureCategory(meta.error_category),

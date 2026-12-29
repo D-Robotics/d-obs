@@ -68,18 +68,14 @@ export const OPS_OBSERVABILITY_SIMPLE_STYLE = `
     --workbench-nav:#202223;
   }
   body.ops-observability.ops-simple > header{background:var(--panel)}
-  body.ops-observability .diting-brand-logo{
-    display:block;width:124px;max-width:100%;height:auto;object-fit:contain;
+  body.ops-observability .diting-wordmark{
+    flex:none;white-space:nowrap;font-size:24px;line-height:1.2;font-weight:750;letter-spacing:.04em;color:var(--text)
   }
-  body.ops-observability header .diting-brand-logo{flex:none}
   body.ops-observability .auth-gate-brand{flex-direction:column;gap:8px}
-  body.ops-observability .auth-gate-brand .diting-brand-logo{width:172px}
+  body.ops-observability .auth-gate-brand .diting-wordmark{font-size:32px}
   body.ops-observability .diting-brand-caption{font-size:12px;color:var(--muted)}
-  html[data-theme="dark"] body.ops-observability .diting-brand-logo{
-    background:#fffefa;border-radius:6px;padding:2px 5px;box-sizing:border-box;
-  }
   @media(max-width:720px){
-    body.ops-observability header .diting-brand-logo{width:100px}
+    body.ops-observability header .diting-wordmark{font-size:20px}
     body.ops-observability header .brand-copy{display:none}
   }
   body.ops-observability.ops-simple header .brand-copy{font-weight:700}
